@@ -34,10 +34,6 @@ the domain entries; raise it when the mock follows a newer report. The tests are
 
 ## Running
 
-`just test-oneharness` runs this project's `network` target (`network.sh`:
-`install-oneharness.sh [<pin name>]` puts `oneharness-cli` at that justfile pin in
-a venv under `.dev/` and prints its path; it runs once per pin, then the
-`#[ignore]`-d tests run with them as `LLMLINT_REAL_ONEHARNESS` and
-`LLMLINT_REAL_ONEHARNESS_REPORT`). Free and model-free but networked, so it is outside
-the gate tiers; `the_tier_pins_the_multi_file_floor` is this project's `test`
-target, in them.
+`just test-oneharness` runs this project's `network` target (`network.sh`).
+Free and model-free but networked, so it is outside the gate tiers;
+`the_tier_pins_the_multi_file_floor` is this project's `test` target, in them.
