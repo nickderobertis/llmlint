@@ -616,6 +616,38 @@ fn a_harness_configuration_with_confidentiality_domains_is_judged_and_fingerprin
     );
 }
 
+#[test]
+fn a_harness_configuration_with_no_domain_declared_is_judged_and_fingerprinted() {
+    let p = judge_project();
+    p.write(
+        "oneharness.toml",
+        "harnesses = [\"claude-code\", \"codex\"]\n",
+    );
+    // With no domain declared, oneharness 0.35.0 still reports both domain
+    // entries: an empty table of declarations and an empty replacement list.
+    let out = std::process::Command::new(mock_path())
+        .args(["config", "--format", "json", "--cwd"])
+        .arg(p.path())
+        .env_remove("ONEHARNESS_CONFIG")
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["domains"], serde_json::json!({}), "{report}");
+    assert_eq!(
+        report["domain_replacements"],
+        serde_json::json!([]),
+        "{report}"
+    );
+
+    // The fingerprint admits that report and the lint runs to a verdict.
+    let unsealed = digest(&mut fingerprint(&p));
+    p.lint()
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("2 passed"));
+    assert_eq!(digest(&mut fingerprint(&p)), unsealed);
+}
+
 /// The mock's `oneharness config` report for [`SEALED_HARNESS`] in `p` (two
 /// declared domains, two replacements — the shape the real-oneharness tier's
 /// `the_mock_reports_the_real_domain_entries` holds to the released binary);

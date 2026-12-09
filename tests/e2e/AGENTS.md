@@ -678,7 +678,8 @@ resolves the oneharness the test put on PATH.
   `ONEHARNESS_MODEL` override, a changed confidentiality-domain declaration field
   or `domain_replacements` entry (a report with two domains and two replacements
   is admitted — fingerprinted, its `lint` run to a verdict — and an unchanged one
-  is one judge), an explicit `-c` config (the discovered one named
+  is one judge; so is a report with no domain declared, whose `domains` is `{}`
+  and `domain_replacements` is `[]`), an explicit `-c` config (the discovered one named
   explicitly is the same judge), `--schema-max-retries` (one value from flag, env
   or config is one judge), `--no-rationales` (`--rationales` equals the default,
   and the flag beats a config), the order of layered harness configs (one layer
