@@ -68,6 +68,10 @@ beforeEach(() => {
   copyFileSync(join(REPO, "pool-maintenance/measure.sh"), join(dir, "pool-maintenance/measure.sh"));
   copyFileSync(join(REPO, "justfile"), join(dir, "justfile"));
   copyFileSync(join(REPO, ".cargo/config.toml"), join(dir, ".cargo/config.toml"));
+  // The repository's pinned toolchain, not whatever `stable` the host has: a
+  // newer cargo builds each unit under one `build/<crate>/<hash>/` directory,
+  // where a rebuild under a new metadata hash adds no top-level entry to judge.
+  copyFileSync(join(REPO, "rust-toolchain.toml"), join(dir, "rust-toolchain.toml"));
   write("Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n');
   write("src/lib.rs", "pub fn answer() -> u32 {\n    42\n}\n\n#[test]\nfn unit() {\n    assert_eq!(answer(), 42);\n}\n");
   write("tests/it.rs", "#[test]\nfn integration() {\n    assert_eq!(demo::answer(), 42);\n}\n");
