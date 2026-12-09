@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Install the pinned released oneharness (`oneharness-cli` on PyPI, the prebuilt
+# Install a pinned released oneharness (`oneharness-cli` on PyPI, the prebuilt
 # binary wheel) into a private venv under .dev/ and print the binary's path on
 # stdout — nothing else. `just test-oneharness` runs its real-oneharness tier
-# against that binary. The version is `oneharness-cli-version` in the justfile —
-# the one pin, which `real_oneharness.rs` beside this script holds to llmlint's multi-file
-# floor. Idempotent: an existing install at the pin is reused. Needs network
-# (PyPI) the first time.
+# against it. The argument names the justfile pin: `oneharness-cli-version` (the
+# default; `real_oneharness.rs` beside this script holds it to llmlint's
+# multi-file floor) or `oneharness-cli-report-version` (the release whose config
+# report the mock reproduces). Idempotent: an existing install at the pin is
+# reused. Needs network (PyPI) the first time.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" \
@@ -21,17 +22,26 @@ cd "$ROOT" || {
 # `<name>-version := "x.y.z"` pin (inlined so this project needs nothing from
 # scripts/). `|| true`: under pipefail a missing pin would otherwise exit here
 # silently.
-version="$(grep -E '^oneharness-cli-version :=' justfile 2>/dev/null | head -n1 | cut -d'"' -f2 || true)"
+pin="${1:-oneharness-cli-version}"
+case "$pin" in
+  oneharness-cli-version | oneharness-cli-report-version) ;;
+  *)
+    echo "install-oneharness: '$pin' is not a pin this script installs" >&2
+    echo "                    Name oneharness-cli-version or oneharness-cli-report-version." >&2
+    exit 1
+    ;;
+esac
+version="$(grep -E "^$pin :=" justfile 2>/dev/null | head -n1 | cut -d'"' -f2 || true)"
 if [ -z "$version" ]; then
-  echo "install-oneharness: no oneharness-cli-version pin in $ROOT/justfile" >&2
-  echo "                    Restore the line: oneharness-cli-version := \"<version>\"" >&2
+  echo "install-oneharness: no $pin pin in $ROOT/justfile" >&2
+  echo "                    Restore the line: $pin := \"<version>\"" >&2
   exit 1
 fi
 # The pin names a directory this script deletes and rebuilds, so it must be a
 # plain release version: digits and dots, never a path.
 if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then
-  echo "install-oneharness: oneharness-cli-version in $ROOT/justfile is '$version', not a release version" >&2
-  echo "                    Set it to one like: oneharness-cli-version := \"0.14.0\"" >&2
+  echo "install-oneharness: $pin in $ROOT/justfile is '$version', not a release version" >&2
+  echo "                    Set it to one like: $pin := \"0.14.0\"" >&2
   exit 1
 fi
 

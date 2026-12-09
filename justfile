@@ -274,6 +274,9 @@ test-packaging:
 # model-free, but installs `oneharness-cli` from PyPI (network), so it is outside
 # the gate tiers. The pin is the multi-file floor (a test holds them equal).
 oneharness-cli-version := "0.18.0"
+# The release whose `oneharness config` report shape (its domain entries) the
+# mock oneharness reproduces; the tier's report journeys run against it.
+oneharness-cli-report-version := "0.35.0"
 
 test-oneharness:
     @bash scripts/nx run real-oneharness:network

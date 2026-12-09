@@ -569,6 +569,147 @@ fn an_unreadable_harness_configuration_fails_with_nothing_on_stdout() {
     assert!(msg.contains("oneharness.toml"), "{msg}");
 }
 
+/// A oneharness config sealing a two-harness chain in `alpha`: two declared
+/// confidentiality domains, and a variant of each harness cleared for `alpha`,
+/// so oneharness (>= 0.35.0) reports two `domain_replacements`.
+const SEALED_HARNESS: &str = "domain = \"alpha\"\nharnesses = [\"claude-code\", \"codex\"]\n\n\
+    [domains.alpha]\nroot = \"/srv/alpha\"\nkey = { file = \"/keys/alpha.key\" }\nbilling = \"api-key\"\n\n\
+    [domains.beta]\nroot = \"/srv/beta\"\nkey = { file = \"/keys/beta.key\" }\n\n\
+    [harness.claude-code.variant.cleared]\nbilling = \"api-key\"\ncleared_domains = [\"alpha\"]\n\n\
+    [harness.codex.variant.cleared]\nbilling = \"api-key\"\ncleared_domains = [\"alpha\"]\n";
+
+#[test]
+fn a_harness_configuration_with_confidentiality_domains_is_judged_and_fingerprinted() {
+    let p = judge_project();
+    p.write("oneharness.toml", SEALED_HARNESS);
+    // The stand-in reports what oneharness 0.35.0 does for this config: both
+    // domains declared, both chain entries replaced by their cleared variant.
+    let out = std::process::Command::new(mock_path())
+        .args(["config", "--format", "json", "--cwd"])
+        .arg(p.path())
+        .env_remove("ONEHARNESS_CONFIG")
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let declared: Vec<&String> = report["domains"].as_object().unwrap().keys().collect();
+    assert_eq!(declared, ["alpha", "beta"], "{report}");
+    assert_eq!(
+        report["domain_replacements"],
+        serde_json::json!([
+            {"original": "claude-code", "resolved": "claude-code:cleared"},
+            {"original": "codex", "resolved": "codex:cleared"},
+        ]),
+        "{report}"
+    );
+
+    // The fingerprint admits that report rather than refusing the harness
+    // configuration, and the lint it describes runs to a verdict.
+    let sealed = digest(&mut fingerprint(&p));
+    p.lint()
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("2 passed"));
+    assert_eq!(
+        digest(&mut fingerprint(&p)),
+        sealed,
+        "an unchanged sealed configuration is one judge"
+    );
+}
+
+#[test]
+fn a_harness_configuration_with_no_domain_declared_is_judged_and_fingerprinted() {
+    let p = judge_project();
+    p.write(
+        "oneharness.toml",
+        "harnesses = [\"claude-code\", \"codex\"]\n",
+    );
+    // With no domain declared, oneharness 0.35.0 still reports both domain
+    // entries: an empty table of declarations and an empty replacement list.
+    let out = std::process::Command::new(mock_path())
+        .args(["config", "--format", "json", "--cwd"])
+        .arg(p.path())
+        .env_remove("ONEHARNESS_CONFIG")
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["domains"], serde_json::json!({}), "{report}");
+    assert_eq!(
+        report["domain_replacements"],
+        serde_json::json!([]),
+        "{report}"
+    );
+
+    // The fingerprint admits that report and the lint runs to a verdict.
+    let unsealed = digest(&mut fingerprint(&p));
+    p.lint()
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("2 passed"));
+    assert_eq!(digest(&mut fingerprint(&p)), unsealed);
+}
+
+/// The mock's `oneharness config` report for [`SEALED_HARNESS`] in `p` (two
+/// declared domains, two replacements — the shape the real-oneharness tier's
+/// `the_mock_reports_the_real_domain_entries` holds to the released binary);
+/// `edit` changes it before it is printed.
+fn domain_report(p: &Project, edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let out = std::process::Command::new(mock_path())
+        .args(["config", "--format", "json", "--cwd"])
+        .arg(p.path())
+        .env_remove("ONEHARNESS_CONFIG")
+        .output()
+        .unwrap();
+    let mut report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    edit(&mut report);
+    report.to_string()
+}
+
+#[test]
+fn a_changed_domain_declaration_or_replacement_changes_the_digest() {
+    let p = judge_project();
+    p.write("oneharness.toml", SEALED_HARNESS);
+    let with = |edit: fn(&mut serde_json::Value)| {
+        digest(fingerprint(&p).env("LLMLINT_MOCK_CONFIG_REPLY", domain_report(&p, edit)))
+    };
+    let base = with(|_| {});
+    assert_eq!(with(|_| {}), base, "an unchanged report is one judge");
+    // Where a setting came from is not part of the judge, here as elsewhere.
+    assert_eq!(
+        with(|r| r["domain"]["source"] = "/elsewhere/oneharness.toml".into()),
+        base
+    );
+
+    let mut seen = vec![("baseline", base)];
+    let mut differs = |what: &'static str, d: String| {
+        for (other, prior) in &seen {
+            assert_ne!(&d, prior, "{what} printed the same digest as {other}");
+        }
+        seen.push((what, d));
+    };
+    differs(
+        "a domain's billing",
+        with(|r| r["domains"]["beta"]["billing"] = "subscription".into()),
+    );
+    differs(
+        "a domain's key",
+        with(|r| r["domains"]["alpha"]["key"]["file"] = "/keys/rotated.key".into()),
+    );
+    differs(
+        "a domain's protected paths",
+        with(|r| r["domains"]["beta"]["protect"] = serde_json::json!(["/srv/shared"])),
+    );
+    differs(
+        "a replacement's resolved variant",
+        with(|r| r["domain_replacements"][1]["resolved"] = "codex:sealed".into()),
+    );
+    differs(
+        "a dropped replacement",
+        with(|r| {
+            r["domain_replacements"].as_array_mut().unwrap().pop();
+        }),
+    );
+}
+
 #[test]
 fn a_malformed_harness_configuration_report_fails_with_nothing_on_stdout() {
     let p = judge_project();
@@ -586,6 +727,32 @@ fn a_malformed_harness_configuration_report_fails_with_nothing_on_stdout() {
         let msg = failure(fingerprint(&p).env("LLMLINT_MOCK_CONFIG_REPLY", reply));
         assert!(
             msg.contains("did not report a configuration"),
+            "{reply}: {msg}"
+        );
+    }
+    // A domain entry of the wrong shape is refused, naming the entry, rather
+    // than hashed as whatever it happened to hold.
+    for (reply, entry) in [
+        (
+            r#"{"config_files": [], "domains": ["alpha"]}"#,
+            "`domains` is not a table of domain declarations",
+        ),
+        (
+            r#"{"config_files": [], "domains": {"alpha": "/srv/alpha"}}"#,
+            "`domains` is not a table of domain declarations",
+        ),
+        (
+            r#"{"config_files": [], "domain_replacements": {}}"#,
+            "`domain_replacements` is not a list of replacements",
+        ),
+        (
+            r#"{"config_files": [], "domain_replacements": ["codex:cleared"]}"#,
+            "`domain_replacements` is not a list of replacements",
+        ),
+    ] {
+        let msg = failure(fingerprint(&p).env("LLMLINT_MOCK_CONFIG_REPLY", reply));
+        assert!(
+            msg.contains("did not report a configuration") && msg.contains(entry),
             "{reply}: {msg}"
         );
     }

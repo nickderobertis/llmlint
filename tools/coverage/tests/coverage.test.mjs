@@ -101,6 +101,10 @@ beforeAll(() => {
     "",
   ].join("\n");
   write("tests/e2e/main.rs", `#[test]\nfn e2e() {\n${calls}}\n\n${spawn}`);
+  // The repository's pinned toolchain, not whatever `stable` the host has: the
+  // spawn above finds `llmlint` beside the test executable, and a newer cargo
+  // moves test executables out of `target/<profile>/deps`.
+  copyFileSync(join(REPO, "rust-toolchain.toml"), join(dir, "rust-toolchain.toml"));
   mkdirSync(join(dir, "tools/coverage"), { recursive: true });
   copyFileSync(join(REPO, "tools/coverage/coverage.sh"), join(dir, "tools/coverage/coverage.sh"));
   const lock = spawnSync("cargo", ["generate-lockfile", "--offline"], { cwd: dir, encoding: "utf8" });

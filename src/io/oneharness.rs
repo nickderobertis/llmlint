@@ -746,12 +746,20 @@ fn fallback_chain_error(report: &Report, harness: &str) -> Error {
     ))
 }
 
-// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] the other side of this shape is the released oneharness's `config --format json` report, which publishes no schema to derive from or reconcile against offline; the reconciliation is `fingerprint_reads_the_real_harness_configuration` in the real-oneharness tier (`just test-oneharness`), which runs this exact check against the released binary, the same out-of-gate real-tool gate the mock-oneharness wire double relies on
+// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] the other side of this shape is the released oneharness's `config --format json` report, which publishes no schema to derive from or reconcile against offline; the reconciliation is `fingerprint_reads_the_real_harness_configuration` and `the_mock_reports_the_real_domain_entries` in the real-oneharness tier (`just test-oneharness`), which run this exact check against the released binary at the `oneharness-cli-report-version` pin, the same out-of-gate real-tool gate the mock-oneharness wire double relies on
+/// The report's confidentiality-domain entries (oneharness >= 0.35.0): plain
+/// values, not `{value, source}` settings — `domains` maps each declared domain's
+/// name to its declaration, and `domain_replacements` lists each chain entry a
+/// sealed run swapped for its cleared variant. The selected `domain` itself is an
+/// ordinary setting.
+pub const DOMAIN_ENTRIES: [&str; 2] = ["domains", "domain_replacements"];
+
 /// Why `report` is not a `oneharness config` report, if it is not one: it must
-/// be an object with a `config_files` list of strings, and every setting beside
-/// it a `{value, source}` leaf or a table of them (nested to any depth, e.g.
-/// `harness.<id>.model`, `history_labels.<key>`). A setting that is anything else
-/// would be hashed as a configuration nothing resolved.
+/// be an object with a `config_files` list of strings, the [`DOMAIN_ENTRIES`]
+/// (when present) a table of declarations and a list of replacements, and every
+/// other setting beside them a `{value, source}` leaf or a table of them (nested
+/// to any depth, e.g. `harness.<id>.model`, `history_labels.<key>`). A setting
+/// that is anything else would be hashed as a configuration nothing resolved.
 fn config_report_problem(report: &Value) -> std::result::Result<(), String> {
     let Some(fields) = report.as_object() else {
         return Err("expected a JSON object".into());
@@ -777,9 +785,28 @@ fn config_report_problem(report: &Value) -> std::result::Result<(), String> {
         map.iter()
             .try_for_each(|(k, v)| settings(&format!("{path}.{k}"), v))
     }
+    if let Some(domains) = fields.get("domains") {
+        let declared = domains
+            .as_object()
+            .is_some_and(|m| m.values().all(Value::is_object));
+        if !declared {
+            return Err("`domains` is not a table of domain declarations".into());
+        }
+    }
+    if let Some(replacements) = fields.get("domain_replacements") {
+        let listed = replacements
+            .as_array()
+            .is_some_and(|items| items.iter().all(Value::is_object));
+        if !listed {
+            return Err("`domain_replacements` is not a list of replacements".into());
+        }
+    }
     fields
         .iter()
-        .filter(|(k, _)| !matches!(k.as_str(), "config_files" | "schema_version"))
+        .filter(|(k, _)| {
+            !matches!(k.as_str(), "config_files" | "schema_version")
+                && !DOMAIN_ENTRIES.contains(&k.as_str())
+        })
         .try_for_each(|(k, v)| settings(k, v))
 }
 // llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
@@ -1335,6 +1362,19 @@ mod tests {
             "harness": {"codex": {"model": {"value": "x", "source": "default"}, "env": {}}},
         });
         assert_eq!(config_report_problem(&ok), Ok(()));
+        // oneharness 0.35.0's domain entries, empty and populated. Only their
+        // structure is checked here (a table of declarations, a list of
+        // replacements), so the fixture carries structure only: the released
+        // binary's fields are exercised end to end through the mock, which the
+        // real-oneharness tier holds to that binary.
+        let mut with_domains = ok.clone();
+        with_domains["domain"] = json!({"value": null, "source": null});
+        with_domains["domains"] = json!({});
+        with_domains["domain_replacements"] = json!([]);
+        assert_eq!(config_report_problem(&with_domains), Ok(()));
+        with_domains["domains"] = json!({"alpha": {}, "beta": {}});
+        with_domains["domain_replacements"] = json!([{}, {}]);
+        assert_eq!(config_report_problem(&with_domains), Ok(()));
         for (bad, why) in [
             (json!(null), "JSON object"),
             (
@@ -1350,6 +1390,29 @@ mod tests {
             (
                 json!({"config_files": [], "model": {"value": "m", "source": 7}}),
                 "`model.source`",
+            ),
+            // An entry that is neither a setting nor one of the known
+            // non-setting entries is still refused, by name — whatever its shape.
+            (
+                json!({"config_files": [], "domains": {}, "domain_replacements": [], "seals": []}),
+                "`seals`",
+            ),
+            (
+                json!({"config_files": [], "domains": {}, "sealed": {"alpha": {"root": "/r"}}}),
+                "`sealed.alpha.root`",
+            ),
+            (json!({"config_files": [], "domains": []}), "`domains`"),
+            (
+                json!({"config_files": [], "domains": {"alpha": "/r"}}),
+                "`domains`",
+            ),
+            (
+                json!({"config_files": [], "domain_replacements": {}}),
+                "`domain_replacements`",
+            ),
+            (
+                json!({"config_files": [], "domain_replacements": ["codex"]}),
+                "`domain_replacements`",
             ),
         ] {
             let problem = config_report_problem(&bad).unwrap_err();

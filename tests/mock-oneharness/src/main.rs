@@ -39,7 +39,11 @@
 //!   (else `$ONEHARNESS_CONFIG` under the nearest `oneharness.toml` /
 //!   `.oneharness.toml` from `--cwd` up), each beneath its `extends` chain, then
 //!   every `ONEHARNESS_<FIELD>` override, as `{value, source}` leaves beside
-//!   `config_files`. An unreadable or invalid file exits 2 naming it.
+//!   `config_files`, plus oneharness 0.35.0's plain-valued domain entries:
+//!   `domains` (each `[domains.NAME]` declaration, a later layer's replacing an
+//!   earlier one) and `domain_replacements` (with a `domain` selected, each
+//!   `harnesses` entry with a variant cleared for it, rewritten to
+//!   `<harness>:<variant>`). An unreadable or invalid file exits 2 naming it.
 //!   `LLMLINT_MOCK_CONFIG_REPLY=<text>` prints that text instead (exit 0), so a
 //!   test can hand llmlint a malformed report.
 //! - `run` honors `--format` like oneharness >= 0.14.0: `json` prints the JSON
@@ -291,7 +295,12 @@ fn merge_into(base: &mut Value, over: Value) {
 /// Load one config file beneath its `extends` chain (a parent path relative to
 /// the file's directory), recording each file read. `Err` is the message
 /// oneharness would refuse with.
-fn load_layer(path: &Path, files: &mut Vec<String>, depth: usize) -> Result<Value, String> {
+fn load_layer(
+    path: &Path,
+    files: &mut Vec<String>,
+    domains: &mut Map<String, Value>,
+    depth: usize,
+) -> Result<Value, String> {
     if depth > 32 {
         return Err(format!("`extends` chain too deep at {}", path.display()));
     }
@@ -309,19 +318,99 @@ fn load_layer(path: &Path, files: &mut Vec<String>, depth: usize) -> Result<Valu
             .as_str()
             .ok_or_else(|| format!("`extends` in {} is not a path", path.display()))?;
         let parent = path.parent().unwrap_or(Path::new(".")).join(parent);
-        merged = load_layer(&parent, files, depth + 1)?;
+        merged = load_layer(&parent, files, domains, depth + 1)?;
+    }
+    // `[domains.NAME]` declarations are reported as plain values, not settings,
+    // and a later layer's declaration replaces the whole earlier one.
+    if let Some(declared) = table.remove("domains") {
+        let declared = declared
+            .as_table()
+            .ok_or_else(|| format!("`domains` in {} is not a table", path.display()))?;
+        for (name, decl) in declared {
+            domains.insert(name.clone(), domain_declaration(decl, path)?);
+        }
     }
     files.push(source.clone());
     merge_into(&mut merged, annotate(toml::Value::Table(table), &source));
     Ok(merged)
 }
 
+/// A `[domains.NAME]` table as oneharness reports it: every declaration field
+/// present, an unset optional one as `null` (or empty, for `protect`/`export`).
+fn domain_declaration(decl: &toml::Value, path: &Path) -> Result<Value, String> {
+    let Ok(Value::Object(mut fields)) = serde_json::to_value(decl) else {
+        return Err(format!(
+            "a `[domains.*]` entry in {} is not a table",
+            path.display()
+        ));
+    };
+    for (field, unset) in [
+        ("root", Value::Null),
+        ("root_from", Value::Null),
+        ("key", Value::Null),
+        ("billing", Value::Null),
+        ("protect", json!([])),
+        ("export", json!({})),
+    ] {
+        fields.entry(field).or_insert(unset);
+    }
+    Ok(Value::Object(fields))
+}
+
+/// The setting `path` names in the merged report, as its plain value.
+fn setting<'a>(merged: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    let leaf = path.iter().try_fold(merged, |v, k| v.get(k))?;
+    is_leaf(leaf).then(|| &leaf["value"])
+}
+
+/// What a sealed run does to its chain: with a `domain` selected, each
+/// `harnesses` entry with a variant cleared for that domain becomes
+/// `<harness>:<variant>` (and the replacement is recorded), as oneharness does.
+fn resolve_domain(merged: &mut Value) -> Vec<Value> {
+    let Some(domain) = setting(merged, &["domain"]).and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let Some(chain) = setting(merged, &["harnesses"]).and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut replacements = Vec::new();
+    let mut resolved = Vec::new();
+    for entry in chain.iter().filter_map(Value::as_str) {
+        let cleared = merged
+            .get("harness")
+            .and_then(|h| h.get(entry))
+            .and_then(|h| h.get("variant"))
+            .and_then(Value::as_object)
+            .and_then(|variants| {
+                variants.iter().find_map(|(name, v)| {
+                    let domains = setting(v, &["cleared_domains"])?.as_array()?;
+                    domains
+                        .iter()
+                        .any(|d| d.as_str() == Some(domain))
+                        .then(|| format!("{entry}:{name}"))
+                })
+            });
+        match cleared {
+            Some(to) => {
+                replacements.push(json!({"original": entry, "resolved": to}));
+                resolved.push(json!(to));
+            }
+            None => resolved.push(json!(entry)),
+        }
+    }
+    if !replacements.is_empty() {
+        merged["harnesses"]["value"] = Value::Array(resolved);
+    }
+    replacements
+}
+
 /// `config [--cwd DIR] [--config PATH]... --format json`: the named files (each
 /// beneath its `extends` chain) or, with none named, `$ONEHARNESS_CONFIG` under
 /// the nearest `oneharness.toml`/`.oneharness.toml` from `--cwd` up, then every
 /// `ONEHARNESS_<FIELD>` override (`ONEHARNESS_HISTORY_LABELS` as `k=v` labels).
-/// Prints what real oneharness prints — `config_files` plus a `{value, source}`
-/// leaf per setting — and returns the exit code.
+/// Prints what real oneharness prints — `config_files`, a `{value, source}`
+/// leaf per setting, and the plain `domains`/`domain_replacements` entries —
+/// and returns the exit code.
 fn config_command(args: &[String]) -> i32 {
     // A test can hand llmlint a malformed report instead.
     if let Ok(reply) = env::var("LLMLINT_MOCK_CONFIG_REPLY") {
@@ -353,9 +442,10 @@ fn config_command(args: &[String]) -> i32 {
         }
     }
     let mut files = Vec::new();
+    let mut domains = Map::new();
     let mut merged = Value::Object(Map::new());
     for path in &paths {
-        match load_layer(path, &mut files, 0) {
+        match load_layer(path, &mut files, &mut domains, 0) {
             Ok(layer) => merge_into(&mut merged, layer),
             Err(message) => {
                 eprintln!("error: {message}");
@@ -394,7 +484,10 @@ fn config_command(args: &[String]) -> i32 {
     if from_env {
         files.push("environment".into());
     }
+    let replacements = resolve_domain(&mut merged);
     let mut report = Map::new();
+    report.insert("domains".into(), Value::Object(domains));
+    report.insert("domain_replacements".into(), Value::Array(replacements));
     report.insert("schema_version".into(), json!("mock"));
     report.insert("config_files".into(), json!(files));
     if let Value::Object(fields) = merged {
