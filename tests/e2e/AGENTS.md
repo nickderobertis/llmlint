@@ -696,9 +696,11 @@ resolves the oneharness the test put on PATH.
   nothing; the spawn log holds only `--version` and `config`, never `run`; an
   invalid config, an unresolvable plugin, an unreadable/invalid harness config, a
   malformed `oneharness config` report (`LLMLINT_MOCK_CONFIG_REPLY`: not JSON, not
-  an object, no `config_files`, or a setting that is not `{value, source}` — the
-  `domains` table and `domain_replacements` list aside) and an absent
-  oneharness each exit non-zero with nothing on stdout. The real `oneharness
+  an object, no `config_files`, a setting that is not `{value, source}`, a
+  `domains` entry that is not a table of declarations, or a
+  `domain_replacements` entry that is not a list of replacements — stderr
+  naming the offending entry) and an absent oneharness each exit non-zero with
+  nothing on stdout. The real `oneharness
   config` shape is held by the real-oneharness tier. llmlint's own
   version is proven by the separate `fingerprint-version` project's
   `version-proof` target, which builds a second binary and so runs outside the

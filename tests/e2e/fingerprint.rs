@@ -698,6 +698,32 @@ fn a_malformed_harness_configuration_report_fails_with_nothing_on_stdout() {
             "{reply}: {msg}"
         );
     }
+    // A domain entry of the wrong shape is refused, naming the entry, rather
+    // than hashed as whatever it happened to hold.
+    for (reply, entry) in [
+        (
+            r#"{"config_files": [], "domains": ["alpha"]}"#,
+            "`domains` is not a table of domain declarations",
+        ),
+        (
+            r#"{"config_files": [], "domains": {"alpha": "/srv/alpha"}}"#,
+            "`domains` is not a table of domain declarations",
+        ),
+        (
+            r#"{"config_files": [], "domain_replacements": {}}"#,
+            "`domain_replacements` is not a list of replacements",
+        ),
+        (
+            r#"{"config_files": [], "domain_replacements": ["codex:cleared"]}"#,
+            "`domain_replacements` is not a list of replacements",
+        ),
+    ] {
+        let msg = failure(fingerprint(&p).env("LLMLINT_MOCK_CONFIG_REPLY", reply));
+        assert!(
+            msg.contains("did not report a configuration") && msg.contains(entry),
+            "{reply}: {msg}"
+        );
+    }
 }
 
 #[test]
