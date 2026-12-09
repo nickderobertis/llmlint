@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.14](https://github.com/nickderobertis/llmlint/compare/v0.4.13...v0.4.14) - 2026-12-09
+
+### Fixed
+
+- *(harness)* accept the confidentiality-domain entries in oneharness's config report ([#273](https://github.com/nickderobertis/llmlint/pull/273))
+
 ## [0.4.13](https://github.com/nickderobertis/llmlint/compare/v0.4.12...v0.4.13) - 2026-11-13
 
 ### Added
