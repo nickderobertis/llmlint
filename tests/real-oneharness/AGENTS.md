@@ -19,7 +19,15 @@ flag over both. `fingerprint_reads_the_real_harness_configuration` holds `llmlin
 fingerprint` to the real `oneharness config` report (the shape the hermetic
 double assumes): one digest across two checkouts, a new one when the model moves
 in a discovered or named file's `extends` parent or through `ONEHARNESS_MODEL`,
-and none for the recording-only history labels. The tests are `#[ignore]`-d; run without the recipe's
+and none for the recording-only history labels.
+`the_mock_reports_the_real_domain_entries` is the drift gate for the report's
+confidentiality-domain entries: for one sealed config (two declared domains, two
+cleared-variant replacements) the mock's `domains` and `domain_replacements` must
+equal the released binary's, and the fingerprint must admit that report and move
+with a domain's field or a replacement's variant. The report journeys run a second
+pin, `oneharness-cli-report-version` (the release whose report the mock
+reproduces, passed as `LLMLINT_REAL_ONEHARNESS_REPORT`), since the floor predates
+the domain entries; raise it when the mock follows a newer report. The tests are `#[ignore]`-d; run without the recipe's
 `LLMLINT_REAL_ONEHARNESS` they fail rather than skip. The one non-ignored test,
 `the_tier_pins_the_multi_file_floor`, holds the pin to the constant in every run.
 <!-- llmlint: ignore-end[agents_md_durable_and_terse] -->
@@ -27,8 +35,9 @@ and none for the recording-only history labels. The tests are `#[ignore]`-d; run
 ## Running
 
 `just test-oneharness` runs this project's `network` target (`network.sh`:
-`install-oneharness.sh` puts `oneharness-cli` at the pin in a venv under `.dev/`
-and prints its path, then the `#[ignore]`-d tests run with it as
-`LLMLINT_REAL_ONEHARNESS`). Free and model-free but networked, so it is outside
+`install-oneharness.sh [<pin name>]` puts `oneharness-cli` at that justfile pin in
+a venv under `.dev/` and prints its path; it runs once per pin, then the
+`#[ignore]`-d tests run with them as `LLMLINT_REAL_ONEHARNESS` and
+`LLMLINT_REAL_ONEHARNESS_REPORT`). Free and model-free but networked, so it is outside
 the gate tiers; `the_tier_pins_the_multi_file_floor` is this project's `test`
 target, in them.

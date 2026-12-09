@@ -746,7 +746,7 @@ fn fallback_chain_error(report: &Report, harness: &str) -> Error {
     ))
 }
 
-// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] the other side of this shape is the released oneharness's `config --format json` report, which publishes no schema to derive from or reconcile against offline; the reconciliation is `fingerprint_reads_the_real_harness_configuration` in the real-oneharness tier (`just test-oneharness`), which runs this exact check against the released binary, the same out-of-gate real-tool gate the mock-oneharness wire double relies on
+// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] the other side of this shape is the released oneharness's `config --format json` report, which publishes no schema to derive from or reconcile against offline; the reconciliation is `fingerprint_reads_the_real_harness_configuration` and `the_mock_reports_the_real_domain_entries` in the real-oneharness tier (`just test-oneharness`), which run this exact check against the released binary at the `oneharness-cli-report-version` pin, the same out-of-gate real-tool gate the mock-oneharness wire double relies on
 /// The report's confidentiality-domain entries (oneharness >= 0.35.0): plain
 /// values, not `{value, source}` settings — `domains` maps each declared domain's
 /// name to its declaration, and `domain_replacements` lists each chain entry a
@@ -1362,25 +1362,18 @@ mod tests {
             "harness": {"codex": {"model": {"value": "x", "source": "default"}, "env": {}}},
         });
         assert_eq!(config_report_problem(&ok), Ok(()));
-        // oneharness 0.35.0's domain entries, empty and declared (the shape the
-        // released binary prints for two domains and two replacements).
+        // oneharness 0.35.0's domain entries, empty and populated. Only their
+        // structure is checked here (a table of declarations, a list of
+        // replacements), so the fixture carries structure only: the released
+        // binary's fields are exercised end to end through the mock, which the
+        // real-oneharness tier holds to that binary.
         let mut with_domains = ok.clone();
         with_domains["domain"] = json!({"value": null, "source": null});
         with_domains["domains"] = json!({});
         with_domains["domain_replacements"] = json!([]);
         assert_eq!(config_report_problem(&with_domains), Ok(()));
-        with_domains["domain"] = json!({"value": "alpha", "source": "/p/oneharness.toml"});
-        with_domains["domains"] = json!({
-            "alpha": {"root": "/r/alpha", "root_from": null, "key": {"file": "/k/alpha"},
-                      "billing": "api-key", "protect": [], "export": {}},
-            "beta": {"root": null, "root_from": "BETA_ROOT",
-                     "key": {"keyring": {"service": "s", "account": "a"}},
-                     "billing": null, "protect": ["/p"], "export": {}},
-        });
-        with_domains["domain_replacements"] = json!([
-            {"original": "claude-code", "resolved": "claude-code:cleared"},
-            {"original": "codex", "resolved": "codex:cleared"},
-        ]);
+        with_domains["domains"] = json!({"alpha": {}, "beta": {}});
+        with_domains["domain_replacements"] = json!([{}, {}]);
         assert_eq!(config_report_problem(&with_domains), Ok(()));
         for (bad, why) in [
             (json!(null), "JSON object"),

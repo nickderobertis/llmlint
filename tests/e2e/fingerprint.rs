@@ -616,26 +616,18 @@ fn a_harness_configuration_with_confidentiality_domains_is_judged_and_fingerprin
     );
 }
 
-/// A `oneharness config` report as oneharness 0.35.0 prints it, with two declared
-/// domains and two replacements; `edit` changes it before it is printed.
-fn domain_report(edit: impl FnOnce(&mut serde_json::Value)) -> String {
-    let mut report = serde_json::json!({
-        "domain": {"value": "alpha", "source": "/p/oneharness.toml"},
-        "domains": {
-            "alpha": {"root": "/srv/alpha", "root_from": null, "key": {"file": "/keys/alpha.key"},
-                      "billing": "api-key", "protect": [], "export": {}},
-            "beta": {"root": null, "root_from": "BETA_ROOT",
-                     "key": {"keyring": {"service": "svc", "account": "acct"}},
-                     "billing": null, "protect": ["/srv/shared"], "export": {}},
-        },
-        "domain_replacements": [
-            {"original": "claude-code", "resolved": "claude-code:cleared"},
-            {"original": "codex", "resolved": "codex:cleared"},
-        ],
-        "schema_version": "0.19",
-        "config_files": ["/p/oneharness.toml"],
-        "harnesses": {"value": ["claude-code:cleared", "codex:cleared"], "source": "/p/oneharness.toml"},
-    });
+/// The mock's `oneharness config` report for [`SEALED_HARNESS`] in `p` (two
+/// declared domains, two replacements — the shape the real-oneharness tier's
+/// `the_mock_reports_the_real_domain_entries` holds to the released binary);
+/// `edit` changes it before it is printed.
+fn domain_report(p: &Project, edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let out = std::process::Command::new(mock_path())
+        .args(["config", "--format", "json", "--cwd"])
+        .arg(p.path())
+        .env_remove("ONEHARNESS_CONFIG")
+        .output()
+        .unwrap();
+    let mut report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     edit(&mut report);
     report.to_string()
 }
@@ -643,8 +635,9 @@ fn domain_report(edit: impl FnOnce(&mut serde_json::Value)) -> String {
 #[test]
 fn a_changed_domain_declaration_or_replacement_changes_the_digest() {
     let p = judge_project();
+    p.write("oneharness.toml", SEALED_HARNESS);
     let with = |edit: fn(&mut serde_json::Value)| {
-        digest(fingerprint(&p).env("LLMLINT_MOCK_CONFIG_REPLY", domain_report(edit)))
+        digest(fingerprint(&p).env("LLMLINT_MOCK_CONFIG_REPLY", domain_report(&p, edit)))
     };
     let base = with(|_| {});
     assert_eq!(with(|_| {}), base, "an unchanged report is one judge");
@@ -671,7 +664,7 @@ fn a_changed_domain_declaration_or_replacement_changes_the_digest() {
     );
     differs(
         "a domain's protected paths",
-        with(|r| r["domains"]["beta"]["protect"] = serde_json::json!([])),
+        with(|r| r["domains"]["beta"]["protect"] = serde_json::json!(["/srv/shared"])),
     );
     differs(
         "a replacement's resolved variant",

@@ -17,6 +17,10 @@
 //! ([`LAYERED_CONFIG_MIN_VERSION`]) — held there by
 //! [`the_tier_pins_the_multi_file_floor`], which runs everywhere — so the tier
 //! proves the oldest oneharness llmlint lets layer several files actually does.
+//! The report journeys (`fingerprint`, and the domain entries the mock
+//! reproduces) run instead against the `oneharness-cli-report-version` pin,
+//! passed as `LLMLINT_REAL_ONEHARNESS_REPORT`: the release whose `config` report
+//! shape the hermetic double assumes.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -65,6 +69,40 @@ fn real_oneharness() -> PathBuf {
         format!("oneharness {}", floor()),
         "the tier must run the multi-file floor release"
     );
+    bin
+}
+
+/// The value of the justfile's `<name> := "x.y.z"` pin.
+fn justfile_pin(name: &str) -> String {
+    let justfile = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../justfile"));
+    let prefix = format!("{name} := \"");
+    justfile
+        .lines()
+        .find_map(|l| l.strip_prefix(&prefix)?.strip_suffix('"'))
+        .unwrap_or_else(|| panic!("the justfile pins no `{name}`"))
+        .to_string()
+}
+
+/// The released oneharness at the `oneharness-cli-report-version` pin, whose
+/// `config` report the mock reproduces. Like [`real_oneharness`], a hard
+/// failure when absent.
+fn report_oneharness() -> PathBuf {
+    let bin = std::env::var_os("LLMLINT_REAL_ONEHARNESS_REPORT").unwrap_or_else(|| {
+        panic!("LLMLINT_REAL_ONEHARNESS_REPORT is unset; run this tier via `just test-oneharness`")
+    });
+    let bin = PathBuf::from(bin);
+    let out = std::process::Command::new(&bin)
+        .arg("--version")
+        .output()
+        .unwrap_or_else(|e| panic!("running {} --version: {e}", bin.display()));
+    let version = String::from_utf8_lossy(&out.stdout);
+    let pin = justfile_pin("oneharness-cli-report-version");
+    assert_eq!(
+        version.trim(),
+        format!("oneharness {pin}"),
+        "the report journeys must run the report-version release"
+    );
+    eprintln!("report journeys run {}", version.trim());
     bin
 }
 
@@ -186,11 +224,10 @@ fn the_tier_pins_the_multi_file_floor() {
     // `just test-oneharness` installs `oneharness-cli-version`; it must be the
     // floor llmlint enforces, or the tier proves a different release than the
     // one llmlint lets layer several files.
-    let justfile = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../justfile"));
-    let expected = format!("oneharness-cli-version := \"{}\"", floor());
-    assert!(
-        justfile.lines().any(|l| l == expected),
-        "the justfile must pin `{expected}` to match LAYERED_CONFIG_MIN_VERSION"
+    assert_eq!(
+        justfile_pin("oneharness-cli-version"),
+        floor(),
+        "the justfile's oneharness-cli-version must match LAYERED_CONFIG_MIN_VERSION"
     );
 }
 
@@ -324,7 +361,7 @@ fn fingerprint(p: &Project, extra: &[&str], env: &[(&str, &str)]) -> String {
         .env("LLMLINT_HISTORY_DIR", p.path().join(".llmlint-history"))
         .arg("fingerprint")
         .arg("--oneharness-bin")
-        .arg(real_oneharness())
+        .arg(report_oneharness())
         .args(extra);
     for (k, v) in env {
         cmd.env(k, v);
@@ -385,6 +422,73 @@ fn fingerprint_reads_the_real_harness_configuration() {
     );
 }
 
+/// A oneharness config sealing a two-harness chain in `alpha`: two declared
+/// confidentiality domains, and a variant of each harness cleared for `alpha`,
+/// so the report carries two `domain_replacements`. `beta_billing` is beta's
+/// `billing` line and `codex_variant` the name of codex's cleared variant.
+fn sealed_harness(beta_billing: &str, codex_variant: &str) -> String {
+    format!(
+        "domain = \"alpha\"\nharnesses = [\"claude-code\", \"codex\"]\n\n\
+         [domains.alpha]\nroot = \"/srv/alpha\"\nkey = {{ file = \"/keys/alpha.key\" }}\n\
+         billing = \"api-key\"\n\n\
+         [domains.beta]\nroot = \"/srv/beta\"\nkey = {{ file = \"/keys/beta.key\" }}\n{beta_billing}\n\
+         [harness.claude-code.variant.cleared]\nbilling = \"api-key\"\ncleared_domains = [\"alpha\"]\n\n\
+         [harness.codex.variant.{codex_variant}]\nbilling = \"api-key\"\ncleared_domains = [\"alpha\"]\n"
+    )
+}
+
+/// `oneharness config --format json --cwd <p>` from `bin`.
+fn config_report(bin: &Path, p: &Project) -> Value {
+    let mut cmd = Command::new(bin);
+    clear_steering_env(&mut cmd);
+    cmd.args(["config", "--format", "json", "--cwd"])
+        .arg(p.path());
+    let out = cmd.assert().success().get_output().stdout.clone();
+    serde_json::from_slice(&out).expect("oneharness config --format json is JSON")
+}
+
+/// The domain entries oneharness 0.35.0 added to its `config` report are held
+/// to the real tool: the mock reports exactly what the released binary does
+/// for the same sealed configuration (two declared domains, two replacements),
+/// and `llmlint fingerprint` admits the real report and re-judges when a domain
+/// declaration or a replacement changes.
+#[test]
+#[ignore = "needs the released oneharness; run via `just test-oneharness`"]
+fn the_mock_reports_the_real_domain_entries() {
+    let p = fingerprint_project();
+    p.write("oneharness.toml", &sealed_harness("", "cleared"));
+    let real = config_report(&report_oneharness(), &p);
+    let mock = config_report(&cargo_bin("llmlint-mock-oneharness"), &p);
+    let declared: Vec<&String> = real["domains"].as_object().unwrap().keys().collect();
+    assert_eq!(declared, ["alpha", "beta"], "{real:#}");
+    assert_eq!(
+        real["domain_replacements"].as_array().map(Vec::len),
+        Some(2),
+        "{real:#}"
+    );
+    for entry in ["domains", "domain_replacements"] {
+        assert_eq!(mock[entry], real[entry], "the mock's `{entry}`");
+    }
+    assert_eq!(mock["harnesses"]["value"], real["harnesses"]["value"]);
+    assert_eq!(mock["domain"]["value"], real["domain"]["value"]);
+
+    let base = fingerprint(&p, &[], &[]);
+    assert_eq!(fingerprint(&p, &[], &[]), base, "an unchanged config");
+    p.write(
+        "oneharness.toml",
+        &sealed_harness("billing = \"api-key\"\n", "cleared"),
+    );
+    let billing = fingerprint(&p, &[], &[]);
+    assert_ne!(billing, base, "a domain declaration's billing is the judge");
+    p.write("oneharness.toml", &sealed_harness("", "sealed"));
+    let replaced = fingerprint(&p, &[], &[]);
+    assert_ne!(
+        replaced, base,
+        "a domain replacement's resolved variant is the judge"
+    );
+    assert_ne!(replaced, billing);
+}
+
 /// `install-oneharness.sh` turns the pin into a directory it deletes and
 /// rebuilds, so a pin that is not a plain release version — a path, a range, a
 /// word — is refused before anything is created or fetched. Offline: the script
@@ -412,4 +516,48 @@ fn the_installer_refuses_a_pin_that_is_not_a_release_version() {
         assert!(err.contains("not a release version"), "{pin}: {err}");
         assert!(!root.path().join(".dev").exists(), "{pin}: nothing created");
     }
+}
+
+/// The installer's argument names which justfile pin to install, and only the
+/// tier's two pins are installable — any other name is refused before anything
+/// is read, created or fetched. Offline, like the pin check above.
+#[cfg(unix)]
+#[test]
+fn the_installer_refuses_a_pin_name_it_does_not_install() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("install-oneharness.sh");
+    let root = TempDir::new().unwrap();
+    let dir = root.path().join("tests/real-oneharness");
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy(&script, dir.join("install-oneharness.sh")).unwrap();
+    fs::write(
+        root.path().join("justfile"),
+        "rust-version := \"1.80.0\"\noneharness-cli-version := \"0.18.0\"\n",
+    )
+    .unwrap();
+    for name in ["rust-version", "../oneharness-cli-version"] {
+        let out = std::process::Command::new("bash")
+            .arg(dir.join("install-oneharness.sh"))
+            .arg(name)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{name:?}: {out:?}");
+        assert!(
+            err.contains("not a pin this script installs"),
+            "{name:?}: {err}"
+        );
+    }
+    // A known pin the justfile lacks names that pin.
+    let out = std::process::Command::new("bash")
+        .arg(dir.join("install-oneharness.sh"))
+        .arg("oneharness-cli-report-version")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        err.contains("no oneharness-cli-report-version pin"),
+        "{err}"
+    );
+    assert!(!root.path().join(".dev").exists(), "nothing created");
 }
