@@ -569,6 +569,122 @@ fn an_unreadable_harness_configuration_fails_with_nothing_on_stdout() {
     assert!(msg.contains("oneharness.toml"), "{msg}");
 }
 
+/// A oneharness config sealing a two-harness chain in `alpha`: two declared
+/// confidentiality domains, and a variant of each harness cleared for `alpha`,
+/// so oneharness (>= 0.35.0) reports two `domain_replacements`.
+const SEALED_HARNESS: &str = "domain = \"alpha\"\nharnesses = [\"claude-code\", \"codex\"]\n\n\
+    [domains.alpha]\nroot = \"/srv/alpha\"\nkey = { file = \"/keys/alpha.key\" }\nbilling = \"api-key\"\n\n\
+    [domains.beta]\nroot = \"/srv/beta\"\nkey = { file = \"/keys/beta.key\" }\n\n\
+    [harness.claude-code.variant.cleared]\nbilling = \"api-key\"\ncleared_domains = [\"alpha\"]\n\n\
+    [harness.codex.variant.cleared]\nbilling = \"api-key\"\ncleared_domains = [\"alpha\"]\n";
+
+#[test]
+fn a_harness_configuration_with_confidentiality_domains_is_judged_and_fingerprinted() {
+    let p = judge_project();
+    p.write("oneharness.toml", SEALED_HARNESS);
+    // The stand-in reports what oneharness 0.35.0 does for this config: both
+    // domains declared, both chain entries replaced by their cleared variant.
+    let out = std::process::Command::new(mock_path())
+        .args(["config", "--format", "json", "--cwd"])
+        .arg(p.path())
+        .env_remove("ONEHARNESS_CONFIG")
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let declared: Vec<&String> = report["domains"].as_object().unwrap().keys().collect();
+    assert_eq!(declared, ["alpha", "beta"], "{report}");
+    assert_eq!(
+        report["domain_replacements"],
+        serde_json::json!([
+            {"original": "claude-code", "resolved": "claude-code:cleared"},
+            {"original": "codex", "resolved": "codex:cleared"},
+        ]),
+        "{report}"
+    );
+
+    // The fingerprint admits that report rather than refusing the harness
+    // configuration, and the lint it describes runs to a verdict.
+    let sealed = digest(&mut fingerprint(&p));
+    p.lint()
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("2 passed"));
+    assert_eq!(
+        digest(&mut fingerprint(&p)),
+        sealed,
+        "an unchanged sealed configuration is one judge"
+    );
+}
+
+/// A `oneharness config` report as oneharness 0.35.0 prints it, with two declared
+/// domains and two replacements; `edit` changes it before it is printed.
+fn domain_report(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut report = serde_json::json!({
+        "domain": {"value": "alpha", "source": "/p/oneharness.toml"},
+        "domains": {
+            "alpha": {"root": "/srv/alpha", "root_from": null, "key": {"file": "/keys/alpha.key"},
+                      "billing": "api-key", "protect": [], "export": {}},
+            "beta": {"root": null, "root_from": "BETA_ROOT",
+                     "key": {"keyring": {"service": "svc", "account": "acct"}},
+                     "billing": null, "protect": ["/srv/shared"], "export": {}},
+        },
+        "domain_replacements": [
+            {"original": "claude-code", "resolved": "claude-code:cleared"},
+            {"original": "codex", "resolved": "codex:cleared"},
+        ],
+        "schema_version": "0.19",
+        "config_files": ["/p/oneharness.toml"],
+        "harnesses": {"value": ["claude-code:cleared", "codex:cleared"], "source": "/p/oneharness.toml"},
+    });
+    edit(&mut report);
+    report.to_string()
+}
+
+#[test]
+fn a_changed_domain_declaration_or_replacement_changes_the_digest() {
+    let p = judge_project();
+    let with = |edit: fn(&mut serde_json::Value)| {
+        digest(fingerprint(&p).env("LLMLINT_MOCK_CONFIG_REPLY", domain_report(edit)))
+    };
+    let base = with(|_| {});
+    assert_eq!(with(|_| {}), base, "an unchanged report is one judge");
+    // Where a setting came from is not part of the judge, here as elsewhere.
+    assert_eq!(
+        with(|r| r["domain"]["source"] = "/elsewhere/oneharness.toml".into()),
+        base
+    );
+
+    let mut seen = vec![("baseline", base)];
+    let mut differs = |what: &'static str, d: String| {
+        for (other, prior) in &seen {
+            assert_ne!(&d, prior, "{what} printed the same digest as {other}");
+        }
+        seen.push((what, d));
+    };
+    differs(
+        "a domain's billing",
+        with(|r| r["domains"]["beta"]["billing"] = "subscription".into()),
+    );
+    differs(
+        "a domain's key",
+        with(|r| r["domains"]["alpha"]["key"]["file"] = "/keys/rotated.key".into()),
+    );
+    differs(
+        "a domain's protected paths",
+        with(|r| r["domains"]["beta"]["protect"] = serde_json::json!([])),
+    );
+    differs(
+        "a replacement's resolved variant",
+        with(|r| r["domain_replacements"][1]["resolved"] = "codex:sealed".into()),
+    );
+    differs(
+        "a dropped replacement",
+        with(|r| {
+            r["domain_replacements"].as_array_mut().unwrap().pop();
+        }),
+    );
+}
+
 #[test]
 fn a_malformed_harness_configuration_report_fails_with_nothing_on_stdout() {
     let p = judge_project();

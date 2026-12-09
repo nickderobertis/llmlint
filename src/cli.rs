@@ -111,7 +111,8 @@ pub enum Command {
     /// template in force; and the oneharness configuration the judge would run
     /// under — the files `oneharness.config` and `--oneharness-config` name, or
     /// oneharness's own discovered configuration, every `extends` parent, and the
-    /// `ONEHARNESS_*` environment overrides, as `oneharness config` resolves them
+    /// `ONEHARNESS_*` environment overrides, as `oneharness config` resolves them,
+    /// its confidentiality-domain declarations and chain replacements included
     /// — with the version the oneharness binary reports.
     ///
     /// It holds nothing checkout-specific: paths inside the lint directory are

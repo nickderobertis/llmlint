@@ -9,6 +9,8 @@
 //! paths under the lint directory become relative, `HOME` becomes `~`, the
 //! oneharness binary's path and every `source` annotation are dropped, and the
 //! [`RECORDING_ONLY`] settings — which only record a run — are removed. The
+//! report's domain entries ([`oneharness::DOMAIN_ENTRIES`]) carry no `source`
+//! and are hashed as reported, beside the collapsed settings. The
 //! oneharness configuration comes from `oneharness config` itself; llmlint never
 //! re-implements oneharness's resolution.
 
@@ -112,9 +114,18 @@ fn compute(args: crate::cli::LintArgs) -> Result<String> {
     config.oneharness.bin = None;
     let mut config_value =
         serde_json::to_value(&config).map_err(|e| Error::Io(format!("serializing config: {e}")))?;
+    // The domain entries are plain values, not `{value, source}` settings, so
+    // they are hashed as reported rather than collapsed: a changed domain
+    // declaration or replacement changes what a run does.
+    let mut oh_config = oh_config;
+    let domain_entries: Vec<(&str, Value)> = oneharness::DOMAIN_ENTRIES
+        .iter()
+        .filter_map(|k| Some((*k, oh_config.as_object_mut()?.remove(*k)?)))
+        .collect();
     let mut oh_value = without_sources(oh_config);
     if let Value::Object(map) = &mut oh_value {
         map.remove("config_files");
+        map.extend(domain_entries.into_iter().map(|(k, v)| (k.to_string(), v)));
     }
     for (owner, path) in RECORDING_ONLY {
         match owner {

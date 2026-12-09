@@ -675,7 +675,10 @@ resolves the oneharness the test put on PATH.
   `--oneharness-bin`/`LLMLINT_ONEHARNESS_BIN` paths to the same stand-in; a new
   digest for a changed local rule, prompt template, `--model`, the harness model
   in the discovered file, in a named file, and in either's `extends` parent, an
-  `ONEHARNESS_MODEL` override, an explicit `-c` config (the discovered one named
+  `ONEHARNESS_MODEL` override, a changed confidentiality-domain declaration field
+  or `domain_replacements` entry (a report with two domains and two replacements
+  is admitted — fingerprinted, its `lint` run to a verdict — and an unchanged one
+  is one judge), an explicit `-c` config (the discovered one named
   explicitly is the same judge), `--schema-max-retries` (one value from flag, env
   or config is one judge), `--no-rationales` (`--rationales` equals the default,
   and the flag beats a config), the order of layered harness configs (one layer
@@ -693,7 +696,8 @@ resolves the oneharness the test put on PATH.
   nothing; the spawn log holds only `--version` and `config`, never `run`; an
   invalid config, an unresolvable plugin, an unreadable/invalid harness config, a
   malformed `oneharness config` report (`LLMLINT_MOCK_CONFIG_REPLY`: not JSON, not
-  an object, no `config_files`, or a setting that is not `{value, source}`) and an absent
+  an object, no `config_files`, or a setting that is not `{value, source}` — the
+  `domains` table and `domain_replacements` list aside) and an absent
   oneharness each exit non-zero with nothing on stdout. The real `oneharness
   config` shape is held by the real-oneharness tier. llmlint's own
   version is proven by the separate `fingerprint-version` project's

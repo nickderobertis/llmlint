@@ -11,7 +11,11 @@ only; it never reimplements llmlint's own logic.
   `oneharness config`: the named files (else `$ONEHARNESS_CONFIG` under the
   nearest `oneharness.toml`/`.oneharness.toml` from `--cwd` up), each beneath its
   `extends` chain, then every `ONEHARNESS_<FIELD>` env override, as `{value,
-  source}` leaves beside `config_files`. An unreadable or invalid file exits 2.
+  source}` leaves beside `config_files`, plus oneharness 0.35.0's plain-valued
+  `domains` (each `[domains.NAME]` declaration, a later layer replacing it whole)
+  and `domain_replacements` (with `domain` set, each `harnesses` entry with a
+  variant whose `cleared_domains` names it, rewritten to `<harness>:<variant>`).
+  An unreadable or invalid file exits 2.
   It is what `llmlint fingerprint` queries; it never counts as a judge call.
   `LLMLINT_MOCK_CONFIG_REPLY=<text>` prints that text instead, to drive a
   malformed report.

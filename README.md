@@ -1220,7 +1220,10 @@ demoted below it). The JSON is declared once as `RulesDocument`
   name (or oneharness's own discovered configuration), every `extends` parent,
   and the `ONEHARNESS_*` environment overrides oneharness applies — together with
   the version the oneharness binary reports. A changed model anywhere in that
-  harness configuration, directly or through an `extends` parent, changes it.
+  harness configuration, directly or through an `extends` parent, changes it, and
+  so does a changed confidentiality-domain declaration or chain replacement (the
+  `domains` and `domain_replacements` entries oneharness 0.35.0 and later report,
+  hashed as reported).
 
   It holds **nothing checkout-specific**: paths inside the lint directory are
   hashed relative to it, and the oneharness binary's path,
