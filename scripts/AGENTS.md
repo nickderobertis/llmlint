@@ -33,11 +33,13 @@ treats actionlint's answer, the `actionlint` binary.
 - `just setup` (or `./scripts/setup.sh` on a machine with no `just`) is
   idempotent and stamped (`.dev/setup.stamp`); `scripts/setup-lib.sh`
   (`REQUIRED_BINS` + a fingerprint of the toolchain and tool pins) is the one
-  source of "ready", so bumping a pin invalidates the stamp. Setup checks for
-  Node and Ruby but does not install them.
+  source of "ready", so bumping a pin invalidates the stamp. Setup ensures
+  `just` before anything else, checks for Node and Ruby but does not install
+  them, prints one line on success and stops naming any step that fails.
 - The Claude Code **SessionStart hook** (`session-setup.sh`) never blocks the
-  session: it runs the fast `setup-check` and, when not ready, launches `just
-  setup` detached. It also puts the **released** llmlint on PATH for dogfooding
-  (pip-installing `llmlint-cli` into `.dev/llmlint-venv`, which works where
-  github.com is blocked but PyPI is not). `LLMLINT_NO_AUTO_SETUP=1` only advises;
-  `LLMLINT_SKIP_SETUP=1` does nothing.
+  session and does nothing under `CI`: when not ready it launches itself
+  detached, and that one job runs `setup.sh` and only then puts the **released**
+  llmlint on PATH for dogfooding (pip-installing `llmlint-cli` into
+  `.dev/llmlint-venv`, which works where github.com is blocked but PyPI is not).
+  Its lock is a `mkdir` under `.dev/`, not `flock`, which macOS does not ship.
+  `LLMLINT_NO_AUTO_SETUP=1` only advises; `LLMLINT_SKIP_SETUP=1` does nothing.

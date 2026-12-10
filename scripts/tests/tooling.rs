@@ -1934,13 +1934,14 @@ fn setup_check_requires_the_shell_toolchain_and_follows_the_gemfile_lock() {
 #[cfg(unix)]
 #[test]
 fn setup_refuses_to_provision_without_ruby_and_bundler_and_proceeds_with_them() {
-    // `scripts/setup.sh` checks its prerequisites (Node, and now Ruby with
-    // Bundler, which run bashcov) before it installs anything. The real script
-    // runs here against stand-ins for every tool it would otherwise provision or
-    // call (rustup, cargo, just, ...), each recording that it ran, so the journey
-    // shows the refusal comes first — not one of them, rustup included, has run —
-    // and, once both are present, setup goes on to provision the toolchain,
-    // `just actionlint-tools` and `just bootstrap` and writes its stamp.
+    // `scripts/setup.sh` ensures `just` first, then checks its prerequisites
+    // (Node, and Ruby with Bundler, which run bashcov) before it provisions
+    // anything else. The real script runs here against stand-ins for every tool
+    // it would otherwise provision or call (rustup, cargo, just, ...), each
+    // recording that it ran, so the journey shows the refusal comes before the
+    // toolchain — not one of them, rustup included, has run — and, once both are
+    // present, setup goes on to provision the toolchain, `just actionlint-tools`
+    // and `just bootstrap` and writes its stamp.
     let p = Project::new();
     let root = repo_root();
     for file in [
@@ -2178,3 +2179,330 @@ fn upgrade_refreshes_both_cargo_workspaces_before_the_full_sweep() {
         "{echoed}"
     );
 }
+
+// llmlint: ignore-block[e2e_not_mocked] the real setup.sh, setup-lib.sh and session hook run under bash; a test cannot let them download rustup, just, cargo tools or PyPI's llmlint, so those binaries (rustup, cargo, just, python3 and the venv's pip) are stand-ins recording each call, on a PATH of base tools that deliberately has no flock
+/// A scratch checkout holding the real setup scripts, with a PATH of the base
+/// tools they use (no `flock`, as on stock macOS) and stand-ins for everything
+/// setup would install or call, each appending its argv to `calls`. `just
+/// bootstrap` takes a second, so a provisioning job holds its lock long enough
+/// for a second one to meet it. A file named `fail-<tool>` in the checkout makes
+/// that stand-in fail.
+#[cfg(unix)]
+struct SetupHost {
+    p: Project,
+    bin: PathBuf,
+    calls: PathBuf,
+}
+
+#[cfg(unix)]
+impl SetupHost {
+    fn new() -> Self {
+        let p = Project::new();
+        let root = repo_root();
+        for file in [
+            "scripts/setup.sh",
+            "scripts/setup-lib.sh",
+            "scripts/session-setup.sh",
+            "scripts/bun.sh",
+            ".tool-versions",
+            "justfile",
+            "rust-toolchain.toml",
+            "Gemfile.lock",
+        ] {
+            p.write(file, &fs::read_to_string(root.join(file)).unwrap());
+        }
+        let bin = p.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for base in [
+            "bash",
+            "dirname",
+            "cat",
+            "grep",
+            "head",
+            "cut",
+            "awk",
+            "mkdir",
+            "rm",
+            "ln",
+            "sleep",
+            "setsid",
+            "nohup",
+            "sha256sum",
+            "shasum",
+        ] {
+            if let Some(real) = on_path(base) {
+                std::os::unix::fs::symlink(real, bin.join(base)).unwrap();
+            }
+        }
+        assert!(!bin.join("flock").exists());
+        let calls = p.path().join("calls");
+        let root = p.path().display();
+        let record = |tool: &str, then: &str| {
+            format!(
+                "#!/bin/sh\necho \"{tool} $*\" >> \"{}\"\n[ ! -e '{root}/fail-{tool}' ] || exit 3\n{then}",
+                calls.display()
+            )
+        };
+        for tool in [
+            "rustup",
+            "rustc",
+            "cargo",
+            "cargo-nextest",
+            "cargo-llvm-cov",
+            "actionlint",
+            "shfmt",
+            "shellcheck",
+            "node",
+            "ruby",
+            "bundle",
+        ] {
+            write_exe(&bin.join(tool), &record(tool, ""));
+        }
+        write_exe(
+            &bin.join("just"),
+            &record("just", "[ \"$1\" != bootstrap ] || sleep 1\n"),
+        );
+        write_exe(
+            &bin.join("bun"),
+            &format!("#!/bin/sh\necho {}\n", pinned_bun_version()),
+        );
+        // `python3 -m venv DIR` lays down a pip whose `install` writes DIR/bin/llmlint.
+        let pip = record(
+            "pip",
+            "llmlint=\"$(dirname \"$0\")/llmlint\"\nprintf '#!/bin/sh\\n' > \"$llmlint\"\nchmod +x \"$llmlint\"\n",
+        );
+        write_exe(
+            &bin.join("python3"),
+            &record(
+                "python3",
+                &format!(
+                    "mkdir -p \"$3/bin\"\ncat > \"$3/bin/pip\" <<'PIP'\n{pip}PIP\nchmod +x \"$3/bin/pip\"\n"
+                ),
+            ),
+        );
+        for tool in ["chmod", "dirname", "printf"] {
+            if let Some(real) = on_path(tool) {
+                let _ = std::os::unix::fs::symlink(real, bin.join(tool));
+            }
+        }
+        SetupHost { p, bin, calls }
+    }
+
+    fn home(&self) -> PathBuf {
+        self.p.path().join("home")
+    }
+
+    /// Where the hook links llmlint: `$HOME/.local/bin`, which setup-lib.sh puts
+    /// on PATH, so a later job finds the linked binary.
+    fn link(&self) -> PathBuf {
+        self.home().join(".local/bin/llmlint")
+    }
+
+    fn run(&self, script: &str, env: &[(&str, &str)]) -> std::process::Output {
+        let mut cmd = std::process::Command::new(self.bin.join("bash"));
+        keep_shell_coverage(cmd.arg(script).current_dir(self.p.path()).env_clear())
+            .env("PATH", &self.bin)
+            .env("HOME", self.home())
+            .env(
+                "LLMLINT_LINK_DIRS",
+                self.home().join(".local/bin").display().to_string(),
+            );
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        cmd.output().unwrap()
+    }
+
+    fn calls(&self) -> Vec<String> {
+        fs::read_to_string(&self.calls)
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    fn log(&self) -> String {
+        fs::read_to_string(self.p.path().join(".dev/setup.log")).unwrap_or_default()
+    }
+
+    /// Wait for the detached provisioning job to finish: its lock is released
+    /// and it has either linked llmlint or logged why it stopped. The bound only
+    /// guards against a job that hangs.
+    fn wait_for_provisioning(&self) {
+        let lock = self.p.path().join(".dev/provision.lock");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            let settled =
+                !lock.exists() && (self.link().exists() || self.log().contains("session-setup: "));
+            if settled {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the provisioning job never finished; calls: {:?}; log: {}",
+                self.calls(),
+                self.log()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_prints_one_line_on_success_and_stops_naming_a_failed_step() {
+    let host = SetupHost::new();
+    let out = host.run("scripts/setup.sh", &[]);
+    assert!(out.status.success(), "{out:?}");
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(printed.lines().count(), 1, "{printed}");
+    assert!(printed.starts_with("setup: ready"), "{printed}");
+    assert!(host.p.path().join(".dev/setup.stamp").exists());
+
+    // `just` missing and its installer's download failing: setup stops on that
+    // step, by name, before anything else runs, and installs no `just`.
+    fs::remove_file(host.p.path().join(".dev/setup.stamp")).unwrap();
+    fs::remove_file(&host.calls).unwrap();
+    fs::rename(host.bin.join("just"), host.p.path().join("just")).unwrap();
+    write_exe(&host.bin.join("curl"), "#!/bin/sh\nexit 22\n");
+    let out = host.run("scripts/setup.sh", &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr.contains("setup: installing just ") && stderr.contains(" failed"),
+        "{stderr}"
+    );
+    assert!(!host.home().join(".local/bin/just").exists());
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
+    assert!(!host.p.path().join(".dev/setup.stamp").exists());
+    fs::rename(host.p.path().join("just"), host.bin.join("just")).unwrap();
+
+    // A failed cargo-tool install stops setup with that step's name: no later
+    // step runs and no stamp vouches for the half-provisioned machine.
+    fs::remove_file(host.bin.join("cargo-nextest")).unwrap();
+    fs::write(host.p.path().join("fail-cargo"), "").unwrap();
+    let out = host.run("scripts/setup.sh", &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr.contains("setup: cargo install cargo-nextest ") && stderr.contains("failed"),
+        "{stderr}"
+    );
+    assert!(
+        !host.calls().iter().any(|c| c.starts_with("just ")),
+        "{:?}",
+        host.calls()
+    );
+    assert!(!host.p.path().join(".dev/setup.stamp").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_session_hook_does_nothing_when_ci_is_set() {
+    let host = SetupHost::new();
+    for (name, value) in [("CI", "true"), ("GITHUB_ACTIONS", "true")] {
+        let out = host.run("scripts/session-setup.sh", &[(name, value)]);
+        assert!(out.status.success(), "{name}: {out:?}");
+        assert!(
+            out.stdout.is_empty() && out.stderr.is_empty(),
+            "{name}: {out:?}"
+        );
+        assert!(!host.p.path().join(".dev").exists(), "{name}");
+    }
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
+}
+
+#[cfg(unix)]
+#[test]
+fn two_session_hooks_without_flock_provision_once_then_install_llmlint() {
+    let host = SetupHost::new();
+    let hooks: Vec<_> = (0..2)
+        .map(|_| {
+            let mut cmd = std::process::Command::new(host.bin.join("bash"));
+            keep_shell_coverage(
+                cmd.arg("scripts/session-setup.sh")
+                    .current_dir(host.p.path())
+                    .env_clear(),
+            )
+            .env("PATH", &host.bin)
+            .env("HOME", host.home())
+            .env(
+                "LLMLINT_LINK_DIRS",
+                host.home().join(".local/bin").display().to_string(),
+            )
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+        })
+        .collect();
+    for hook in hooks {
+        let out = hook.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(stdout.lines().count(), 1, "{stdout}");
+        assert!(
+            stdout.contains("provisioning in the background"),
+            "{stdout}"
+        );
+    }
+    host.wait_for_provisioning();
+    let calls = host.calls();
+    let count = |call: &str| calls.iter().filter(|c| c.as_str() == call).count();
+    assert_eq!(count("just bootstrap"), 1, "{calls:?}");
+    assert_eq!(count("pip install --quiet llmlint-cli"), 1, "{calls:?}");
+    // The llmlint install starts only once setup has provisioned the toolchain.
+    let at = |call: &str| calls.iter().position(|c| c.starts_with(call)).unwrap();
+    assert!(at("just bootstrap") < at("python3 -m venv"), "{calls:?}");
+    assert!(host.link().exists(), "{}", host.log());
+    assert!(host.p.path().join(".dev/setup.stamp").exists());
+
+    // Ready, with llmlint on PATH: the hook is silent and launches nothing.
+    let out = host.run("scripts/session-setup.sh", &[]);
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    assert_eq!(host.calls(), calls);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_session_hook_installs_llmlint_only_after_setup_succeeds() {
+    // setup.sh fails at its first `just` step: the job stops naming it, and
+    // never starts the llmlint install.
+    let host = SetupHost::new();
+    fs::write(host.p.path().join("fail-just"), "").unwrap();
+    let out = host.run("scripts/session-setup.sh", &[]);
+    assert!(out.status.success(), "{out:?}");
+    host.wait_for_provisioning();
+    let log = host.log();
+    assert!(log.contains("setup: just actionlint-tools failed"), "{log}");
+    assert!(
+        log.contains("session-setup: scripts/setup.sh failed"),
+        "{log}"
+    );
+    assert!(
+        !host.calls().iter().any(|c| c.starts_with("python3")),
+        "{:?}",
+        host.calls()
+    );
+    assert!(!host.link().exists());
+
+    // setup passes but pip cannot install llmlint-cli: the job names the pip
+    // step and links nothing.
+    fs::remove_file(host.p.path().join("fail-just")).unwrap();
+    fs::remove_file(host.p.path().join(".dev/setup.log")).unwrap();
+    fs::write(host.p.path().join("fail-pip"), "").unwrap();
+    let out = host.run("scripts/session-setup.sh", &[]);
+    assert!(out.status.success(), "{out:?}");
+    host.wait_for_provisioning();
+    let log = host.log();
+    assert!(
+        log.contains("session-setup: pip install llmlint-cli failed"),
+        "{log}"
+    );
+    assert!(!host.link().exists(), "{log}");
+}
+// llmlint: ignore-end[e2e_not_mocked]
