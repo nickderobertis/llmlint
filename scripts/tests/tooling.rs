@@ -2871,7 +2871,11 @@ fn the_provisioning_job_leaves_a_held_lock_and_names_one_it_cannot_judge() {
 fn the_session_hook_falls_back_to_nohup_and_refuses_with_no_launcher() {
     let host = SetupHost::new();
     host.stamp();
-    fs::remove_file(host.bin.join("setsid")).unwrap();
+    // macOS ships no setsid, so the host may already lack it.
+    let setsid = host.bin.join("setsid");
+    if setsid.exists() {
+        fs::remove_file(setsid).unwrap();
+    }
     assert!(host.bin.join("nohup").exists());
     let out = host.run("scripts/session-setup.sh", &[]);
     assert!(out.status.success(), "{out:?}");

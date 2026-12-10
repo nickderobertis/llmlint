@@ -38,7 +38,9 @@ build='([0-9A-Za-z-]+)'
 
 url="${base%/}/api/v1/crates/$name/$version"
 # A file, not /dev/null: curl rewinds its output to retry, which /dev/null refuses.
-body="$(mktemp)" || fail "mktemp failed; check that TMPDIR is writable"
+# An explicit template: with none, macOS mktemp falls back to /tmp when TMPDIR
+# is missing, rather than failing as GNU mktemp does.
+body="$(mktemp "${TMPDIR:-/tmp}/llmlint-publish.XXXXXX")" || fail "mktemp failed; check that TMPDIR is writable"
 trap 'rm -f "$body"' EXIT
 status="$(curl -q --silent --show-error --location --retry 2 --retry-delay 2 \
   --connect-timeout 10 --max-time 30 \
