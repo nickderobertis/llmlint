@@ -291,9 +291,12 @@ deps-check *projects:
     for p in "$@"; do case "$p" in workspace|llmlint-test) ;; *) echo "deps-check: unknown project '$p'; name workspace and/or llmlint-test" >&2; exit 2 ;; esac; done; \
     IFS=,; bash scripts/nx run-many -t supply-chain --projects="$*"
 
-# Upgrade dependencies, then re-run the gate as a full sweep (an upgrade can reach anything).
+# Upgrade dependencies in both Cargo workspaces (the root one and llmlint-test's,
+# which has its own lockfile), then re-run the gate as a full sweep (an upgrade
+# can reach anything).
 upgrade:
     cargo update
+    cargo update --manifest-path llmlint-test/Cargo.toml
     @just check --all
 
 # Build under the declared MSRV (advisory; needs the 1.85 toolchain installed).

@@ -2151,3 +2151,30 @@ fn the_pool_maintenance_recipes_delegate_to_the_pool_maintenance_scripts() {
         );
     }
 }
+
+/// `just upgrade` refreshes every Cargo lockfile — the root workspace's and the
+/// separate llmlint-test workspace's — before it re-runs the full sweep, so an
+/// upgrade never leaves one workspace's dependencies behind.
+#[test]
+fn upgrade_refreshes_both_cargo_workspaces_before_the_full_sweep() {
+    let out = std::process::Command::new("just")
+        .args(["--dry-run", "upgrade"])
+        .current_dir(repo_root())
+        .output()
+        .expect("`just` is a required dev tool (see scripts/setup-lib.sh)");
+    assert!(out.status.success(), "{out:?}");
+    let echoed = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = echoed.lines().map(str::trim).collect();
+    let at = |line: &str| {
+        lines
+            .iter()
+            .position(|l| *l == line)
+            .unwrap_or_else(|| panic!("`just upgrade` must run `{line}`: {echoed}"))
+    };
+    let sweep = at("just check --all");
+    assert!(at("cargo update") < sweep, "{echoed}");
+    assert!(
+        at("cargo update --manifest-path llmlint-test/Cargo.toml") < sweep,
+        "{echoed}"
+    );
+}
