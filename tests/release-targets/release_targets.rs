@@ -579,7 +579,14 @@ fn nothing_of_llmlint_test_ships_in_the_crate_or_the_wheel() {
         "--allow-dirty",
         "--offline",
     ]);
-    assert!(packaged.lines().any(|l| l == "src/main.rs"), "{packaged}");
+    // `cargo package --list` prints paths with the platform separator
+    // (`src\main.rs` on Windows).
+    assert!(
+        packaged
+            .lines()
+            .any(|l| l.replace('\\', "/") == "src/main.rs"),
+        "{packaged}"
+    );
     let shipped: Vec<&str> = packaged.lines().filter(|l| is_test_path(l)).collect();
     assert!(shipped.is_empty(), "the llmlint crate packages {shipped:?}");
 

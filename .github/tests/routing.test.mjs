@@ -8,8 +8,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { graph, workflows, root, resolve, expression } from '../workflow-graph.mjs';
@@ -39,6 +39,30 @@ const NOT_FILE_WORK = {
   'notignored.yml/suppressions': 'comments the suppressions the diff adds, so it routes itself by the diff',
 };
 
+// One file of the checkout into the scratch copy: a symlink stays a symlink
+// where the platform can create one, else its target's content is copied, as
+// Git for Windows checks one out without symlink support. A file listed by
+// `ls-files -c` but deleted from the worktree is skipped, as tar would refuse it.
+function copyEntry(from, to) {
+  let stat;
+  try { stat = lstatSync(from); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+  mkdirSync(dirname(to), { recursive: true });
+  if (stat.isSymbolicLink()) {
+    try { return symlinkSync(readlinkSync(from), to); } catch (e) { if (e.code !== 'EPERM') throw e; }
+  }
+  copyFileSync(from, to);
+}
+
+// `bin` ahead of the caller's PATH, under whatever case the platform keys it by
+// (`Path` on Windows, where a second `PATH` key would leave which one wins to
+// chance), joined with the platform's delimiter: Git Bash converts a Windows
+// `;` list on start, and a `:` join of a `C:\...` entry would break it.
+function withPath(env, bin) {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  const rest = Object.fromEntries(Object.entries(env).filter(([k]) => k.toUpperCase() !== 'PATH'));
+  return { ...rest, [key]: `${bin}${delimiter}${env[key] ?? ''}` };
+}
+
 let dir;
 const git = (...args) => execFileSync('git', args, { cwd: dir, env: gitEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 let baseSha;
@@ -48,9 +72,12 @@ before(() => {
   dir = mkdtempSync(join(process.env.ONEPIPELINE_NODE_SCRATCH_DIR ?? tmpdir(), 'routing-'));
   // This checkout's tracked and unignored files: the graph under test is the one
   // being edited, committed or not.
-  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: repo, env: gitEnv });
-  execFileSync('bash', ['-c', 'tar --null -T - -cf - | tar -xf - -C "$1"', 'copy', dir], { cwd: repo, input: files });
-  symlinkSync(join(repo, 'node_modules'), join(dir, 'node_modules'));
+  // Copied with Node's fs calls, which take native paths on every platform (Git
+  // Bash's tar cannot open a `C:\...` destination on Windows).
+  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: repo, env: gitEnv, encoding: 'utf8' }).split('\0').filter(Boolean);
+  for (const file of files) copyEntry(join(repo, file), join(dir, file));
+  // A junction on Windows (no privilege needed); the type is ignored elsewhere.
+  symlinkSync(join(repo, 'node_modules'), join(dir, 'node_modules'), 'junction');
   // The recording scripts/nx is part of the base commit, so it is no change of
   // its own: with NX_LOG set it records its arguments, else it is the real one.
   renameSync(join(dir, 'scripts/nx'), join(dir, 'scripts/nx.real'));
@@ -66,7 +93,7 @@ function change(name, edit) {
   git('checkout', '-q', '-B', name, baseSha);
   edit();
   git('add', '-A'); git('commit', '-qm', name);
-  return git('diff', '--name-only', baseSha, 'HEAD').split('\n').filter(Boolean);
+  return git('diff', '--name-only', baseSha, 'HEAD').split(/\r?\n/).filter(Boolean);
 }
 const append = (path, text) => appendFileSync(join(dir, path), text);
 
@@ -108,9 +135,11 @@ function nxTasks(row, stepName, extraEnv = {}) {
   const env = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, String(resolve(v, ctx))]));
   const log = join(dir, '..', `nx-${process.pid}.log`);
   rmSync(log, { force: true });
-  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', step.run], { cwd: dir, encoding: 'utf8', env: { ...gitEnv, ...env, ...extraEnv, NX_LOG: log } });
+  const { bin, ...rest } = extraEnv;
+  const runEnv = { ...gitEnv, ...env, ...rest, NX_LOG: log };
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', step.run], { cwd: dir, encoding: 'utf8', env: bin ? withPath(runEnv, bin) : runEnv });
   assert.equal(run.status, 0, `${row.job} / ${stepName}: ${run.stderr}`);
-  const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const calls = readFileSync(log, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
   rmSync(log);
   const tasks = new Set();
   for (const args of calls) {
@@ -179,7 +208,7 @@ test('an llmlint-test-only change runs its suites, its cross builds and its audi
   for (const id of ['install-ubuntu', 'install-windows']) assert.equal(s.job(id).result, 'skipped', `${id} skipped`);
 
   assert.ok(s.ran('deny'));
-  const deny = nxTasks(s.job('deny'), 'Supply chain of the routed Cargo workspaces', { PATH: `${stubDenyTools()}:${process.env.PATH}` });
+  const deny = nxTasks(s.job('deny'), 'Supply chain of the routed Cargo workspaces', { bin: stubDenyTools() });
   assert.deepEqual(deny.tasks, ['llmlint-test:supply-chain'], 'deny audits the llmlint-test lockfile only');
 
   // The judged job reviews only the changed files.
@@ -194,7 +223,7 @@ test('an llmlint-test-only change runs its suites, its cross builds and its audi
 function stubDenyTools() {
   const bin = join(dir, '..', 'deny-bin');
   if (!existsSync(bin)) {
-    execFileSync('mkdir', ['-p', bin]);
+    mkdirSync(bin, { recursive: true });
     for (const tool of ['cargo-deny', 'cargo-machete']) writeFileSync(join(bin, tool), '#!/bin/sh\nexit 97\n', { mode: 0o755 });
   }
   return bin;
@@ -258,7 +287,7 @@ test('the full sweep routes every job and never reaches a paid live target', () 
   neverLive(gate.tasks);
   const portable = nxTasks(s.job('cross-windows'), 'Portable gate (format, clippy + boundaries, tests uninstrumented)');
   neverLive(portable.tasks);
-  const deny = nxTasks(s.job('deny'), 'Supply chain of the routed Cargo workspaces', { PATH: `${stubDenyTools()}:${process.env.PATH}` });
+  const deny = nxTasks(s.job('deny'), 'Supply chain of the routed Cargo workspaces', { bin: stubDenyTools() });
   assert.deepEqual(deny.tasks, ['llmlint-test:supply-chain', 'workspace:supply-chain']);
   // No workflow step anywhere names the paid llmlint-test target.
   for (const [file, doc] of Object.entries(docs)) for (const [id, job] of Object.entries(doc.jobs)) for (const step of job.steps ?? []) assert.doesNotMatch(String(step.run ?? ''), /llmlint-test-live|-t live\b/, `${file}/${id}`);

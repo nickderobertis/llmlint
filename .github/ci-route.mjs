@@ -18,7 +18,7 @@
 // Exit 0 decided; 1 with the cause on stderr; 2 a usage error.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // The targets and --exclude list of the justfile's check-portable recipe, read
@@ -34,6 +34,15 @@ export function portableTier(cwd) {
 
 const nx = (cwd, ...args) => execFileSync('bash', ['scripts/nx', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
 const toml = (path) => JSON.parse(execFileSync('python3', ['-c', 'import sys,json,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))', path], { encoding: 'utf8' }));
+
+// The Nx root of Cargo workspace member `member` of the workspace rooted at
+// `workspace`. Nx roots are `/`-separated on every platform, so the join is
+// posix and any `\` a manifest or caller carries is read as `/`: a native join
+// gives `llmlint-test\tests\e2e` on Windows, which matches no Nx root.
+export function memberRoot(workspace, member) {
+  const slash = (p) => p.replaceAll('\\', '/');
+  return posix.join(slash(workspace), slash(member)).replace(/\/$/, '');
+}
 
 // Each project owning a `supply-chain` target audits one Cargo workspace: the
 // nearest directory at or above the project's root whose Cargo.toml declares
@@ -51,11 +60,11 @@ function supplyChains(cwd, nodes) {
       const path = join(cwd, dir, 'Cargo.toml');
       if (existsSync(path) && toml(path).workspace) { manifest = toml(path); break; }
       if (dir === '.' || dir === '') throw new Error(`supply-chain project ${owner} sits in no Cargo workspace`);
-      dir = dirname(dir);
+      dir = posix.dirname(dir);
     }
     const members = [...new Set(['.', ...(manifest.workspace.members ?? [])])].map((m) => {
-      const memberDir = join(dir, m).replace(/\/$/, '');
-      const project = byRoot.get(memberDir) ?? byRoot.get(join(memberDir, 'src'));
+      const memberDir = memberRoot(dir, m);
+      const project = byRoot.get(memberDir) ?? byRoot.get(posix.join(memberDir, 'src'));
       if (!project) throw new Error(`Cargo workspace member ${memberDir} (${dir}/Cargo.toml) is no Nx project`);
       return project;
     });
