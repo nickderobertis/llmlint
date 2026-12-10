@@ -2926,7 +2926,7 @@ fn the_session_hook_installs_llmlint_only_after_setup_succeeds() {
 }
 // llmlint: ignore-end[e2e_not_mocked]
 
-// llmlint: ignore-block[e2e_not_mocked] the real public installer runs under /bin/sh with the real curl, tar and sha256sum, fetching a release served from file:// directories; a test cannot own the host's OS/CPU or GitHub's release server, so only `uname` is stood in
+// llmlint: ignore-block[e2e_not_mocked] the real public installer runs under /bin/sh with the real curl, tar and sha256sum, fetching a release served from file:// directories; a test cannot own the host's OS/CPU, GitHub's release server or its API, nor make a real tool fail on cue, so `uname`, the API's answer, and the verifiers and host tools a journey shows failing are stood in
 /// A release of `v9.9.9` for x86_64 Linux served from file:// (the archive from
 /// a mirror directory, its checksum from a separate trust-root directory), and
 /// an install directory already holding an llmlint.
