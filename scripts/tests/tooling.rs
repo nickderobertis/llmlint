@@ -2506,3 +2506,166 @@ fn the_session_hook_installs_llmlint_only_after_setup_succeeds() {
     assert!(!host.link().exists(), "{log}");
 }
 // llmlint: ignore-end[e2e_not_mocked]
+
+// llmlint: ignore-block[e2e_not_mocked] the real public installer runs under /bin/sh with the real curl, tar and sha256sum, fetching a release served from file:// directories; a test cannot own the host's OS/CPU or GitHub's release server, so only `uname` is stood in
+/// A release of `v9.9.9` for x86_64 Linux served from file:// (the archive from
+/// a mirror directory, its checksum from a separate trust-root directory), and
+/// an install directory already holding an llmlint.
+#[cfg(unix)]
+struct Forge {
+    p: Project,
+    bin: PathBuf,
+}
+
+#[cfg(unix)]
+impl Forge {
+    const ARCHIVE: &'static str = "llmlint-v9.9.9-x86_64-unknown-linux-gnu.tar.gz";
+    const SUM: &'static str = "llmlint-v9.9.9-x86_64-unknown-linux-gnu.sha256";
+
+    fn new() -> Self {
+        let p = Project::new();
+        let bin = p.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for tool in [
+            "curl",
+            "mktemp",
+            "rm",
+            "sha256sum",
+            "tar",
+            "gzip",
+            "mkdir",
+            "find",
+            "basename",
+            "install",
+            "cp",
+            "chmod",
+            "sed",
+            "cat",
+            "awk",
+        ] {
+            if let Some(real) = on_path(tool) {
+                std::os::unix::fs::symlink(real, bin.join(tool)).unwrap();
+            }
+        }
+        write_exe(
+            &bin.join("uname"),
+            "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; *) echo x86_64 ;; esac\n",
+        );
+        write_exe(
+            &p.path().join("installed/llmlint"),
+            "#!/bin/sh\necho previously installed\n",
+        );
+        Forge { p, bin }
+    }
+
+    fn installed(&self) -> String {
+        fs::read_to_string(self.p.path().join("installed/llmlint")).unwrap()
+    }
+
+    /// Publish `archive` as the release, with `sum_of`'s SHA-256 as its checksum.
+    fn publish(&self, archive: &[u8], sum_of: &[u8]) {
+        let release = self.p.path().join("mirror/v9.9.9");
+        let sums = self.p.path().join("sums/v9.9.9");
+        fs::create_dir_all(&release).unwrap();
+        fs::create_dir_all(&sums).unwrap();
+        fs::write(release.join(Self::ARCHIVE), archive).unwrap();
+        let sum_file = self.p.path().join("sum-input");
+        fs::write(&sum_file, sum_of).unwrap();
+        let digest = sha256_hex(&sum_file);
+        fs::write(
+            sums.join(Self::SUM),
+            format!("{digest}  {}\n", Self::ARCHIVE),
+        )
+        .unwrap();
+    }
+
+    /// A real tar.gz holding an llmlint that prints `says`.
+    fn archive(&self, says: &str) -> Vec<u8> {
+        let stage = self.p.path().join("stage");
+        fs::create_dir_all(&stage).unwrap();
+        write_exe(&stage.join("llmlint"), &format!("#!/bin/sh\necho {says}\n"));
+        let out = self.p.path().join("built.tar.gz");
+        let status = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&out)
+            .arg("-C")
+            .arg(&stage)
+            .arg("llmlint")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        fs::read(out).unwrap()
+    }
+
+    fn install(&self) -> std::process::Output {
+        let url = |dir: &str| format!("file://{}", self.p.path().join(dir).display());
+        std::process::Command::new("/bin/sh")
+            .arg(repo_root().join("scripts/install.sh"))
+            .env_clear()
+            .env("PATH", &self.bin)
+            .env("HOME", self.p.path())
+            .env("LLMLINT_VERSION", "v9.9.9")
+            .env("LLMLINT_INSTALL_DIR", self.p.path().join("installed"))
+            .env("LLMLINT_RELEASE_BASE_URL", url("mirror"))
+            .env("LLMLINT_CHECKSUM_BASE_URL", url("sums"))
+            .output()
+            .unwrap()
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_stops_on_a_corrupt_archive_and_leaves_the_installed_llmlint_in_place() {
+    let forge = Forge::new();
+
+    // An archive that is not a gzip at all, though its checksum matches: the
+    // download verifies, unpacking fails, and the installed llmlint stays.
+    let garbage = b"not a tar.gz".to_vec();
+    forge.publish(&garbage, &garbage);
+    let out = forge.install();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr.contains(&format!("error: could not unpack {}", Forge::ARCHIVE)),
+        "{stderr}"
+    );
+    assert_eq!(forge.installed(), "#!/bin/sh\necho previously installed\n");
+
+    // A truncated download: the checksum of the whole archive no longer matches.
+    let whole = forge.archive("new release");
+    forge.publish(&whole[..whole.len() / 2], &whole);
+    let out = forge.install();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr.contains(&format!("error: checksum mismatch for {}", Forge::ARCHIVE)),
+        "{stderr}"
+    );
+    assert_eq!(forge.installed(), "#!/bin/sh\necho previously installed\n");
+
+    // The same release served whole installs over it, so the failures above
+    // were the archive's, not the harness's. A verifier that refuses the bundle
+    // has its own reason shown before the installer falls back to the checksum.
+    forge.publish(&whole, &whole);
+    fs::write(
+        forge
+            .p
+            .path()
+            .join("mirror/v9.9.9/llmlint-v9.9.9-x86_64-unknown-linux-gnu.sigstore.json"),
+        "{}",
+    )
+    .unwrap();
+    write_exe(
+        &forge.bin.join("cosign"),
+        "#!/bin/sh\necho 'Error: no matching attestations' >&2\nexit 1\n",
+    );
+    let out = forge.install();
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("cosign said:\nError: no matching attestations"),
+        "{stderr}"
+    );
+    assert_eq!(forge.installed(), "#!/bin/sh\necho new release\n");
+}
+// llmlint: ignore-end[e2e_not_mocked]
