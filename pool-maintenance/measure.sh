@@ -63,9 +63,14 @@ have="$(cargo-prune-superseded --version 2>/dev/null || true)"
 read -r -a targets <<<"$POOL_MAINTENANCE_TARGETS"
 [ "${#targets[@]}" -gt 0 ] || fail "pool-maintenance/pins.sh's POOL_MAINTENANCE_TARGETS names no target dir; restore it from git."
 
-# The builds must land where the declared recipe prunes, whatever the caller's
-# environment says.
+# The builds must land where the declared recipe prunes, and build under the
+# profile .cargo/config.toml declares, whatever the caller's environment says: a
+# CARGO_PROFILE_* override (CI's Rust setup sets CARGO_PROFILE_DEV_DEBUG=0) would
+# make the ordinary build the alternative one, so (b) would supersede nothing.
 unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
+while IFS= read -r var; do
+  unset "$var"
+done < <(compgen -e | grep '^CARGO_PROFILE_' || true)
 
 readonly WORK="${targets[0]}/pool-maintenance-measure"
 { rm -rf "$WORK" && mkdir -p "$WORK"; } \

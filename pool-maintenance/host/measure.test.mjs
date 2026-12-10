@@ -23,10 +23,13 @@ function write(path, text) {
   writeFileSync(join(dir, path), text);
 }
 
-// The caller's environment, minus anything that would send a build elsewhere.
+// The caller's environment, minus anything that would send a build elsewhere or
+// override the profile .cargo/config.toml declares (CI sets CARGO_PROFILE_DEV_DEBUG).
 function env(extra = {}) {
   const base = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "ONEBUDGETSPEC_RESULT"].includes(k)),
+    Object.entries(process.env).filter(
+      ([k]) => !["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "ONEBUDGETSPEC_RESULT"].includes(k) && !k.startsWith("CARGO_PROFILE_"),
+    ),
   );
   return { ...base, ...extra };
 }
@@ -116,6 +119,17 @@ unix("a backlog is cleared untimed, then the timed pass removes only the alterna
   const again = spawnSync("cargo", ["test", "--no-run", "--locked"], { cwd: dir, encoding: "utf8", env: env() });
   expect(again.status, again.stderr).toBe(0);
   expect(again.stderr).not.toContain("Compiling");
+});
+
+unix("a caller's cargo profile environment, as CI's Rust setup sets it, does not change the measured builds", () => {
+  // CARGO_PROFILE_DEV_DEBUG=0 would override .cargo/config.toml's `debug = 1`,
+  // making the ordinary build the alternative one, so it would supersede nothing.
+  const result = join(dir, "result.json");
+  writeFileSync(result, "");
+  const r = measure({ ONEBUDGETSPEC_RESULT: result, CARGO_PROFILE_DEV_DEBUG: "0", CARGO_INCREMENTAL: "0" });
+  expect(r.code, r.out).toBe(0);
+  const report = JSON.parse(readFileSync(result, "utf8"));
+  expect(report.detail).toMatch(/; entries removed: [1-9]\d*, all of the alternative build's [1-9]\d*; ordinary entries retained: all [1-9]\d*$/);
 });
 
 // A stand-in pruner at pins.sh's pin whose passes run `body`, ahead of the
