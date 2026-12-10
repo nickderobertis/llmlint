@@ -86,7 +86,7 @@ members = [
 # llmlint-test is a Cargo workspace of its own, with its own Cargo.lock, so its
 # dependencies never enter this lockfile or an install of llmlint (AGENTS.md,
 # "Stack and composition").
-# llmlint: ignore[crates_stay_in_one_cargo_workspace] a separate workspace keeps llmlint's releases and its dependency updates independent of llmlint-test (ruling a4; AGENTS.md, Stack and composition)
+# llmlint: ignore[crates_stay_in_one_cargo_workspace] a separate workspace keeps llmlint's releases and its dependency updates independent of llmlint-test (AGENTS.md, Stack and composition)
 exclude = ["llmlint-test"]
 resolver = "2"
 

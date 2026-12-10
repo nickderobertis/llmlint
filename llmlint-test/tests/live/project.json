@@ -44,7 +44,7 @@
         "^default"
       ],
       "//": "Offline: compiles the live journeys and runs only the credential input checks; the paid journeys are #[ignore]d.",
-      "//suppression": "llmlint: ignore-block[names_match_behavior] `live` is the target name fixed for llmlint-test-live, which no gate tier reaches; its paid journeys arrive with llmlint-test-package, which removes this (manager ruling a7)"
+      "//suppression": "llmlint: ignore-block[names_match_behavior] `live` is the target name fixed for llmlint-test-live, which no gate tier reaches; its paid journeys arrive with llmlint-test-package, which removes this"
     },
     "live": {
       "executor": "nx:run-commands",

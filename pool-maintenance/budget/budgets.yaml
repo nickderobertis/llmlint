@@ -16,7 +16,7 @@ budgets:
       holds one of this repository's warm-pool slots out of service.
     labels: [host]
     measure: reported
-    # llmlint: ignore[budgets_scoped_to_minimal_tree] the measurement stays beside the journeys it times: moving them here would let unrelated coverage or shell-tooling edits select this budget and its two builds (ruling a6; AGENTS.md, Stack and composition)
+    # llmlint: ignore[budgets_scoped_to_minimal_tree] the measurement stays beside the journeys it times: moving them here would let unrelated coverage or shell-tooling edits select this budget and its two builds (AGENTS.md, Stack and composition)
     command: ["bash", "../measure.sh"]
     unit: seconds
     direction: max

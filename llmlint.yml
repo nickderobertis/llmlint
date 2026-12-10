@@ -27,11 +27,11 @@ plugins:
   - "https://raw.githubusercontent.com/nickderobertis/dero-skills/main/skills/bootstrap/create-repo/assets/llmlint/project-graph.llmlint.yml@1"
   - "https://raw.githubusercontent.com/nickderobertis/dero-skills/main/skills/bootstrap/create-repo/assets/llmlint/tools/onebudgetspec.llmlint.yml@1"
 rules:
-  # llmlint-test is a Cargo workspace of its own by design (manager rulings a4,
-  # a8; AGENTS.md, "Stack and composition"): a separate workspace keeps llmlint's
-  # releases and dependency updates independent of llmlint-test, so this rule,
-  # which asks for one root workspace, cannot hold for any manifest, lockfile or
-  # project under llmlint-test/, and that tree alone leaves its scope. `files`
+  # llmlint-test is a Cargo workspace of its own by design (AGENTS.md,
+  # "Stack and composition"): a separate workspace keeps llmlint's releases and
+  # dependency updates independent of llmlint-test, so this rule, which asks for
+  # one root workspace, cannot hold for any manifest, lockfile or project under
+  # llmlint-test/, and that tree alone leaves its scope. `files`
   # overrides as a whole, so the include list restates the plugin's unchanged.
   - name: crates_stay_in_one_cargo_workspace
     override: true
