@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/nx/schemas/project-schema.json",
   "name": "llmlint",
-  "//": "The published crate: lib + bin `llmlint`, with its inline unit tests. The crate stays a root package (AGENTS.md, Stack and composition), but its Nx project is rooted at src/ so that it owns only what it compiles: a repo-root file no deeper project claims (the justfile, docs/, .claude/, shots/) belongs to no project and selects only the projects that name it as an input. Its inputs are its sources plus the root manifest and lockfile, the toolchain configuration, the fixtures and docs its unit tests read (tests/fixtures/, README.md, pyproject.toml). It embeds assets/ (the config-lint-plugin project).",
+  "//": "The published crate: lib + bin `llmlint`, with its inline unit tests. The crate stays a root package (AGENTS.md, Stack and composition), but its Nx project is rooted at src/ so that it owns only what it compiles: a repo-root file no deeper project claims (the justfile, docs/, .claude/, shots/) belongs to no project and selects only the projects that name it as an input. Its inputs are its sources plus the root manifest and lockfile, the toolchain configuration, the fixtures, configs and docs its unit tests read (tests/fixtures/, the committed llmlint configs in the YAML-compatibility corpus, README.md, pyproject.toml). It embeds assets/ (the config-lint-plugin project).",
   "projectType": "application",
   "tags": [
     "type:app",
@@ -14,6 +14,9 @@
     "default": [
       "{projectRoot}/**/*",
       "{workspaceRoot}/tests/fixtures/**/*",
+      "{workspaceRoot}/llmlint.yml",
+      "{workspaceRoot}/screenshots/fixture/llmlint.yml",
+      "{workspaceRoot}/screenshots/fixture/multijudge/llmlint.yml",
       "{workspaceRoot}/README.md",
       "{workspaceRoot}/pyproject.toml",
       "sharedGlobals",
