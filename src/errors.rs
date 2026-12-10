@@ -171,7 +171,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_variants_exit_two() {
+    fn invalid_config_and_oneharness_errors_exit_two() {
         assert_eq!(Error::InvalidConfig("x".into()).exit_code(), 2);
         assert_eq!(Error::Oneharness("y".into()).exit_code(), 2);
     }
