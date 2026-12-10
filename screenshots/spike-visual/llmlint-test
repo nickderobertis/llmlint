@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# THROWAWAY visual-spike stub of the planned `llmlint-test` CLI (never landed).
+# It prints hard-coded, intended output for the design document's screenshots;
+# none of it is computed. Run through screenshots.sh's SCREENSHOTS_SPIKE_VISUAL mode.
+set -euo pipefail
+
+B=$'\033[1m'
+D=$'\033[2m'
+R=$'\033[0m'
+RED=$'\033[1m\033[31m'
+GRN=$'\033[1m\033[32m'
+YEL=$'\033[1m\033[33m'
+CYN=$'\033[1m\033[36m'
+
+case "${1:-}" in
+  run)
+    cat <<EOF
+${B}case raw-sql-in-handler${R}  ${D}llmlint-tests/handlers.yaml · commit a41c9e2 · base 7d03f18${R}
+  ${GRN}PASS${R} no_raw_sql       result: fail                    ${D}saw fail${R}
+  ${GRN}PASS${R} changelog_entry  relevant: false                 ${D}saw not judged${R}
+  ${GRN}PASS${R} no_raw_sql       rationale: "points at the query string built in handlers/db.rs"
+       judge: met — the rationale cites the format!-built query at handlers/db.rs:42
+
+${B}case retry-wrapper-swallows-error${R}  ${D}llmlint-tests/errors.yaml · commit 5be20d1 · base a41c9e2${R}
+  ${RED}FAIL${R} errors_are_contextualized  result: fail          ${D}saw pass${R}
+       llmlint's rationale: "the returned error is wrapped with context in fetch_user"
+  ${RED}FAIL${R} errors_are_contextualized  rationale: "says retry() drops the original error"
+       judge: not met — the rationale only discusses fetch_user's wrapping and never
+       mentions retry() or the error it discards
+  ${GRN}PASS${R} handlers_delegate_to_services  relevant: true    ${D}saw pass${R}
+
+${B}case split-config-loader${R}  ${D}llmlint-tests/config.yaml${R}
+  ${RED}REFUSED${R} commit 0c9d4f7 is no longer part of this checkout's history (HEAD e81b2aa):
+       history was reordered or rewritten after this case was registered.
+       likely counterpart: 3e7a1c5 "refactor(config): split loader from validation"
+                           whose parent is d2f60b9
+       re-register it:     llmlint-test register 3e7a1c5
+
+3 cases: ${GRN}1 passed${R}, ${RED}1 failed${R}, ${RED}1 refused${R} · 6 expectations: ${GRN}4 met${R}, ${RED}2 unmet${R} · 38.6s
+EOF
+    exit 1
+    ;;
+  check)
+    cat <<EOF
+${B}case raw-sql-in-handler${R}  ${GRN}ok${R}  ${D}0.29s${R}
+${B}case billing-retries${R}  ${YEL}1 warning${R}  ${D}0.41s${R}
+  ${YEL}WARN${R} instruction-not-placed:services/billing/AGENTS.md
+       services/billing/ has no counterpart at commit 5be20d1 (none of its files existed
+       then), so today's services/billing/AGENTS.md is not carried into this case.
+       map it:      instructions.map: {"services/billing/AGENTS.md": "<dir at 5be20d1>/"}
+       or skip it:  instructions.ignore: ["services/billing/AGENTS.md"]
+       or accept:   acknowledge: ["instruction-not-placed:services/billing/AGENTS.md"]
+${B}case api-guidance-rewrite${R}  ${GRN}ok${R}, ${CYN}1 notice${R}  ${D}0.33s${R}
+  ${CYN}NOTE${R} api/AGENTS.md is changed by commit 9a1f3e0, so the case keeps that commit's
+       version rather than today's
+${B}case old-error-paths${R}  ${RED}refused${R}  ${D}0.02s${R}
+  ${RED}REFUSED${R} commit 1f8b2c4 is not in this clone, which is shallow: the history that
+       holds it was never fetched (this is not a rewrite). Fetch more history and re-run:
+         git fetch --deepen=200    or    git fetch --unshallow
+
+4 cases: ${GRN}2 ok${R}, ${YEL}1 with warnings${R}, ${RED}1 refused${R} · 1 warning, 1 notice · 0 model turns · 1.05s
+  ${D}per case (mean): open 0.11s · follow moves 0.14s · place 0.02s · validate 0.01s${R}
+EOF
+    exit 1
+    ;;
+  register)
+    if [ "${2:-}" = 8c2e6aa ]; then
+      cat <<EOF >&2
+${RED}error${R}: 8c2e6aa is a merge commit (parents 3e7a1c5 and 77b0d42), so it is not one
+       change a case can judge. Register the commit that brought the change in on its
+       branch instead (77b0d42 "feat(api): bulk user import"), or a squash of that branch.
+EOF
+      exit 2
+    fi
+    cat <<EOF
+registered ${B}retry-wrapper-swallows-error${R} in llmlint-tests/errors.yaml
+${D}  - name: retry-wrapper-swallows-error
+    commit: 5be20d1c8e47a09d2b6f13c5e8a7d4410f9b2c6e   # fix(api): retry flaky upstream calls
+    base: a41c9e27b03df88c1e5a2d97f60b4c1e8d3a5f72     # its only parent
+    expect: []${R}
+next: add result, relevant or rationale expectations under ${B}expect${R}, then
+      llmlint-test run retry-wrapper-swallows-error
+EOF
+    ;;
+  *)
+    echo "llmlint-test (spike stub): run | check | register <commit>" >&2
+    exit 2
+    ;;
+esac

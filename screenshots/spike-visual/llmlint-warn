@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# THROWAWAY visual-spike mock of `llmlint lint --unknown-rule-ignores warn` (never landed).
+# Runs the REAL llmlint with the structural ignore pre-flight skipped (so a directive naming
+# an unknown rule no longer refuses the run), then hard-codes the planned warning line into
+# the human report and its summary. Args: the real llmlint, then its arguments.
+set -euo pipefail
+real="$1"
+shift
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --unknown-rule-ignores) shift ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+status=0
+out="$("$real" "${args[@]}" --no-ignore-check)" || status=$?
+warn=$'\033[1m\033[33mWARN\033[0m src/users.rs:9: ignore directive names unknown rule "handlers_return_json";\n     it suppresses nothing (no loaded config declares that rule)'
+printf '%s\n' "$out" | awk -v w="$warn" '
+  /^[0-9]+ rules: / { print w; print ""; sub(/$/, ", 1 warning"); print; next }
+  { print }'
+exit "$status"

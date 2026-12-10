@@ -193,6 +193,13 @@ freeze_flags=(
   --wrap 92
 )
 
+# THROWAWAY visual spike (never landed): render only the llmlint-test mock scenes.
+if [ -n "${SCREENSHOTS_SPIKE_VISUAL:-}" ]; then
+  # shellcheck source=screenshots/spike-visual/scenes.sh
+  . "$repo_root/screenshots/spike-visual/scenes.sh"
+  exit 0
+fi
+
 rm -rf "$SHOTS_OUT"
 mkdir -p "$SHOTS_OUT" "$docs_dir"
 tmp_state="$(mktemp -d)"
