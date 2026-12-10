@@ -43,7 +43,8 @@
         "default",
         "^default"
       ],
-      "//": "Offline: compiles the live journeys and runs only the credential input checks; the paid journeys are #[ignore]d."
+      "//": "Offline: compiles the live journeys and runs only the credential input checks; the paid journeys are #[ignore]d.",
+      "//suppression": "llmlint: ignore-block[names_match_behavior] `live` is the target name fixed for llmlint-test-live, which no gate tier reaches; its paid journeys arrive with llmlint-test-package, which removes this (manager ruling a7)"
     },
     "live": {
       "executor": "nx:run-commands",
@@ -54,7 +55,8 @@
       "options": {
         "command": "cargo test --manifest-path llmlint-test/Cargo.toml -p llmlint-test-live --locked -- --ignored"
       },
-      "//": "The paid journeys, outside every gate tier; a missing credential fails them by name."
+      "//": "The paid journeys, outside every gate tier; a missing credential fails them by name.",
+      "//suppression-end": "llmlint: ignore-end[names_match_behavior]"
     }
   }
 }

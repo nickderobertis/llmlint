@@ -26,3 +26,20 @@ plugins:
   - "https://raw.githubusercontent.com/nickderobertis/dero-skills/main/skills/bootstrap/create-repo/assets/llmlint/releasing.llmlint.yml@1"
   - "https://raw.githubusercontent.com/nickderobertis/dero-skills/main/skills/bootstrap/create-repo/assets/llmlint/project-graph.llmlint.yml@1"
   - "https://raw.githubusercontent.com/nickderobertis/dero-skills/main/skills/bootstrap/create-repo/assets/llmlint/tools/onebudgetspec.llmlint.yml@1"
+rules:
+  # llmlint-test is a Cargo workspace of its own by design (manager ruling a4;
+  # AGENTS.md, "Stack and composition"): its manifests carry the inline ignore,
+  # but Cargo rewrites llmlint-test/Cargo.lock and drops any directive, so the
+  # lockfile alone leaves this rule's scope. `files` overrides as a whole, so the
+  # include list restates the plugin's unchanged.
+  - name: crates_stay_in_one_cargo_workspace
+    override: true
+    files:
+      include:
+        - "**/Cargo.toml"
+        - "**/Cargo.lock"
+        - "**/rust-toolchain.toml"
+        - "**/rust-toolchain"
+        - "**/project.json"
+      exclude:
+        - "llmlint-test/Cargo.lock"
