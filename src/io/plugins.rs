@@ -1211,7 +1211,7 @@ mod tests {
     }
 
     /// The freshness window's default is a user-facing number, so it is stated
-    /// in the README and in `AGENTS.md` as well as here. Nothing generates those
+    /// in the README and in `src/AGENTS.md` as well as here. Nothing generates those
     /// documents, so this is the gate that keeps the three from drifting: change
     /// the constant and the two prose statements move with it, or this fails.
     #[test]
@@ -1219,7 +1219,7 @@ mod tests {
         let default = DEFAULT_TTL_SECS.to_string();
         for (name, text) in [
             ("README.md", include_str!("../../README.md")),
-            ("AGENTS.md", include_str!("../../AGENTS.md")),
+            ("src/AGENTS.md", include_str!("../AGENTS.md")),
         ] {
             let line = text
                 .lines()
