@@ -294,6 +294,9 @@ fn declaration_text() -> String {
 struct ReleaseConfig {
     /// `(repo-relative workflow path, text)` for every workflow.
     workflows: Vec<(String, String)>,
+    /// `(repo-relative path, text)` for every CI script a workflow step runs
+    /// (`.github/scripts/*.sh`), so a publish inside one is still derived.
+    scripts: Vec<(String, String)>,
     cargo_toml: String,
     pyproject: String,
     release_plz: String,
@@ -317,8 +320,19 @@ impl ReleaseConfig {
             })
             .collect();
         workflows.sort();
+        let mut scripts: Vec<(String, String)> = fs::read_dir(root.join(".github/scripts"))
+            .expect("reading .github/scripts")
+            .map(|entry| entry.expect("script dir entry").path())
+            .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("sh"))
+            .map(|path| {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                (format!(".github/scripts/{name}"), read(&path))
+            })
+            .collect();
+        scripts.sort();
         Self {
             workflows,
+            scripts,
             cargo_toml: read(&root.join("Cargo.toml")),
             pyproject: read(&root.join("pyproject.toml")),
             release_plz: read(&root.join("release-plz.toml")),
@@ -395,7 +409,18 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                     .get("uses")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("");
-                let words: Vec<&str> = run.split_whitespace().collect();
+                let mut words: Vec<&str> = run.split_whitespace().collect();
+                // A step that runs a CI script publishes whatever that script does.
+                let ran: Vec<&str> = words
+                    .windows(2)
+                    .filter(|w| w[0] == "bash")
+                    .map(|w| w[1])
+                    .collect();
+                for script in ran {
+                    if let Some((_, text)) = config.scripts.iter().find(|(p, _)| p == script) {
+                        words.extend(text.split_whitespace());
+                    }
+                }
                 let has = |a: &str, b: &str| words.windows(2).any(|w| w[0] == a && w[1] == b);
                 let mut publish = |id: String, manifest: &'static str| {
                     out.entry(id).or_default().push(Publisher {
@@ -780,8 +805,8 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
     expect(
         ReleaseConfig::real().with_workflow(release, |t| {
             t.replace(
-                "      - run: cargo publish --locked\n",
-                "      - run: cargo publish --locked\n      - run: npm publish\n",
+                "        run: bash .github/scripts/publish-crate.sh\n",
+                "        run: bash .github/scripts/publish-crate.sh\n      - run: npm publish\n",
             )
         }),
         "runs `npm publish`",
@@ -793,7 +818,7 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
     // The publishing step removed: a declared target nothing publishes.
     expect(
         ReleaseConfig::real().with_workflow(release, |t| {
-            t.replace("      - uses: pypa/gh-action-pypi-publish@release/v1\n        with:\n          packages-dir: dist\n", "")
+            t.replace("      - uses: pypa/gh-action-pypi-publish@release/v1\n        with:\n          packages-dir: dist\n          skip-existing: true\n", "")
         }),
         "pypi:llmlint-cli is declared but nothing",
     );
@@ -1411,9 +1436,10 @@ fn darwin_release_stages_archives_and_wheels_before_linux_publication() {
         .skip(3)
         .collect();
     assert_eq!(targets, ["aarch64-apple-darwin"]);
+    // The rust-toolchain.toml toolchain, which carries the arm64 Apple target.
     assert!(steps
         .iter()
-        .any(|s| s["with"]["targets"].as_str() == Some("aarch64-apple-darwin")));
+        .any(|s| s["run"].as_str() == Some("rustup toolchain install")));
     // Native only: no Rosetta install, no x86_64 toolchain or translated run.
     let job = serde_json::to_string(&jobs["darwin"]).unwrap();
     for intel in ["rosetta", "x86_64", "arch -"] {
@@ -1493,6 +1519,7 @@ fn every_publishing_job_waits_for_the_mac_release_job() {
             let uses = step["uses"].as_str().unwrap_or_default();
             run.contains("gh release upload")
                 || run.contains("cargo publish")
+                || run.contains("publish-crate.sh")
                 || uses.starts_with("taiki-e/upload-rust-binary-action")
                 || uses.starts_with("pypa/gh-action-pypi-publish")
         })
@@ -1622,12 +1649,23 @@ fn darwin_release_is_arm64_only_and_proved_natively_on_the_macos_lane() {
     let release: serde_json::Value =
         serde_saphyr::from_str(&read(&root.join(".github/workflows/release.yml"))).unwrap();
     let steps = release["jobs"]["darwin"]["steps"].as_array().unwrap();
-    let targets: Vec<&str> = steps
+    // The job installs the rust-toolchain.toml toolchain, whose one Apple target
+    // is arm64.
+    assert!(
+        steps
+            .iter()
+            .any(|s| s["run"].as_str() == Some("rustup toolchain install")),
+        "release.yml's darwin job installs the pinned toolchain"
+    );
+    let pin: toml::Value = toml::from_str(&read(&root.join("rust-toolchain.toml"))).unwrap();
+    let apple: Vec<&str> = pin["toolchain"]["targets"]
+        .as_array()
+        .unwrap()
         .iter()
-        .filter_map(|s| s["with"]["targets"].as_str())
-        .flat_map(|t| t.split(','))
+        .filter_map(|t| t.as_str())
+        .filter(|t| t.ends_with("-apple-darwin"))
         .collect();
-    assert_eq!(targets, ["aarch64-apple-darwin"]);
+    assert_eq!(apple, ["aarch64-apple-darwin"]);
     let temp = tempfile::tempdir().unwrap();
 
     // The builder refuses Intel macOS before compiling anything.
