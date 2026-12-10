@@ -53,7 +53,7 @@ fn a_missing_or_empty_credential_is_refused_naming_each_one() {
 
 #[test]
 #[ignore = "paid live tier: run by the llmlint-test-live project's `live` target"]
-fn the_released_binary_runs_with_a_credential_present() {
+fn the_local_build_runs_with_a_credential_present() {
     credential(|n| std::env::var(n).ok()).unwrap_or_else(|e| panic!("{e}"));
     let out = Command::new(built("llmlint-test"))
         .arg("--version")
