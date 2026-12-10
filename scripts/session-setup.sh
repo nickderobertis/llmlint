@@ -11,11 +11,14 @@
 #
 # The detached job runs `scripts/setup.sh`, which ensures `just` and the
 # toolchain, and only then hands the *released* llmlint to `just setup-llmlint`,
-# the one installer for it. A lock directory under .dev/ (mkdir is atomic on every
-# platform, where `flock` does not ship with macOS) keeps two sessions started
-# together from provisioning twice: the hook takes it before launching the job,
-# so a second hook finds it held and launches nothing, and the job records its
-# pid in it and releases it on exit. Its log is .dev/setup.log.
+# the one installer for it. A lock file, .dev/provision.lock, keeps two sessions
+# started together from provisioning twice: the hook creates it before launching
+# the job, so a second hook finds it held and launches nothing, and the job
+# writes its pid into it and removes it on exit. It is created with bash's own
+# noclobber (open with O_EXCL), so exactly one creator succeeds whatever the
+# platform: `flock` does not ship with macOS, and `mkdir` is no lock where it is
+# uutils' (Ubuntu 26.04), which reports success when it loses the race to create
+# a directory. Its log is .dev/setup.log.
 #
 # Escape hatches:
 #   CI / GITHUB_ACTIONS      — do nothing (the runner provisions its own tools).
@@ -51,17 +54,20 @@ fail() {
 # the hook with its cause.
 take_lock() {
   local holder why
-  if ! why="$(mkdir "$LOCK" 2>&1)"; then
-    [ -d "$LOCK" ] || fail "cannot create $LOCK ($why); make $ROOT/.dev writable, then start a new session"
-    [ -e "$LOCK/pid" ] || return 1
-    holder="$(cat "$LOCK/pid")" || fail "cannot read $LOCK/pid (above); delete $LOCK, then start a new session"
+  if ! why="$({
+    set -C
+    : >"$LOCK"
+  } 2>&1)"; then
+    [ -e "$LOCK" ] || fail "cannot create $LOCK ($why); make $ROOT/.dev writable, then start a new session"
+    holder="$(cat "$LOCK")" || fail "cannot read $LOCK (above); delete it, then start a new session"
+    [ -n "$holder" ] || return 1
     case "$holder" in
-      '' | *[!0-9]* | 0) fail "$LOCK/pid holds '$holder', not a process id; delete $LOCK, then start a new session" ;;
+      *[!0-9]* | 0) fail "$LOCK holds '$holder', not a process id; delete it, then start a new session" ;;
     esac
     if kill -0 "$holder" 2>/dev/null; then
       return 1
     fi
-    rm -rf "$LOCK" || fail "cannot remove the stale lock $LOCK; delete it, then start a new session"
+    rm -f "$LOCK" || fail "cannot remove the stale lock $LOCK; delete it, then start a new session"
     # Start over: another hook may have replaced the stale lock first.
     take_lock
     return
@@ -70,8 +76,8 @@ take_lock() {
 
 # The detached job, launched only by the hook that took $LOCK for it.
 provision() {
-  trap 'rm -rf "$LOCK"' EXIT
-  echo "$$" >"$LOCK/pid" || fail "cannot write $LOCK/pid; make $ROOT/.dev writable, then start a new session"
+  trap 'rm -f "$LOCK"' EXIT
+  echo "$$" >"$LOCK" || fail "cannot write its pid to $LOCK; make $ROOT/.dev writable, then start a new session"
   exec >"$LOG" 2>&1 || fail "cannot write $LOG; make $ROOT/.dev writable, then run: just setup"
   if ! _check_ready; then
     bash scripts/setup.sh || fail "scripts/setup.sh failed (above), so llmlint was not installed; fix it and run: just setup"
