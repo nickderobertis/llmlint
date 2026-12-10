@@ -66,68 +66,23 @@ unrouted job fails the routing test.
 release-plz needs the `RELEASE_PLZ_TOKEN` PAT (a `GITHUB_TOKEN` tag would not
 retrigger release.yml); the workflow no-ops until the secret exists.
 
-- **crates.io publish**: `release.yml`'s `publish-crate` job runs
-  `cargo publish --locked` whenever the `CARGO_REGISTRY_TOKEN` secret is set (the
-  `guard` job gates it). It is gated on the release `verdict` job but independent of
-  the binary `upload` matrix, so a flaky per-platform upload never blocks the
-  immutable crate publish and vice versa. A `verify-crate` job then polls the
-  crates.io sparse index for the new version and `cargo install`s + smoke-tests
-  it from the registry — a post-publish sanity check (a failure means a broken
-  release, not a blocked publish).
-- **PyPI wheels**: maturin `bin` bindings (`pyproject.toml`) wrap the prebuilt
-  binary in per-platform wheels (the ruff/uv pattern) so `pip install llmlint-cli`
-  is a seconds-fast binary install — the quickest trustworthy path where package
-  registries are reachable but github.com is not. The PyPI *package* is
-  `llmlint-cli` (PyPI rejected `llmlint` as too similar to an existing project);
-  the installed *binary* is still `llmlint` (named by the Cargo bin target). It
-  **depends on `oneharness-cli`** (the same prebuilt-wheel pattern for the
-  oneharness runtime prerequisite), so one pip install is a complete working
-  setup; the dependency floor mirrors `oneharness::MIN_VERSION`
-  (`src/io/oneharness.rs`) — bump both together when the floor moves. `build-wheels` in `release.yml`
-  mirrors the binary `upload` matrix (manylinux via `PyO3/maturin-action`) and
-  runs unconditioned so a packaging break reddens the release even before
-  publishing is activated; `publish-pypi` + `verify-pypi` gate on the
-  `PYPI_PUBLISH` repository **variable** (Trusted Publishing is keyless, so
-  there is no secret whose presence could self-activate it like
-  `CARGO_REGISTRY_TOKEN`). One-time setup: create the PyPI project with this
-  repo + `release.yml` as its Trusted Publisher, then set `PYPI_PUBLISH=true`.
-  Trusted Publishing auto-generates PEP 740 attestations (the same Sigstore
-  provenance as the release assets). Name/version/description stay
-  single-sourced from `Cargo.toml` (`dynamic = ["version"]`); release-plz
-  remains the only version driver.
-- **Release signing + mirror-configurable install**: the `upload` job attaches a
-  keyless [Sigstore](https://www.sigstore.dev/) build-provenance attestation to
-  each archive (`actions/attest-build-provenance`, bound to the GitHub Actions
-  OIDC identity — `id-token: write` + `attestations: write`, no secret/key) **and
-  publishes the bundle as a release asset** (`llmlint-<tag>-<target>.sigstore.json`,
-  from the step's `bundle-path` output). Shipping the bundle — not relying on
-  GitHub's attestation API — is what lets `scripts/install.sh`, pointed at a
-  release-proxy mirror (`LLMLINT_RELEASE_BASE_URL` / `--base-url`) for the archive,
-  verify integrity **offline** against a root the mirror does not control:
-  `cosign verify-blob-attestation --new-bundle-format --bundle …` (preferred,
-  vendor-neutral, no GitHub API — the trusted digest is the *signed* attestation
-  subject, so no checksum file is consulted on this path), else
-  `sigstore verify github --offline --repository …` (the official Python client,
-  `pip install sigstore` — the registry-only bootstrap for hosts that cannot
-  reach github.com at all; repo-pinned rather than workflow-pinned), else
-  `gh attestation verify … --bundle …`, else the `.sha256` fetched from an
-  independent root (default **canonical GitHub**; `LLMLINT_CHECKSUM_BASE_URL`
-  overrides it). The checksum fallback **refuses a mirror-origin checksum**
-  (`sum_trusted`): a checksum sharing the archive's mirror origin is no trust root
-  — the mirror would serve a matching tampered checksum — so with no verifier and
-  no independent checksum root the install aborts rather than trust the mirror to
-  vouch for itself. Verification otherwise fails safe: any verifier/tooling error
-  falls through to the next root, and it aborts only when nothing independent can
-  vouch for the archive (a real tamper is still rejected). The cosign identity is
-  pinned to the release workflow (`PROVENANCE_IDENTITY_RE` + `OIDC_ISSUER` +
-  `PROVENANCE_TYPE` = SLSA provenance v1, in `install.sh`). The `verify-attestation`
-  job in `release.yml` keeps those invocations honest: on every real release it
-  installs cosign (`sigstore/cosign-installer`, pinned `>= 2.4.0` for
-  `--new-bundle-format`) and sigstore-python (`pip install sigstore`, pinned) and
-  runs the **exact** `install.sh` commands against a just-published archive +
-  bundle, so a flag/predicate mismatch reddens the release instead of silently
-  degrading users to the checksum fallback. The
-  attestation `subject-path` names the archive the
-  `taiki-e/upload-rust-binary-action` step leaves in the workspace
-  (`llmlint-<tag>-<target>.<ext>`), so keep the matrix `ext` in sync with the
-  targets when the build matrix changes.
+- **crates.io**: `publish-crate` self-activates on the `CARGO_REGISTRY_TOKEN`
+  secret and depends on the `verdict` job only, never on the binary `upload`
+  matrix, so a flaky platform upload and the immutable crate publish never block
+  each other. `verify-crate` installs the published version from the registry: a
+  failure there means a broken release, not a blocked publish.
+- **PyPI** (`llmlint-cli`; PyPI rejected `llmlint`): its dependency on
+  `oneharness-cli` mirrors `oneharness::MIN_VERSION`, so bump both together.
+  `build-wheels` runs unconditioned, so a packaging break reddens a release before
+  publishing is activated. Publishing gates on the `PYPI_PUBLISH` repository
+  variable, not a secret, because Trusted Publishing is keyless. Version and
+  metadata stay single-sourced from `Cargo.toml`; release-plz is the only version
+  driver.
+- **Signing**: each archive's Sigstore bundle ships as a release asset, not only
+  through GitHub's attestation API, because that is what lets `install.sh` verify
+  a mirror's archive offline against a root the mirror does not control.
+  `verify-attestation` runs `install.sh`'s exact verifier commands against a
+  just-published archive, so a flag or predicate drift reddens the release instead
+  of silently dropping users to the checksum fallback. The attestation
+  `subject-path` names the upload action's archive, so keep the matrix `ext` in
+  step with the targets.
