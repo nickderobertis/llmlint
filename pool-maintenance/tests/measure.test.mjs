@@ -1,7 +1,7 @@
 // pool-maintenance/measure.sh's refusals, which it makes before anything
-// builds: run outside onebudgetspec, or with a pruner off the justfile's pin.
+// builds: run outside onebudgetspec, or with a pruner off pins.sh's pin.
 // The script runs from a scratch copy of the repository's measure.sh and
-// justfile; only the off-pin pruner is a stand-in. The real build-and-prune
+// pins.sh; only the off-pin pruner is a stand-in. The real build-and-prune
 // journey drives real cargo and the real pruner, so it is the
 // pool-maintenance-host project's (pool-maintenance/host/). Windows is
 // skipped: onevcs pool maintenance runs on Unix hosts.
@@ -30,7 +30,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "llmlint-pool-"));
   mkdirSync(join(dir, "pool-maintenance"));
   copyFileSync(join(REPO, "pool-maintenance/measure.sh"), join(dir, "pool-maintenance/measure.sh"));
-  copyFileSync(join(REPO, "justfile"), join(dir, "justfile"));
+  copyFileSync(join(REPO, "pool-maintenance/pins.sh"), join(dir, "pool-maintenance/pins.sh"));
 });
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -43,14 +43,14 @@ unix("run outside onebudgetspec it refuses before anything builds", () => {
   expect(existsSync(join(dir, "target"))).toBe(false);
 });
 
-unix("a pruner off the justfile's pin is refused, naming the fix, before anything builds", () => {
+unix("a pruner off pins.sh's pin is refused, naming the fix, before anything builds", () => {
   const bin = join(dir, "stand-in");
   mkdirSync(bin);
   writeFileSync(join(bin, "cargo-prune-superseded"), "#!/bin/sh\necho 'cargo-prune-superseded 0.0.1'\n");
   chmodSync(join(bin, "cargo-prune-superseded"), 0o755);
-  const want = readFileSync(join(REPO, "justfile"), "utf8").match(/^prune-superseded-version := "([^"]+)"/m)[1];
+  const want = readFileSync(join(REPO, "pool-maintenance/pins.sh"), "utf8").match(/^PRUNE_SUPERSEDED_VERSION="([^"]+)"/m)[1];
   const r = measure({ ONEBUDGETSPEC_RESULT: join(dir, "result.json"), PATH: `${bin}${delimiter}${process.env.PATH}` });
   expect(r.code, r.out).toBe(1);
-  expect(r.out).toContain(`is 'cargo-prune-superseded 0.0.1', but the justfile pins ${want}; run just bootstrap.`);
+  expect(r.out).toContain(`is 'cargo-prune-superseded 0.0.1', but pool-maintenance/pins.sh pins ${want}; run just bootstrap.`);
   expect(existsSync(join(dir, "target"))).toBe(false);
 });

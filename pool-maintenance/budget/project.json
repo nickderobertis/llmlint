@@ -1,0 +1,33 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "pool-maintenance-budget",
+  "//": "The budget of this repository's declared pool maintenance: budgets.yaml, whose one host-labelled budget runs ../measure.sh (one steady-state pass of maintain.sh, timed after the workspace is built twice). That build is why it is its own project with no edges: `check` runs every affected project's budgets-host, and this project's inputs are only what moves its figure — the measurement, the declared pass and its pins (pool-maintenance/*.sh), onevcs.toml, and the build configuration it times (.cargo/config.toml, rust-toolchain.toml) — so an ordinary change never pays for its two builds. measure.sh stays in pool-maintenance/ beside the offline journeys that hold it, which this project must not carry: their coverage inputs would select it.",
+  "projectType": "application",
+  "tags": [
+    "type:external"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/pool-maintenance/*.sh",
+      "{workspaceRoot}/onevcs.toml",
+      "{workspaceRoot}/.cargo/config.toml",
+      "{workspaceRoot}/rust-toolchain.toml",
+      "sharedGlobals"
+    ]
+  },
+  "targets": {
+    "budgets-host": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "parallelism": false,
+      "inputs": [
+        "default"
+      ],
+      "options": {
+        "command": "onebudgetspec check pool-maintenance/budget/budgets.yaml --label host"
+      },
+      "//": "Runs alone (parallelism false): measure.sh builds, lists, backdates and prunes the shared target/, so a task compiling into it beside the measurement would vanish files from its listings, skew its before/after comparison and its timing, and could have entries it is using pruned. tools/tests/exclusive-targets.test.mjs holds the setting."
+    }
+  }
+}

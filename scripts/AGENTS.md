@@ -24,9 +24,20 @@ needs no project or edge of its own.
 
 ## Workflow lint (`scripts/lint-workflows.sh`, `scripts/install-actionlint.sh`)
 
-These scripts' journeys run the real scripts with real `curl`/`tar`/`install`;
-only what a test cannot own is stood in — the host (`uname`), rhysd's release
-server (a local release tree over `file://`), and, where the journey is about
-how the lint script treats actionlint's answer, the `actionlint` binary itself.
-The installer's supported-platform matrix is read from the script, so the pin
-file and the journeys cannot drift from what it can choose.
+Their journeys stand in only what a test cannot own: the host (`uname`),
+rhysd's release server, and, where the journey is about how the lint script
+treats actionlint's answer, the `actionlint` binary.
+
+## Setup and the session hook
+
+- `just setup` (or `./scripts/setup.sh` on a machine with no `just`) is
+  idempotent and stamped (`.dev/setup.stamp`); `scripts/setup-lib.sh`
+  (`REQUIRED_BINS` + a fingerprint of the toolchain and tool pins) is the one
+  source of "ready", so bumping a pin invalidates the stamp. Setup checks for
+  Node and Ruby but does not install them.
+- The Claude Code **SessionStart hook** (`session-setup.sh`) never blocks the
+  session: it runs the fast `setup-check` and, when not ready, launches `just
+  setup` detached. It also puts the **released** llmlint on PATH for dogfooding
+  (pip-installing `llmlint-cli` into `.dev/llmlint-venv`, which works where
+  github.com is blocked but PyPI is not). `LLMLINT_NO_AUTO_SETUP=1` only advises;
+  `LLMLINT_SKIP_SETUP=1` does nothing.

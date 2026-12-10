@@ -882,7 +882,7 @@ fn the_sweep_jobs_the_verdict_reads_are_ci_yml_s_gate_and_cross() {
     let declared: Vec<String> = serde_saphyr::from_str(line).unwrap();
     let mut expected = ci_contexts("gate");
     expected.extend(ci_contexts("cross-macos"));
-    expected.extend(ci_contexts("cross"));
+    expected.extend(ci_contexts("cross-windows"));
     assert_eq!(declared, expected);
 }
 

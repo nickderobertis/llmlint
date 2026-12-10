@@ -67,8 +67,9 @@ indicatif = { workspace = true, features = ["in_memory"] }
 # `main` by path, `include_str!`/`CARGO_MANIFEST_DIR` read `assets/` beside this
 # file, and maturin (`pyproject.toml`) and `cargo install --path .`/`--git` name
 # the root. The members are the test, fixture, bench and tooling crates, all
-# `publish = false`; each has a `project.json` beside its `Cargo.toml` (the Nx
-# project graph — see AGENTS.md "Stack and composition").
+# `publish = false`; each has a `project.json` beside its `Cargo.toml` (this
+# package's is src/project.json) — the Nx project graph, see AGENTS.md "Stack and
+# composition".
 members = [
     "tests/mock-oneharness",
     "tests/e2e",
@@ -82,6 +83,11 @@ members = [
     "screenshots",
     ".github",
 ]
+# llmlint-test is a Cargo workspace of its own, with its own Cargo.lock, so its
+# dependencies never enter this lockfile or an install of llmlint (AGENTS.md,
+# "Stack and composition").
+# llmlint: ignore[crates_stay_in_one_cargo_workspace] a separate workspace keeps llmlint's releases and its dependency updates independent of llmlint-test (AGENTS.md, Stack and composition)
+exclude = ["llmlint-test"]
 resolver = "2"
 
 [workspace.package]

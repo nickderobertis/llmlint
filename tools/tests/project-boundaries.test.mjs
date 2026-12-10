@@ -3,7 +3,7 @@
 // llmlint: ignore-file[shell_test_tiers_stay_split] these tests are offline and hermetic: they run the boundary checker and Nx's own graph resolution (the gate's orchestrator, installed from bun.lock) and cargo metadata --offline over scratch or the real workspace; nothing reaches a network, and the files they read are this project's inputs, so a separate project would be selected by exactly the same edits
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -211,4 +211,51 @@ test.skipIf(process.platform === "win32")("cargo metadata whose packages fall sh
   const r = check(none, cargoAnswering(none, (m) => ({ ...m, workspace_members: [] })));
   expect(r.code).toBe(1);
   expect(r.stderr).toContain("returned no workspace_members list");
+});
+
+test("the root package's project may sit in src/, so it owns only what it compiles", () => {
+  const dir = workspace();
+  rmSync(join(dir, "project.json"));
+  writeFileSync(join(dir, "src/project.json"), JSON.stringify({ name: "app", tags: ["type:app"] }));
+  expect(check(dir).code).toBe(0);
+  // A member other than the root package gets no such fallback.
+  rmSync(join(dir, "e2e/project.json"));
+  mkdirSync(join(dir, "e2e/src"), { recursive: true });
+  writeFileSync(join(dir, "e2e/src/project.json"), JSON.stringify({ name: "app-e2e", tags: ["type:e2e"], implicitDependencies: ["app"] }));
+  const r = check(dir);
+  expect(r.code).toBe(1);
+  expect(r.stderr).toContain("Cargo member app-e2e (e2e/Cargo.toml) has no project.json beside it.");
+});
+
+// The llmlint-test projects as the repository declares them (name, tags, edges),
+// placed in a scratch workspace beside the root package.
+const LLMLINT_TEST_PROJECTS = ["llmlint-test", "llmlint-test/tests/e2e", "llmlint-test/tests/live"];
+const declared = (dir) => JSON.parse(readFileSync(join(REPO, dir, "project.json"), "utf8"));
+
+test("the llmlint-test projects carry their tags and are admitted with their edges", () => {
+  expect(LLMLINT_TEST_PROJECTS.map((d) => [declared(d).name, declared(d).tags])).toEqual([
+    ["llmlint-test", ["type:app"]],
+    ["llmlint-test-e2e", ["type:e2e"]],
+    ["llmlint-test-live", ["type:live"]],
+  ]);
+  const dir = workspace();
+  writeFileSync(join(dir, "e2e/project.json"), JSON.stringify({ name: "llmlint-mock-oneharness", tags: ["type:fixture"], implicitDependencies: ["llmlint"] }));
+  writeFileSync(join(dir, "project.json"), JSON.stringify({ name: "llmlint", tags: ["type:app"] }));
+  for (const d of LLMLINT_TEST_PROJECTS) {
+    const { name, tags, implicitDependencies } = declared(d);
+    mkdirSync(join(dir, d), { recursive: true });
+    writeFileSync(join(dir, d, "project.json"), JSON.stringify({ name, tags, implicitDependencies }));
+  }
+  const r = check(dir);
+  expect(r.stderr).toBe("");
+  expect(r.code).toBe(0);
+  // llmlint-test (type:app) may depend on no expensive project: its own suites,
+  // or any of llmlint's.
+  for (const [target, tag] of [["llmlint-test-e2e", "type:e2e"], ["llmlint-test-live", "type:live"]]) {
+    const { name, tags } = declared("llmlint-test");
+    writeFileSync(join(dir, "llmlint-test/project.json"), JSON.stringify({ name, tags, implicitDependencies: [target] }));
+    const bad = check(dir);
+    expect(bad.code, target).toBe(1);
+    expect(bad.stderr).toContain(`llmlint-test (type:app) may not depend on ${target} (${tag})`);
+  }
 });

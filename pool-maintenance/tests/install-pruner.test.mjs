@@ -6,11 +6,13 @@
 // asked for. Windows is skipped: the stand-ins are shell scripts.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
 const REPO = resolve(import.meta.dir, "../..");
+// A pin from pool-maintenance/pins.sh (`NAME="value"`).
+const pin = (name) => readFileSync(join(REPO, "pool-maintenance/pins.sh"), "utf8").match(new RegExp(`^${name}="([^"]+)"`, "m"))[1];
 const SCRIPT = join(REPO, "pool-maintenance/install-pruner.sh");
 const unix = test.skipIf(process.platform === "win32");
 let dir, bin, cargoBin, log;
@@ -29,9 +31,9 @@ function calls() {
   return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
 }
 
-function install(args, { cargoExit = 0, path } = {}) {
+function install(args, { cargoExit = 0, path, script = SCRIPT } = {}) {
   const env = { ...process.env, PATH: path ?? [bin, cargoBin, "/usr/bin", "/bin"].join(delimiter), CALLS: log, CARGO_BIN: cargoBin, CARGO_EXIT: String(cargoExit) };
-  const r = spawnSync("bash", [SCRIPT, ...args], { cwd: dir, encoding: "utf8", env });
+  const r = spawnSync("bash", [script, ...args], { cwd: dir, encoding: "utf8", env });
   if (r.error) throw r.error;
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 }
@@ -107,20 +109,29 @@ unix("an install shadowed by another pruner earlier on PATH fails, naming the fi
 });
 
 unix("malformed pins are refused before anything is installed", () => {
-  for (const args of [[], ["0.1"], ["0.1.1", "stable"], ["latest", "1.97.1"]]) {
+  for (const args of [["0.1"], ["0.1.1", "stable"], ["latest", "1.97.1"]]) {
     const r = install(args);
     expect(r.code, `${args}: ${r.out}`).toBe(2);
-    expect(r.out).toContain("usage: install-pruner.sh <version> <rust-toolchain>");
+    expect(r.out).toContain("usage: install-pruner.sh [<version> <rust-toolchain>]");
   }
   expect(calls()).toEqual([]);
 });
 
-unix("just bootstrap installs the justfile's pins", () => {
-  const just = readFileSync(join(REPO, "justfile"), "utf8");
-  const pin = (name) => just.match(new RegExp(`^${name} := "([^"]+)"`, "m"))[1];
-  const r = spawnSync("just", ["--dry-run", "bootstrap"], { cwd: REPO, encoding: "utf8" });
-  expect(r.status, r.stderr).toBe(0);
-  expect(r.stderr.split("\n")).toContain(
-    `bash pool-maintenance/install-pruner.sh ${pin("prune-superseded-version")} ${pin("prune-superseded-rust")}`,
-  );
+unix("with no arguments (as just bootstrap runs it) it installs pins.sh's pins", () => {
+  const r = install([]);
+  expect(r.code, r.out).toBe(0);
+  expect(calls()).toEqual([
+    `rustup toolchain install --profile minimal ${pin("PRUNE_SUPERSEDED_RUST")}`,
+    `cargo +${pin("PRUNE_SUPERSEDED_RUST")} install --locked cargo-prune-superseded --version ${pin("PRUNE_SUPERSEDED_VERSION")}`,
+  ]);
+});
+
+unix("with no arguments and no readable pins.sh it exits 2 naming the file and its recovery, and installs nothing", () => {
+  const copy = join(dir, "pool-maintenance");
+  mkdirSync(copy);
+  copyFileSync(SCRIPT, join(copy, "install-pruner.sh"));
+  const r = install([], { script: join(copy, "install-pruner.sh") });
+  expect(r.code, r.out).toBe(2);
+  expect(r.out).toContain("install-pruner: cannot read pool-maintenance/pins.sh; restore it from git");
+  expect(calls()).toEqual([]);
 });

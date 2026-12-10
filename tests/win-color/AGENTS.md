@@ -11,17 +11,14 @@ prints bare ANSI as `<-[31m` garbage. llmlint routes its report through anstream
 `AutoStream` (enable VT, else translate to Win32 console attribute calls) so it
 renders; this tier proves that end result.
 
-- **What it covers that nothing else does:** a *real Windows console* interpreting
-  llmlint's color. `tests/win-color/win-console-color.ps1` drives the **release binary**
-  against the **mock-oneharness fixture** (`screenshots/fixture/`, no model/network/
-  cost — deterministic) with `--color always` into a freshly created console screen
-  buffer, then reads the buffer back with `ReadConsoleOutput` and asserts the per
-  -cell *attributes*: the `FAIL` label is red, `PASS` is green, and no cell holds a
-  raw ESC (0x1b). A pre-`AutoStream` build (bare ANSI to a fresh buffer, VT off)
-  leaves raw escapes in the cells and fails here.
+- **What it covers that nothing else does:** a *real Windows console*
+  interpreting llmlint's color — the release binary against the mock-oneharness
+  fixture, read back cell by cell. A pre-`AutoStream` build (bare ANSI, VT off)
+  leaves raw escapes in the buffer and fails here.
 - **It is a gate, not informational.** A Windows rendering regression is a hard
   failure. Run it with `just win-color`; CI runs it on `windows-latest`
   (`.github/workflows/win-color.yml`). It needs no harness CLI, auth, or
-  oneharness — only the binary + the fixture — so unlike the live tier it is free
-  and runs on every PR.
+  oneharness — only the binary + the fixture — so unlike the live tier it is free;
+  it runs on every PR whose change selects the `win-color` project (the
+  workflow's `route` job).
 

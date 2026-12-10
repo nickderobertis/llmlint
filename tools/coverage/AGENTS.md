@@ -50,6 +50,14 @@ binary and the fixture they drive.
   that shares the name never counts.
 - `LLMLINT_COVERAGE=off` runs the command unmeasured and skips `install` and
   `report`, as it does for `coverage.sh`.
+- **Why the shell floor is 50%, not 95%**: the gate cannot run most of what is
+  left — `scripts/install.sh` (POSIX `sh`, which bashcov does not trace, with no
+  journey yet), the network provisioning in `session-setup.sh`,
+  `setup-llmlint.sh` and `setup.sh`'s installs (a journey runs `setup.sh` only
+  against stand-in tools), the paid live tier, the PyPI network tier, and the
+  bench and screenshot harnesses past their input checks (they need hyperfine,
+  valgrind, samply or freeze). Host-dependent branches (the architecture `case`
+  arms, which tools are present) are the point of headroom, since CI runs x86_64.
 [//]: # "llmlint: ignore-block[agents_md_durable_and_terse] the manager who approved the 50% shell floor required this measurement and its per-script table to be recorded in AGENTS.md beside the floor, as create-repo's bash reference requires the reason for a lowered shell bar to be: it is the evidence the lowered floor rests on, not a report the driver regenerates, and it moves only with the floor"
 - **The measurement behind the 50% floor.** The floor was approved against
   51.81% (1057/2040). Re-taken on the finished tree of the change that set it

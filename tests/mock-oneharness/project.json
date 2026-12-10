@@ -9,6 +9,13 @@
   "implicitDependencies": [
     "llmlint"
   ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rust"
+    ]
+  },
   "targets": {
     "format": {
       "executor": "nx:run-commands",

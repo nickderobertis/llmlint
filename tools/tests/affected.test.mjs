@@ -26,6 +26,10 @@ function nx(args) {
 
 /** The projects the affected tier selects when only `file` changed. */
 const affected = (file) => nx(["show", "projects", "--affected", `--files=${file}`, "--json"]).trim();
+// The workspace project depends on no project; it is touched by what its checks
+// read — every shell script and workflow (its gate tests hold them under shfmt,
+// shellcheck and actionlint) and every project definition and manifest.
+const andWorkspace = (projects) => [...projects, "workspace"].sort();
 const selected = (file) => JSON.parse(affected(file)).sort();
 
 // Every project that depends on `project`, directly or through another,
@@ -73,7 +77,7 @@ test("an edit to the root crate selects it and every project depending on it", (
 
 test("only an edit to the coverage driver selects its self-tests, and it re-runs the gate", () => {
   const got = selected("tools/coverage/coverage.sh");
-  expect(got).toEqual(dependents("coverage-driver"));
+  expect(got).toEqual(andWorkspace(dependents("coverage-driver")));
   expect(got).toContain("coverage");
   for (const p of ["llmlint", "llmlint-e2e"]) expect(got).not.toContain(p);
   for (const file of ["src/main.rs", "tests/e2e/main.rs", "tools/coverage/gate/project.json"]) {
@@ -82,13 +86,16 @@ test("only an edit to the coverage driver selects its self-tests, and it re-runs
 });
 
 test("an edit to a shared script or workflow selects exactly its consumers", () => {
+  // The Nx wrappers are also read by github-workflows' routing journeys, which
+  // run the real gate recipes through them (a named input, not an edge).
   const script = selected("scripts/nx-base.sh");
-  expect(script).toEqual(dependents("repo-tooling"));
+  expect(script).toEqual(andWorkspace([...dependents("repo-tooling"), "github-workflows"]));
   // github-workflows (the macOS routing and budget proofs) has no edge: its test
   // names every .github file as an input, and Nx counts that as touching it, so
   // a workflow edit selects it beside ci-workflows' consumers and nothing else.
   const workflow = selected(".github/workflows/ci.yml");
-  expect(workflow).toEqual([...dependents("ci-workflows"), "github-workflows"].sort());
+  // release-targets reads every workflow too, as a named input rather than an edge.
+  expect(workflow).toEqual(andWorkspace([...dependents("ci-workflows"), "github-workflows", "release-targets"]));
   for (const file of ["release-targets.toml", "pyproject.toml", "screencomp.toml"]) expect(selected(file), file).toContain("github-workflows");
   expect(selected("src/main.rs")).not.toContain("github-workflows");
   for (const got of [script, workflow]) {
@@ -102,7 +109,7 @@ test("an edit to a sourced shell library selects the project of every script sou
   // holds that); the edit must also re-run the merged shell coverage verdict.
   for (const [lib, project] of [["scripts/setup-lib.sh", "repo-tooling"], ["tests/live/live-lib.sh", "live"]]) {
     const got = selected(lib);
-    expect(got, lib).toEqual(dependents(project));
+    expect(got, lib).toEqual(andWorkspace(dependents(project)));
     expect(got, lib).toContain("shell-coverage");
   }
   // The toolchain wrapper has no consumers by edge (bench and live may depend on

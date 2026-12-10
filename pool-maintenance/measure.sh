@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# The measurement behind pool-maintenance/budgets.yaml's
+# The measurement behind pool-maintenance/budget/budgets.yaml's
 # llmlint-pool-maintenance-seconds: how long one steady-state pass of the
-# declared pool maintenance (the justfile's `pool-maintenance` recipe, which
-# onevcs.toml names) takes. `onebudgetspec check` runs it with
-# ONEBUDGETSPEC_RESULT set, and the figure is the pruner's own report of the
+# declared pool maintenance (maintain.sh, which onevcs.toml names) takes.
+# `onebudgetspec check` runs it with ONEBUDGETSPEC_RESULT set, and the figure is the pruner's own report of the
 # timed pass, (d) below; this script never times or judges anything itself.
 #
 #   (a) one declared pass clears any backlog, after the ordinary build (the
@@ -12,10 +11,10 @@
 #       file and reaches the result only as evidence in the detail, never the
 #       figure.
 #   (b) the workspace's test targets, built that way under a per-package profile
-#       override for every workspace member (`debug = 1`), which gives this
-#       repository's own crates new metadata hashes. Every entry that build
-#       created is backdated past the 2-day window, standing in for one run's
-#       builds since superseded.
+#       override for every workspace member (`debug = 0`, against the `debug = 1`
+#       .cargo/config.toml sets), which gives this repository's own crates new
+#       metadata hashes. Every entry that build created is backdated past the
+#       2-day window, standing in for one run's builds since superseded.
 #   (c) the ordinary build, so each unit's newest build is the ordinary one.
 #   (d) one declared pass, timed by the pruner, which removes (b)'s builds.
 #
@@ -23,8 +22,10 @@
 # is an entry (b) created, and every other entry is still there. The entry
 # lists are left in target/pool-maintenance-measure/ for inspection.
 #
-# The pass builds the workspace twice, so only the pool-maintenance project's
-# budgets-host target (`just budgets-host`) runs it, never `check`.
+# The pass builds the workspace twice, so it runs only in the
+# pool-maintenance-budget project's budgets-host target, which `check` reaches
+# only when that project is affected: its inputs are only what moves this figure
+# (pool-maintenance/*.sh, its budget, onevcs.toml and the build configuration).
 #
 # Exit status: 0 measured; 1 a step failed, or the pass removed something other
 # than (b)'s builds or nothing at all (the message says which); 2 not run by
@@ -49,20 +50,31 @@ if [ -z "${ONEBUDGETSPEC_RESULT:-}" ]; then
 fi
 readonly RESULT="$ONEBUDGETSPEC_RESULT"
 
-for tool in just cargo jq cargo-prune-superseded; do
+for tool in cargo jq cargo-prune-superseded; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool not found on PATH; run just bootstrap (just setup on a bare machine)."
 done
 cd "$ROOT" || fail "cannot enter $ROOT; run it from an intact checkout whose directories you can read and enter."
-want="$(just --evaluate prune-superseded-version)" || fail "the justfile has no prune-superseded-version pin; restore it from git."
+# bash 3.2 (macOS) exits under set -e at a failed `.` before any `||` runs, so the
+# file is tested readable first.
+unreadable_pins="cannot read pool-maintenance/pins.sh; restore it from git."
+[ -r "$ROOT/pool-maintenance/pins.sh" ] || fail "$unreadable_pins"
+# shellcheck source=pool-maintenance/pins.sh
+. "$ROOT/pool-maintenance/pins.sh" || fail "$unreadable_pins"
+want="$PRUNE_SUPERSEDED_VERSION"
 have="$(cargo-prune-superseded --version 2>/dev/null || true)"
 [ "$have" = "cargo-prune-superseded $want" ] \
-  || fail "$(command -v cargo-prune-superseded) is '${have:-<unknown version>}', but the justfile pins $want; run just bootstrap."
-read -r -a targets <<<"$(just --evaluate pool-maintenance-targets)"
-[ "${#targets[@]}" -gt 0 ] || fail "the justfile's pool-maintenance-targets names no target dir; restore it from git."
+  || fail "$(command -v cargo-prune-superseded) is '${have:-<unknown version>}', but pool-maintenance/pins.sh pins $want; run just bootstrap."
+read -r -a targets <<<"$POOL_MAINTENANCE_TARGETS"
+[ "${#targets[@]}" -gt 0 ] || fail "pool-maintenance/pins.sh's POOL_MAINTENANCE_TARGETS names no target dir; restore it from git."
 
-# The builds must land where the declared recipe prunes, whatever the caller's
-# environment says.
+# The builds must land where the declared recipe prunes, and build under the
+# profile .cargo/config.toml declares, whatever the caller's environment says: a
+# CARGO_PROFILE_* override (CI's Rust setup sets CARGO_PROFILE_DEV_DEBUG=0) would
+# make the ordinary build the alternative one, so (b) would supersede nothing.
 unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
+while IFS= read -r var; do
+  unset "$var"
+done < <(compgen -e | grep '^CARGO_PROFILE_' || true)
 
 readonly WORK="${targets[0]}/pool-maintenance-measure"
 { rm -rf "$WORK" && mkdir -p "$WORK"; } \
@@ -105,8 +117,8 @@ builds_removed() {
 # (a) The ordinary build, then the backlog pass, its report kept apart from the
 # figure.
 cargo test --workspace --locked --no-run >&2 || fail "the ordinary build failed (above); fix the build, then re-run."
-ONEBUDGETSPEC_RESULT="$WORK/backlog.json" just pool-maintenance >&2 \
-  || fail "the untimed backlog pass (just pool-maintenance) failed (above); fix what the pruner names, then re-run just budgets-host."
+ONEBUDGETSPEC_RESULT="$WORK/backlog.json" bash "$ROOT/pool-maintenance/maintain.sh" >&2 \
+  || fail "the untimed backlog pass (pool-maintenance/maintain.sh) failed (above); fix what the pruner names, then re-run just budgets-host."
 [ -s "$WORK/backlog.json" ] || fail "the backlog pass wrote no report to $WORK/backlog.json; check the pruner's output above."
 unreadable_backlog="cannot read the backlog pass's report in $WORK/backlog.json as JSON (jq's error above); check the pruner's output above, then re-run just budgets-host."
 backlog_seconds="$(jq -r '.value' "$WORK/backlog.json")" || fail "$unreadable_backlog"
@@ -117,7 +129,7 @@ members="$(cargo metadata --format-version 1 --no-deps --locked | jq -r '.packag
   || fail "cargo metadata failed (above); fix the workspace manifest, then re-run just budgets-host."
 overrides=()
 while IFS= read -r member; do
-  [ -z "$member" ] || overrides+=(--config "profile.dev.package.\"$member\".debug = 1")
+  [ -z "$member" ] || overrides+=(--config "profile.dev.package.\"$member\".debug = 0")
 done <<<"$members"
 [ "${#overrides[@]}" -gt 0 ] || fail "cargo metadata listed no workspace member to rebuild."
 list_entries "$WORK/before-alternative.txt"
@@ -136,9 +148,8 @@ list_entries "$WORK/before-pass.txt"
 compare -23 "$WORK/before-pass.txt" "$WORK/alternative.txt" "$WORK/ordinary.txt"
 
 # (d) The timed pass: the pruner reports the figure to onebudgetspec itself.
-just pool-maintenance >&2 \
-  || fail "the timed pass (just pool-maintenance) failed (above); fix what the pruner names, then re-run just budgets-host."
-[ -s "$RESULT" ] || fail "the timed pass wrote no report to $RESULT; check the pruner's output above."
+bash "$ROOT/pool-maintenance/maintain.sh" >&2 \
+  || fail "the timed pass (pool-maintenance/maintain.sh) failed (above); fix what the pruner names, then re-run just budgets-host."
 list_entries "$WORK/after-pass.txt"
 compare -23 "$WORK/before-pass.txt" "$WORK/after-pass.txt" "$WORK/removed.txt"
 compare -23 "$WORK/ordinary.txt" "$WORK/after-pass.txt" "$WORK/ordinary-lost.txt"

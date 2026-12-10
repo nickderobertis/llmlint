@@ -1,0 +1,83 @@
+{
+  "$schema": "../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-test",
+  "//": "The llmlint-test package: lib llmlint_test + bin llmlint-test, with its unit tests. A Cargo workspace of its own (llmlint-test/Cargo.toml + Cargo.lock, beside the root one; AGENTS.md, Stack and composition), so its sources, manifest and lockfile are this project's alone: an edit to them selects this project and its own suites, never llmlint's. It depends on no project; its e2e suite depends on it and on the llmlint binary it drives. Its inputs are its tree (less the nested e2e and live projects) and the toolchain and lint configuration the clone shares.",
+  "projectType": "application",
+  "tags": [
+    "type:app"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "!{projectRoot}/tests/e2e/**/*",
+      "!{projectRoot}/tests/live/**/*",
+      "sharedGlobals",
+      "rustToolchain"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test --all-targets --locked -- -D warnings"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo build --manifest-path llmlint-test/Cargo.toml -p llmlint-test --bin llmlint-test --locked"
+      },
+      "outputs": [
+        "{workspaceRoot}/target/debug/llmlint-test",
+        "{workspaceRoot}/target/debug/llmlint-test.exe"
+      ],
+      "//": "Produces target/debug/llmlint-test (the clone's shared target dir, .cargo/config.toml), the binary its e2e and live suites spawn."
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test --locked"
+      }
+    },
+    "doc": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo doc --manifest-path llmlint-test/Cargo.toml --no-deps -p llmlint-test --locked",
+        "env": {
+          "RUSTDOCFLAGS": "-D warnings"
+        }
+      }
+    },
+    "budgets": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "[ ! -f llmlint-test/budgets.yaml ] || onebudgetspec check llmlint-test/budgets.yaml --exclude-label host"
+      },
+      "//": "This package's deterministic budgets, once llmlint-test/budgets.yaml exists (the package task adds it); until then there is nothing to check. An empty budget list passes."
+    },
+    "supply-chain": {
+      "inputs": ["default", "{workspaceRoot}/deny.toml"],
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "commands": [
+          "cargo deny --manifest-path llmlint-test/Cargo.toml --workspace --config deny.toml check",
+          "cargo machete llmlint-test"
+        ],
+        "parallel": false
+      },
+      "//": "cargo deny (the root deny.toml policy) and cargo machete over this package's own workspace and lockfile, which the root workspace's supply-chain check never reads. Network-bound, so outside the gate tiers: `just deps-check` and CI's deny job run it when this project is affected."
+    }
+  }
+}

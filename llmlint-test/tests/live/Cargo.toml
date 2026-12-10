@@ -1,0 +1,14 @@
+# llmlint-test's paid live tier: the real llmlint-test, driving real llmlint
+# through real oneharness and an authenticated harness. Its `live` target is
+# outside every gate tier; the gate reaches only its offline checks. Test-only;
+# never published.
+[package]
+name = "llmlint-test-live"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[test]]
+name = "live"
+path = "live.rs"

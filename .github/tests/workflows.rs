@@ -87,10 +87,6 @@ const PR_CONTEXTS: &[&str] = &[
 ];
 // llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
 
-/// The `if:` conditions a contract job may carry: each is true on every
-/// `pull_request` event, so it can never leave the context unreported.
-const PR_TRUE_CONDITIONS: &[&str] = &["github.event_name == 'pull_request'"];
-
 fn workflow_docs() -> Vec<(String, serde_json::Value)> {
     let dir = repo_root().join(".github/workflows");
     let mut docs: Vec<_> = fs::read_dir(&dir)
@@ -185,17 +181,29 @@ fn job_contexts(id: &str, job: &serde_json::Value) -> Vec<String> {
     }
 }
 
-/// Why a job could be skipped on a pull request (its own `if:` or one along its
-/// `needs` chain), or `None` when it always runs once its workflow triggers.
+/// Why a job could leave its context unreported on a pull request, or `None`
+/// when it always reports once its workflow triggers. A single job skipped by its
+/// own `if:` or a skipped `needs` still reports its context, as skipped, which
+/// GitHub counts as passing — that is how ci.yml routes jobs off a change that
+/// cannot reach them. A *matrix* job that is skipped reports only its unexpanded
+/// name, so a matrix contract job may carry no condition along its `needs` chain.
 fn pr_job_gap(jobs: &serde_json::Map<String, serde_json::Value>, id: &str) -> Option<String> {
+    if jobs[id]["strategy"]["matrix"].is_null() {
+        return None;
+    }
+    skippable(jobs, id).map(|why| {
+        format!("job {id} is a matrix job and {why}, so a skip reports only its unexpanded name")
+    })
+}
+
+/// Why a job may be skipped on a pull request (its own `if:` or one along its
+/// `needs` chain), or `None` when it always runs once its workflow triggers.
+fn skippable(jobs: &serde_json::Map<String, serde_json::Value>, id: &str) -> Option<String> {
     let job = &jobs[id];
-    if let Some(cond) = job["if"].as_str() {
-        if cond.trim() == "always()" {
-            return None;
-        }
-        if !PR_TRUE_CONDITIONS.contains(&cond.trim()) {
-            return Some(format!("job {id} is conditioned on `{cond}`"));
-        }
+    match job["if"].as_str().map(str::trim) {
+        Some("always()") => return None,
+        Some("github.event_name == 'pull_request'") | None => {}
+        Some(cond) => return Some(format!("it is conditioned on `{cond}`")),
     }
     let needs: Vec<&str> = match &job["needs"] {
         serde_json::Value::String(n) => vec![n.as_str()],
@@ -204,7 +212,7 @@ fn pr_job_gap(jobs: &serde_json::Map<String, serde_json::Value>, id: &str) -> Op
     };
     needs
         .into_iter()
-        .find_map(|n| pr_job_gap(jobs, n).map(|gap| format!("job {id} needs {n}, and {gap}")))
+        .find_map(|n| skippable(jobs, n).map(|why| format!("it needs {n}, where {why}")))
 }
 
 // llmlint: ignore-block[tests_mirror_real_usage] a drift gate over the committed workflows: GitHub is the only thing that turns them into status checks, which a test run cannot reach, so the workflow files are the interface under test
@@ -234,9 +242,10 @@ fn required_context_workflows_run_when_a_draft_is_ready_for_review() {
 }
 
 /// Every context in the fixed contract is reported, under exactly its name, by a
-/// job that runs on every pull request to `main`: no trigger filter, `if:`, or
-/// `needs` edge can leave one unreported. Read from the committed workflows, so
-/// adding a workflow or a condition is checked against the contract.
+/// job that reports on every pull request to `main` — run, or skipped by the
+/// route, which reports as passing: no trigger filter, nor a condition on a matrix
+/// job, can leave one unreported. Read from the committed workflows, so adding a
+/// workflow or a condition is checked against the contract.
 #[test]
 fn every_required_context_is_reported_on_every_pull_request() {
     let mut reported = std::collections::BTreeMap::new();
@@ -329,71 +338,6 @@ fn notignored_runs_on_pull_requests_outside_the_required_contexts() {
     }
 }
 // llmlint: ignore-end[tests_mirror_real_usage]
-
-/// The pool-maintenance budget (`just budgets-host`, which builds the workspace
-/// twice) runs only after a full-sweep `gate` and on the very tree that gate
-/// swept, and no other job reaches it. A structural assertion stands in for the
-/// end-to-end proof because only GitHub runs a workflow, on a real release PR,
-/// which no test can open; the selection and the checkout are both spelled out
-/// in ci.yml, so reading them is the whole of what that run would decide.
-#[test]
-fn pool_maintenance_budget_runs_after_a_full_sweep_gate_on_its_head() {
-    let docs = workflow_docs();
-    let (_, ci) = docs
-        .iter()
-        .find(|(f, _)| f == "ci.yml")
-        .expect(".github/workflows/ci.yml exists");
-    let gate = &ci["jobs"]["gate"];
-    assert_eq!(
-        gate["outputs"]["tier"].as_str(),
-        Some("${{ steps.tier.outputs.tier }}")
-    );
-    assert_eq!(
-        gate["outputs"]["head"].as_str(),
-        Some("${{ steps.tier.outputs.head }}")
-    );
-    let job = &ci["jobs"]["pool-maintenance-budget"];
-    assert_eq!(job["needs"].as_str(), Some("gate"), "{job:?}");
-    assert_eq!(job["if"].as_str(), Some("needs.gate.outputs.tier == 'all'"));
-    // It only reads the tree it measures: the workflow's read-only grant, with
-    // no job-level widening.
-    assert_eq!(ci["permissions"], serde_json::json!({ "contents": "read" }));
-    assert!(job.get("permissions").is_none(), "{job:?}");
-    let steps = job["steps"].as_array().unwrap();
-    let checkout = steps
-        .iter()
-        .position(|s| s["env"]["HEAD_SHA"].as_str().is_some())
-        .expect("pool-maintenance-budget checks out the gate's head");
-    let step = &steps[checkout];
-    assert_eq!(step["if"].as_str(), Some("needs.gate.outputs.head != ''"));
-    assert_eq!(
-        step["env"]["HEAD_SHA"].as_str(),
-        Some("${{ needs.gate.outputs.head }}")
-    );
-    let run = step["run"].as_str().unwrap();
-    let guard = run.find("^[0-9a-f]{40}$").expect("HEAD_SHA is validated");
-    let fetch = run.find("git checkout --detach \"$HEAD_SHA\"").unwrap();
-    assert!(guard < fetch, "HEAD_SHA is validated before git reads it");
-    let budget = steps
-        .iter()
-        .position(|s| s["run"].as_str() == Some("just budgets-host"))
-        .expect("pool-maintenance-budget runs just budgets-host");
-    assert!(checkout < budget, "the budget runs on the checked-out head");
-
-    for (file, doc) in &docs {
-        for (id, job) in doc["jobs"].as_object().unwrap() {
-            if file == "ci.yml" && id == "pool-maintenance-budget" {
-                continue;
-            }
-            let runs_it = job["steps"].as_array().into_iter().flatten().any(|s| {
-                s["run"]
-                    .as_str()
-                    .is_some_and(|r| r.contains("budgets-host"))
-            });
-            assert!(!runs_it, "{file} job {id} runs the host budgets");
-        }
-    }
-}
 
 /// The `Fingerprint version` workflow schedules the fingerprint-version project's
 /// `version-proof`, which no gate tier selects, so its `paths` filters are the

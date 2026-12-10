@@ -32,10 +32,6 @@ shown refused by name before anything is built.
 
 ## Running
 
-- `just bench` / `just bench-compare` — Criterion timings + base-vs-current diff.
-- `just bench-allocs` — deterministic allocation counts.
-- `just bench-cli` — end-to-end CLI latency (hyperfine; drives the real release
-  binary against the mock-oneharness fixture).
-- `just bench-instructions` — deterministic CLI instruction counts (cachegrind;
-  Linux-only, needs valgrind).
-- `just profile …` — sampling/callgrind profiler to find bottlenecks.
+The `bench*` and `profile` recipes (`just --list`). The CLI benches drive the
+real release binary against the mock-oneharness fixture; instruction counts
+(cachegrind) are Linux-only and the deterministic signal, timings the noisy one.

@@ -27,10 +27,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The projects this change selects, by the gate's own tier (.github/ci-route.mjs,
+  # as ci.yml's policy job runs it): the work below runs only when its project is
+  # among them, and is otherwise skipped.
+  route:
+    name: route (live)
+    runs-on: ubuntu-latest
+    outputs:
+      projects: ${{ steps.route.outputs.projects }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .tool-versions
+      - name: Choose the gate tier
+        id: tier
+        run: bash .github/scripts/ci-gate.sh tier
+      - name: Route the jobs by the projects the change selects
+        id: route
+        env:
+          TIER: ${{ steps.tier.outputs.tier }}
+          BASE: ${{ steps.tier.outputs.base }}
+        run: |
+          if [ "$TIER" = all ]; then
+            node .github/ci-route.mjs --tier all
+          else
+            node .github/ci-route.mjs --tier affected --base "$BASE"
+          fi
+
   live:
-    # Only where the auth secret is available: the canonical repo, and never a
-    # fork PR (forks can't read secrets, and the run would correctly hard-fail).
+    # Only when the change selects the live project, and only where the auth
+    # secret is available: the canonical repo, and never a fork PR (forks can't
+    # read secrets, and the run would correctly hard-fail).
+    needs: route
     if: >-
+      contains(fromJSON(needs.route.outputs.projects), 'live') &&
       github.repository == 'nickderobertis/llmlint' &&
       (github.event_name != 'pull_request' ||
        github.event.pull_request.head.repo.full_name == github.repository)
@@ -44,7 +77,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Install the rust-toolchain.toml toolchain once, before Nx can start several
+      # cargo processes that would each auto-install it and collide.
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:

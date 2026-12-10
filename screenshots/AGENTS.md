@@ -13,28 +13,12 @@ captured text is genuine CLI output; only the judge verdicts are scripted
 (`fixture/verdicts.json`), so there is no model, network, or cost. Each scene is
 rendered to an SVG by [`freeze`](https://github.com/charmbracelet/freeze).
 
-One shot per command, so the gallery documents the whole CLI surface:
-
-- `lint` — the report, with a `view` toggle the gallery flips between three
-  levels of detail:
-  - `default` — the report a user sees: failing rule + locations + summary. The
-    fixture also carries a not-relevant rule, so the summary's `… not relevant`
-    segment shows here.
-  - `verbose` — `-v`, itemizing every rule so PASS (green), SKIP (yellow), and
-    N/A (dim, not relevant) show too. (`default`/`verbose` are colorized via
-    `--color always`; real ANSI.)
-  - `debug` — the oneharness debug view `-v` prints to **stderr**: the exact
-    `oneharness run …` command and the raw result for each judge. This is the
-    only thing the verbose level adds beyond the itemized report (a literal `-vv`
-    is byte-identical to `-v`), so it is its own scene. Plain text, captured from
-    stderr; tall (it embeds the full system prompt per judge).
-- `multi-judge` — the per-judge breakdown a `judges: N` rule prints (each judge's
-  held/violated + rationale). Kept out of the headline `lint` scene so that stays
-  single-judge; driven by its own nested fixture (`fixture/multijudge/`), pinned
-  with `-c` so config discovery never merges it with the main scene. Colorized.
-- `init` — writing a starter config (`wrote llmlint.yml`).
-- `config` — the effective merged config + its sources, as JSON.
-- `doctor` — the oneharness preflight check.
+One shot per command (the scene list is `screenshots.sh`'s), so the gallery
+documents the whole CLI surface. `lint` has three views: the default report,
+`-v` (every rule itemized), and the stderr debug view — its own scene because it
+is the only thing `-v` adds beyond the itemized report. `multi-judge` keeps the
+per-judge breakdown out of the headline scene, with its own fixture pinned by
+`-c` so discovery never merges the two.
 
 **Consistent text size.** Every scene is rendered at a fixed window width
 (`freeze --width 835`, with `--wrap 92` folding the few over-wide lines), so the
@@ -96,11 +80,9 @@ job for the *other* lane is the check on it.
 
 ## Outputs
 
-- `shots/current/<arch>/captures.json` + the SVGs — the capture screencomp reads
-  (gitignored; regenerated). `$SHOTS_OUT` overrides the directory; the reusable
-  workflow exports it per arch lane.
-- `shots/baseline/<arch>.json` — the committed digest baseline (no images).
-- `docs/screenshots/*.svg` — the committed copies embedded in the README.
+The captures (`shots/current/`, gitignored) are regenerated; the committed
+artifacts are the digest baseline per arch lane (`shots/baseline/<arch>.json`,
+no images) and the README's copies in `docs/screenshots/`.
 
 ## The animated demo GIF (`docs/screenshots/demo.gif`)
 
@@ -116,18 +98,10 @@ when the live view's format changes (`src/commands/progress.rs`).
 
 ## Commands
 
-- `just screenshots-tools` — install the pinned `freeze` (needs Go). screencomp
-  is installed separately (see its README); CI installs both itself — `freeze`
-  via `screenshots/ci-install-freeze.sh`, which picks the prebuilt release matching
-  the runner's arch (so the arm64 lane's runner gets an arm64 binary) and pins the
-  same version this recipe does.
-- `just screenshots` — capture (builds the release binaries, writes the shots +
-  the README copies). Quiet on success.
-- `just screenshots-gif` — regenerate the animated demo GIF (needs Python 3 +
-  Pillow). Builds the release binaries, then writes `docs/screenshots/demo.gif`.
-- `just screenshots-bless` — after an **intended** output change, recapture and
-  refresh **this host's** lane, `shots/baseline/<arch>.json` (the arch from
-  `screenshots/host-arch.sh`). Commit it alongside `docs/screenshots/`.
+The `screenshots*` recipes. CI installs `freeze` itself, per runner arch
+(`ci-install-freeze.sh`), at the recipe's pin. After an **intended** output
+change, `just screenshots-bless` refreshes only **this host's** lane; commit it
+with `docs/screenshots/`.
 
 ## The strict gate
 

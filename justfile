@@ -56,17 +56,6 @@ samply-version := "0.13.1"
 # separately — see https://github.com/nickderobertis/screencomp.
 freeze-version := "0.2.2"
 
-# The pool maintenance onevcs runs in this repository's idle warm-pool slots
-# (onevcs.toml names the `pool-maintenance` recipe): cargo-prune-superseded at
-# this release, which `just bootstrap` installs, over these target dirs — every
-# directory this repository's cargo builds write to, repository-relative (the
-# `target-dir` .cargo/config.toml sets). The pruner needs a newer Rust than
-# rust-toolchain.toml pins, so bootstrap builds it with `prune-superseded-rust`
-# (pool-maintenance/install-pruner.sh).
-prune-superseded-version := "0.1.1"
-prune-superseded-rust := "1.97.1"
-pool-maintenance-targets := "target"
-
 # List available recipes.
 default:
     @just --list
@@ -93,19 +82,19 @@ bootstrap:
     bun install --cwd .github --frozen-lockfile
     bash tools/shell/install-shell-tools.sh
     bash tools/coverage/shcov.sh install
-    bash pool-maintenance/install-pruner.sh {{prune-superseded-version}} {{prune-superseded-rust}}
+    bash pool-maintenance/install-pruner.sh
 
 # Remove superseded cargo builds older than 2 days from every target dir, keeping
-# each unit's newest build and every build from the last 2 days (onevcs runs this
-# in idle warm-pool slots; see onevcs.toml).
+# each unit's newest build and every build from the last 2 days: the pass
+# onevcs.toml declares for idle warm-pool slots (pins in pool-maintenance/pins.sh).
 pool-maintenance:
-    @command -v cargo-prune-superseded >/dev/null || { echo "pool-maintenance: cargo-prune-superseded not found on PATH; run just bootstrap" >&2; exit 1; }
-    cargo-prune-superseded --keep-within 2d {{pool-maintenance-targets}}
+    @bash pool-maintenance/maintain.sh
 
-# Every project's host-labelled budgets (the uncached `budgets-host` targets):
-# the pool-maintenance project's pass of the recipe above, timed by
-# pool-maintenance/measure.sh, which builds the workspace twice. So `check` never
-# runs this recipe; CI runs it on the release PR's full sweep.
+# Every project's host-labelled budgets (the uncached `budgets-host` targets),
+# whatever the tier: the pool-maintenance project's pass of the recipe above,
+# timed by pool-maintenance/measure.sh, which builds the workspace twice. `check`
+# runs them only for affected projects, and pool-maintenance's inputs are only
+# what moves that figure, so an ordinary change never pays for its two builds.
 budgets-host:
     @bash scripts/nx run-many --all -t budgets-host
 
@@ -121,23 +110,23 @@ budgets-host:
 check *flags:
     @tier="$(bash scripts/nx-tier.sh "$@")"; \
     if [ "$tier" = all ]; then \
-      bash scripts/nx run-many --all -t format lint lint-workflows build test doc coverage; \
+      bash scripts/nx run-many --all -t format lint lint-workflows build test doc coverage budgets budgets-host; \
     else \
-      bash scripts/nx affected --base="$tier" -t format lint lint-workflows build test doc coverage; \
+      bash scripts/nx affected --base="$tier" -t format lint lint-workflows build test doc coverage budgets budgets-host; \
     fi
-    @just budgets "$@"
+    @[ ! -f budgets.yaml ] || "$(bash scripts/bun.sh path)" x onebudgetspec check budgets.yaml
     @echo "check: ok"
 
-# The onebudgetspec budgets `check` runs at its tier: every affected project's
-# `budgets` target, then the root budgets.yaml when there is one. The
-# host-labelled `budgets-host` targets are `just budgets-host`'s, never check's.
+# The onebudgetspec budgets alone, at a tier: every affected project's `budgets`
+# and host-labelled `budgets-host` targets, then the root budgets.yaml when there
+# is one. `check` runs the same targets in its own Nx invocation.
 [positional-arguments]
 budgets *flags:
     @tier="$(bash scripts/nx-tier.sh "$@")"; \
     if [ "$tier" = all ]; then \
-      bash scripts/nx run-many --all -t budgets; \
+      bash scripts/nx run-many --all -t budgets budgets-host; \
     else \
-      bash scripts/nx affected --base="$tier" -t budgets; \
+      bash scripts/nx affected --base="$tier" -t budgets budgets-host; \
     fi
     @[ ! -f budgets.yaml ] || "$(bash scripts/bun.sh path)" x onebudgetspec check budgets.yaml
 
@@ -290,17 +279,24 @@ test-oneharness:
 check-version-bump base="origin/main":
     @CHECK_VERSION_BUMP_BASE={{quote(base)}} bash scripts/nx run config-lint-plugin:check-version-bump
 
-# Advisory + license audit and unused-dependency check (the workspace project's
-# `supply-chain` target). Separate from `check`: `cargo deny` needs a
-# network-fetched advisory DB.
-deps-check:
+# Advisory + license audit and unused-dependency check: each Cargo workspace's
+# `supply-chain` target — `workspace` (the root one) and `llmlint-test` (its own
+# workspace and lockfile); name either to audit just it. Separate from `check`:
+# `cargo deny` needs a network-fetched advisory DB.
+[positional-arguments]
+deps-check *projects:
     @command -v cargo-deny >/dev/null || { echo "cargo-deny not installed: cargo install cargo-deny --locked" >&2; exit 1; }
     @command -v cargo-machete >/dev/null || { echo "cargo-machete not installed: cargo install cargo-machete --locked" >&2; exit 1; }
-    @bash scripts/nx run workspace:supply-chain
+    @[ "$#" -gt 0 ] || set -- workspace llmlint-test; \
+    for p in "$@"; do case "$p" in workspace|llmlint-test) ;; *) echo "deps-check: unknown project '$p'; name workspace and/or llmlint-test" >&2; exit 2 ;; esac; done; \
+    IFS=,; bash scripts/nx run-many -t supply-chain --projects="$*"
 
-# Upgrade dependencies, then re-run the gate as a full sweep (an upgrade can reach anything).
+# Upgrade dependencies in both Cargo workspaces (the root one and llmlint-test's,
+# which has its own lockfile), then re-run the gate as a full sweep (an upgrade
+# can reach anything).
 upgrade:
     cargo update
+    cargo update --manifest-path llmlint-test/Cargo.toml
     @just check --all
 
 # Build under the declared MSRV (advisory; needs the 1.85 toolchain installed).
@@ -455,7 +451,7 @@ lint-llm *paths:
 # suppressions. llmlint *defines* the ignore-directive syntax, so check-ignores
 # can't tell an example from the real thing and flags them all. Keep this list
 # current as those examples move between files.
-ignore-scan-exclude := "README.md:AGENTS.md:tests/e2e/AGENTS.md:assets/default_template.md:scripts/setup-llmlint.sh:src/domain/ignore.rs:src/io/files.rs:src/commands/check_ignores.rs:src/errors.rs:src/domain/plan.rs:tests/e2e/main.rs"
+ignore-scan-exclude := "README.md:src/AGENTS.md:tests/e2e/AGENTS.md:assets/default_template.md:scripts/setup-llmlint.sh:src/domain/ignore.rs:src/io/files.rs:src/commands/check_ignores.rs:src/errors.rs:src/domain/plan.rs:tests/e2e/main.rs"
 
 # Deterministic llmlint config/ignore/version-bump validation. The exclude above is
 # applied via the LLMLINT_FILES_EXCLUDE env layer (issue #152: CLI > env > config;

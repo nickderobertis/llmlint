@@ -544,6 +544,134 @@ fn only_the_llmlint_package_is_released() {
     }
 }
 
+/// The `llmlint-test` package is its own Cargo workspace, beside the published
+/// crate, so nothing of it can ship with `llmlint`: the crate's packaged file
+/// list holds no `llmlint-test` path, the resolved dependency closure of the
+/// `llmlint` package (cargo metadata over the root workspace) holds no package
+/// from that directory, the root workspace and lockfile name none, and the
+/// llmlint-cli wheel is built by maturin from the root manifest alone. Judged from
+/// the published side only: this suite reads nothing under `llmlint-test/`, so a
+/// change there never re-runs it.
+#[test]
+fn nothing_of_llmlint_test_ships_in_the_crate_or_the_wheel() {
+    let root = repo_root();
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let run = |args: &[&str]| -> String {
+        let out = std::process::Command::new(&cargo)
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap_or_else(|e| panic!("running cargo {args:?}: {e}"));
+        assert!(
+            out.status.success(),
+            "cargo {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let is_test_path = |p: &str| p.split(['/', '\\']).any(|c| c.starts_with("llmlint-test"));
+
+    let packaged = run(&[
+        "package",
+        "--list",
+        "-p",
+        "llmlint",
+        "--allow-dirty",
+        "--offline",
+    ]);
+    // `cargo package --list` prints paths with the platform separator
+    // (`src\main.rs` on Windows).
+    assert!(
+        packaged
+            .lines()
+            .any(|l| l.replace('\\', "/") == "src/main.rs"),
+        "{packaged}"
+    );
+    let shipped: Vec<&str> = packaged.lines().filter(|l| is_test_path(l)).collect();
+    assert!(shipped.is_empty(), "the llmlint crate packages {shipped:?}");
+
+    let metadata: serde_json::Value = serde_json::from_str(&run(&[
+        "metadata",
+        "--format-version",
+        "1",
+        "--offline",
+        "--locked",
+    ]))
+    .unwrap();
+    let llmlint = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "llmlint" && p["source"].is_null())
+        .expect("cargo metadata lists the llmlint package");
+    let nodes = metadata["resolve"]["nodes"].as_array().unwrap();
+    let mut closure = std::collections::BTreeSet::new();
+    let mut todo = vec![llmlint["id"].as_str().unwrap().to_string()];
+    while let Some(id) = todo.pop() {
+        if !closure.insert(id.clone()) {
+            continue;
+        }
+        let node = nodes.iter().find(|n| n["id"] == id.as_str()).unwrap();
+        todo.extend(
+            node["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d.as_str().unwrap().to_string()),
+        );
+    }
+    assert!(closure.len() > 1, "llmlint resolves its dependencies");
+    for package in metadata["packages"].as_array().unwrap() {
+        if !closure.contains(package["id"].as_str().unwrap()) {
+            continue;
+        }
+        let name = package["name"].as_str().unwrap();
+        let manifest = package["manifest_path"].as_str().unwrap();
+        let relative = Path::new(manifest)
+            .strip_prefix(root.canonicalize().unwrap())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        assert!(
+            !name.starts_with("llmlint-test") && !is_test_path(&relative),
+            "llmlint depends on {name} ({manifest})"
+        );
+    }
+
+    let manifest: toml::Value = toml::from_str(&read(&root.join("Cargo.toml"))).unwrap();
+    let members = manifest["workspace"]["members"].as_array().unwrap();
+    assert!(
+        !members.iter().any(|m| is_test_path(m.as_str().unwrap())),
+        "the root workspace takes in llmlint-test: {members:?}"
+    );
+    assert!(
+        manifest["workspace"]["exclude"]
+            .as_array()
+            .is_some_and(|e| e.iter().any(|x| x.as_str() == Some("llmlint-test"))),
+        "the root workspace excludes llmlint-test, its own workspace"
+    );
+    let lock: toml::Value = toml::from_str(&read(&root.join("Cargo.lock"))).unwrap();
+    for package in lock["package"].as_array().unwrap() {
+        let name = package["name"].as_str().unwrap();
+        assert!(!name.starts_with("llmlint-test"), "Cargo.lock holds {name}");
+    }
+
+    // maturin builds the wheel from the root manifest (no manifest-path, no
+    // python-source, no include) with `bin` bindings: its inputs are the crate.
+    let pyproject: toml::Value = toml::from_str(&read(&root.join("pyproject.toml"))).unwrap();
+    let maturin = pyproject["tool"]["maturin"].as_table().unwrap();
+    assert_eq!(
+        maturin.get("bindings").and_then(toml::Value::as_str),
+        Some("bin")
+    );
+    for key in ["manifest-path", "python-source", "include", "data"] {
+        assert!(
+            maturin.get(key).is_none(),
+            "maturin's {key} widens the wheel's inputs: {maturin:?}"
+        );
+    }
+    assert!(!read(&root.join("pyproject.toml")).contains("llmlint-test"));
+}
+
 /// The document conforms to the canonical schema and names exactly the two
 /// targets consumers wait on, by the short names they wait on them by.
 #[test]
@@ -1551,7 +1679,8 @@ fn darwin_release_is_arm64_only_and_proved_natively_on_the_macos_lane() {
         BTreeSet::from([format!("llmlint-{tag}-aarch64-apple-darwin.sigstore.json")])
     );
 
-    // The one macOS CI lane, and no other job, runs the native packaging journeys.
+    // The one macOS CI lane, and no other job, runs the native packaging journeys,
+    // whenever the route selects the release-packaging project.
     let ci: serde_json::Value =
         serde_saphyr::from_str(&read(&root.join(".github/workflows/ci.yml"))).unwrap();
     let packaging: Vec<&str> = ci["jobs"]
@@ -1560,9 +1689,10 @@ fn darwin_release_is_arm64_only_and_proved_natively_on_the_macos_lane() {
         .iter()
         .filter(|(_, job)| {
             job["steps"].as_array().is_some_and(|steps| {
-                steps
-                    .iter()
-                    .any(|s| s["run"].as_str() == Some("just test-packaging") && s["if"].is_null())
+                steps.iter().any(|s| {
+                    s["run"].as_str() == Some("just test-packaging")
+                        && s["if"].as_str() == Some("needs.policy.outputs.packaging == 'true'")
+                })
             })
         })
         .map(|(id, _)| id.as_str())

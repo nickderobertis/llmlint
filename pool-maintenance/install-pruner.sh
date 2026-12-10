@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Installs cargo-prune-superseded, the pruner the justfile's `pool-maintenance`
-# recipe runs, at the justfile's pin: `just bootstrap` calls it with
-# prune-superseded-version and prune-superseded-rust. Nothing is installed when
+# Installs cargo-prune-superseded, the pruner maintain.sh runs, at pins.sh's
+# pin: `just bootstrap` calls it with no arguments, which installs
+# PRUNE_SUPERSEDED_VERSION built with PRUNE_SUPERSEDED_RUST; two arguments name
+# another version and toolchain. Nothing is installed when
 # that version is already the one on PATH, so a second bootstrap reinstalls
 # nothing. The pruner needs a newer Rust than rust-toolchain.toml pins, so it is
 # built with its own toolchain, installed minimal.
 #
-#   install-pruner.sh <version> <rust-toolchain>
+#   install-pruner.sh [<version> <rust-toolchain>]
 #
 # Exit status: 0 the pinned version is on PATH; 1 the install failed, or
 # succeeded but PATH still resolves another version (the message says which);
@@ -14,7 +15,7 @@
 set -euo pipefail
 
 usage() {
-  echo "install-pruner: $*; usage: install-pruner.sh <version> <rust-toolchain> (just bootstrap passes the justfile's pins)" >&2
+  echo "install-pruner: $*; usage: install-pruner.sh [<version> <rust-toolchain>] (none: the pins in pool-maintenance/pins.sh)" >&2
   exit 2
 }
 
@@ -23,7 +24,16 @@ fail() {
   exit 1
 }
 
-[ "$#" -eq 2 ] || usage "expected 2 arguments, got $#"
+if [ "$#" -eq 0 ]; then
+  pins="$(dirname "${BASH_SOURCE[0]}")/pins.sh"
+  # bash 3.2 (macOS) exits under set -e at a failed `.` before any `||` runs,
+  # so the file is tested readable first.
+  [ -r "$pins" ] || usage "cannot read pool-maintenance/pins.sh; restore it from git"
+  # shellcheck source=pool-maintenance/pins.sh
+  . "$pins" || usage "cannot read pool-maintenance/pins.sh; restore it from git"
+  set -- "$PRUNE_SUPERSEDED_VERSION" "$PRUNE_SUPERSEDED_RUST"
+fi
+[ "$#" -eq 2 ] || usage "expected 0 or 2 arguments, got $#"
 readonly VERSION="$1" RUST="$2"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage "version '$VERSION' is not MAJOR.MINOR.PATCH"
 [[ "$RUST" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || usage "rust toolchain '$RUST' is not a numbered release"

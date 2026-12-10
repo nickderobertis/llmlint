@@ -1,0 +1,15 @@
+# The llmlint-test binary journeys: the real, freshly built `llmlint-test` (and
+# the `llmlint` binary it will drive, against the mock-oneharness fixture) run
+# as subprocesses. Test-only; never published. No binary is a Cargo dependency:
+# the Nx `test` target `dependsOn` the three builds, and the journeys find the
+# binaries in the clone's shared target directory.
+[package]
+name = "llmlint-test-e2e"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[test]]
+name = "e2e"
+path = "main.rs"

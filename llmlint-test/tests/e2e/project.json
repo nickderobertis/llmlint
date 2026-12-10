@@ -1,0 +1,85 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-test-e2e",
+  "//": "llmlint-test's binary journeys: the freshly built llmlint-test, and the llmlint binary and mock-oneharness fixture it drives, run as subprocesses. Depends on exactly those three, so an edit to llmlint's sources selects it (the binary it runs changed) while an edit to llmlint-test selects it through its own package.",
+  "projectType": "application",
+  "tags": [
+    "type:e2e"
+  ],
+  "implicitDependencies": [
+    "llmlint-test",
+    "llmlint",
+    "llmlint-mock-oneharness"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rustToolchain"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e --all-targets --locked -- -D warnings"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "llmlint-test:build",
+        "llmlint:build",
+        "llmlint-mock-oneharness:build"
+      ],
+      "options": {
+        "command": "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e --locked"
+      },
+      "inputs": [
+        "default",
+        "^default"
+      ],
+      "//": "dependsOn the three builds, so a broken binary fails here, named, before any journey runs, and the journeys drive exactly what was built."
+    },
+    "coverage": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "case \"${LLMLINT_COVERAGE:-on}\" in off) echo \"llmlint-test coverage: LLMLINT_COVERAGE=off \u2014 skipped; the Linux gate enforces 95%.\" >&2 ;; on) cargo llvm-cov clean --manifest-path llmlint-test/Cargo.toml --workspace && cargo llvm-cov --no-report run --manifest-path llmlint-test/Cargo.toml -p llmlint-test --bin llmlint-test --locked -- --version >/dev/null && cargo llvm-cov --no-report nextest --manifest-path llmlint-test/Cargo.toml -p llmlint-test -p llmlint-test-e2e --locked -E 'not test(the_llmlint_binary_it_drives_and_the_mock_harness_are_built)' && cargo llvm-cov report --manifest-path llmlint-test/Cargo.toml --ignore-filename-regex '/llmlint-test/tests/' --fail-under-lines 95 ;; *) echo \"llmlint-test coverage: LLMLINT_COVERAGE must be 'on' (the default) or 'off' (got '$LLMLINT_COVERAGE')\" >&2; exit 2 ;; esac",
+        "env": {
+          "CARGO_TARGET_DIR": "target/llmlint-test-cov"
+        }
+      },
+      "inputs": [
+        "default",
+        {
+          "input": "default",
+          "projects": [
+            "llmlint-test"
+          ]
+        },
+        {
+          "runtime": "cargo llvm-cov --version"
+        },
+        {
+          "runtime": "cargo nextest --version"
+        },
+        {
+          "env": "LLMLINT_COVERAGE"
+        }
+      ],
+      "//": "llmlint-test's own 95% line floor over llmlint-test/src, from its unit tests and these journeys driving the instrumented binary. Its own Cargo workspace gets its own floor: its profiles live under target/llmlint-test-cov, so neither this run nor the coverage project's ever clears or merges the other's. The one journey left out only checks that llmlint and the mock harness were built beside it, which the `test` target proves; it runs no llmlint-test line. Cached on llmlint-test's and this project's sources only, so an llmlint edit that selects this project replays it."
+    }
+  }
+}

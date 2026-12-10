@@ -70,8 +70,9 @@ jobs:
           # Full history so the PR base commit is available for the comparison.
           fetch-depth: 0
 
-      # rust-toolchain.toml is the source of truth; `rustup show` realises it.
-      - run: rustup show
+      # Install the rust-toolchain.toml toolchain once, before Nx can start several
+      # cargo processes that would each auto-install it and collide.
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
@@ -115,9 +116,12 @@ jobs:
         id: basecmp
         if: github.event_name == 'pull_request'
         continue-on-error: true
+        # The base sha reaches the shell as data (an env var), never as script text.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          base='${{ github.event.pull_request.base.sha }}'
+          base="$BASE_SHA"
           # The instructions harness must be the PR's copy even while the
           # worktree sits at base (where it may not exist yet); parked one level
           # under the repo root so its own root resolution still finds this repo.

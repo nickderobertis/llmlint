@@ -1,0 +1,28 @@
+# release-plz configuration for the llmlint-test Cargo workspace, which is its
+# own workspace (see AGENTS.md "Stack and composition"), so the root
+# `release-plz.toml` cannot name its packages: release-plz rejects a
+# `[[package]]` override for a package outside the workspace it reads.
+#
+# Nothing here is released yet: llmlint-test is a placeholder, so the package
+# and its two test crates are listed with `release = false`.
+
+[workspace]
+publish = false
+semver_check = false
+git_tag_name = "llmlint-test-v{{ version }}"
+git_release_name = "llmlint-test-v{{ version }}"
+# Not `release-plz-`: the auto-merge step, `.github/scripts/ci-gate.sh` and
+# `.github/macos-policy.mjs` read that prefix as llmlint's own release PR.
+pr_branch_prefix = "llmlint-test-release-"
+
+[[package]]
+name = "llmlint-test"
+release = false
+
+[[package]]
+name = "llmlint-test-e2e"
+release = false
+
+[[package]]
+name = "llmlint-test-live"
+release = false
