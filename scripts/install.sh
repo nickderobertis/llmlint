@@ -251,7 +251,7 @@ verify_sigstore() {
       return 0
     fi
     say "cosign could not verify the attestation; trying the next root. cosign said:"
-    cat "$_why" >&2
+    cat "$_why" >&2 || say "(its output in $_why could not be read)"
   fi
 
   # sigstore-python pins the repository (any workflow in $REPO may sign) —
@@ -268,7 +268,7 @@ verify_sigstore() {
       return 0
     fi
     say "sigstore could not verify the attestation; trying the next root. sigstore said:"
-    cat "$_why" >&2
+    cat "$_why" >&2 || say "(its output in $_why could not be read)"
   fi
 
   if have gh; then
@@ -279,7 +279,7 @@ verify_sigstore() {
       return 0
     fi
     say "gh could not verify the attestation; trying the next root. gh said:"
-    cat "$_why" >&2
+    cat "$_why" >&2 || say "(its output in $_why could not be read)"
   fi
 
   return 1

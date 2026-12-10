@@ -95,6 +95,16 @@ fn publish(registry: &str, cargo_exit: u8) -> Run {
 
 /// As `publish`, with `manifest` as the checkout's Cargo.toml (`None`: absent).
 fn publish_manifest(registry: &str, cargo_exit: u8, manifest: Option<&str>) -> Run {
+    publish_with(registry, cargo_exit, manifest, &[])
+}
+
+/// As `publish_manifest`, with `extra` added to the step's environment.
+fn publish_with(
+    registry: &str,
+    cargo_exit: u8,
+    manifest: Option<&str>,
+    extra: &[(&str, &str)],
+) -> Run {
     let dir = TempDir::new().unwrap();
     let root = repo_root();
     fs::create_dir_all(dir.path().join(".github/scripts")).unwrap();
@@ -133,7 +143,8 @@ fn publish_manifest(registry: &str, cargo_exit: u8, manifest: Option<&str>) -> R
         )
         .env("HOME", dir.path())
         .env("CARGO_REGISTRY_TOKEN", "stand-in-token")
-        .env("CRATES_IO_URL", registry);
+        .env("CRATES_IO_URL", registry)
+        .envs(extra.iter().copied());
     if let Some(snippet) = std::env::var_os("SHCOV_BASH_ENV") {
         cmd.env("BASH_ENV", snippet);
     }
@@ -259,6 +270,51 @@ fn a_missing_or_malformed_version_fails_before_any_request() {
     assert!(!run.output.status.success(), "{:?}", run.output);
     assert!(
         stderr(&run).contains("'1.0/../../owners' is not a semver version"),
+        "{}",
+        stderr(&run)
+    );
+    assert_eq!(run.cargo, "");
+
+    // A leading-zero core number is not semver either.
+    let bad = manifest.replacen(
+        &format!("version = \"{}\"", version()),
+        "version = \"01.2.3\"",
+        1,
+    );
+    let run = publish_manifest(&url, 0, Some(&bad));
+    assert!(
+        stderr(&run).contains("'01.2.3' is not a semver version"),
+        "{}",
+        stderr(&run)
+    );
+    assert!(requests.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_registry_is_asked_after_the_manifests_own_package_name() {
+    let (url, requests) = registry(200);
+    let manifest = fs::read_to_string(repo_root().join("Cargo.toml"))
+        .unwrap()
+        .replacen("name = \"llmlint\"", "name = \"llmlint-renamed\"", 1);
+    let run = publish_manifest(&url, 0, Some(&manifest));
+    assert!(run.output.status.success(), "{}", stderr(&run));
+    assert_eq!(
+        *requests.lock().unwrap(),
+        [format!(
+            "GET /api/v1/crates/llmlint-renamed/{} HTTP/1.1",
+            version()
+        )]
+    );
+}
+
+#[test]
+fn a_step_that_cannot_make_its_scratch_file_fails_before_any_request() {
+    let (url, requests) = registry(404);
+    let manifest = fs::read_to_string(repo_root().join("Cargo.toml")).unwrap();
+    let run = publish_with(&url, 0, Some(&manifest), &[("TMPDIR", "/nonexistent/tmp")]);
+    assert!(!run.output.status.success(), "{:?}", run.output);
+    assert!(
+        stderr(&run).contains("check that TMPDIR is writable"),
         "{}",
         stderr(&run)
     );

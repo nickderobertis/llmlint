@@ -2272,14 +2272,20 @@ impl SetupHost {
             &format!("#!/bin/sh\necho {}\n", pinned_bun_version()),
         );
         let rustup = record("rustup", "");
+        let just = record("just", "[ \"$1\" != bootstrap ] || sleep 1\n");
         write_exe(
             &bin.join("curl"),
             &record(
                 "curl",
                 &format!(
-                    "cat <<'INSTALLER'\nmkdir -p \"$HOME/.cargo/bin\"\n\
+                    "case \"$*\" in\n*just.systems*) cat <<'INSTALLER'\n\
+                     while [ $# -gt 0 ]; do [ \"$1\" != --to ] || dir=\"$2\"; shift; done\n\
+                     [ ! -e '{root}/just-installer-noop' ] || exit 0\n\
+                     cat > \"$dir/just\" <<'JUST'\n{just}JUST\n\
+                     chmod +x \"$dir/just\"\nINSTALLER\n;;\n\
+                     *) cat <<'INSTALLER'\nmkdir -p \"$HOME/.cargo/bin\"\n\
                      cat > \"$HOME/.cargo/bin/rustup\" <<'RUSTUP'\n{rustup}RUSTUP\n\
-                     chmod +x \"$HOME/.cargo/bin/rustup\"\nINSTALLER\n"
+                     chmod +x \"$HOME/.cargo/bin/rustup\"\nINSTALLER\n;;\nesac\n"
                 ),
             ),
         );
@@ -2442,6 +2448,38 @@ fn setup_installs_rustup_when_it_is_missing_and_stops_when_its_download_fails() 
 
 #[cfg(unix)]
 #[test]
+fn setup_installs_a_missing_just_and_stops_when_the_installer_leaves_none() {
+    let host = SetupHost::new();
+    fs::remove_file(host.bin.join("just")).unwrap();
+    host.mark("just-installer-noop");
+    let out = host.run("scripts/setup.sh", &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("the just installer finished but just is not in"),
+        "{out:?}"
+    );
+    assert!(!host.p.path().join(".dev/setup.stamp").exists());
+
+    fs::remove_file(host.p.path().join("just-installer-noop")).unwrap();
+    let out = host.run("scripts/setup.sh", &[]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(host.home().join(".local/bin/just").exists());
+    let calls = host.calls();
+    let fetched = calls
+        .iter()
+        .position(|c| c.starts_with("curl") && c.ends_with("https://just.systems/install.sh"))
+        .unwrap_or_else(|| panic!("{calls:?}"));
+    // The installed just, found on the PATH setup extends, runs the later steps.
+    let used = calls
+        .iter()
+        .position(|c| c == "just bootstrap")
+        .unwrap_or_else(|| panic!("{calls:?}"));
+    assert!(fetched < used, "{calls:?}");
+}
+
+#[cfg(unix)]
+#[test]
 fn the_session_hook_does_nothing_when_ci_is_set() {
     let host = SetupHost::new();
     for (name, value) in [("CI", "true"), ("GITHUB_ACTIONS", "true")] {
@@ -2469,6 +2507,60 @@ fn the_session_hook_only_advises_under_llmlint_no_auto_setup() {
     assert_eq!(stdout.lines().count(), 1, "{stdout}");
     assert!(stdout.contains("ACTION: run 'just setup'"), "{stdout}");
     assert!(!host.p.path().join(".dev").exists());
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
+}
+
+#[cfg(unix)]
+#[test]
+fn llmlint_no_auto_setup_still_installs_llmlint_into_a_ready_environment() {
+    let host = SetupHost::new();
+    host.stamp();
+    let out = host.run(
+        "scripts/session-setup.sh",
+        &[("LLMLINT_NO_AUTO_SETUP", "1")],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("Installing the released llmlint"),
+        "{out:?}"
+    );
+    host.wait_for_provisioning();
+    assert_eq!(host.calls(), ["just setup-llmlint"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_session_hook_names_an_unwritable_log_and_launches_nothing() {
+    let host = SetupHost::new();
+    // A file where .dev/ belongs: neither the log nor the lock can be made.
+    fs::write(host.p.path().join(".dev"), "").unwrap();
+    let out = host.run("scripts/session-setup.sh", &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Cannot write")
+            && String::from_utf8_lossy(&out.stderr).contains(".dev/setup.log"),
+        "{out:?}"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_session_hook_stops_on_a_lock_whose_pid_is_not_a_process_id() {
+    let host = SetupHost::new();
+    let lock = host.p.path().join(".dev/provision.lock");
+    fs::create_dir_all(&lock).unwrap();
+    fs::write(lock.join("pid"), "garbage").unwrap();
+    let out = host.run("scripts/session-setup.sh", &[]);
+    assert!(out.status.success(), "{out:?}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !host.log().contains("not a process id") {
+        assert!(std::time::Instant::now() < deadline, "log: {}", host.log());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(host.log().contains("delete"), "{}", host.log());
+    assert!(lock.join("pid").exists(), "a lock it did not take stays");
     assert!(host.calls().is_empty(), "{:?}", host.calls());
 }
 
@@ -2813,6 +2905,59 @@ fn install_sh_checks_the_sum_with_shasum_or_openssl_and_refuses_with_neither() {
         "{out:?}"
     );
     assert_eq!(forge.says(), "kept");
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_names_a_hash_tool_that_fails_and_installs_nothing() {
+    let forge = Forge::new();
+    let whole = forge.archive("unhashed release");
+    forge.publish(&whole, &whole);
+    for tool in ["sha256sum", "shasum", "openssl"] {
+        for other in ["sha256sum", "shasum", "openssl"] {
+            forge.replace(other, None);
+        }
+        write_exe(
+            &forge.bin.join(tool),
+            "#!/bin/sh\necho 'Input/output error' >&2\nexit 1\n",
+        );
+        let out = forge.install();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{tool}: {out:?}");
+        assert!(
+            stderr.contains("Input/output error")
+                && stderr.contains(&format!("{tool} could not read"))
+                && stderr.contains("TMPDIR"),
+            "{tool}: {stderr}"
+        );
+        assert_eq!(forge.installed(), "#!/bin/sh\necho previously installed\n");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sh_names_an_unpack_directory_it_cannot_create() {
+    let forge = Forge::new();
+    let whole = forge.archive("release");
+    forge.publish(&whole, &whole);
+    let real = on_path("mkdir").unwrap();
+    forge.replace("mkdir", None);
+    write_exe(
+        &forge.bin.join("mkdir"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in */unpack) echo 'mkdir: No space left on device' >&2; exit 1 ;; esac\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    );
+    let out = forge.install();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr.contains("No space left on device")
+            && stderr.contains("unpack the archive into; check that TMPDIR is writable"),
+        "{stderr}"
+    );
+    assert_eq!(forge.installed(), "#!/bin/sh\necho previously installed\n");
 }
 
 #[cfg(unix)]

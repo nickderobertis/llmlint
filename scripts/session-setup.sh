@@ -50,16 +50,21 @@ take_lock() {
   local holder
   if ! mkdir "$LOCK" 2>/dev/null; then
     [ -d "$LOCK" ] || fail "cannot create $LOCK; make $ROOT/.dev writable, then start a new session"
-    holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
     # No pid yet means the holder is between its mkdir and its write: held.
+    [ -e "$LOCK/pid" ] || return 1
+    holder="$(cat "$LOCK/pid")" || fail "cannot read $LOCK/pid (above); delete $LOCK, then start a new session"
     case "$holder" in
-      '' | *[!0-9]*) return 1 ;;
+      '' | *[!0-9]*) fail "$LOCK/pid holds '$holder', not a process id; delete $LOCK, then start a new session" ;;
     esac
     if kill -0 "$holder" 2>/dev/null; then
       return 1
     fi
     rm -rf "$LOCK" || fail "cannot remove the stale lock $LOCK; delete it, then start a new session"
-    mkdir "$LOCK" 2>/dev/null || return 1
+    if ! mkdir "$LOCK" 2>/dev/null; then
+      # Another job replaced the stale lock first; anything else is a fault.
+      [ -d "$LOCK" ] && return 1
+      fail "cannot create $LOCK; make $ROOT/.dev writable, then start a new session"
+    fi
   fi
   trap 'rm -rf "$LOCK"' EXIT
   echo "$$" >"$LOCK/pid" || fail "cannot write $LOCK/pid; make $ROOT/.dev writable, then start a new session"
@@ -69,7 +74,7 @@ provision() {
   take_lock || exit 0
   # Only the job holding the lock writes the log, so a second session's job,
   # which stops here, cannot truncate it.
-  exec >"$LOG" 2>&1
+  exec >"$LOG" 2>&1 || fail "cannot write $LOG; make $ROOT/.dev writable, then run: just setup"
   if ! _check_ready; then
     bash scripts/setup.sh || fail "scripts/setup.sh failed (above), so llmlint was not installed; fix it and run: just setup"
   fi
@@ -102,7 +107,13 @@ if ! { mkdir -p .dev && : >>"$LOG"; }; then
 fi
 launcher="nohup"
 command -v setsid >/dev/null 2>&1 && launcher="setsid"
-"$launcher" bash scripts/session-setup.sh --provision >/dev/null 2>&1 </dev/null &
+command -v "$launcher" >/dev/null 2>&1 || {
+  echo "[llmlint] Neither setsid nor nohup is on PATH to start the background setup; run 'just setup' instead." >&2
+  exit 1
+}
+# Appended, so a job already running keeps its log; the job that takes the lock
+# replaces it, so a launcher's reason for failing to start stays there.
+"$launcher" bash scripts/session-setup.sh --provision >>"$LOG" 2>&1 </dev/null &
 if $ready; then
   echo "[llmlint] Installing the released llmlint in the background (log: $LOG)."
 else
