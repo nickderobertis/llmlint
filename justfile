@@ -279,13 +279,17 @@ test-oneharness:
 check-version-bump base="origin/main":
     @CHECK_VERSION_BUMP_BASE={{quote(base)}} bash scripts/nx run config-lint-plugin:check-version-bump
 
-# Advisory + license audit and unused-dependency check (the workspace project's
-# `supply-chain` target). Separate from `check`: `cargo deny` needs a
-# network-fetched advisory DB.
-deps-check:
+# Advisory + license audit and unused-dependency check: each Cargo workspace's
+# `supply-chain` target — `workspace` (the root one) and `llmlint-test` (its own
+# workspace and lockfile); name either to audit just it. Separate from `check`:
+# `cargo deny` needs a network-fetched advisory DB.
+[positional-arguments]
+deps-check *projects:
     @command -v cargo-deny >/dev/null || { echo "cargo-deny not installed: cargo install cargo-deny --locked" >&2; exit 1; }
     @command -v cargo-machete >/dev/null || { echo "cargo-machete not installed: cargo install cargo-machete --locked" >&2; exit 1; }
-    @bash scripts/nx run workspace:supply-chain
+    @[ "$#" -gt 0 ] || set -- workspace llmlint-test; \
+    for p in "$@"; do case "$p" in workspace|llmlint-test) ;; *) echo "deps-check: unknown project '$p'; name workspace and/or llmlint-test" >&2; exit 2 ;; esac; done; \
+    IFS=,; bash scripts/nx run-many -t supply-chain --projects="$*"
 
 # Upgrade dependencies, then re-run the gate as a full sweep (an upgrade can reach anything).
 upgrade:

@@ -20,6 +20,14 @@
       "{workspaceRoot}/clippy.toml",
       "{workspaceRoot}/rustfmt.toml"
     ],
+    "rootManifests": [
+      "{workspaceRoot}/Cargo.toml",
+      "{workspaceRoot}/tests/**/Cargo.toml",
+      "{workspaceRoot}/benches/Cargo.toml",
+      "{workspaceRoot}/scripts/Cargo.toml",
+      "{workspaceRoot}/screenshots/Cargo.toml",
+      "{workspaceRoot}/.github/Cargo.toml"
+    ],
     "js": [
       "{workspaceRoot}/package.json",
       "{workspaceRoot}/bun.lock"

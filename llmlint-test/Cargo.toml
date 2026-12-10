@@ -1,0 +1,40 @@
+# llmlint-test: rule tests for llmlint configs, checked against registered
+# commits. A placeholder until the package task builds it: the binary prints its
+# name and version for `--version`, and the library is empty.
+#
+# Its own Cargo workspace with its own Cargo.lock, apart from the root one
+# (AGENTS.md, "Stack and composition"): a change to its sources, manifest or
+# dependencies selects none of llmlint's projects, and installing llmlint (the
+# crate, the wheel or the archive) resolves none of its dependencies. It shares
+# the clone's target dir, toolchain and lint configuration with the root
+# workspace through .cargo/config.toml, rust-toolchain.toml, clippy.toml and
+# rustfmt.toml, which cargo and rustup find by walking up from here.
+[package]
+name = "llmlint-test"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Test llmlint rules against registered commits."
+repository = "https://github.com/nickderobertis/llmlint"
+# Not published until llmlint-test-release flips this (and release-plz.toml).
+publish = false
+# Its suites live in their own workspace members (tests/e2e, tests/live).
+autotests = false
+
+[lib]
+name = "llmlint_test"
+path = "src/lib.rs"
+
+[[bin]]
+name = "llmlint-test"
+path = "src/main.rs"
+
+[workspace]
+members = [".", "tests/e2e", "tests/live"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"

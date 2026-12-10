@@ -83,6 +83,10 @@ members = [
     "screenshots",
     ".github",
 ]
+# llmlint-test is a Cargo workspace of its own, with its own Cargo.lock, so its
+# dependencies never enter this lockfile or an install of llmlint (AGENTS.md,
+# "Stack and composition").
+exclude = ["llmlint-test"]
 resolver = "2"
 
 [workspace.package]

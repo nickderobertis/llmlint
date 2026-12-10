@@ -1,0 +1,60 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-test-live",
+  "//": "llmlint-test's paid live tier. Its `live` target is reached by no gate tier (the name is its own, never format, lint, build, test, doc, coverage or budgets) and runs only when called by name; the gate reaches its offline format, lint and test (the input checks, which spend no model call).",
+  "projectType": "application",
+  "tags": [
+    "type:live"
+  ],
+  "implicitDependencies": [
+    "llmlint-test"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rustToolchain"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-live -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-live"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test-live --all-targets --locked -- -D warnings"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test-live --locked"
+      },
+      "inputs": [
+        "default",
+        "^default"
+      ],
+      "//": "Offline: compiles the live journeys and runs only the credential input checks; the paid journeys are #[ignore]d."
+    },
+    "live": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": [
+        "llmlint-test:build"
+      ],
+      "options": {
+        "command": "cargo test --manifest-path llmlint-test/Cargo.toml -p llmlint-test-live --locked -- --ignored"
+      },
+      "//": "The paid journeys, outside every gate tier; a missing credential fails them by name."
+    }
+  }
+}

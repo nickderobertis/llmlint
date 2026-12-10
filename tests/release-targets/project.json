@@ -46,7 +46,7 @@
       "inputs": [
         "default",
         "{workspaceRoot}/release-targets.toml",
-        "{workspaceRoot}/**/Cargo.toml",
+        "rootManifests",
         "{workspaceRoot}/pyproject.toml",
         "{workspaceRoot}/release-plz.toml",
         "{workspaceRoot}/.github/workflows/*.yml",

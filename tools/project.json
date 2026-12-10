@@ -10,8 +10,7 @@
     "default": [
       "{projectRoot}/**/*",
       "{workspaceRoot}/**/project.json",
-      "{workspaceRoot}/**/Cargo.toml",
-      "!{workspaceRoot}/llmlint-test/**/Cargo.toml",
+      "rootManifests",
       "{workspaceRoot}/**/*.sh",
       "{workspaceRoot}/.github/workflows/*.yml",
       "sharedGlobals",

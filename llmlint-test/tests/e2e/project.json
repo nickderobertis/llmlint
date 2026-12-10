@@ -1,0 +1,56 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-test-e2e",
+  "//": "llmlint-test's binary journeys: the freshly built llmlint-test, and the llmlint binary and mock-oneharness fixture it drives, run as subprocesses. Depends on exactly those three, so an edit to llmlint's sources selects it (the binary it runs changed) while an edit to llmlint-test selects it through its own package.",
+  "projectType": "application",
+  "tags": [
+    "type:e2e"
+  ],
+  "implicitDependencies": [
+    "llmlint-test",
+    "llmlint",
+    "llmlint-mock-oneharness"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rustToolchain"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e --all-targets --locked -- -D warnings"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "llmlint-test:build",
+        "llmlint:build",
+        "llmlint-mock-oneharness:build"
+      ],
+      "options": {
+        "command": "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e --locked"
+      },
+      "inputs": [
+        "default",
+        "^default"
+      ],
+      "//": "dependsOn the three builds, so a broken binary fails here, named, before any journey runs, and the journeys drive exactly what was built."
+    }
+  }
+}
