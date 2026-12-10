@@ -2,21 +2,33 @@
   "$schema": "./node_modules/nx/schemas/nx-schema.json",
   "defaultBase": "origin/main",
   "namedInputs": {
-    "default": ["{projectRoot}/**/*", "sharedGlobals"],
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals"
+    ],
     "sharedGlobals": [
+      "{workspaceRoot}/nx.json"
+    ],
+    "rust": [
       "{workspaceRoot}/Cargo.toml",
       "{workspaceRoot}/Cargo.lock",
+      "rustToolchain"
+    ],
+    "rustToolchain": [
       "{workspaceRoot}/rust-toolchain.toml",
       "{workspaceRoot}/.cargo/config.toml",
       "{workspaceRoot}/clippy.toml",
-      "{workspaceRoot}/rustfmt.toml",
-      "{workspaceRoot}/nx.json",
+      "{workspaceRoot}/rustfmt.toml"
+    ],
+    "js": [
       "{workspaceRoot}/package.json",
       "{workspaceRoot}/bun.lock"
     ],
     "shellTools": [
       "{workspaceRoot}/tools/shell/shell.sh",
-      { "runtime": "bash tools/shell/shell.sh versions" }
+      {
+        "runtime": "bash tools/shell/shell.sh versions"
+      }
     ],
     "shellCoverage": [
       "{workspaceRoot}/Gemfile",
@@ -25,9 +37,13 @@
       "{workspaceRoot}/tools/coverage/shcov.sh",
       "{workspaceRoot}/tools/coverage/shcov.rb",
       "{workspaceRoot}/tools/shell/shell.sh",
-      { "env": "LLMLINT_COVERAGE" }
+      {
+        "env": "LLMLINT_COVERAGE"
+      }
     ],
-    "production": ["default"]
+    "production": [
+      "default"
+    ]
   },
   "targetDefaults": {
     "format": {
@@ -35,26 +51,44 @@
     },
     "lint": {
       "cache": true,
-      "inputs": ["default", "^default"]
+      "inputs": [
+        "default",
+        "^default"
+      ]
     },
     "build": {
       "cache": true,
-      "inputs": ["default", "^default"]
+      "inputs": [
+        "default",
+        "^default"
+      ]
     },
     "doc": {
       "cache": true,
-      "inputs": ["default", "^default"]
+      "inputs": [
+        "default",
+        "^default"
+      ]
     },
     "test": {
-      "inputs": ["default", "^default"]
+      "inputs": [
+        "default",
+        "^default"
+      ]
     },
     "budgets": {
       "cache": true,
       "inputs": [
         "{projectRoot}/**/*",
         "^production",
-        { "dependentTasksOutputFiles": "**/telemetry/*.json" },
-        { "externalDependencies": ["@onebudgetspec/cli"] }
+        {
+          "dependentTasksOutputFiles": "**/telemetry/*.json"
+        },
+        {
+          "externalDependencies": [
+            "@onebudgetspec/cli"
+          ]
+        }
       ]
     },
     "budgets-host": {

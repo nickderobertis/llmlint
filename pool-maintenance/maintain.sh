@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# This repository's declared pool maintenance: the command onevcs.toml names,
+# which onevcs runs in each idle warm-pool slot's worktree (and `just
+# pool-maintenance` runs by hand). It removes, from every target dir pins.sh
+# names, each unit's superseded builds older than 2 days, keeping each unit's
+# newest build and every build from the last 2 days.
+#
+# Exit status: the pruner's; 1 when the pruner is not on PATH.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" \
+  || {
+    echo "pool-maintenance: cannot resolve its own directory from ${BASH_SOURCE[0]}; run it from an intact checkout." >&2
+    exit 1
+  }
+# shellcheck source=pool-maintenance/pins.sh
+. "$HERE/pins.sh"
+cd "$HERE/.." || {
+  echo "pool-maintenance: cannot enter the repository root $HERE/..; run it from an intact checkout." >&2
+  exit 1
+}
+
+command -v cargo-prune-superseded >/dev/null \
+  || {
+    echo "pool-maintenance: cargo-prune-superseded not found on PATH; run just bootstrap" >&2
+    exit 1
+  }
+read -r -a targets <<<"$POOL_MAINTENANCE_TARGETS"
+exec cargo-prune-superseded --keep-within 2d "${targets[@]}"

@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
 const REPO = resolve(import.meta.dir, "../..");
+// A pin from pool-maintenance/pins.sh (`NAME="value"`).
+const pin = (name) => readFileSync(join(REPO, "pool-maintenance/pins.sh"), "utf8").match(new RegExp(`^${name}="([^"]+)"`, "m"))[1];
 const SCRIPT = join(REPO, "pool-maintenance/install-pruner.sh");
 const unix = test.skipIf(process.platform === "win32");
 let dir, bin, cargoBin, log;
@@ -107,20 +109,19 @@ unix("an install shadowed by another pruner earlier on PATH fails, naming the fi
 });
 
 unix("malformed pins are refused before anything is installed", () => {
-  for (const args of [[], ["0.1"], ["0.1.1", "stable"], ["latest", "1.97.1"]]) {
+  for (const args of [["0.1"], ["0.1.1", "stable"], ["latest", "1.97.1"]]) {
     const r = install(args);
     expect(r.code, `${args}: ${r.out}`).toBe(2);
-    expect(r.out).toContain("usage: install-pruner.sh <version> <rust-toolchain>");
+    expect(r.out).toContain("usage: install-pruner.sh [<version> <rust-toolchain>]");
   }
   expect(calls()).toEqual([]);
 });
 
-unix("just bootstrap installs the justfile's pins", () => {
-  const just = readFileSync(join(REPO, "justfile"), "utf8");
-  const pin = (name) => just.match(new RegExp(`^${name} := "([^"]+)"`, "m"))[1];
-  const r = spawnSync("just", ["--dry-run", "bootstrap"], { cwd: REPO, encoding: "utf8" });
-  expect(r.status, r.stderr).toBe(0);
-  expect(r.stderr.split("\n")).toContain(
-    `bash pool-maintenance/install-pruner.sh ${pin("prune-superseded-version")} ${pin("prune-superseded-rust")}`,
-  );
+unix("with no arguments (as just bootstrap runs it) it installs pins.sh's pins", () => {
+  const r = install([]);
+  expect(r.code, r.out).toBe(0);
+  expect(calls()).toEqual([
+    `rustup toolchain install --profile minimal ${pin("PRUNE_SUPERSEDED_RUST")}`,
+    `cargo +${pin("PRUNE_SUPERSEDED_RUST")} install --locked cargo-prune-superseded --version ${pin("PRUNE_SUPERSEDED_VERSION")}`,
+  ]);
 });

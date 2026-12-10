@@ -4,7 +4,9 @@
 // edges that matter here are Cargo dependencies, which Nx does not see. So this
 // reads both layers directly:
 //   * every Cargo workspace member (`cargo metadata --no-deps`) must have a
-//     project.json beside its Cargo.toml, and each of its path dependencies on
+//     project.json beside its Cargo.toml (the root package's in src/, so that
+//     its Nx project owns only what it compiles, not every repo-root file), and
+//     each of its path dependencies on
 //     another member (normal, dev or build) is an edge — which must also be an
 //     Nx implicitDependency, or `nx affected` would not rerun the dependent
 //     crate when the one it builds against changes;
@@ -171,11 +173,14 @@ const packageIds = new Set(metadata.packages.map((p) => p.id));
 if (packageIds.size !== members.length || !members.every((m) => packageIds.has(m))) {
   fail(["'cargo metadata' packages do not match its workspace_members, so some members' Cargo edges would go unchecked; check the cargo version, then re-run."]);
 }
+// The project a member belongs to: the project.json beside its Cargo.toml, or,
+// for the root package only, src/project.json.
+const projectOfMember = (dir) => byDir.get(dir) ?? (dir === "." ? byDir.get("src") : undefined);
 for (const pkg of metadata.packages) {
   const dir = memberRel(dirname(pkg.manifest_path));
-  const name = byDir.get(dir);
+  const name = projectOfMember(dir);
   if (!name) {
-    errors.push(`Cargo member ${pkg.name} (${dir}/Cargo.toml) has no project.json beside it.`);
+    errors.push(`Cargo member ${pkg.name} (${dir}/Cargo.toml) has no project.json beside it${dir === "." ? " or in src/" : ""}.`);
     continue;
   }
   memberDirs.set(dir, name);

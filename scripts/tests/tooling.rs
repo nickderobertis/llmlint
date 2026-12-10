@@ -933,13 +933,15 @@ impl GateRepo {
     }
 }
 
+/// Everything `check` runs, in one Nx invocation at its tier: the gate targets
+/// and every affected project's onebudgetspec budgets, host-labelled ones too.
 #[cfg(unix)]
-const GATE_TARGETS: &str = "-t format lint lint-workflows build test doc coverage";
+const GATE_TARGETS: &str =
+    "-t format lint lint-workflows build test doc coverage budgets budgets-host";
 
-/// The onebudgetspec target `check` runs after the gate targets, at its tier;
-/// never `budgets-host`, whose host-labelled budgets `just budgets-host` runs.
+/// The onebudgetspec targets the `budgets` recipe runs at its tier.
 #[cfg(unix)]
-const BUDGET_TARGETS: &str = "-t budgets";
+const BUDGET_TARGETS: &str = "-t budgets budgets-host";
 
 #[cfg(unix)]
 #[test]
@@ -949,10 +951,7 @@ fn check_runs_the_affected_tier_from_the_merge_base_with_origin_main_by_default(
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         calls,
-        vec![
-            format!("affected --base={} {GATE_TARGETS}", repo.base),
-            format!("affected --base={} {BUDGET_TARGETS}", repo.base),
-        ]
+        vec![format!("affected --base={} {GATE_TARGETS}", repo.base)]
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains("merge-base with origin/main"));
 }
@@ -966,10 +965,7 @@ fn check_takes_its_base_from_a_valid_nx_base() {
         assert!(out.status.success(), "{base}: {out:?}");
         assert_eq!(
             calls,
-            vec![
-                format!("affected --base={base} {GATE_TARGETS}"),
-                format!("affected --base={base} {BUDGET_TARGETS}"),
-            ]
+            vec![format!("affected --base={base} {GATE_TARGETS}")]
         );
         assert!(String::from_utf8_lossy(&out.stderr).contains("(NX_BASE)"));
     }
@@ -1003,13 +999,7 @@ fn check_all_runs_the_full_sweep_and_a_mistyped_tier_runs_nothing() {
     let repo = GateRepo::new();
     let (out, calls) = repo.just(&["check", "--all"], Some("main..feature"));
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(
-        calls,
-        vec![
-            format!("run-many --all {GATE_TARGETS}"),
-            format!("run-many --all {BUDGET_TARGETS}"),
-        ]
-    );
+    assert_eq!(calls, vec![format!("run-many --all {GATE_TARGETS}")]);
 
     let (out, calls) = repo.just(&["check", "--al"], None);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
@@ -1038,7 +1028,7 @@ fn every_gate_recipe_takes_the_same_tier() {
         ("fmt-check", "-t format"),
         ("format", "-t format --configuration=write"),
         ("doc", "-t doc"),
-        ("budgets", "-t budgets"),
+        ("budgets", BUDGET_TARGETS),
         (
             "check-portable",
             "-t format lint test --exclude=coverage-driver,shell-tools",
@@ -1130,9 +1120,9 @@ fn budgets_checks_a_root_budgets_yaml_after_the_project_budgets_and_fails_with_i
 #[cfg(unix)]
 #[test]
 fn budgets_host_runs_every_projects_host_budgets_whatever_the_tier() {
-    // The host-labelled budgets (pool-maintenance's builds the workspace twice)
-    // are never tiered: `just budgets-host` always runs them all, and no `check`
-    // tier reaches them (the check journeys above pin its exact Nx calls).
+    // `just budgets-host` runs every project's host-labelled budgets whatever
+    // the tier; `check` reaches them only for affected projects (the check
+    // journeys above pin its exact Nx call).
     let repo = GateRepo::new();
     for base in [None, Some("main")] {
         let (out, calls) = repo.just(&["budgets-host"], base);
@@ -1161,7 +1151,7 @@ fn check_portable_leaves_coverage_and_the_shell_tools_to_the_linux_gate() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         repo.switches(),
-        vec!["LLMLINT_COVERAGE= LLMLINT_SHELL_TOOLS="; 2]
+        vec!["LLMLINT_COVERAGE= LLMLINT_SHELL_TOOLS="]
     );
 }
 
@@ -2137,3 +2127,27 @@ fn install_sh_fetches_the_arm64_build_on_apple_silicon_and_every_other_platform_
     }
 }
 // llmlint: ignore-end[e2e_not_mocked]
+
+/// The justfile's pool-maintenance recipes delegate to the scripts that own the
+/// maintenance and its pins (pool-maintenance/), so that project — and the
+/// budget whose figure they time — never reads the justfile, and a justfile
+/// edit never selects the budget's two workspace builds.
+#[test]
+fn the_pool_maintenance_recipes_delegate_to_the_pool_maintenance_scripts() {
+    for (recipe, line) in [
+        ("pool-maintenance", "bash pool-maintenance/maintain.sh"),
+        ("bootstrap", "bash pool-maintenance/install-pruner.sh"),
+    ] {
+        let out = std::process::Command::new("just")
+            .args(["--dry-run", recipe])
+            .current_dir(repo_root())
+            .output()
+            .expect("`just` is a required dev tool (see scripts/setup-lib.sh)");
+        assert!(out.status.success(), "{recipe}: {out:?}");
+        let echoed = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            echoed.lines().any(|l| l.trim() == line),
+            "`just {recipe}` must run `{line}`: {echoed}"
+        );
+    }
+}

@@ -67,8 +67,9 @@ indicatif = { workspace = true, features = ["in_memory"] }
 # `main` by path, `include_str!`/`CARGO_MANIFEST_DIR` read `assets/` beside this
 # file, and maturin (`pyproject.toml`) and `cargo install --path .`/`--git` name
 # the root. The members are the test, fixture, bench and tooling crates, all
-# `publish = false`; each has a `project.json` beside its `Cargo.toml` (the Nx
-# project graph — see AGENTS.md "Stack and composition").
+# `publish = false`; each has a `project.json` beside its `Cargo.toml` (this
+# package's is src/project.json) — the Nx project graph, see AGENTS.md "Stack and
+# composition".
 members = [
     "tests/mock-oneharness",
     "tests/e2e",

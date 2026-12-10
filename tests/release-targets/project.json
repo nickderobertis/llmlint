@@ -12,6 +12,13 @@
     "ci-workflows",
     "repo-tooling"
   ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rust"
+    ]
+  },
   "targets": {
     "format": {
       "executor": "nx:run-commands",

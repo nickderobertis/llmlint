@@ -11,6 +11,13 @@
     "repo-tooling",
     "llmlint"
   ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rust"
+    ]
+  },
   "targets": {
     "format": {
       "executor": "nx:run-commands",
@@ -90,6 +97,25 @@
       "outputs": [
         "{workspaceRoot}/target/shcov/ci-workflows.json"
       ]
+    },
+    "budgets": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        {
+          "projects": [
+            "github-workflows"
+          ],
+          "target": "test"
+        }
+      ],
+      "cache": false,
+      "inputs": [
+        "default"
+      ],
+      "options": {
+        "command": "onebudgetspec check .github/budgets.yaml"
+      },
+      "//": "The macOS scheduling budgets (.github/budgets.yaml, this project's file), read from the telemetry github-workflows' test writes over the real workflow graph, so it depends on that test. Uncached: the telemetry is that uncached test's output."
     }
   }
 }

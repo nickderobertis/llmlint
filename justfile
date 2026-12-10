@@ -56,17 +56,6 @@ samply-version := "0.13.1"
 # separately — see https://github.com/nickderobertis/screencomp.
 freeze-version := "0.2.2"
 
-# The pool maintenance onevcs runs in this repository's idle warm-pool slots
-# (onevcs.toml names the `pool-maintenance` recipe): cargo-prune-superseded at
-# this release, which `just bootstrap` installs, over these target dirs — every
-# directory this repository's cargo builds write to, repository-relative (the
-# `target-dir` .cargo/config.toml sets). The pruner needs a newer Rust than
-# rust-toolchain.toml pins, so bootstrap builds it with `prune-superseded-rust`
-# (pool-maintenance/install-pruner.sh).
-prune-superseded-version := "0.1.1"
-prune-superseded-rust := "1.97.1"
-pool-maintenance-targets := "target"
-
 # List available recipes.
 default:
     @just --list
@@ -93,19 +82,19 @@ bootstrap:
     bun install --cwd .github --frozen-lockfile
     bash tools/shell/install-shell-tools.sh
     bash tools/coverage/shcov.sh install
-    bash pool-maintenance/install-pruner.sh {{prune-superseded-version}} {{prune-superseded-rust}}
+    bash pool-maintenance/install-pruner.sh
 
 # Remove superseded cargo builds older than 2 days from every target dir, keeping
-# each unit's newest build and every build from the last 2 days (onevcs runs this
-# in idle warm-pool slots; see onevcs.toml).
+# each unit's newest build and every build from the last 2 days: the pass
+# onevcs.toml declares for idle warm-pool slots (pins in pool-maintenance/pins.sh).
 pool-maintenance:
-    @command -v cargo-prune-superseded >/dev/null || { echo "pool-maintenance: cargo-prune-superseded not found on PATH; run just bootstrap" >&2; exit 1; }
-    cargo-prune-superseded --keep-within 2d {{pool-maintenance-targets}}
+    @bash pool-maintenance/maintain.sh
 
-# Every project's host-labelled budgets (the uncached `budgets-host` targets):
-# the pool-maintenance project's pass of the recipe above, timed by
-# pool-maintenance/measure.sh, which builds the workspace twice. So `check` never
-# runs this recipe; CI runs it on the release PR's full sweep.
+# Every project's host-labelled budgets (the uncached `budgets-host` targets),
+# whatever the tier: the pool-maintenance project's pass of the recipe above,
+# timed by pool-maintenance/measure.sh, which builds the workspace twice. `check`
+# runs them only for affected projects, and pool-maintenance's inputs are only
+# what moves that figure, so an ordinary change never pays for its two builds.
 budgets-host:
     @bash scripts/nx run-many --all -t budgets-host
 
@@ -121,23 +110,23 @@ budgets-host:
 check *flags:
     @tier="$(bash scripts/nx-tier.sh "$@")"; \
     if [ "$tier" = all ]; then \
-      bash scripts/nx run-many --all -t format lint lint-workflows build test doc coverage; \
+      bash scripts/nx run-many --all -t format lint lint-workflows build test doc coverage budgets budgets-host; \
     else \
-      bash scripts/nx affected --base="$tier" -t format lint lint-workflows build test doc coverage; \
+      bash scripts/nx affected --base="$tier" -t format lint lint-workflows build test doc coverage budgets budgets-host; \
     fi
-    @just budgets "$@"
+    @[ ! -f budgets.yaml ] || "$(bash scripts/bun.sh path)" x onebudgetspec check budgets.yaml
     @echo "check: ok"
 
-# The onebudgetspec budgets `check` runs at its tier: every affected project's
-# `budgets` target, then the root budgets.yaml when there is one. The
-# host-labelled `budgets-host` targets are `just budgets-host`'s, never check's.
+# The onebudgetspec budgets alone, at a tier: every affected project's `budgets`
+# and host-labelled `budgets-host` targets, then the root budgets.yaml when there
+# is one. `check` runs the same targets in its own Nx invocation.
 [positional-arguments]
 budgets *flags:
     @tier="$(bash scripts/nx-tier.sh "$@")"; \
     if [ "$tier" = all ]; then \
-      bash scripts/nx run-many --all -t budgets; \
+      bash scripts/nx run-many --all -t budgets budgets-host; \
     else \
-      bash scripts/nx affected --base="$tier" -t budgets; \
+      bash scripts/nx affected --base="$tier" -t budgets budgets-host; \
     fi
     @[ ! -f budgets.yaml ] || "$(bash scripts/bun.sh path)" x onebudgetspec check budgets.yaml
 

@@ -63,7 +63,8 @@
     "default": [
       "{projectRoot}/**/*",
       "!{projectRoot}/gate/**/*",
-      "!{projectRoot}/shell/**/*"
+      "!{projectRoot}/shell/**/*",
+      "js"
     ]
   }
 }

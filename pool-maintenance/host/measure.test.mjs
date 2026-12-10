@@ -1,6 +1,6 @@
 // pool-maintenance/measure.sh the way `onebudgetspec check` runs it, over a
-// one-crate scratch workspace carrying the real script, justfile (its
-// pool-maintenance recipe and pins) and .cargo/config.toml: real cargo builds,
+// one-crate scratch workspace carrying the real scripts (measure.sh, the
+// declared maintain.sh and its pins.sh) and .cargo/config.toml: real cargo builds,
 // real mtimes, and the pinned cargo-prune-superseded `just bootstrap` installs.
 // It drives those real host tools, so it is this project's, apart from
 // pool-maintenance's offline journeys. Only a pruner whose pass fails is ever
@@ -65,8 +65,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "llmlint-pool-"));
   mkdirSync(join(dir, "pool-maintenance"));
   mkdirSync(join(dir, ".cargo"));
-  copyFileSync(join(REPO, "pool-maintenance/measure.sh"), join(dir, "pool-maintenance/measure.sh"));
-  copyFileSync(join(REPO, "justfile"), join(dir, "justfile"));
+  for (const f of ["measure.sh", "maintain.sh", "pins.sh"]) copyFileSync(join(REPO, "pool-maintenance", f), join(dir, "pool-maintenance", f));
   copyFileSync(join(REPO, ".cargo/config.toml"), join(dir, ".cargo/config.toml"));
   // The repository's pinned toolchain, not whatever `stable` the host has: a
   // newer cargo builds each unit under one `build/<crate>/<hash>/` directory,
@@ -92,7 +91,7 @@ unix("a backlog is cleared untimed, then the timed pass removes only the alterna
   writeFileSync(result, "");
   const r = measure({ ONEBUDGETSPEC_RESULT: result });
   expect(r.code, r.out).toBe(0);
-  // The per-target line the declared recipe prints, for both passes.
+  // The per-target line the declared pass prints, for both passes.
   expect(r.out.match(/cargo-prune-superseded: target: removed \d+ superseded build\(s\)/g)?.length, r.out).toBe(2);
 
   const report = JSON.parse(readFileSync(result, "utf8"));
@@ -119,12 +118,12 @@ unix("a backlog is cleared untimed, then the timed pass removes only the alterna
   expect(again.stderr).not.toContain("Compiling");
 });
 
-// A stand-in pruner at the justfile's pin whose passes run `body`, ahead of the
+// A stand-in pruner at pins.sh's pin whose passes run `body`, ahead of the
 // real one on PATH; returns that PATH.
 function standInPruner(body) {
   const bin = join(dir, "stand-in");
   mkdirSync(bin, { recursive: true });
-  const want = readFileSync(join(REPO, "justfile"), "utf8").match(/^prune-superseded-version := "([^"]+)"/m)[1];
+  const want = readFileSync(join(REPO, "pool-maintenance/pins.sh"), "utf8").match(/^PRUNE_SUPERSEDED_VERSION="([^"]+)"/m)[1];
   const script = join(bin, "cargo-prune-superseded");
   writeFileSync(script, `#!/bin/sh\nif [ "$1" = --version ]; then echo 'cargo-prune-superseded ${want}'; exit 0; fi\n${body}`);
   chmodSync(script, 0o755);
@@ -150,7 +149,7 @@ unix("a failed backlog pass fails the measurement, naming the fix", () => {
   const r = measure({ ONEBUDGETSPEC_RESULT: join(dir, "result.json"), PATH });
   expect(r.code, r.out).toBe(1);
   expect(r.out).toContain("cargo-prune-superseded: target: cannot read");
-  expect(r.out).toContain("the untimed backlog pass (just pool-maintenance) failed (above); fix what the pruner names, then re-run just budgets-host.");
+  expect(r.out).toContain("the untimed backlog pass (pool-maintenance/maintain.sh) failed (above); fix what the pruner names, then re-run just budgets-host.");
 });
 
 unix("a failed timed pass fails the measurement, naming the fix", () => {
@@ -170,5 +169,5 @@ unix("a failed timed pass fails the measurement, naming the fix", () => {
   const r = measure({ ONEBUDGETSPEC_RESULT: result, TIMED: result, PATH });
   expect(r.code, r.out).toBe(1);
   expect(r.out).toContain("cargo-prune-superseded: target: cannot remove");
-  expect(r.out).toContain("the timed pass (just pool-maintenance) failed (above); fix what the pruner names, then re-run just budgets-host.");
+  expect(r.out).toContain("the timed pass (pool-maintenance/maintain.sh) failed (above); fix what the pruner names, then re-run just budgets-host.");
 });

@@ -1,21 +1,21 @@
 {
   "$schema": "../node_modules/nx/schemas/project-schema.json",
   "name": "workspace",
-  "//": "Repo-level checks over the whole graph: the project-boundary check (tools/check-project-boundaries.mjs against tools/project-boundaries.json) with its tests, and the supply-chain check. It depends on every other project so any change re-runs the cheap boundary check. Its lint and test are uncached: they read the graph's edges, and Nx does not count a change to another project's implicitDependencies as a change to a task's inputs, so a cached pass could replay over a newly forbidden edge. The coverage gate is the nested coverage project.",
+  "//": "Repo-level checks over the whole graph: the project-boundary check (tools/check-project-boundaries.mjs against tools/project-boundaries.json) with its tests, and the supply-chain check. It depends on no project: Nx counts an edit to a named input as touching it, and its inputs are exactly what its checks read (every project.json and nx.json, the root Cargo workspace's manifests, the shell scripts and workflows its gate tests hold under shfmt/shellcheck and actionlint), so an edge or graph edit re-runs the cheap boundary check while a source edit does not. Its lint and test are uncached: they read the graph's edges, and Nx does not count a change to another project's implicitDependencies as a change to a task's inputs, so a cached pass could replay over a newly forbidden edge. The coverage gate is the nested coverage project.",
   "projectType": "library",
   "tags": [
     "type:workspace"
-  ],
-  "implicitDependencies": [
-    "*",
-    "!workspace"
   ],
   "namedInputs": {
     "default": [
       "{projectRoot}/**/*",
       "{workspaceRoot}/**/project.json",
       "{workspaceRoot}/**/Cargo.toml",
-      "sharedGlobals"
+      "!{workspaceRoot}/llmlint-test/**/Cargo.toml",
+      "{workspaceRoot}/**/*.sh",
+      "{workspaceRoot}/.github/workflows/*.yml",
+      "sharedGlobals",
+      "js"
     ]
   },
   "targets": {

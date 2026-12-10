@@ -141,11 +141,11 @@ test("the workflow lint runs the policy helpers' lint as a task dependency, not 
   expect(script).not.toMatch(/\bnode\b|scripts\/nx|\.mjs/);
 });
 
-test("the check recipe runs every gate target, the workflow lint and both coverage gates included, at either tier", () => {
+test("the check recipe runs every gate target, the workflow lint, both coverage gates and the budgets included, at either tier", () => {
   const justfile = readFileSync(join(REPO, "justfile"), "utf8");
   const recipe = justfile.slice(justfile.indexOf("\ncheck *flags:") + 1);
   const body = recipe.slice(0, recipe.indexOf("\n\n"));
-  const targets = "-t format lint lint-workflows build test doc coverage";
+  const targets = "-t format lint lint-workflows build test doc coverage budgets budgets-host";
   expect(body).toContain(`bash scripts/nx run-many --all ${targets};`);
   expect(body).toContain(`bash scripts/nx affected --base="$tier" ${targets};`);
 });
