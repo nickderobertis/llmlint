@@ -43,18 +43,22 @@ jobs:
       # binaries, so pin the matching Rust image (it carries curl/git/tar via
       # buildpack-deps). The shots are deterministic SVGs (vendored font), so the
       # image only has to build + render — no Playwright, no pinned-CPU concerns.
+      # The tag is rust-toolchain.toml's channel; a github-workflows test holds
+      # the two equal.
       container: rust:1.96.0-bookworm
       # Install the pinned `freeze` from its prebuilt release (no Go needed), then
       # capture. The asset must match THIS runner's architecture — the arm64 lane
       # runs on ubuntu-24.04-arm — so the choice lives in a script
       # (screenshots/ci-install-freeze.sh) that picks it from `uname -m`, rather than in
-      # a hard-coded URL here. RUSTUP_TOOLCHAIN bypasses rust-toolchain.toml so we
-      # build with the image's toolchain instead of syncing its extra
-      # components/targets (the SVG bytes don't depend on the compiler anyway). The
+      # a hard-coded URL here. RUSTUP_TOOLCHAIN names rust-toolchain.toml's
+      # channel, the image's own toolchain, so rustup builds with it instead of
+      # syncing the file's extra components/targets (the SVG bytes don't depend
+      # on them). The
       # reusable workflow exports $SHOTS_OUT as shots/current/<arch>; the script
       # writes captures.json + SVGs.
       capture-command: |
-        export RUSTUP_TOOLCHAIN=1.96.0
+        RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+        export RUSTUP_TOOLCHAIN
         bash screenshots/ci-install-freeze.sh
         # llmlint: ignore[work_goes_through_command_surface] no `just` in this container; `just screenshots` wraps exactly this line
         bash screenshots/screenshots.sh

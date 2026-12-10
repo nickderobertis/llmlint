@@ -143,9 +143,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
+      # The rust-toolchain.toml toolchain, with its aarch64-apple-darwin target.
+      - run: rustup toolchain install
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -263,7 +262,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo publish --locked
         env:
@@ -281,6 +280,8 @@ jobs:
     if: ${{ needs.guard.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     steps:
+      # Stock stable, not the pinned toolchain: this job stands in for a user's
+      # own machine running `cargo install llmlint`.
       - uses: dtolnay/rust-toolchain@stable
       - name: Wait for the version to land on crates.io
         run: |
