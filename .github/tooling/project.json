@@ -19,6 +19,7 @@
         "{workspaceRoot}/scripts/bun.sh",
         "{workspaceRoot}/Cargo.toml",
         "{workspaceRoot}/release-targets.toml",
+        "{workspaceRoot}/rust-toolchain.toml",
         "{workspaceRoot}/pyproject.toml",
         "{workspaceRoot}/screencomp.toml",
         "js"
