@@ -54,8 +54,12 @@ for tool in cargo jq cargo-prune-superseded; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool not found on PATH; run just bootstrap (just setup on a bare machine)."
 done
 cd "$ROOT" || fail "cannot enter $ROOT; run it from an intact checkout whose directories you can read and enter."
+# bash 3.2 (macOS) exits under set -e at a failed `.` before any `||` runs, so the
+# file is tested readable first.
+unreadable_pins="cannot read pool-maintenance/pins.sh; restore it from git."
+[ -r "$ROOT/pool-maintenance/pins.sh" ] || fail "$unreadable_pins"
 # shellcheck source=pool-maintenance/pins.sh
-. "$ROOT/pool-maintenance/pins.sh" || fail "cannot read pool-maintenance/pins.sh; restore it from git."
+. "$ROOT/pool-maintenance/pins.sh" || fail "$unreadable_pins"
 want="$PRUNE_SUPERSEDED_VERSION"
 have="$(cargo-prune-superseded --version 2>/dev/null || true)"
 [ "$have" = "cargo-prune-superseded $want" ] \

@@ -25,8 +25,12 @@ fail() {
 }
 
 if [ "$#" -eq 0 ]; then
+  pins="$(dirname "${BASH_SOURCE[0]}")/pins.sh"
+  # bash 3.2 (macOS) exits under set -e at a failed `.` before any `||` runs,
+  # so the file is tested readable first.
+  [ -r "$pins" ] || usage "cannot read pool-maintenance/pins.sh; restore it from git"
   # shellcheck source=pool-maintenance/pins.sh
-  . "$(dirname "${BASH_SOURCE[0]}")/pins.sh" || usage "cannot read pool-maintenance/pins.sh; restore it from git"
+  . "$pins" || usage "cannot read pool-maintenance/pins.sh; restore it from git"
   set -- "$PRUNE_SUPERSEDED_VERSION" "$PRUNE_SUPERSEDED_RUST"
 fi
 [ "$#" -eq 2 ] || usage "expected 0 or 2 arguments, got $#"

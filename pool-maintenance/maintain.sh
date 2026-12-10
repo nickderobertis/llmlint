@@ -14,11 +14,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" \
     echo "pool-maintenance: cannot resolve its own directory from ${BASH_SOURCE[0]}; run it from an intact checkout." >&2
     exit 1
   }
-# shellcheck source=pool-maintenance/pins.sh
-. "$HERE/pins.sh" || {
+# bash 3.2 (macOS) exits under set -e at a failed `.` before any `||` runs, so the
+# file is tested readable first.
+unreadable_pins() {
   echo "pool-maintenance: cannot read $HERE/pins.sh, which names the target dirs to prune; restore it from git (git checkout -- pool-maintenance/pins.sh)." >&2
   exit 1
 }
+[ -r "$HERE/pins.sh" ] || unreadable_pins
+# shellcheck source=pool-maintenance/pins.sh
+. "$HERE/pins.sh" || unreadable_pins
 cd "$HERE/.." || {
   echo "pool-maintenance: cannot enter the repository root $HERE/..; run it from an intact checkout." >&2
   exit 1
