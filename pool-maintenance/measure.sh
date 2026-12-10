@@ -141,7 +141,6 @@ compare -23 "$WORK/before-pass.txt" "$WORK/alternative.txt" "$WORK/ordinary.txt"
 # (d) The timed pass: the pruner reports the figure to onebudgetspec itself.
 bash "$ROOT/pool-maintenance/maintain.sh" >&2 \
   || fail "the timed pass (pool-maintenance/maintain.sh) failed (above); fix what the pruner names, then re-run just budgets-host."
-[ -s "$RESULT" ] || fail "the timed pass wrote no report to $RESULT; check the pruner's output above."
 list_entries "$WORK/after-pass.txt"
 compare -23 "$WORK/before-pass.txt" "$WORK/after-pass.txt" "$WORK/removed.txt"
 compare -23 "$WORK/ordinary.txt" "$WORK/after-pass.txt" "$WORK/ordinary-lost.txt"

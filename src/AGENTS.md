@@ -2,7 +2,7 @@
 
 The published crate (lib + bin `llmlint`): its conventions and its architecture.
 Its Nx project is rooted here (`src/project.json`) although the package is the
-root `Cargo.toml` (see the root AGENTS.md, Stack and composition).
+root `Cargo.toml`, so the project owns only what it compiles.
 
 ## How llmlint drives oneharness
 

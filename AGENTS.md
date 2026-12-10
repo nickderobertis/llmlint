@@ -149,7 +149,15 @@ Deliberate decisions and deviations (so they aren't re-litigated):
 - **crates.io and PyPI publishing** run from release.yml, decoupled from
   release-plz (`publish = false` there); see `.github/AGENTS.md`.
 - **Coverage bar: 95% lines** for the Rust crate; **50% lines for shell**, below
-  `languages/bash.md`'s 95% for the reason under "Shell", and enforced.
+  `languages/bash.md`'s 95% for the reason under "Shell", and enforced. The
+  Rust floor is **per Cargo workspace**: llmlint-test's own 95% is
+  `llmlint-test-e2e:coverage` (profiles in `target/llmlint-test-cov`), so its
+  change never re-runs llmlint's union, nor clears its profiles.
+- **Mac budgets (`.github/budgets.yaml`)**: jobs-per-run stays a budget beside
+  runs-per-change: one run can hold several shared Mac slots within the run
+  bound. The pool-maintenance measurement and its tests stay beside the
+  journeys they time, outside `pool-maintenance/budget/`: moving them would let
+  a coverage or shell-tooling edit select the budget and spend its two builds.
 
 ## Command surface
 
