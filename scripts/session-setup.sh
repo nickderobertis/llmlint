@@ -9,14 +9,11 @@
 # itself DETACHED (`--provision`) and returns at once with one line; stdout is
 # injected as session context, so a ready environment stays silent.
 #
-# The detached job runs `scripts/setup.sh` first (which ensures `just` and the
-# toolchain) and only then installs the *released* llmlint for dogfooding:
-# `pip install llmlint-cli` ships the prebuilt binary from PyPI (reachable where
-# github.com is not) into `.dev/llmlint-venv`, linked into the first writable
-# directory of LLMLINT_LINK_DIRS (colon-separated; default
-# /usr/local/bin:$HOME/.local/bin). One lock, a directory under .dev/ (mkdir is
-# atomic on every platform, where `flock` does not ship with macOS), keeps two
-# sessions started together from provisioning twice. Its log is .dev/setup.log.
+# The detached job runs `scripts/setup.sh`, which ensures `just` and the
+# toolchain, and only then hands the *released* llmlint to `just setup-llmlint`,
+# the one installer for it. A lock directory under .dev/ (mkdir is atomic on every
+# platform, where `flock` does not ship with macOS) keeps two sessions started
+# together from provisioning twice. Its log is .dev/setup.log.
 #
 # Escape hatches:
 #   CI / GITHUB_ACTIONS      — do nothing (the runner provisions its own tools).
@@ -41,51 +38,33 @@ _load_tool_env
 readonly LOCK=.dev/provision.lock
 readonly LOG=.dev/setup.log
 
-# Hold $LOCK for the life of this shell, or return 1 when a live process holds
-# it. A holder that died without releasing it (its pid is gone) is replaced.
-take_lock() {
-  local holder
-  if ! mkdir "$LOCK" 2>/dev/null; then
-    holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
-    # No pid yet means the holder is between its mkdir and its write: held.
-    if [ -z "$holder" ] || kill -0 "$holder" 2>/dev/null; then
-      return 1
-    fi
-    rm -rf "$LOCK"
-    mkdir "$LOCK" 2>/dev/null || return 1
-  fi
-  trap 'rm -rf "$LOCK"' EXIT
-  echo "$$" >"$LOCK/pid" || return 1
-}
-
 fail() {
   echo "session-setup: $*" >&2
   exit 1
 }
 
-# The released llmlint, from PyPI, linked onto PATH. Every step either succeeds
-# or stops the job naming itself; nothing is linked unless the install worked.
-install_llmlint() {
-  local venv=.dev/llmlint-venv dir dirs
-  command -v python3 >/dev/null 2>&1 \
-    || fail "python3 is not on PATH, so the released llmlint was not installed; install Python 3, then start a new session (or run: pip install llmlint-cli)"
-  python3 -m venv "$venv" \
-    || fail "creating the llmlint venv ($venv) failed (above); remove $venv and start a new session"
-  "$venv/bin/pip" install --quiet llmlint-cli \
-    || fail "pip install llmlint-cli failed (above); check that PyPI is reachable, then start a new session"
-  [ -x "$venv/bin/llmlint" ] \
-    || fail "pip installed llmlint-cli but $venv/bin/llmlint is missing; remove $venv and start a new session"
-  IFS=: read -r -a dirs <<<"${LLMLINT_LINK_DIRS:-/usr/local/bin:$HOME/.local/bin}"
-  for dir in ${dirs[@]+"${dirs[@]}"}; do
-    [ -n "$dir" ] || continue
-    mkdir -p "$dir" 2>/dev/null || continue
-    [ -w "$dir" ] || continue
-    ln -sf "$PWD/$venv/bin/llmlint" "$dir/llmlint" && return 0
-  done
-  fail "no writable directory in ${LLMLINT_LINK_DIRS:-/usr/local/bin:$HOME/.local/bin} to link llmlint into; set LLMLINT_LINK_DIRS to one on PATH"
+# Take $LOCK for the life of this shell. Returns 1 when a live process holds
+# it; a holder that died without releasing it (its pid is gone) is replaced.
+# Any other filesystem failure stops the job with its cause.
+take_lock() {
+  local holder
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    [ -d "$LOCK" ] || fail "cannot create $LOCK; make $ROOT/.dev writable, then start a new session"
+    holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
+    # No pid yet means the holder is between its mkdir and its write: held.
+    case "$holder" in
+      '' | *[!0-9]*) return 1 ;;
+    esac
+    if kill -0 "$holder" 2>/dev/null; then
+      return 1
+    fi
+    rm -rf "$LOCK" || fail "cannot remove the stale lock $LOCK; delete it, then start a new session"
+    mkdir "$LOCK" 2>/dev/null || return 1
+  fi
+  trap 'rm -rf "$LOCK"' EXIT
+  echo "$$" >"$LOCK/pid" || fail "cannot write $LOCK/pid; make $ROOT/.dev writable, then start a new session"
 }
 
-# The detached job: the toolchain first, then the llmlint install.
 provision() {
   take_lock || exit 0
   # Only the job holding the lock writes the log, so a second session's job,
@@ -94,7 +73,9 @@ provision() {
   if ! _check_ready; then
     bash scripts/setup.sh || fail "scripts/setup.sh failed (above), so llmlint was not installed; fix it and run: just setup"
   fi
-  command -v llmlint >/dev/null 2>&1 || install_llmlint
+  if ! command -v llmlint >/dev/null 2>&1; then
+    just setup-llmlint || fail "just setup-llmlint failed (above); fix it and run: just setup-llmlint"
+  fi
 }
 
 if [ "${1:-}" = --provision ]; then
@@ -113,10 +94,12 @@ if ! $ready && [ -n "${LLMLINT_NO_AUTO_SETUP:-}" ]; then
   exit 0
 fi
 
-mkdir -p .dev || {
-  echo "[llmlint] Could not create $ROOT/.dev for the background setup; make the checkout writable, then run 'just setup'." >&2
+# The job opens its log only once it holds the lock, with its output detached,
+# so check here, where a failure can still be reported, that it is writable.
+if ! { mkdir -p .dev && : >>"$LOG"; }; then
+  echo "[llmlint] Cannot write $ROOT/$LOG for the background setup; make the checkout writable, then run 'just setup'." >&2
   exit 1
-}
+fi
 launcher="nohup"
 command -v setsid >/dev/null 2>&1 && launcher="setsid"
 "$launcher" bash scripts/session-setup.sh --provision >/dev/null 2>&1 </dev/null &

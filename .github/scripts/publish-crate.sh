@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 # release.yml's crate publish: publish this checkout's llmlint to crates.io
 # unless the registry already holds its version, so re-running a release that
-# already published succeeds without publishing twice.
-#
-# It asks the registry for exactly this version first: 200 means it is already
-# published (nothing to do), 404 means it is not (publish it). Any other answer,
-# or a failed `cargo publish`, fails the job: only "already there" is skipped.
+# already published succeeds without publishing twice. Only "already there" is
+# skipped; any other registry answer, or a failed `cargo publish`, fails the job.
 #
 # CRATES_IO_URL replaces the registry origin (default https://crates.io) so the
 # ci-workflows journeys can point the real step at a stand-in registry. It must be
@@ -22,9 +19,12 @@ base="${CRATES_IO_URL:-https://crates.io}"
 [[ $base =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]] \
   || fail "CRATES_IO_URL '$base' is not a bare http(s)://host[:port] origin; fix or unset it"
 
-# The [package] version, the first `version = "…"` line of the root manifest.
-version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n1)"
-[ -n "$version" ] || fail "no package version in ./Cargo.toml; run this from the repository root"
+# The [package] version: the root manifest's first `version = "…"` line.
+version="$(sed -n '/^version = "/{s/^version = "\([^"]*\)"$/\1/p;q;}' Cargo.toml)" \
+  || fail "cannot read ./Cargo.toml (above); run this from the repository root"
+# A semver version, before it becomes part of the registry URL.
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] \
+  || fail "./Cargo.toml's package version '$version' is not a semver version; fix the manifest, then re-run the job"
 
 url="${base%/}/api/v1/crates/llmlint/$version"
 # A file, not /dev/null: curl rewinds its output to retry, which /dev/null refuses.

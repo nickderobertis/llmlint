@@ -89,11 +89,22 @@ struct Run {
 /// manifest), with `registry` as crates.io and a `cargo` that exits
 /// `cargo_exit`.
 fn publish(registry: &str, cargo_exit: u8) -> Run {
+    let manifest = fs::read_to_string(repo_root().join("Cargo.toml")).unwrap();
+    publish_manifest(registry, cargo_exit, Some(&manifest))
+}
+
+/// As `publish`, with `manifest` as the checkout's Cargo.toml (`None`: absent).
+fn publish_manifest(registry: &str, cargo_exit: u8, manifest: Option<&str>) -> Run {
     let dir = TempDir::new().unwrap();
     let root = repo_root();
     fs::create_dir_all(dir.path().join(".github/scripts")).unwrap();
-    for file in ["Cargo.toml", ".github/scripts/publish-crate.sh"] {
-        fs::copy(root.join(file), dir.path().join(file)).unwrap();
+    fs::copy(
+        root.join(".github/scripts/publish-crate.sh"),
+        dir.path().join(".github/scripts/publish-crate.sh"),
+    )
+    .unwrap();
+    if let Some(manifest) = manifest {
+        fs::write(dir.path().join("Cargo.toml"), manifest).unwrap();
     }
     let bin = dir.path().join("bin");
     fs::create_dir_all(&bin).unwrap();
@@ -224,6 +235,35 @@ fn a_malformed_registry_override_fails_before_any_request() {
         stderr(&run)
     );
     assert_eq!(run.cargo, "");
+}
+
+#[test]
+fn a_missing_or_malformed_version_fails_before_any_request() {
+    let (url, requests) = registry(404);
+    let run = publish_manifest(&url, 0, None);
+    assert!(!run.output.status.success(), "{:?}", run.output);
+    assert!(
+        stderr(&run).contains("cannot read ./Cargo.toml"),
+        "{}",
+        stderr(&run)
+    );
+
+    let manifest = fs::read_to_string(repo_root().join("Cargo.toml")).unwrap();
+    let bad = manifest.replacen(
+        &format!("version = \"{}\"", version()),
+        "version = \"1.0/../../owners\"",
+        1,
+    );
+    assert_ne!(bad, manifest);
+    let run = publish_manifest(&url, 0, Some(&bad));
+    assert!(!run.output.status.success(), "{:?}", run.output);
+    assert!(
+        stderr(&run).contains("'1.0/../../owners' is not a semver version"),
+        "{}",
+        stderr(&run)
+    );
+    assert_eq!(run.cargo, "");
+    assert!(requests.lock().unwrap().is_empty());
 }
 
 #[test]

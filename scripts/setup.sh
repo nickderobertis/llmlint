@@ -40,7 +40,6 @@ _load_tool_env
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
-# Stop setup: what failed, then what to do about it.
 fail() {
   printf 'setup: %s\n' "$*" >&2
   exit 1

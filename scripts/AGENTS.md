@@ -38,8 +38,7 @@ treats actionlint's answer, the `actionlint` binary.
   them, prints one line on success and stops naming any step that fails.
 - The Claude Code **SessionStart hook** (`session-setup.sh`) never blocks the
   session and does nothing under `CI`: when not ready it launches itself
-  detached, and that one job runs `setup.sh` and only then puts the **released**
-  llmlint on PATH for dogfooding (pip-installing `llmlint-cli` into
-  `.dev/llmlint-venv`, which works where github.com is blocked but PyPI is not).
+  detached, and that one job runs `setup.sh` and only then hands the
+  **released** llmlint to `just setup-llmlint`, its one installer.
   Its lock is a `mkdir` under `.dev/`, not `flock`, which macOS does not ship.
   `LLMLINT_NO_AUTO_SETUP=1` only advises; `LLMLINT_SKIP_SETUP=1` does nothing.

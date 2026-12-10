@@ -191,8 +191,8 @@ latest_tag() {
     sed -n -E '/"tag_name"/{s/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/p;q;}' <<EOF
 $_body
 EOF
-  )" || err "could not read the latest release tag from the GitHub API's answer"
-  [ -n "$_tag" ] || err "could not parse the latest release tag from the GitHub API"
+  )" || err "could not read the latest release tag from the GitHub API's answer; pass the release with --version <tag>"
+  [ -n "$_tag" ] || err "could not parse the latest release tag from the GitHub API; pass the release with --version <tag>"
   printf '%s\n' "$_tag"
 }
 
@@ -201,13 +201,13 @@ EOF
 sha256_of() {
   _f="$1"
   if have sha256sum; then
-    _sum="$(sha256sum "$_f")" || err "sha256sum could not read $_f"
+    _sum="$(sha256sum "$_f")" || err "sha256sum could not read $_f (above); check that TMPDIR is readable, then re-run"
     printf '%s\n' "${_sum%% *}"
   elif have shasum; then
-    _sum="$(shasum -a 256 "$_f")" || err "shasum could not read $_f"
+    _sum="$(shasum -a 256 "$_f")" || err "shasum could not read $_f (above); check that TMPDIR is readable, then re-run"
     printf '%s\n' "${_sum%% *}"
   elif have openssl; then
-    _sum="$(openssl dgst -sha256 "$_f")" || err "openssl could not read $_f"
+    _sum="$(openssl dgst -sha256 "$_f")" || err "openssl could not read $_f (above); check that TMPDIR is readable, then re-run"
     printf '%s\n' "${_sum##* }"
   else
     err "no SHA-256 tool (need sha256sum, shasum, or openssl); refusing to install unverified"
@@ -443,8 +443,8 @@ main() {
   if [ ! -f "$src" ]; then
     # taiki-e/upload-rust-binary-action keeps the binary at the archive
     # root, but fall back to a search so a leading-dir layout still works.
-    src="$(find "${tmp}/unpack" -type f -name "$BIN_FILE" -print 2>/dev/null)" || src=""
-    # The first match: everything before the first newline.
+    src="$(find "${tmp}/unpack" -type f -name "$BIN_FILE" -print)" \
+      || err "could not search ${tmp}/unpack for '$BIN_FILE' (above); check that TMPDIR is readable, then re-run"
     src="${src%%
 *}"
     { [ -n "$src" ] && [ -f "$src" ]; } || err "binary '$BIN_FILE' not found in ${archive}; pick another release with --version <tag>"

@@ -1384,6 +1384,19 @@ mod probe {
         }
     }
 
+    /// No scratch file for the registry's answer: not answered, naming TMPDIR,
+    /// and no lookup is made.
+    #[test]
+    fn a_probe_that_cannot_make_its_scratch_file_is_not_answered() {
+        let registry = registry(Reply::Status(200, CRATE_BODY));
+        let (output, _home) = run(
+            &["crate:llmlint"],
+            &[(CRATES_URL, &registry.url), ("TMPDIR", "/nonexistent/tmp")],
+        );
+        assert_not_answered(&output, "check that TMPDIR is writable");
+        assert!(registry.requests.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn the_probe_takes_exactly_one_identifier() {
         for args in [&[][..], &["crate:llmlint", "pypi:llmlint-cli"][..]] {
