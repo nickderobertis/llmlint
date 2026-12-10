@@ -30,7 +30,6 @@ path = "src/lib.rs"
 name = "llmlint-test"
 path = "src/main.rs"
 
-# llmlint: ignore-block[crates_stay_in_one_cargo_workspace] a separate workspace keeps llmlint's releases and its dependency updates independent of llmlint-test (ruling a4; AGENTS.md, Stack and composition)
 [workspace]
 members = [".", "tests/e2e", "tests/live"]
 resolver = "2"
@@ -39,4 +38,3 @@ resolver = "2"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
-# llmlint: ignore-end[crates_stay_in_one_cargo_workspace]

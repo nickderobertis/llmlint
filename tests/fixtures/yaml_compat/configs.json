@@ -28,7 +28,28 @@
       "https://raw.githubusercontent.com/nickderobertis/dero-skills/main/skills/bootstrap/create-repo/assets/llmlint/tools/onebudgetspec.llmlint.yml@1"
     ],
     "agents": {},
-    "rules": []
+    "rules": [
+      {
+        "name": "crates_stay_in_one_cargo_workspace",
+        "description": "",
+        "override": true,
+        "agent": null,
+        "judges": null,
+        "files": {
+          "include": [
+            "**/Cargo.toml",
+            "**/Cargo.lock",
+            "**/rust-toolchain.toml",
+            "**/rust-toolchain",
+            "**/project.json"
+          ],
+          "exclude": [
+            "llmlint-test/**"
+          ]
+        },
+        "rationale": null
+      }
+    ]
   },
   "assets/init.llmlint.yml": {
     "version": "1",
