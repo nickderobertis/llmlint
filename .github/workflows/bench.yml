@@ -70,8 +70,9 @@ jobs:
           # Full history so the PR base commit is available for the comparison.
           fetch-depth: 0
 
-      # rust-toolchain.toml is the source of truth; `rustup show` realises it.
-      - run: rustup show
+      # Install the rust-toolchain.toml toolchain once, before Nx can start several
+      # cargo processes that would each auto-install it and collide.
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:

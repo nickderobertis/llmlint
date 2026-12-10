@@ -342,6 +342,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Install the rust-toolchain.toml toolchain once, before Nx can start several
+      # cargo processes that would each auto-install it and collide.
+      - run: rustup toolchain install
       - uses: taiki-e/install-action@v2
         with:
           tool: just,cargo-deny,cargo-machete
