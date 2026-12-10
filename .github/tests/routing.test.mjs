@@ -263,3 +263,26 @@ test('the full sweep routes every job and never reaches a paid live target', () 
   // No workflow step anywhere names the paid llmlint-test target.
   for (const [file, doc] of Object.entries(docs)) for (const [id, job] of Object.entries(doc.jobs)) for (const step of job.steps ?? []) assert.doesNotMatch(String(step.run ?? ''), /llmlint-test-live|-t live\b/, `${file}/${id}`);
 });
+
+// The routed paid and Windows-console jobs run when their project is selected,
+// not only skip when it is not (the docs-only journey proves the skip).
+test('a change that selects live runs the authorized live jobs on both runners', () => {
+  const paths = change('live', () => append('tests/live/live-lib.sh', '\n# routing probe\n'));
+  const s = scenarioFor('live', paths);
+  assert.ok(JSON.parse(s.scenario.routeSteps.route.projects).includes('live'), s.scenario.routeSteps.route.projects);
+  for (const name of ['live (ubuntu-latest)', 'live (windows-latest)']) {
+    const row = s.rows.find((r) => r.workflow === 'live.yml' && r.name === name);
+    assert.ok(row, `live.yml reports ${name}`);
+    assert.equal(row.result, 'success', `${name} runs`);
+    assert.ok(stepRuns(row, 'Live e2e against the real claude-code harness'), `${name} runs the live journey`);
+  }
+});
+
+test('a change that selects win-color runs its Windows console job', () => {
+  const paths = change('win-color', () => append('tests/win-color/win-console-color.ps1', '\n# routing probe\n'));
+  const s = scenarioFor('win-color', paths);
+  assert.ok(JSON.parse(s.scenario.routeSteps.route.projects).includes('win-color'), s.scenario.routeSteps.route.projects);
+  const row = s.job('win-color', 'win-color.yml');
+  assert.equal(row.result, 'success', 'win-color runs');
+  assert.ok(stepRuns(row, 'Render-on-a-real-Windows-console check'), 'win-color runs its check');
+});
