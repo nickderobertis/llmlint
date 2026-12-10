@@ -275,18 +275,20 @@ fn a_missing_or_malformed_version_fails_before_any_request() {
     );
     assert_eq!(run.cargo, "");
 
-    // A leading-zero core number is not semver either.
-    let bad = manifest.replacen(
-        &format!("version = \"{}\"", version()),
-        "version = \"01.2.3\"",
-        1,
-    );
-    let run = publish_manifest(&url, 0, Some(&bad));
-    assert!(
-        stderr(&run).contains("'01.2.3' is not a semver version"),
-        "{}",
-        stderr(&run)
-    );
+    // Nor is a leading zero in a number, core or prerelease.
+    for bad_version in ["01.2.3", "1.2.3-01"] {
+        let bad = manifest.replacen(
+            &format!("version = \"{}\"", version()),
+            &format!("version = \"{bad_version}\""),
+            1,
+        );
+        let run = publish_manifest(&url, 0, Some(&bad));
+        assert!(
+            stderr(&run).contains(&format!("'{bad_version}' is not a semver version")),
+            "{}",
+            stderr(&run)
+        );
+    }
     assert!(requests.lock().unwrap().is_empty());
 }
 
@@ -305,6 +307,22 @@ fn the_registry_is_asked_after_the_manifests_own_package_name() {
             version()
         )]
     );
+}
+
+#[test]
+fn a_malformed_package_name_fails_before_any_request() {
+    let (url, requests) = registry(200);
+    let manifest = fs::read_to_string(repo_root().join("Cargo.toml"))
+        .unwrap()
+        .replacen("name = \"llmlint\"", "name = \"../owners\"", 1);
+    let run = publish_manifest(&url, 0, Some(&manifest));
+    assert!(!run.output.status.success(), "{:?}", run.output);
+    assert!(
+        stderr(&run).contains("'../owners' is not a crate name"),
+        "{}",
+        stderr(&run)
+    );
+    assert!(requests.lock().unwrap().is_empty());
 }
 
 #[test]

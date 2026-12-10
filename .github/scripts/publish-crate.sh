@@ -28,11 +28,12 @@ name="$(field name)" || fail "cannot read ./Cargo.toml (above); run this from th
 version="$(field version)" || fail "cannot read ./Cargo.toml (above); run this from the repository root"
 [[ $name =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] \
   || fail "./Cargo.toml's package name '$name' is not a crate name; fix the manifest, then re-run the job"
-# A semver 2.0 version (no leading zeros, no empty identifiers), before it
-# becomes part of the registry URL.
+# A semver 2.0 version (no leading zeros in a number, no empty identifiers),
+# before it becomes part of the registry URL.
 num='(0|[1-9][0-9]*)'
-ident='([0-9A-Za-z-]+)'
-[[ $version =~ ^$num\.$num\.$num(-$ident(\.$ident)*)?(\+$ident(\.$ident)*)?$ ]] \
+pre="($num|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+build='([0-9A-Za-z-]+)'
+[[ $version =~ ^$num\.$num\.$num(-$pre(\.$pre)*)?(\+$build(\.$build)*)?$ ]] \
   || fail "./Cargo.toml's package version '$version' is not a semver version; fix the manifest, then re-run the job"
 
 url="${base%/}/api/v1/crates/$name/$version"

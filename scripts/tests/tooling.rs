@@ -1934,14 +1934,8 @@ fn setup_check_requires_the_shell_toolchain_and_follows_the_gemfile_lock() {
 #[cfg(unix)]
 #[test]
 fn setup_refuses_to_provision_without_ruby_and_bundler_and_proceeds_with_them() {
-    // `scripts/setup.sh` ensures `just` first, then checks its prerequisites
-    // (Node, and Ruby with Bundler, which run bashcov) before it provisions
-    // anything else. The real script runs here against stand-ins for every tool
-    // it would otherwise provision or call (rustup, cargo, just, ...), each
-    // recording that it ran, so the journey shows the refusal comes before the
-    // toolchain — not one of them, rustup included, has run — and, once both are
-    // present, setup goes on to provision the toolchain, `just actionlint-tools`
-    // and `just bootstrap` and writes its stamp.
+    // Setup refuses a missing Ruby or Bundler before the toolchain: no stand-in,
+    // rustup included, has run by then.
     let p = Project::new();
     let root = repo_root();
     for file in [
@@ -2279,13 +2273,15 @@ impl SetupHost {
                 "curl",
                 &format!(
                     "case \"$*\" in\n*just.systems*) cat <<'INSTALLER'\n\
+                     echo \"just-installer $*\" >> '{calls}'\n\
                      while [ $# -gt 0 ]; do [ \"$1\" != --to ] || dir=\"$2\"; shift; done\n\
                      [ ! -e '{root}/just-installer-noop' ] || exit 0\n\
                      cat > \"$dir/just\" <<'JUST'\n{just}JUST\n\
                      chmod +x \"$dir/just\"\nINSTALLER\n;;\n\
                      *) cat <<'INSTALLER'\nmkdir -p \"$HOME/.cargo/bin\"\n\
                      cat > \"$HOME/.cargo/bin/rustup\" <<'RUSTUP'\n{rustup}RUSTUP\n\
-                     chmod +x \"$HOME/.cargo/bin/rustup\"\nINSTALLER\n;;\nesac\n"
+                     chmod +x \"$HOME/.cargo/bin/rustup\"\nINSTALLER\n;;\nesac\n",
+                    calls = calls.display()
                 ),
             ),
         );
@@ -2444,6 +2440,143 @@ fn setup_installs_rustup_when_it_is_missing_and_stops_when_its_download_fails() 
         "{calls:?}"
     );
     assert!(host.home().join(".cargo/bin/rustup").exists());
+}
+
+/// Run setup after replacing `from` with `to` in one of its pin files.
+#[cfg(unix)]
+fn setup_with_pin_edit(host: &SetupHost, file: &str, from: &str, to: &str) -> std::process::Output {
+    let path = host.p.path().join(file);
+    let text = fs::read_to_string(&path).unwrap();
+    let edited = text.replacen(from, to, 1);
+    assert_ne!(edited, text, "{file} holds no {from:?}");
+    fs::write(&path, edited).unwrap();
+    let _ = fs::remove_file(&host.calls);
+    host.run("scripts/setup.sh", &[])
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_installs_just_and_cargo_tools_at_their_pins_or_the_latest_without_one() {
+    let host = SetupHost::new();
+    fs::remove_file(host.bin.join("just")).unwrap();
+    fs::remove_file(host.bin.join("cargo-nextest")).unwrap();
+    let out = host.run("scripts/setup.sh", &[]);
+    assert!(out.status.success(), "{out:?}");
+    let calls = host.calls();
+    let has = |call: &str| calls.iter().any(|c| c == call);
+    let pin = |file: &str, key: &str| {
+        fs::read_to_string(host.p.path().join(file))
+            .unwrap()
+            .lines()
+            .find_map(|l| {
+                l.strip_prefix(key)
+                    .map(|v| v.trim_matches(|c| " :=\"".contains(c)).to_string())
+            })
+            .unwrap()
+    };
+    let just_pin = pin(".tool-versions", "just ");
+    let nextest_pin = pin("justfile", "nextest-version");
+    let local_bin = host.home().join(".local/bin");
+    assert!(
+        has(&format!(
+            "just-installer --to {} --tag {just_pin}",
+            local_bin.display()
+        )),
+        "{calls:?}"
+    );
+    assert!(
+        has(&format!(
+            "cargo install --quiet cargo-nextest --locked --version {nextest_pin}"
+        )),
+        "{calls:?}"
+    );
+
+    // With the pins gone, the same steps install the latest releases.
+    fs::remove_file(local_bin.join("just")).unwrap();
+    fs::remove_file(host.p.path().join(".dev/setup.stamp")).unwrap();
+    let out = setup_with_pin_edit(&host, ".tool-versions", &format!("just {just_pin}"), "");
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        host.calls()
+            .contains(&format!("just-installer --to {}", local_bin.display())),
+        "{:?}",
+        host.calls()
+    );
+    let out = setup_with_pin_edit(
+        &host,
+        "justfile",
+        &format!("nextest-version := \"{nextest_pin}\""),
+        "",
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        host.calls()
+            .contains(&"cargo install --quiet cargo-nextest --locked".to_string()),
+        "{:?}",
+        host.calls()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_names_what_it_lacks_before_installing_just_or_rustup() {
+    let host = SetupHost::new();
+    let stops = |needle: &str| {
+        let _ = fs::remove_file(&host.calls);
+        let out = host.run("scripts/setup.sh", &[]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{needle}: {out:?}");
+        assert!(stderr.contains(needle), "{needle}: {stderr}");
+        host.calls()
+    };
+
+    // No just and no curl to fetch it.
+    fs::rename(host.bin.join("just"), host.p.path().join("just")).unwrap();
+    fs::rename(host.bin.join("curl"), host.p.path().join("curl")).unwrap();
+    assert!(stops("curl is required to install just").is_empty());
+    // An unreadable pin file is named, not read as "no pin".
+    fs::rename(host.p.path().join("curl"), host.bin.join("curl")).unwrap();
+    fs::rename(
+        host.p.path().join(".tool-versions"),
+        host.p.path().join("tool-versions"),
+    )
+    .unwrap();
+    let calls = stops("cannot read .tool-versions");
+    assert!(!calls.iter().any(|c| c.starts_with("curl")), "{calls:?}");
+    fs::rename(
+        host.p.path().join("tool-versions"),
+        host.p.path().join(".tool-versions"),
+    )
+    .unwrap();
+    // Nowhere to put it.
+    fs::create_dir_all(host.home()).unwrap();
+    fs::write(host.home().join(".local"), "").unwrap();
+    assert!(stops("cannot create").is_empty());
+    fs::remove_file(host.home().join(".local")).unwrap();
+    fs::rename(host.p.path().join("just"), host.bin.join("just")).unwrap();
+
+    // just is there but Node is not: setup stops before the toolchain.
+    fs::rename(host.bin.join("node"), host.p.path().join("node")).unwrap();
+    let calls = stops("Node is required to run Nx");
+    assert!(!calls.iter().any(|c| c.starts_with("rustup")), "{calls:?}");
+    fs::rename(host.p.path().join("node"), host.bin.join("node")).unwrap();
+
+    // No rustup and no curl to fetch it.
+    fs::remove_file(host.bin.join("rustup")).unwrap();
+    fs::remove_file(host.bin.join("curl")).unwrap();
+    let calls = stops("curl is required to install rustup");
+    assert!(!calls.iter().any(|c| c.starts_with("cargo")), "{calls:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_says_only_ready_when_oneharness_is_on_path_too() {
+    let host = SetupHost::new();
+    write_exe(&host.bin.join("oneharness"), "#!/bin/sh\n");
+    let out = host.run("scripts/setup.sh", &[]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "setup: ready\n");
+    assert!(out.stderr.is_empty(), "{out:?}");
 }
 
 #[cfg(unix)]
@@ -2642,6 +2775,118 @@ fn the_session_hook_replaces_a_lock_its_holder_died_holding() {
         host.calls(),
         host.log()
     );
+}
+
+/// The provisioning job run in the foreground against a lock `prepare` set up,
+/// so its verdict on that lock is read as soon as it exits.
+#[cfg(unix)]
+fn provision_against(host: &SetupHost, prepare: impl FnOnce(&Path)) -> std::process::Output {
+    let dev = host.p.path().join(".dev");
+    fs::create_dir_all(&dev).unwrap();
+    prepare(&dev.join("provision.lock"));
+    host.command("scripts/session-setup.sh", &[])
+        .arg("--provision")
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_provisioning_job_leaves_a_held_lock_and_names_one_it_cannot_judge() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path, mode: u32| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    // A lock whose holder has not written its pid yet is held: the job stops,
+    // silently, and touches nothing.
+    let host = SetupHost::new();
+    let out = provision_against(&host, |lock| fs::create_dir_all(lock).unwrap());
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    assert!(host.p.path().join(".dev/provision.lock").is_dir());
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
+
+    // A pid of 0 would make `kill -0` ask after the job's own process group.
+    let host = SetupHost::new();
+    let out = provision_against(&host, |lock| {
+        fs::create_dir_all(lock).unwrap();
+        fs::write(lock.join("pid"), "0").unwrap();
+    });
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("holds '0', not a process id"),
+        "{out:?}"
+    );
+
+    // An unreadable pid is named, with its cause.
+    let host = SetupHost::new();
+    let out = provision_against(&host, |lock| {
+        fs::create_dir_all(lock).unwrap();
+        fs::write(lock.join("pid"), "1").unwrap();
+        mode(&lock.join("pid"), 0o000);
+    });
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    mode(&host.p.path().join(".dev/provision.lock/pid"), 0o644);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr.contains("Permission denied") && stderr.contains("cannot read"),
+        "{stderr}"
+    );
+
+    // A stale lock in a directory the job cannot change, and no lock where one
+    // cannot be made: each named with mkdir's or rm's own cause.
+    let host = SetupHost::new();
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let dead = gone.id();
+    gone.wait().unwrap();
+    let dev = host.p.path().join(".dev");
+    let out = provision_against(&host, |lock| {
+        fs::create_dir_all(lock).unwrap();
+        fs::write(lock.join("pid"), dead.to_string()).unwrap();
+        mode(lock, 0o555);
+    });
+    mode(&dev.join("provision.lock"), 0o755);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("cannot remove the stale lock"),
+        "{out:?}"
+    );
+
+    let host = SetupHost::new();
+    let dev = host.p.path().join(".dev");
+    let out = provision_against(&host, |_| mode(&host.p.path().join(".dev"), 0o555));
+    mode(&dev, 0o755);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr.contains("cannot create .dev/provision.lock (")
+            && stderr.contains("Permission denied"),
+        "{stderr}"
+    );
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_session_hook_falls_back_to_nohup_and_refuses_with_no_launcher() {
+    let host = SetupHost::new();
+    host.stamp();
+    fs::remove_file(host.bin.join("setsid")).unwrap();
+    assert!(host.bin.join("nohup").exists());
+    let out = host.run("scripts/session-setup.sh", &[]);
+    assert!(out.status.success(), "{out:?}");
+    host.wait_for_provisioning();
+    assert_eq!(host.calls(), ["just setup-llmlint"]);
+
+    fs::remove_file(host.bin.join("nohup")).unwrap();
+    fs::remove_file(&host.calls).unwrap();
+    let out = host.run("scripts/session-setup.sh", &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Neither setsid nor nohup"),
+        "{out:?}"
+    );
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
 }
 
 #[cfg(unix)]
@@ -2856,6 +3101,23 @@ for a; do case \"$a\" in https://api.github.com/repos/nickderobertis/llmlint/rel
     assert!(out.status.success(), "{out:?}");
     assert_eq!(forge.says(), "latest release");
 
+    // A sed that cannot read the answer is named, with sed's own reason.
+    let real_sed = on_path("sed").unwrap();
+    forge.replace("sed", None);
+    write_exe(
+        &forge.bin.join("sed"),
+        "#!/bin/sh\necho 'sed: read error on stdin' >&2\nexit 4\n",
+    );
+    let out = forge.install_as(None);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr.contains("sed: read error on stdin")
+            && stderr.contains("could not read the latest release tag"),
+        "{stderr}"
+    );
+    forge.replace("sed", Some(&real_sed));
+
     // An answer with no tag (a rate-limit message, say) is named, and points at --version.
     wrap("{\"message\": \"API rate limit exceeded\"}\n");
     let out = forge.install_as(None);
@@ -3005,6 +3267,41 @@ fn install_sh_finds_the_binary_under_a_leading_directory_and_names_an_archive_wi
     let out = forge.install();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(forge.says(), "nested");
+
+    // Two copies: exactly one of them is installed, whole.
+    let twice = forge.archive_of(&[
+        ("a/llmlint", "#!/bin/sh\necho first\n"),
+        ("b/llmlint", "#!/bin/sh\necho second\n"),
+    ]);
+    forge.publish(&twice, &twice);
+    let out = forge.install();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        ["first", "second"].contains(&forge.says().as_str()),
+        "{}",
+        forge.says()
+    );
+
+    // A search that fails is named, with find's own reason.
+    let real_find = on_path("find").unwrap();
+    forge.replace("find", None);
+    write_exe(
+        &forge.bin.join("find"),
+        "#!/bin/sh\necho 'find: Permission denied' >&2\nexit 1\n",
+    );
+    forge.publish(&nested, &nested);
+    let out = forge.install();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr.contains("find: Permission denied") && stderr.contains("could not search"),
+        "{stderr}"
+    );
+    forge.replace("find", Some(&real_find));
+    write_exe(
+        &forge.p.path().join("installed/llmlint"),
+        "#!/bin/sh\necho nested\n",
+    );
 
     let empty = forge.archive_of(&[("README", "#!/bin/sh\n")]);
     forge.publish(&empty, &empty);

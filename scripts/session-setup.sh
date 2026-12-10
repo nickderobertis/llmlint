@@ -47,23 +47,23 @@ fail() {
 # it; a holder that died without releasing it (its pid is gone) is replaced.
 # Any other filesystem failure stops the job with its cause.
 take_lock() {
-  local holder
-  if ! mkdir "$LOCK" 2>/dev/null; then
-    [ -d "$LOCK" ] || fail "cannot create $LOCK; make $ROOT/.dev writable, then start a new session"
+  local holder why
+  if ! why="$(mkdir "$LOCK" 2>&1)"; then
+    [ -d "$LOCK" ] || fail "cannot create $LOCK ($why); make $ROOT/.dev writable, then start a new session"
     # No pid yet means the holder is between its mkdir and its write: held.
     [ -e "$LOCK/pid" ] || return 1
     holder="$(cat "$LOCK/pid")" || fail "cannot read $LOCK/pid (above); delete $LOCK, then start a new session"
     case "$holder" in
-      '' | *[!0-9]*) fail "$LOCK/pid holds '$holder', not a process id; delete $LOCK, then start a new session" ;;
+      '' | *[!0-9]* | 0) fail "$LOCK/pid holds '$holder', not a process id; delete $LOCK, then start a new session" ;;
     esac
     if kill -0 "$holder" 2>/dev/null; then
       return 1
     fi
     rm -rf "$LOCK" || fail "cannot remove the stale lock $LOCK; delete it, then start a new session"
-    if ! mkdir "$LOCK" 2>/dev/null; then
+    if ! why="$(mkdir "$LOCK" 2>&1)"; then
       # Another job replaced the stale lock first; anything else is a fault.
       [ -d "$LOCK" ] && return 1
-      fail "cannot create $LOCK; make $ROOT/.dev writable, then start a new session"
+      fail "cannot create $LOCK ($why); make $ROOT/.dev writable, then start a new session"
     fi
   fi
   trap 'rm -rf "$LOCK"' EXIT

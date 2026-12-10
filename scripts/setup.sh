@@ -45,7 +45,6 @@ fail() {
   exit 1
 }
 
-# Run one install step, stopping setup with its name when it fails.
 step() {
   local name="$1"
   shift
@@ -63,8 +62,14 @@ fetch_and_run() {
 ensure_just() {
   have just && return 0
   have curl || fail "curl is required to install just; install curl, then re-run ./scripts/setup.sh"
-  local ver
-  ver="$({ grep -E '^just[[:space:]]' .tool-versions 2>/dev/null || true; } | awk '{print $2}')"
+  local line ver
+  # grep exits 1 when .tool-versions pins no just (install the latest), 2 when
+  # it cannot read the file.
+  line="$(grep -E '^just[[:space:]]' .tool-versions)" || [ $? -eq 1 ] \
+    || fail "cannot read .tool-versions (above) for the just pin; restore it from git, then re-run ./scripts/setup.sh"
+  ver="${line#just}"
+  ver="${ver#"${ver%%[![:space:]]*}"}"
+  ver="${ver%%[[:space:]]*}"
   mkdir -p "$LOCAL_BIN" || fail "cannot create $LOCAL_BIN to install just into; make it writable, then re-run ./scripts/setup.sh"
   # No pin in .tool-versions installs the latest just.
   local args=(--to "$LOCAL_BIN")
