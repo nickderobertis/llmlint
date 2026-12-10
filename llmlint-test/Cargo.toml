@@ -1,6 +1,5 @@
 # llmlint-test: rule tests for llmlint configs, checked against registered
-# commits. A placeholder until the package task builds it: the binary prints its
-# name and version for `--version`, and the library is empty.
+# commits.
 #
 # Its own Cargo workspace with its own Cargo.lock, apart from the root one
 # (AGENTS.md, "Stack and composition"): a change to its sources, manifest or

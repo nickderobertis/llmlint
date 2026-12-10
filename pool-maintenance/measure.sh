@@ -22,10 +22,10 @@
 # is an entry (b) created, and every other entry is still there. The entry
 # lists are left in target/pool-maintenance-measure/ for inspection.
 #
-# The pass builds the workspace twice, so it runs only in the pool-maintenance
-# project's budgets-host target, which `check` reaches only when that project is
-# affected: its inputs are only what moves this figure (this directory,
-# onevcs.toml and the build configuration).
+# The pass builds the workspace twice, so it runs only in the
+# pool-maintenance-budget project's budgets-host target, which `check` reaches
+# only when that project is affected: its inputs are only what moves this figure
+# (pool-maintenance/*.sh, its budget, onevcs.toml and the build configuration).
 #
 # Exit status: 0 measured; 1 a step failed, or the pass removed something other
 # than (b)'s builds or nothing at all (the message says which); 2 not run by
