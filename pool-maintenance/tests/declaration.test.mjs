@@ -86,3 +86,12 @@ unix("with no pruner on PATH the declared command fails naming the recovery, and
   expect(r.status, `${r.stdout}${r.stderr}`).toBe(1);
   expect(r.stderr).toContain("pool-maintenance: cargo-prune-superseded not found on PATH; run just bootstrap");
 });
+
+unix("a pins.sh naming no target dir fails the declared command naming its recovery, and prunes nothing", () => {
+  const pins = join(dir, "pool-maintenance", "pins.sh");
+  writeFileSync(pins, readFileSync(pins, "utf8").replace(/^POOL_MAINTENANCE_TARGETS="[^"]*"/m, 'POOL_MAINTENANCE_TARGETS=""'));
+  const r = maintain('echo "$*" >>"$CALLS"\n');
+  expect(r.code, r.out).toBe(1);
+  expect(r.out).toContain("POOL_MAINTENANCE_TARGETS names no target dir to prune; restore it from git");
+  expect(() => readFileSync(join(dir, "calls.log"))).toThrow();
+});

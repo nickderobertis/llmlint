@@ -64,14 +64,34 @@ function supplyChains(cwd, nodes) {
   return chains.sort((a, b) => a.owner.localeCompare(b.owner));
 }
 
+// Nx's answers, held to the shape the route reads before any job is decided
+// from them: a graph whose every node has a root and a targets map, and an
+// affected list naming only projects in that graph.
+const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+function graphNodes(text) {
+  const nodes = JSON.parse(text)?.graph?.nodes;
+  if (!isObject(nodes) || Object.keys(nodes).length === 0) throw new Error('nx graph --file=stdout: expected a non-empty graph.nodes object');
+  for (const [name, node] of Object.entries(nodes)) {
+    if (typeof node?.data?.root !== 'string' || !isObject(node.data.targets)) throw new Error(`nx graph --file=stdout: project ${name} has no root string and targets object`);
+  }
+  return nodes;
+}
+function affectedProjects(text, nodes) {
+  const selected = JSON.parse(text);
+  if (!Array.isArray(selected)) throw new Error('nx show projects --affected --json: expected an array of project names');
+  const unknown = selected.filter((p) => typeof p !== 'string' || !Object.hasOwn(nodes, p));
+  if (unknown.length) throw new Error(`nx show projects --affected --json: names no project in the graph: ${JSON.stringify(unknown)}`);
+  return selected;
+}
+
 export function route(cwd, tier, base) {
-  const nodes = JSON.parse(nx(cwd, 'graph', '--file=stdout')).graph.nodes;
+  const nodes = graphNodes(nx(cwd, 'graph', '--file=stdout'));
   const selected = tier === 'all'
     ? Object.keys(nodes)
-    : JSON.parse(nx(cwd, 'show', 'projects', '--affected', `--base=${base}`, '--json'));
+    : affectedProjects(nx(cwd, 'show', 'projects', '--affected', `--base=${base}`, '--json'), nodes);
   const has = (name) => selected.includes(name);
   const { targets: portableTargets, excluded: portableExcluded } = portableTier(cwd);
-  const portable = selected.some((p) => !portableExcluded.includes(p) && portableTargets.some((t) => nodes[p].data.targets?.[t]));
+  const portable = selected.some((p) => !portableExcluded.includes(p) && portableTargets.some((t) => nodes[p].data.targets[t]));
   const deny = supplyChains(cwd, nodes).filter((c) => has(c.owner) || c.members.some(has)).map((c) => c.owner);
   return {
     projects: JSON.stringify([...selected].sort()),
