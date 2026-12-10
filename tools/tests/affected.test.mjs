@@ -86,13 +86,16 @@ test("only an edit to the coverage driver selects its self-tests, and it re-runs
 });
 
 test("an edit to a shared script or workflow selects exactly its consumers", () => {
+  // The Nx wrappers are also read by github-workflows' routing journeys, which
+  // run the real gate recipes through them (a named input, not an edge).
   const script = selected("scripts/nx-base.sh");
-  expect(script).toEqual(andWorkspace(dependents("repo-tooling")));
+  expect(script).toEqual(andWorkspace([...dependents("repo-tooling"), "github-workflows"]));
   // github-workflows (the macOS routing and budget proofs) has no edge: its test
   // names every .github file as an input, and Nx counts that as touching it, so
   // a workflow edit selects it beside ci-workflows' consumers and nothing else.
   const workflow = selected(".github/workflows/ci.yml");
-  expect(workflow).toEqual(andWorkspace([...dependents("ci-workflows"), "github-workflows"]));
+  // release-targets reads every workflow too, as a named input rather than an edge.
+  expect(workflow).toEqual(andWorkspace([...dependents("ci-workflows"), "github-workflows", "release-targets"]));
   for (const file of ["release-targets.toml", "pyproject.toml", "screencomp.toml"]) expect(selected(file), file).toContain("github-workflows");
   expect(selected("src/main.rs")).not.toContain("github-workflows");
   for (const got of [script, workflow]) {

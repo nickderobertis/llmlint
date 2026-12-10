@@ -33,6 +33,7 @@
       }
     },
     "supply-chain": {
+      "inputs": ["default", "{workspaceRoot}/deny.toml"],
       "executor": "nx:run-commands",
       "cache": false,
       "options": {

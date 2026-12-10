@@ -1,16 +1,14 @@
 {
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "name": "release-targets",
-  "//": "The release declaration (release-targets.toml) and its probe (scripts/release-probe.sh, whose path the declaration names, so it stays in scripts/). Edges: llmlint owns release-targets.toml and the manifests it reads, ci-workflows owns release.yml, repo-tooling owns the probe.",
+  "//": "The release declaration (release-targets.toml) and its probe (scripts/release-probe.sh, whose path the declaration names, so it stays in scripts/). Its one edge is llmlint, the crate whose package and wheel inputs it checks; the declaration, the manifests, the workflows and the release scripts it reads are named as its test's inputs instead of edges to their owners (ci-workflows, repo-tooling), so an edit elsewhere in those projects does not select it.",
   "projectType": "application",
   "tags": [
     "type:external",
     "coverage:shell"
   ],
   "implicitDependencies": [
-    "llmlint",
-    "ci-workflows",
-    "repo-tooling"
+    "llmlint"
   ],
   "namedInputs": {
     "default": [

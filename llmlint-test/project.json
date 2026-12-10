@@ -67,6 +67,7 @@
       "//": "This package's deterministic budgets, once llmlint-test/budgets.yaml exists (the package task adds it); until then there is nothing to check. An empty budget list passes."
     },
     "supply-chain": {
+      "inputs": ["default", "{workspaceRoot}/deny.toml"],
       "executor": "nx:run-commands",
       "cache": false,
       "options": {

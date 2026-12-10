@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { policyOutputs, stepOutputs, archesOutputs } from './workflow-outputs.mjs';
 import { Lexer, Parser, Evaluator, data } from '@actions/expressions';
+import { fileURLToPath } from 'node:url';
+import { route } from './ci-route.mjs';
 export const root = new URL('../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
 export const workflows = () => Object.fromEntries(readdirSync(new URL('.github/workflows/', root)).filter(p => /\.ya?ml$/.test(p)).sort().map(p => [p, parse(read(`.github/workflows/${p}`))]));
@@ -104,6 +106,12 @@ const source = JSON.parse(read('.github/tests/reusable/screencomp-v0.4.2.source.
 const snapshot = read('.github/tests/reusable/screencomp-v0.4.2.yml').split('\n').slice(1).join('\n');
 if (createHash('sha256').update(snapshot).digest('hex') !== source.sha256) throw new Error('reusable workflow differs from pinned upstream content; fetch the pinned URL and reconcile its source record');
 const reusable = source.call;
+// ci.yml's policy job runs the real tier and route steps only where a scenario
+// supplies their outputs (a repository the change was committed to); any other
+// scenario takes the full sweep's route — every job routed in, the upper bound
+// the Mac budgets measure — computed by the real router over this checkout.
+let fullRoute;
+const sweep = () => (fullRoute ??= { tier: { tier: 'all', base: '', head: '' }, route: route(fileURLToPath(root), 'all') });
 export function graph(scenario, docs = workflows()) {
   const rows = [];
   function jobs(doc, workflow, prefix = '', inputs = {}, stack = []) {
@@ -133,12 +141,13 @@ export function graph(scenario, docs = workflows()) {
           outputs=stepOutputs(step, { TOKEN: present ? 'fixture-secret' : '' }, root);
         }
         if (id === 'arches' && enabled) outputs = archesOutputs(job.steps.find(s => s.id === 'read'), inputs, root);
-        if (enabled && ['policy','guard','arches'].includes(id)) {
-          const stepId=id==='policy'?'classify':id==='guard'?'check':'read';
-          const stepContext={...context,steps:{[stepId]:{outputs}}};
+        if (enabled && ['policy','guard','arches','route'].includes(id)) {
+          const stepId=id==='policy'?'classify':id==='guard'?'check':id==='route'?'route':'read';
+          const routed=['policy','route'].includes(id)?(scenario.routeSteps??sweep()):{};
+          const stepContext={...context,steps:{[stepId]:{outputs},...Object.fromEntries(Object.entries(routed).map(([step,o])=>[step,{outputs:o}]))}};
           outputs=Object.fromEntries(Object.entries(job.outputs??{}).map(([name,value])=>{
             const resolved=resolve(value,stepContext);
-            if(typeof resolved!=='string'||!resolved)throw new Error(`${workflow}/${id}: unresolved job output ${name}`);
+            if(typeof resolved!=='string'||(!resolved&&!(id==='policy'&&['deny'].includes(name))))throw new Error(`${workflow}/${id}: unresolved job output ${name}`);
             return [name,resolved];
           }));
         }
@@ -172,7 +181,10 @@ export function graph(scenario, docs = workflows()) {
           if (typeof runner !== 'string' || !/^(ubuntu|windows|macos)-/.test(runner)) throw new Error(`${workflow}/${id}: unresolved runner ${JSON.stringify(runner)}`);
           const base = resolve(job.name ?? id, ctx);
           const name = job.name ? base : Object.keys(matrix).length ? `${base} (${Object.values(matrix).join(', ')})` : base;
-          rows.push({ workflow, event: scenario.id, job: `${prefix}${id}`, name: `${prefix}${name}`, runner, target: matrix.target ?? matrix.arch ?? '', targets: (job.steps ?? []).flatMap(s => typeof s.with?.targets === 'string' ? s.with.targets.split(',') : []), result, macos: enabled && runner.startsWith('macos-'), needs: names, artifacts: (job.steps ?? []).filter(s => /actions\/(upload|download)-artifact@/.test(s.uses ?? '')).map(s => ({ action:s.uses, ...Object.fromEntries(Object.entries(s.with ?? {}).map(([k,v]) => [k,resolve(v,ctx)])) })) });
+          rows.push(Object.defineProperties({ workflow, event: scenario.id, job: `${prefix}${id}`, name: `${prefix}${name}`, runner, target: matrix.target ?? matrix.arch ?? '', targets: (job.steps ?? []).flatMap(s => typeof s.with?.targets === 'string' ? s.with.targets.split(',') : []), result, macos: enabled && runner.startsWith('macos-'), needs: names, artifacts: (job.steps ?? []).filter(s => /actions\/(upload|download)-artifact@/.test(s.uses ?? '')).map(s => ({ action:s.uses, ...Object.fromEntries(Object.entries(s.with ?? {}).map(([k,v]) => [k,resolve(v,ctx)])) })) }, {
+            // What a test needs to follow a job into its steps; kept out of the telemetry JSON.
+            steps: { value: job.steps ?? [] }, context: { value: ctx }, outputs: { value: outcomes[id].outputs },
+          }));
         }
       }
       if (!progressed) throw new Error(`${workflow}: cyclic/unresolved needs`);

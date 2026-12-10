@@ -1,0 +1,98 @@
+// Which ci.yml jobs this run owes, from the Nx graph: the projects the change
+// can affect (the same `nx affected --base` the gate's `just check` runs, or
+// every project on a full sweep) decide each job, so a change that cannot reach
+// a job's work leaves that job skipped — which GitHub reports as passing.
+//
+//   node .github/ci-route.mjs --tier affected --base <sha>
+//   node .github/ci-route.mjs --tier all
+//
+// Writes key=value lines to GITHUB_OUTPUT (stdout outside Actions):
+//   projects   the selected Nx projects, as a JSON array
+//   gate       `just check` has a project to run
+//   portable   `just check-portable` has a project to run (cross, macOS lane)
+//   install    the llmlint package is affected: the end-user install jobs
+//   packaging  release-packaging is affected: the macOS lane's native packaging
+//   live       the live project is affected: the macOS lane's live tier
+//   deny       the `supply-chain` projects to audit, space-separated: each Cargo
+//              workspace whose owner or any member project is affected
+// Exit 0 decided; 1 with the cause on stderr; 2 a usage error.
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// check-portable's --exclude list (justfile): Linux-only tooling projects.
+const PORTABLE_EXCLUDED = ['coverage-driver', 'shell-tools'];
+const PORTABLE_TARGETS = ['format', 'lint', 'test'];
+
+const nx = (cwd, ...args) => execFileSync('bash', ['scripts/nx', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
+const toml = (path) => JSON.parse(execFileSync('python3', ['-c', 'import sys,json,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))', path], { encoding: 'utf8' }));
+
+// Each project owning a `supply-chain` target audits one Cargo workspace: the
+// nearest directory at or above the project's root whose Cargo.toml declares
+// `[workspace]`. Its members are that manifest's `members` plus the root package
+// ("."), each mapped to the project rooted at the member (or at its `src/`, as
+// the root llmlint package is).
+function supplyChains(cwd, nodes) {
+  const byRoot = new Map(Object.entries(nodes).map(([name, node]) => [node.data.root, name]));
+  const chains = [];
+  for (const [owner, node] of Object.entries(nodes)) {
+    if (!node.data.targets?.['supply-chain']) continue;
+    let dir = node.data.root;
+    let manifest;
+    for (;;) {
+      const path = join(cwd, dir, 'Cargo.toml');
+      if (existsSync(path) && toml(path).workspace) { manifest = toml(path); break; }
+      if (dir === '.' || dir === '') throw new Error(`supply-chain project ${owner} sits in no Cargo workspace`);
+      dir = dirname(dir);
+    }
+    const members = [...new Set(['.', ...(manifest.workspace.members ?? [])])].map((m) => {
+      const memberDir = join(dir, m).replace(/\/$/, '');
+      const project = byRoot.get(memberDir) ?? byRoot.get(join(memberDir, 'src'));
+      if (!project) throw new Error(`Cargo workspace member ${memberDir} (${dir}/Cargo.toml) is no Nx project`);
+      return project;
+    });
+    chains.push({ owner, members });
+  }
+  return chains.sort((a, b) => a.owner.localeCompare(b.owner));
+}
+
+export function route(cwd, tier, base) {
+  const nodes = JSON.parse(nx(cwd, 'graph', '--file=stdout')).graph.nodes;
+  const selected = tier === 'all'
+    ? Object.keys(nodes)
+    : JSON.parse(nx(cwd, 'show', 'projects', '--affected', `--base=${base}`, '--json'));
+  const has = (name) => selected.includes(name);
+  const portable = selected.some((p) => !PORTABLE_EXCLUDED.includes(p) && PORTABLE_TARGETS.some((t) => nodes[p].data.targets?.[t]));
+  const deny = supplyChains(cwd, nodes).filter((c) => has(c.owner) || c.members.some(has)).map((c) => c.owner);
+  return {
+    projects: JSON.stringify([...selected].sort()),
+    gate: String(selected.length > 0),
+    portable: String(portable),
+    install: String(has('llmlint')),
+    packaging: String(has('release-packaging')),
+    live: String(has('live')),
+    deny: deny.join(' '),
+  };
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const usage = (why) => { console.error(`ci-route: ${why}\n  usage: ci-route.mjs --tier affected --base <sha> | --tier all`); process.exit(2); };
+  const args = process.argv.slice(2);
+  let tier; let base;
+  if (args.length === 2 && args[0] === '--tier' && args[1] === 'all') tier = 'all';
+  else if (args.length === 4 && args[0] === '--tier' && args[1] === 'affected' && args[2] === '--base') {
+    tier = 'affected'; base = args[3];
+    if (!/^[0-9a-f]{40}$/.test(base)) usage(`--base '${base}' is not a full commit sha`);
+  } else usage(`unexpected arguments: ${args.join(' ')}`);
+  let outputs;
+  try {
+    outputs = route(fileURLToPath(new URL('../', import.meta.url)), tier, base);
+  } catch (error) {
+    console.error(`::error::ci-route: ${String(error.stderr || error.message).trim()}\n  next: fix the Nx graph or the Cargo workspace above, then re-run CI`);
+    process.exit(1);
+  }
+  const lines = Object.entries(outputs).map(([k, v]) => `${k}=${v}\n`).join('');
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, lines); else process.stdout.write(lines);
+  console.error(`ci-route: ${tier}${base ? ` from ${base}` : ''} selects ${outputs.projects}`);
+}

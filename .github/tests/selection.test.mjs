@@ -1,0 +1,68 @@
+// What the affected tier selects for a changed file, over this checkout's real
+// Nx graph (scripts/nx show projects --affected --files). Each list is exact, so
+// an edit to a project definition or nx.json that widens or narrows a selection
+// fails here until the change is deliberate and the list moves with it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { root } from '../workflow-graph.mjs';
+
+const repo = fileURLToPath(root);
+const nx = (...args) => execFileSync('bash', ['scripts/nx', ...args], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
+const selects = (file) => JSON.parse(nx('show', 'projects', '--affected', `--files=${file}`, '--json')).sort();
+const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-live'];
+
+test('a change only under llmlint-test/ selects exactly its three projects', () => {
+  for (const file of ['llmlint-test/src/lib.rs', 'llmlint-test/src/main.rs', 'llmlint-test/Cargo.toml', 'llmlint-test/Cargo.lock']) {
+    assert.deepEqual(selects(file), TEST_PROJECTS, file);
+  }
+});
+
+test('a src change selects llmlint and its dependents, the llmlint-test e2e suite among them, but not llmlint-test', () => {
+  assert.deepEqual(selects('src/main.rs'), [
+    'bench', 'ci-workflows', 'coverage', 'fingerprint-version', 'live', 'llmlint', 'llmlint-e2e', 'llmlint-mock-oneharness',
+    'llmlint-test-e2e', 'real-oneharness', 'release-packaging', 'release-targets', 'repo-tooling', 'screenshots', 'shell-coverage', 'win-color',
+  ]);
+});
+
+test('a docs change selects nothing, so neither llmlint-test project', () => {
+  assert.deepEqual(selects('docs/design/interactive-progress.md'), []);
+});
+
+test('a root file nothing reads selects nothing', () => {
+  assert.deepEqual(selects('unread-root-file.txt'), []);
+});
+
+// Resolve a target's inputs to the literal workspace paths they name.
+function literalInputs(project, inputs, named) {
+  const out = [];
+  for (const input of inputs ?? ['default']) {
+    if (typeof input !== 'string' || input.startsWith('^') || input.startsWith('!')) continue;
+    if (input.startsWith('{')) { out.push(input); continue; }
+    const definition = project.namedInputs?.[input] ?? named[input];
+    assert.ok(definition, `${project.name}: unknown named input ${input}`);
+    out.push(...literalInputs(project, definition, named));
+  }
+  return out;
+}
+
+test('a justfile change selects exactly the projects that read it, each declaring it as an input', () => {
+  const selected = selects('justfile');
+  assert.deepEqual(selected, [
+    'ci-workflows', 'github-workflows', 'real-oneharness', 'repo-tooling', 'screenshots', 'shell-coverage', 'shell-tools',
+  ]);
+  for (const p of ['llmlint', 'llmlint-e2e', ...TEST_PROJECTS]) assert.ok(!selected.includes(p), `the justfile selects ${p}`);
+  const named = JSON.parse(readFileSync(new URL('nx.json', root), 'utf8')).namedInputs;
+  const nodes = JSON.parse(nx('graph', '--file=stdout')).graph.nodes;
+  const declares = (name) => {
+    const project = { name, namedInputs: JSON.parse(readFileSync(new URL(`${nodes[name].data.root}/project.json`, root), 'utf8')).namedInputs };
+    return Object.values(nodes[name].data.targets).some((target) => literalInputs(project, target.inputs, named).includes('{workspaceRoot}/justfile'));
+  };
+  // A reader declares the justfile; the only other way in is a target whose
+  // dependsOn runs a reader's target (shell-coverage merges the records of the
+  // readers' re-run tests). Selection through a bare project edge is not reading.
+  const runsAReader = (name) => Object.values(nodes[name].data.targets).some((target) => (target.dependsOn ?? []).some((dep) => typeof dep === 'object' && (dep.projects ?? []).some((p) => p.startsWith('tag:') ? selected.some((s) => s !== name && declares(s) && nodes[s].data.tags?.includes(p.slice(4))) : declares(p))));
+  for (const name of selected) assert.ok(declares(name) || runsAReader(name), `${name} is selected by the justfile but neither declares it nor runs a target that does`);
+});

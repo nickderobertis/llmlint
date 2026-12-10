@@ -159,8 +159,11 @@ test('production Mac live steps retain canonical-repository and fork auth routin
   for(const step of [node,install,live]) {
     assert.ok(step?.if);
     for(const [repository,fork,allowed] of [['nickderobertis/llmlint',false,true],['nickderobertis/llmlint',true,false],['fork/llmlint',false,false]]) {
-      const payload=event(fork);const ctx={github:{repository,event_name:'pull_request',event:payload}};
-      assert.equal(expression(step.if,ctx),allowed,`${step.name??step.uses}: ${repository}/${fork}`);
+      const payload=event(fork);
+      for(const live of ['true','false']) {
+        const ctx={github:{repository,event_name:'pull_request',event:payload},needs:{policy:{outputs:{live}}}};
+        assert.equal(expression(step.if,ctx),allowed&&live==='true',`${step.name??step.uses}: ${repository}/${fork}/live=${live}`);
+      }
     }
   }
 });

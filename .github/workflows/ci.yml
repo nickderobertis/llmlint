@@ -32,12 +32,11 @@ jobs:
   # manual dispatch. Both are the same `just check` recipe, the sweep with
   # `--all`. Linux-only because coverage is measured here (the `#[cfg(unix)]`
   # subprocess tests run on Linux); macOS/Windows prove the artifact via `cross`.
+  # Skipped (reported as passing) when the change selects no project at all.
   gate:
+    needs: policy
+    if: needs.policy.outputs.gate == 'true'
     runs-on: ubuntu-latest
-    # The tier and head this run chose, for pool-maintenance-budget.
-    outputs:
-      tier: ${{ steps.tier.outputs.tier }}
-      head: ${{ steps.tier.outputs.head }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,63 +99,30 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: just check-version-bump "$BASE_SHA"
 
-  # The pool-maintenance project's budget (`just budgets-host`): one
-  # steady-state pass of the maintenance onevcs.toml declares, timed after
-  # pool-maintenance/measure.sh builds the workspace twice. Too slow for every
-  # change, so it runs only on a full sweep (the release PR, or a manual
-  # dispatch), after the gate passed on the same tree.
-  pool-maintenance-budget:
-    needs: gate
-    if: needs.gate.outputs.tier == 'all'
-    runs-on: ubuntu-latest
-    # No permissions block: it only reads the tree it measures, which the
-    # workflow's own `permissions: contents: read` already grants.
-    # bootstrap then skips the shell tools and bashcov, which this job never runs.
-    env:
-      LLMLINT_COVERAGE: "off"
-      LLMLINT_SHELL_TOOLS: "off"
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check out the release PR's head
-        if: needs.gate.outputs.head != ''
-        env:
-          HEAD_SHA: ${{ needs.gate.outputs.head }}
-        # ci-gate.sh emits only a full commit SHA; refuse anything else before
-        # git reads it as a refspec.
-        run: |
-          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] \
-            || { echo "::error::gate's head output '$HEAD_SHA' is not a commit SHA; re-run CI on the release PR" >&2; exit 1; }
-          git fetch --no-tags --depth=1 origin "$HEAD_SHA"
-          git checkout --detach "$HEAD_SHA"
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          cache: false
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .tool-versions
-      # Bootstrap installs the pinned cargo-prune-superseded the recipe runs.
-      - name: Bootstrap
-        run: just bootstrap
-      - name: Pool maintenance budget
-        run: just budgets-host
-
-  # Prove the artifact builds and its tests pass on macOS and Windows, at the same
-  # tier as `gate` (without the coverage floors, which are enforced on Linux, and
-  # without shfmt/shellcheck/actionlint, which are platform-independent and run
-  # there). The two switches are check-portable's; set for the job, they also make
-  # bootstrap skip installing the Linux-only shell tools and bashcov.
+  # Routes every other job: whether the Mac lane is owed at all (macos-policy.mjs
+  # classify), and which jobs the change can reach — the Nx projects the gate's
+  # own tier selects (ci-route.mjs; AGENTS.md "Commits, releases, and merging").
+  # A job routed off is skipped, which GitHub reports as passing.
   policy:
     runs-on: ubuntu-latest
     outputs:
       macosRequired: ${{ steps.classify.outputs.macosRequired }}
       reason: ${{ steps.classify.outputs.reason }}
+      projects: ${{ steps.route.outputs.projects }}
+      gate: ${{ steps.route.outputs.gate }}
+      portable: ${{ steps.route.outputs.portable }}
+      install: ${{ steps.route.outputs.install }}
+      packaging: ${{ steps.route.outputs.packaging }}
+      live: ${{ steps.route.outputs.live }}
+      deny: ${{ steps.route.outputs.deny }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # Nx (run through scripts/nx) computes the route; bun installs it from bun.lock.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .tool-versions
       - id: classify
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -170,12 +136,27 @@ jobs:
           fi
           echo "macosRequired=$required" >> "$GITHUB_OUTPUT"
           echo "reason=$(jq -r .reason <<<"$decision")" >> "$GITHUB_OUTPUT"
+      - name: Choose the gate tier
+        id: tier
+        run: bash .github/scripts/ci-gate.sh tier
+      - name: Route the jobs by the projects the change selects
+        id: route
+        env:
+          TIER: ${{ steps.tier.outputs.tier }}
+          BASE: ${{ steps.tier.outputs.base }}
+        run: |
+          if [ "$TIER" = all ]; then
+            node .github/ci-route.mjs --tier all
+          else
+            node .github/ci-route.mjs --tier affected --base "$BASE"
+          fi
 
   # The single PR Mac lane proves cross, native Darwin release packaging, end-user
-  # install, and authenticated live usage sequentially.
+  # install, and authenticated live usage sequentially — each only when the route
+  # reaches it, and the lane itself only when it has one of them to do.
   macos:
     needs: policy
-    if: needs.policy.outputs.macosRequired == 'true'
+    if: needs.policy.outputs.macosRequired == 'true' && (needs.policy.outputs.portable == 'true' || needs.policy.outputs.install == 'true' || needs.policy.outputs.packaging == 'true' || needs.policy.outputs.live == 'true')
     runs-on: macos-latest
     env:
       LLMLINT_COVERAGE: "off"
@@ -209,6 +190,7 @@ jobs:
       - name: Bootstrap
         run: just bootstrap
       - name: Portable gate (format, clippy + boundaries, tests uninstrumented)
+        if: needs.policy.outputs.portable == 'true'
         env:
           TIER: ${{ steps.tier.outputs.tier }}
           BASE: ${{ steps.tier.outputs.base }}
@@ -221,9 +203,11 @@ jobs:
       # release.yml's darwin job, natively on this Apple Silicon runner, with
       # publication off and only the forge doubled (tests/release-packaging).
       - uses: actions/setup-python@v5
+        if: needs.policy.outputs.packaging == 'true'
         with:
           python-version: "3.12"
       - name: Install the declared packaging backend
+        if: needs.policy.outputs.packaging == 'true'
         run: |
           python3 - <<'PY'
           import subprocess
@@ -233,12 +217,16 @@ jobs:
           subprocess.run(["python3", "-m", "pip", "install", *requirements], check=True)
           PY
       - name: Native release packaging (Darwin)
+        if: needs.policy.outputs.packaging == 'true'
         run: just test-packaging
 
       - uses: dtolnay/rust-toolchain@stable
+        if: needs.policy.outputs.install == 'true'
       - name: Install (recommended end-user method)
+        if: needs.policy.outputs.install == 'true'
         run: cargo install --path . --locked
       - name: Smoke-test the installed binary
+        if: needs.policy.outputs.install == 'true'
         run: |
           llmlint --version
           llmlint --help >/dev/null
@@ -247,11 +235,11 @@ jobs:
           llmlint init
           llmlint config
       - uses: actions/setup-node@v4
-        if: github.repository == 'nickderobertis/llmlint' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: needs.policy.outputs.live == 'true' && github.repository == 'nickderobertis/llmlint' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
           node-version: lts/*
       - name: Install live harnesses
-        if: github.repository == 'nickderobertis/llmlint' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: needs.policy.outputs.live == 'true' && github.repository == 'nickderobertis/llmlint' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         # setup-rust-toolchain exported the gate's `-D warnings` for this job; the
         # live tier installs oneharness without it, so an upstream lint cannot fail it.
         env:
@@ -263,7 +251,7 @@ jobs:
           claude --version
       - name: Live e2e against the real claude-code harness
         # llmlint: ignore[live_tier_compiles_and_requires_credential] Preserve the original live workflow's fork omission because forks receive no auth secrets; protected cross/install contexts still require their real Mac assertions, and do not claim a live proof ran. Authenticated live runs remain hard failures on missing credentials.
-        if: github.repository == 'nickderobertis/llmlint' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: needs.policy.outputs.live == 'true' && github.repository == 'nickderobertis/llmlint' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -271,7 +259,8 @@ jobs:
         # llmlint: ignore[external_service_suite_stays_out_of_the_affected_tier] The approved scheduling contract requires the Mac cross, install and live proofs in one PR job; Linux and Windows live proofs retain their independent workflow. A failed Mac proof must fail both protected carriers.
         run: just live-claude
 
-  # Linux carriers keep protected contexts present, including an authorized release-only omission.
+  # Linux carriers keep protected contexts present, including an authorized
+  # release-only omission and a lane the route skipped (.github/macos-result.mjs).
   cross-macos:
     name: cross (macos-latest)
     needs: [policy, gate, macos]
@@ -281,7 +270,7 @@ jobs:
       - uses: actions/checkout@v4
       - env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: node .github/macos-result.mjs
+        run: node .github/macos-result.mjs cross
 
   install-macos:
     name: install (macos-latest)
@@ -292,14 +281,16 @@ jobs:
       - uses: actions/checkout@v4
       - env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: node .github/macos-result.mjs
+        run: node .github/macos-result.mjs install
 
-  cross:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-    runs-on: ${{ matrix.os }}
+  # Windows at the gate's tier, when the route leaves check-portable a project to
+  # run. A named single job, not a matrix: a skipped matrix job reports only its
+  # unexpanded name, which would leave the required context unreported.
+  cross-windows:
+    name: cross (windows-latest)
+    needs: policy
+    if: needs.policy.outputs.portable == 'true'
+    runs-on: windows-latest
     env:
       LLMLINT_COVERAGE: "off"
       LLMLINT_SHELL_TOOLS: "off"
@@ -343,27 +334,63 @@ jobs:
           fi
 
   # Advisory + license audit and unused-dependency check (own job: needs a
-  # network advisory DB).
+  # network advisory DB), of each Cargo workspace the route names — the one whose
+  # owner or any member project the change selects (`just deps-check`).
   deny:
+    needs: policy
+    if: needs.policy.outputs.deny != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny,cargo-machete
-      - run: cargo deny check
-      - run: cargo machete
+          tool: just,cargo-deny,cargo-machete
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .tool-versions
+      - name: Supply chain of the routed Cargo workspaces
+        env:
+          PROJECTS: ${{ needs.policy.outputs.deny }}
+        run: |
+          read -ra projects <<<"$PROJECTS"
+          just deps-check "${projects[@]}"
 
-  # Prove the end-user install path on every platform: install the shipped
-  # binary the documented way and smoke-test the real artifact. No oneharness or
-  # network needed for `--version`/`init`/`config`.
-  install:
-    needs: gate
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # Prove the end-user install path on every platform the llmlint package is
+  # routed to: install the shipped binary the documented way and smoke-test the
+  # real artifact. No oneharness or network needed for `--version`/`init`/`config`.
+  # Named single jobs (not a matrix) so a routed-off job still reports its context.
+  install-ubuntu:
+    name: install (ubuntu-latest)
+    needs: [policy, gate]
+    if: needs.policy.outputs.install == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # Deliberately a stock rustup + stable rather than the pinned dev toolchain
+      # the gate jobs install: this job stands in for an end user's machine, and
+      # the documented install is `cargo install` on whatever rustup they have.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install (recommended end-user method)
+        run: cargo install --path . --locked
+      - name: Smoke-test the installed binary
+        run: |
+          llmlint --version
+          llmlint --help >/dev/null
+          tmp="$(mktemp -d)"
+          cd "$tmp"
+          llmlint init
+          llmlint config
+
+
+  install-windows:
+    name: install (windows-latest)
+    needs: [policy, gate]
+    if: needs.policy.outputs.install == 'true'
+    runs-on: windows-latest
     defaults:
       run:
         shell: bash
@@ -406,7 +433,7 @@ jobs:
       - uses: extractions/setup-just@v3
       - uses: astral-sh/setup-uv@v6
       - name: Install llmlint toolchain
-        run: ./scripts/setup-llmlint.sh
+        run: just setup-llmlint
       # llmlint judges THROUGH oneharness, whose committed `oneharness.toml`
       # selects codex first (claude-code is the fallback). setup-llmlint.sh
       # installs llmlint + oneharness only, not a harness, so without this every

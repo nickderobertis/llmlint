@@ -1,0 +1,265 @@
+// PR routing, end to end: a change is committed to a scratch copy of this
+// checkout, ci.yml's real policy steps (classify, tier, route) run over it, the
+// workflow graph evaluates every job's `if:` with their outputs, and each job
+// that runs has its commands executed — `just check`, `just check-portable`,
+// `just deps-check` through the real justfile — with scripts/nx recording the Nx
+// invocation, which the real Nx then expands into the task graph it would run.
+// What is asserted is what runs, what is skipped, and which Nx tasks are reached.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { appendFileSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { graph, workflows, root, resolve, expression } from '../workflow-graph.mjs';
+import { policyOutputs, stepOutputs } from '../workflow-outputs.mjs';
+
+const repo = fileURLToPath(root);
+const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+const contexts = [...readFileSync(new URL('./workflows.rs', import.meta.url), 'utf8').match(/const PR_CONTEXTS:[\s\S]*?= &\[([\s\S]*?)\];/)[1].matchAll(/"([^"\n]+)"/g)].map((m) => m[1]);
+const GATE_STEP = 'Gate (fmt + shfmt, clippy + shellcheck + boundaries, workflow lint, build, tests + Rust and shell coverage, docs)';
+const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-live'];
+
+// Jobs that run on a pull request whatever the change selects, each with why. A
+// job missing here that runs when the change selects no project fails the test:
+// visual-docs is the one PR job not routed by the affected graph (AGENTS.md
+// records why); the rest route themselves by the diff or are the routing itself.
+const UNROUTED = {
+  'visual-docs.yml': 'the named exception: screencomp publishes a gallery for every PR head and cannot skip capture yet',
+};
+const NOT_FILE_WORK = {
+  'ci.yml/policy': 'the router itself',
+  'live.yml/route': 'the router itself (the same steps as ci.yml policy)',
+  'win-color.yml/route': 'the router itself (the same steps as ci.yml policy)',
+  'ci.yml/cross-macos': 'a carrier: reads the routed Mac lane result on an ubuntu runner',
+  'ci.yml/install-macos': 'a carrier: reads the routed Mac lane result on an ubuntu runner',
+  'ci.yml/pr-title': 'judges the PR title, not files',
+  'ci.yml/llmlint': 'judges only the changed files (`--diff`), so it routes itself by the diff',
+  'notignored.yml/suppressions': 'comments the suppressions the diff adds, so it routes itself by the diff',
+};
+
+let dir;
+const git = (...args) => execFileSync('git', args, { cwd: dir, env: gitEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+let baseSha;
+const docs = workflows();
+
+before(() => {
+  dir = mkdtempSync(join(process.env.ONEPIPELINE_NODE_SCRATCH_DIR ?? tmpdir(), 'routing-'));
+  // This checkout's tracked and unignored files: the graph under test is the one
+  // being edited, committed or not.
+  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: repo, env: gitEnv });
+  execFileSync('bash', ['-c', `tar --null -T - -cf - | tar -xf - -C "${dir}"`], { cwd: repo, input: files });
+  symlinkSync(join(repo, 'node_modules'), join(dir, 'node_modules'));
+  // The recording scripts/nx is part of the base commit, so it is no change of
+  // its own: with NX_LOG set it records its arguments, else it is the real one.
+  renameSync(join(dir, 'scripts/nx'), join(dir, 'scripts/nx.real'));
+  writeFileSync(join(dir, 'scripts/nx'), '#!/usr/bin/env bash\nset -euo pipefail\nif [ -n "${NX_LOG:-}" ]; then printf \'%s\\n\' "$(jq -cn \'$ARGS.positional\' --args -- "$@")" >>"$NX_LOG"; exit 0; fi\nexec bash "$(dirname "$0")/nx.real" "$@"\n', { mode: 0o755 });
+  git('init', '-q', '-b', 'main'); git('config', 'user.email', 'routing@example.com'); git('config', 'user.name', 'Routing');
+  git('add', '-A'); git('commit', '-qm', 'base');
+  baseSha = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', baseSha);
+});
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+function change(name, edit) {
+  git('checkout', '-q', '-B', name, baseSha);
+  edit();
+  git('add', '-A'); git('commit', '-qm', name);
+  return git('diff', '--name-only', baseSha, 'HEAD').split('\n').filter(Boolean);
+}
+const append = (path, text) => appendFileSync(join(dir, path), text);
+
+const prEvent = (branch) => ({ action: 'synchronize', pull_request: { title: 'feat: change', head: { ref: branch, sha: git('rev-parse', 'HEAD'), repo: { full_name: 'nickderobertis/llmlint' } }, base: { ref: 'main', sha: baseSha, repo: { full_name: 'nickderobertis/llmlint' } } } });
+
+// Run steps of a job as Actions would: env resolved against the step outputs so
+// far, the run block under bash with GITHUB_OUTPUT.
+function runPolicy(scenario) {
+  const job = docs['ci.yml'].jobs.policy;
+  const eventPath = join(dir, '..', `${scenario.id}-event.json`);
+  writeFileSync(eventPath, JSON.stringify(scenario.event));
+  const steps = {};
+  for (const id of ['tier', 'route']) {
+    const step = job.steps.find((s) => s.id === id);
+    const ctx = { github: { event_name: scenario.eventName, event: scenario.event }, steps };
+    const env = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, String(resolve(v, ctx))]));
+    steps[id] = { outputs: stepOutputs(step, { ...env, GITHUB_EVENT_NAME: scenario.eventName, GITHUB_EVENT_PATH: eventPath }, dir) };
+  }
+  rmSync(eventPath);
+  return Object.fromEntries(Object.entries(steps).map(([id, s]) => [id, s.outputs]));
+}
+
+// Execute one job step's run block with the recording Nx; return the Nx tasks each
+// recorded invocation reaches (the real Nx's task graph for exactly those arguments).
+function nxTasks(row, stepName, extraEnv = {}) {
+  const index = row.steps.findIndex((s) => s.name === stepName);
+  assert.ok(index >= 0, `${row.job} has a step ${stepName}`);
+  const step = row.steps[index];
+  // The job's earlier output-producing steps (its own tier choice) run first.
+  const ctx = { ...row.context, steps: {} };
+  const eventPath = join(dir, '..', `event-${process.pid}.json`);
+  writeFileSync(eventPath, JSON.stringify(row.context.github.event));
+  for (const earlier of row.steps.slice(0, index).filter((s) => s.id && s.run)) {
+    const env = Object.fromEntries(Object.entries(earlier.env ?? {}).map(([k, v]) => [k, String(resolve(v, ctx))]));
+    ctx.steps[earlier.id] = { outputs: stepOutputs(earlier, { ...env, GITHUB_EVENT_NAME: row.context.github.event_name, GITHUB_EVENT_PATH: eventPath }, dir) };
+  }
+  rmSync(eventPath);
+  if (ctx.steps.tier) assert.equal(ctx.steps.tier.outputs.head, '', 'no release-PR checkout in these scenarios');
+  const env = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, String(resolve(v, ctx))]));
+  const log = join(dir, '..', `nx-${process.pid}.log`);
+  rmSync(log, { force: true });
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', step.run], { cwd: dir, encoding: 'utf8', env: { ...gitEnv, ...env, ...extraEnv, NX_LOG: log } });
+  assert.equal(run.status, 0, `${row.job} / ${stepName}: ${run.stderr}`);
+  const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  rmSync(log);
+  const tasks = new Set();
+  for (const args of calls) {
+    const out = execFileSync('bash', ['scripts/nx.real', ...args, '--graph=stdout'], { cwd: dir, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const id of Object.keys(JSON.parse(out).tasks.tasks)) tasks.add(id);
+  }
+  return { calls, tasks: [...tasks].sort() };
+}
+
+const stepRuns = (row, name) => {
+  const step = row.steps.find((s) => s.name === name || s.uses?.startsWith(name));
+  assert.ok(step, `${row.job} has ${name}`);
+  return !step.if || !!expression(step.if, row.context);
+};
+
+function carrierPasses(row) {
+  const step = row.steps.find((s) => s.run);
+  const needs = Object.fromEntries(Object.entries(row.context.needs).map(([k, v]) => [k, { result: v.result, outputs: v.outputs }]));
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', step.run], { cwd: repo, encoding: 'utf8', env: { ...process.env, NEEDS_JSON: JSON.stringify(needs) } });
+  assert.equal(run.status, 0, `${row.name}: ${run.stderr}`);
+  return run.stdout;
+}
+
+function scenarioFor(name, paths, eventName = 'pull_request') {
+  const event = eventName === 'pull_request' ? prEvent(`feature/${name}`) : { inputs: { macos_diagnostic: false } };
+  const scenario = { id: name, eventName, event, paths, base: baseSha, head: 'HEAD', cwd: dir };
+  scenario.policyOutputs = policyOutputs(docs['ci.yml'], scenario, dir);
+  scenario.routeSteps = runPolicy(scenario);
+  const rows = graph(scenario, docs);
+  const job = (id, workflow = 'ci.yml') => rows.find((r) => r.workflow === workflow && r.job === id);
+  return { scenario, rows, job, ran: (id) => job(id).result === 'success' };
+}
+
+function assertReportsEveryContext({ rows, scenario }) {
+  for (const ctx of contexts) assert.equal(rows.filter((r) => r.name === ctx).length, 1, `${scenario.id}: ${ctx} reported once`);
+  for (const ctx of ['cross (macos-latest)', 'install (macos-latest)']) carrierPasses(rows.find((r) => r.name === ctx));
+}
+
+const neverLive = (tasks) => assert.ok(!tasks.includes('llmlint-test-live:live') && !tasks.some((t) => t.endsWith(':live')), `a paid live target is reached: ${tasks}`);
+
+test('an llmlint-test-only change runs its suites, its cross builds and its audit, and nothing of llmlint', () => {
+  const paths = change('only-llmlint-test', () => append('llmlint-test/src/lib.rs', '\n// routing probe\n'));
+  const s = scenarioFor('only-llmlint-test', paths);
+  assertReportsEveryContext(s);
+  assert.deepEqual(JSON.parse(s.scenario.routeSteps.route.projects), [...TEST_PROJECTS].sort());
+  assert.equal(s.scenario.routeSteps.tier.tier, 'affected', 'no full-gate-tier work');
+
+  const gate = nxTasks(s.job('gate'), GATE_STEP);
+  assert.ok(gate.calls.every((c) => c[0] === 'affected'), JSON.stringify(gate.calls));
+  for (const t of ['llmlint-test:test', 'llmlint-test-e2e:test', 'llmlint-test-live:test', 'llmlint-test:budgets']) assert.ok(gate.tasks.includes(t), `gate runs ${t}: ${gate.tasks}`);
+  // The e2e suite drives the built llmlint and mock harness; nothing else of llmlint runs.
+  const foreign = gate.tasks.filter((t) => !TEST_PROJECTS.includes(t.split(':')[0]));
+  assert.deepEqual(foreign, ['llmlint-mock-oneharness:build', 'llmlint:build']);
+  neverLive(gate.tasks);
+
+  for (const [id, step] of [['cross-windows', 'Portable gate (format, clippy + boundaries, tests uninstrumented)'], ['macos', 'Portable gate (format, clippy + boundaries, tests uninstrumented)']]) {
+    assert.ok(s.ran(id), `${id} runs`);
+    const portable = nxTasks(s.job(id), step);
+    assert.ok(portable.tasks.includes('llmlint-test:test') && portable.tasks.includes('llmlint-test-e2e:test'), `${id}: ${portable.tasks}`);
+    assert.ok(portable.tasks.every((t) => TEST_PROJECTS.includes(t.split(':')[0]) || t.endsWith(':build')), `${id}: no llmlint cross work: ${portable.tasks}`);
+    neverLive(portable.tasks);
+  }
+  // The Mac lane runs only the portable gate: no packaging, install or live proof.
+  const mac = s.job('macos');
+  for (const name of ['Native release packaging (Darwin)', 'Install (recommended end-user method)', 'Live e2e against the real claude-code harness']) assert.equal(stepRuns(mac, name), false, `macos skips ${name}`);
+  for (const id of ['install-ubuntu', 'install-windows']) assert.equal(s.job(id).result, 'skipped', `${id} skipped`);
+
+  assert.ok(s.ran('deny'));
+  const deny = nxTasks(s.job('deny'), 'Supply chain of the routed Cargo workspaces', { PATH: `${stubDenyTools()}:${process.env.PATH}` });
+  assert.deepEqual(deny.tasks, ['llmlint-test:supply-chain'], 'deny audits the llmlint-test lockfile only');
+
+  // The judged job reviews only the changed files.
+  assert.ok(s.ran('llmlint'));
+  const judged = s.job('llmlint').steps.find((st) => st.name === 'Lint changed files').run;
+  const recipe = execFileSync('bash', ['-c', `just --dry-run ${judged.replace(/^just /, '')} 2>&1`], { cwd: dir, encoding: 'utf8' });
+  assert.match(recipe, /llmlint --diff --diff-base "origin\/main"/);
+});
+
+// deps-check refuses to run without the two tools on PATH; the recording Nx never
+// reaches them, so stand-ins that only satisfy `command -v` suffice.
+function stubDenyTools() {
+  const bin = join(dir, '..', 'deny-bin');
+  if (!existsSync(bin)) {
+    execFileSync('mkdir', ['-p', bin]);
+    for (const tool of ['cargo-deny', 'cargo-machete']) writeFileSync(join(bin, tool), '#!/bin/sh\nexit 97\n', { mode: 0o755 });
+  }
+  return bin;
+}
+
+test('every workflow router runs the same tier and route steps as ci.yml policy', () => {
+  const steps = (job) => job.steps.filter((s) => ['tier', 'route'].includes(s.id)).map(({ id, env, run }) => ({ id, env, run }));
+  const policy = steps(docs['ci.yml'].jobs.policy);
+  assert.equal(policy.length, 2);
+  for (const file of ['live.yml', 'win-color.yml']) assert.deepEqual(steps(docs[file].jobs.route), policy, `${file} routes as ci.yml does`);
+});
+
+test('a docs-only change runs no llmlint-test job and no project work, and every required check still reports', () => {
+  const paths = change('docs-only', () => append('docs/design/interactive-progress.md', '\nRouting probe.\n'));
+  const s = scenarioFor('docs-only', paths);
+  assertReportsEveryContext(s);
+  assert.deepEqual(JSON.parse(s.scenario.routeSteps.route.projects), []);
+  for (const id of ['gate', 'macos', 'cross-windows', 'install-ubuntu', 'install-windows', 'deny']) assert.equal(s.job(id).result, 'skipped', `${id} skipped`);
+  // What still runs is exactly the named exception and the jobs that are not file work.
+  const running = s.rows.filter((r) => r.result === 'success');
+  for (const row of running) {
+    const key = `${row.workflow}/${row.job}`;
+    assert.ok(UNROUTED[row.workflow] || NOT_FILE_WORK[key], `${key} runs on a change that selects no project: route it, or name it as an exception`);
+  }
+  assert.ok(running.some((r) => r.workflow === 'visual-docs.yml'), 'visual-docs runs on every PR, the named exception');
+  assert.deepEqual(Object.keys(UNROUTED), ['visual-docs.yml'], 'visual-docs is the one unrouted exception');
+});
+
+test('a src change still runs llmlint cross and install, and the llmlint-test-e2e suite in the gate', () => {
+  const paths = change('src', () => append('src/main.rs', '\n// routing probe\n'));
+  const s = scenarioFor('src', paths);
+  assertReportsEveryContext(s);
+  const gate = nxTasks(s.job('gate'), GATE_STEP);
+  for (const t of ['llmlint:test', 'llmlint-e2e:test', 'llmlint-test-e2e:test']) assert.ok(gate.tasks.includes(t), `gate runs ${t}`);
+  assert.ok(!gate.tasks.includes('llmlint-test:test'), 'the llmlint-test package itself is not re-tested');
+  neverLive(gate.tasks);
+  for (const id of ['cross-windows', 'macos', 'install-ubuntu', 'install-windows']) assert.ok(s.ran(id), `${id} runs`);
+  const cross = nxTasks(s.job('cross-windows'), 'Portable gate (format, clippy + boundaries, tests uninstrumented)');
+  assert.ok(cross.tasks.includes('llmlint:test'), 'llmlint cross runs');
+  for (const name of ['Install (recommended end-user method)', 'Native release packaging (Darwin)', 'Live e2e against the real claude-code harness']) assert.ok(stepRuns(s.job('macos'), name), `macos runs ${name}`);
+  assert.equal(s.job('install-ubuntu').steps.find((st) => st.name === 'Install (recommended end-user method)').run, 'cargo install --path . --locked');
+});
+
+test('a justfile change reaches none of llmlint, llmlint-e2e and the llmlint-test projects', () => {
+  const paths = change('justfile', () => append('justfile', '\n# routing probe\n'));
+  const s = scenarioFor('justfile', paths);
+  assertReportsEveryContext(s);
+  const gate = nxTasks(s.job('gate'), GATE_STEP);
+  for (const p of ['llmlint', 'llmlint-e2e', ...TEST_PROJECTS]) assert.ok(!gate.tasks.some((t) => t.startsWith(`${p}:`) && !t.endsWith(':build')), `the justfile reaches ${p}: ${gate.tasks}`);
+  for (const id of ['install-ubuntu', 'install-windows']) assert.equal(s.job(id).result, 'skipped');
+});
+
+test('the full sweep routes every job and never reaches a paid live target', () => {
+  change('sweep', () => append('docs/design/interactive-progress.md', '\nSweep probe.\n'));
+  const s = scenarioFor('sweep', [], 'workflow_dispatch');
+  assert.equal(s.scenario.routeSteps.tier.tier, 'all');
+  for (const id of ['gate', 'cross-windows', 'install-ubuntu', 'install-windows', 'deny']) assert.ok(s.ran(id), `${id} runs on the sweep`);
+  const gate = nxTasks(s.job('gate'), GATE_STEP);
+  assert.ok(gate.calls.every((c) => c[0] === 'run-many' && c.includes('--all')));
+  assert.ok(gate.tasks.includes('llmlint-test-live:test'), 'the live project runs its offline test');
+  neverLive(gate.tasks);
+  const portable = nxTasks(s.job('cross-windows'), 'Portable gate (format, clippy + boundaries, tests uninstrumented)');
+  neverLive(portable.tasks);
+  const deny = nxTasks(s.job('deny'), 'Supply chain of the routed Cargo workspaces', { PATH: `${stubDenyTools()}:${process.env.PATH}` });
+  assert.deepEqual(deny.tasks, ['llmlint-test:supply-chain', 'workspace:supply-chain']);
+  // No workflow step anywhere names the paid llmlint-test target.
+  for (const [file, doc] of Object.entries(docs)) for (const [id, job] of Object.entries(doc.jobs)) for (const step of job.steps ?? []) assert.doesNotMatch(String(step.run ?? ''), /llmlint-test-live|-t live\b/, `${file}/${id}`);
+});
