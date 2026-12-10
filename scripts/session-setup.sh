@@ -55,7 +55,7 @@ take_lock() {
     mkdir "$LOCK" 2>/dev/null || return 1
   fi
   trap 'rm -rf "$LOCK"' EXIT
-  echo "$$" >"$LOCK/pid"
+  echo "$$" >"$LOCK/pid" || return 1
 }
 
 fail() {
@@ -113,7 +113,10 @@ if ! $ready && [ -n "${LLMLINT_NO_AUTO_SETUP:-}" ]; then
   exit 0
 fi
 
-mkdir -p .dev
+mkdir -p .dev || {
+  echo "[llmlint] Could not create $ROOT/.dev for the background setup; make the checkout writable, then run 'just setup'." >&2
+  exit 1
+}
 launcher="nohup"
 command -v setsid >/dev/null 2>&1 && launcher="setsid"
 "$launcher" bash scripts/session-setup.sh --provision >/dev/null 2>&1 </dev/null &

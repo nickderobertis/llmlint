@@ -435,7 +435,7 @@ main() {
 
   verify_archive "${tmp}/${archive}" "${bundle_url}" "${sum_url}" "${sum_trusted}"
 
-  mkdir -p "${tmp}/unpack"
+  mkdir -p "${tmp}/unpack" || err "could not create ${tmp}/unpack to unpack the archive into; check that TMPDIR is writable"
   extract "${tmp}/${archive}" "${tmp}/unpack" \
     || err "could not unpack ${archive} (above); the archive is damaged, so nothing was installed: re-run, or pick another release with --version <tag>"
 
