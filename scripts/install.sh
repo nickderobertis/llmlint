@@ -229,7 +229,6 @@ verify_sigstore() {
   _archive="$1"    # local path to the downloaded archive
   _bundle_url="$2" # bundle URL (served with the archive)
   _bundle="${_archive}.sigstore.json"
-  _why="${_archive}.verify.log"
 
   have cosign || have sigstore || have gh || return 1
 
@@ -240,18 +239,18 @@ verify_sigstore() {
 
   if have cosign; then
     say "verifying build provenance with cosign (Sigstore, offline)..."
-    if cosign verify-blob-attestation \
+    if _said="$(cosign verify-blob-attestation \
       --new-bundle-format \
       --bundle "$_bundle" \
       --type "$PROVENANCE_TYPE" \
       --certificate-oidc-issuer "$OIDC_ISSUER" \
       --certificate-identity-regexp "$PROVENANCE_IDENTITY_RE" \
-      "$_archive" >"$_why" 2>&1; then
+      "$_archive" 2>&1)"; then
       say "verified: attested by ${REPO}'s release workflow (cosign)."
       return 0
     fi
     say "cosign could not verify the attestation; trying the next root. cosign said:"
-    cat "$_why" >&2 || say "(its output in $_why could not be read)"
+    printf '%s\n' "$_said" >&2
   fi
 
   # sigstore-python pins the repository (any workflow in $REPO may sign) —
@@ -259,27 +258,26 @@ verify_sigstore() {
   # mirror or third party can forge.
   if have sigstore; then
     say "verifying build provenance with sigstore-python (offline)..."
-    if sigstore verify github \
+    if _said="$(sigstore verify github \
       --bundle "$_bundle" \
       --offline \
       --repository "$REPO" \
-      "$_archive" >"$_why" 2>&1; then
+      "$_archive" 2>&1)"; then
       say "verified: attested by ${REPO}'s release workflow (sigstore)."
       return 0
     fi
     say "sigstore could not verify the attestation; trying the next root. sigstore said:"
-    cat "$_why" >&2 || say "(its output in $_why could not be read)"
+    printf '%s\n' "$_said" >&2
   fi
 
   if have gh; then
     say "verifying build provenance with gh (Sigstore, offline)..."
-    if gh attestation verify "$_archive" --bundle "$_bundle" --repo "$REPO" \
-      >"$_why" 2>&1; then
+    if _said="$(gh attestation verify "$_archive" --bundle "$_bundle" --repo "$REPO" 2>&1)"; then
       say "verified: attested by ${REPO}'s release workflow (gh)."
       return 0
     fi
     say "gh could not verify the attestation; trying the next root. gh said:"
-    cat "$_why" >&2 || say "(its output in $_why could not be read)"
+    printf '%s\n' "$_said" >&2
   fi
 
   return 1

@@ -2179,7 +2179,8 @@ fn upgrade_refreshes_both_cargo_workspaces_before_the_full_sweep() {
 /// tools they use (no `flock`, as on stock macOS) and stand-ins for everything
 /// setup would install or call, each appending its argv to `calls`. `just
 /// bootstrap` takes a second, so a provisioning job holds its lock long enough
-/// for a second one to meet it. A file named `fail-<tool>` in the checkout makes
+/// for a second one to meet it, and while a file named `hold-just-bootstrap` is
+/// in the checkout it waits for that file to go. A file named `fail-<tool>` in the checkout makes
 /// that stand-in fail, and `fail-<tool>-<first argument>` makes only that call
 /// fail. `curl` serves the rustup installer, which lays down a recording
 /// `rustup` in `$HOME/.cargo/bin`.
@@ -2259,7 +2260,13 @@ impl SetupHost {
         }
         write_exe(
             &bin.join("just"),
-            &record("just", "[ \"$1\" != bootstrap ] || sleep 1\n"),
+            &record(
+                "just",
+                &format!(
+                    "[ \"$1\" != bootstrap ] || sleep 1\n\
+                     while [ \"$1\" = bootstrap ] && [ -e '{root}/hold-just-bootstrap' ]; do sleep 0.1; done\n"
+                ),
+            ),
         );
         write_exe(
             &bin.join("bun"),
@@ -2729,6 +2736,62 @@ fn two_session_hooks_without_flock_provision_once_then_install_llmlint() {
     let at = |call: &str| calls.iter().position(|c| c == call).unwrap();
     assert!(at("just bootstrap") < at("just setup-llmlint"), "{calls:?}");
     assert!(host.p.path().join(".dev/setup.stamp").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_session_hook_returns_while_provisioning_is_still_running() {
+    let host = SetupHost::new();
+    host.mark("hold-just-bootstrap");
+    let mut hook = host
+        .command("scripts/session-setup.sh", &[])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Provisioning cannot finish while the hold is in place, so a hook that
+    // waited for it would never exit here.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while hook.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= deadline {
+            let _ = hook.kill();
+            fs::remove_file(host.p.path().join("hold-just-bootstrap")).unwrap();
+            panic!(
+                "the hook waited for provisioning; calls: {:?}",
+                host.calls()
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let out = hook.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("provisioning in the background"),
+        "{out:?}"
+    );
+    // The handshake: the job is inside the held `just bootstrap`, with the
+    // llmlint install still ahead of it, after the hook has already returned.
+    while !host.calls().iter().any(|c| c == "just bootstrap") {
+        assert!(std::time::Instant::now() < deadline, "log: {}", host.log());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        !host.calls().iter().any(|c| c == "just setup-llmlint"),
+        "{:?}",
+        host.calls()
+    );
+
+    fs::remove_file(host.p.path().join("hold-just-bootstrap")).unwrap();
+    host.wait_for_provisioning();
+    let calls = host.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.as_str() == "just setup-llmlint")
+            .count(),
+        1,
+        "{calls:?}"
+    );
 }
 
 #[cfg(unix)]
