@@ -2693,13 +2693,12 @@ fn the_session_hook_stops_on_a_lock_whose_pid_is_not_a_process_id() {
     fs::create_dir_all(&lock).unwrap();
     fs::write(lock.join("pid"), "garbage").unwrap();
     let out = host.run("scripts/session-setup.sh", &[]);
-    assert!(out.status.success(), "{out:?}");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while !host.log().contains("not a process id") {
-        assert!(std::time::Instant::now() < deadline, "log: {}", host.log());
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    assert!(host.log().contains("delete"), "{}", host.log());
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("not a process id") && stderr.contains("delete"),
+        "{stderr}"
+    );
     assert!(lock.join("pid").exists(), "a lock it did not take stays");
     assert!(host.calls().is_empty(), "{:?}", host.calls());
 }
@@ -2730,8 +2729,13 @@ fn two_session_hooks_without_flock_provision_once_then_install_llmlint() {
     host.wait_for_provisioning();
     let calls = host.calls();
     let count = |call: &str| calls.iter().filter(|c| c.as_str() == call).count();
-    assert_eq!(count("just bootstrap"), 1, "{calls:?}");
-    assert_eq!(count("just setup-llmlint"), 1, "{calls:?}");
+    assert_eq!(count("just bootstrap"), 1, "{calls:?}; log: {}", host.log());
+    assert_eq!(
+        count("just setup-llmlint"),
+        1,
+        "{calls:?}; log: {}",
+        host.log()
+    );
     // The llmlint install starts only once setup has provisioned the toolchain.
     let at = |call: &str| calls.iter().position(|c| c == call).unwrap();
     assert!(at("just bootstrap") < at("just setup-llmlint"), "{calls:?}");
@@ -2840,38 +2844,49 @@ fn the_session_hook_replaces_a_lock_its_holder_died_holding() {
     );
 }
 
-/// The provisioning job run in the foreground against a lock `prepare` set up,
-/// so its verdict on that lock is read as soon as it exits.
+/// `script` (the hook, with `args`) run in the foreground against a lock
+/// `prepare` set up, so its verdict on that lock is read as soon as it exits.
 #[cfg(unix)]
-fn provision_against(host: &SetupHost, prepare: impl FnOnce(&Path)) -> std::process::Output {
+fn run_against(
+    host: &SetupHost,
+    args: &[&str],
+    prepare: impl FnOnce(&Path),
+) -> std::process::Output {
     let dev = host.p.path().join(".dev");
     fs::create_dir_all(&dev).unwrap();
     prepare(&dev.join("provision.lock"));
     host.command("scripts/session-setup.sh", &[])
-        .arg("--provision")
+        .args(args)
         .output()
         .unwrap()
 }
 
 #[cfg(unix)]
 #[test]
-fn the_provisioning_job_leaves_a_held_lock_and_names_one_it_cannot_judge() {
+fn the_session_hook_leaves_a_held_lock_and_names_one_it_cannot_judge() {
     use std::os::unix::fs::PermissionsExt;
     let mode = |path: &Path, mode: u32| {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     };
 
-    // A lock whose holder has not written its pid yet is held: the job stops,
-    // silently, and touches nothing.
+    // A lock whose job has not written its pid yet is held: the hook reports
+    // the provisioning under way, launches nothing, and touches nothing.
     let host = SetupHost::new();
-    let out = provision_against(&host, |lock| fs::create_dir_all(lock).unwrap());
+    let out = run_against(&host, &[], |lock| fs::create_dir_all(lock).unwrap());
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    assert!(
+        stdout.contains("provisioning in the background"),
+        "{stdout}"
+    );
     assert!(host.p.path().join(".dev/provision.lock").is_dir());
+    assert!(!host.p.path().join(".dev/provision.lock/pid").exists());
     assert!(host.calls().is_empty(), "{:?}", host.calls());
 
-    // A pid of 0 would make `kill -0` ask after the job's own process group.
+    // A pid of 0 would make `kill -0` ask after the hook's own process group.
     let host = SetupHost::new();
-    let out = provision_against(&host, |lock| {
+    let out = run_against(&host, &[], |lock| {
         fs::create_dir_all(lock).unwrap();
         fs::write(lock.join("pid"), "0").unwrap();
     });
@@ -2883,7 +2898,7 @@ fn the_provisioning_job_leaves_a_held_lock_and_names_one_it_cannot_judge() {
 
     // An unreadable pid is named, with its cause.
     let host = SetupHost::new();
-    let out = provision_against(&host, |lock| {
+    let out = run_against(&host, &[], |lock| {
         fs::create_dir_all(lock).unwrap();
         fs::write(lock.join("pid"), "1").unwrap();
         mode(&lock.join("pid"), 0o000);
@@ -2896,14 +2911,14 @@ fn the_provisioning_job_leaves_a_held_lock_and_names_one_it_cannot_judge() {
         "{stderr}"
     );
 
-    // A stale lock in a directory the job cannot change, and no lock where one
+    // A stale lock in a directory the hook cannot change, and no lock where one
     // cannot be made: each named with mkdir's or rm's own cause.
     let host = SetupHost::new();
     let mut gone = std::process::Command::new("true").spawn().unwrap();
     let dead = gone.id();
     gone.wait().unwrap();
     let dev = host.p.path().join(".dev");
-    let out = provision_against(&host, |lock| {
+    let out = run_against(&host, &[], |lock| {
         fs::create_dir_all(lock).unwrap();
         fs::write(lock.join("pid"), dead.to_string()).unwrap();
         mode(lock, 0o555);
@@ -2915,9 +2930,13 @@ fn the_provisioning_job_leaves_a_held_lock_and_names_one_it_cannot_judge() {
         "{out:?}"
     );
 
+    // The log is writable, so the hook gets as far as the lock.
     let host = SetupHost::new();
     let dev = host.p.path().join(".dev");
-    let out = provision_against(&host, |_| mode(&host.p.path().join(".dev"), 0o555));
+    let out = run_against(&host, &[], |_| {
+        fs::write(dev.join("setup.log"), "").unwrap();
+        mode(&dev, 0o555);
+    });
     mode(&dev, 0o755);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
@@ -2934,14 +2953,12 @@ fn the_provisioning_job_leaves_a_held_lock_and_names_one_it_cannot_judge() {
 fn the_provisioning_job_names_a_pid_or_log_it_cannot_write_and_releases_its_lock() {
     use std::os::unix::fs::PermissionsExt;
 
-    // A umask that leaves the new lock unwritable: its pid cannot be written.
+    // The lock its hook took cannot hold the job's pid.
     let host = SetupHost::new();
-    fs::create_dir_all(host.p.path().join(".dev")).unwrap();
-    let out = host
-        .command("-c", &[])
-        .arg("umask 222; exec bash scripts/session-setup.sh --provision")
-        .output()
-        .unwrap();
+    let out = run_against(&host, &["--provision"], |lock| {
+        fs::create_dir_all(lock).unwrap();
+        fs::set_permissions(lock, fs::Permissions::from_mode(0o555)).unwrap();
+    });
     let lock = host.p.path().join(".dev/provision.lock");
     if lock.exists() {
         fs::set_permissions(&lock, fs::Permissions::from_mode(0o755)).unwrap();
@@ -2951,12 +2968,13 @@ fn the_provisioning_job_names_a_pid_or_log_it_cannot_write_and_releases_its_lock
         String::from_utf8_lossy(&out.stderr).contains("cannot write .dev/provision.lock/pid"),
         "{out:?}"
     );
-    assert!(!lock.exists(), "the lock it took is released");
+    assert!(!lock.exists(), "the lock it was given is released");
     assert!(host.calls().is_empty(), "{:?}", host.calls());
 
-    // The log cannot be opened once the lock is held: named, and nothing runs.
+    // The log cannot be opened once the pid is recorded: named, and nothing runs.
     let host = SetupHost::new();
-    let out = provision_against(&host, |_| {
+    let out = run_against(&host, &["--provision"], |lock| {
+        fs::create_dir_all(lock).unwrap();
         fs::create_dir_all(host.p.path().join(".dev/setup.log")).unwrap();
     });
     assert_eq!(out.status.code(), Some(1), "{out:?}");

@@ -13,7 +13,9 @@
 # toolchain, and only then hands the *released* llmlint to `just setup-llmlint`,
 # the one installer for it. A lock directory under .dev/ (mkdir is atomic on every
 # platform, where `flock` does not ship with macOS) keeps two sessions started
-# together from provisioning twice. Its log is .dev/setup.log.
+# together from provisioning twice: the hook takes it before launching the job,
+# so a second hook finds it held and launches nothing, and the job records its
+# pid in it and releases it on exit. Its log is .dev/setup.log.
 #
 # Escape hatches:
 #   CI / GITHUB_ACTIONS      — do nothing (the runner provisions its own tools).
@@ -43,14 +45,14 @@ fail() {
   exit 1
 }
 
-# Take $LOCK for the life of this shell. Returns 1 when a live process holds
-# it; a holder that died without releasing it (its pid is gone) is replaced.
-# Any other filesystem failure stops the job with its cause.
+# Take $LOCK for the job this hook is about to launch. Returns 1 when a live job
+# holds it, or one is still starting (no pid yet); a lock whose job died without
+# releasing it (its pid is gone) is replaced. Any other filesystem failure stops
+# the hook with its cause.
 take_lock() {
   local holder why
   if ! why="$(mkdir "$LOCK" 2>&1)"; then
     [ -d "$LOCK" ] || fail "cannot create $LOCK ($why); make $ROOT/.dev writable, then start a new session"
-    # No pid yet means the holder is between its mkdir and its write: held.
     [ -e "$LOCK/pid" ] || return 1
     holder="$(cat "$LOCK/pid")" || fail "cannot read $LOCK/pid (above); delete $LOCK, then start a new session"
     case "$holder" in
@@ -60,18 +62,16 @@ take_lock() {
       return 1
     fi
     rm -rf "$LOCK" || fail "cannot remove the stale lock $LOCK; delete it, then start a new session"
-    # Start over: another job may have replaced the stale lock first.
+    # Start over: another hook may have replaced the stale lock first.
     take_lock
     return
   fi
-  trap 'rm -rf "$LOCK"' EXIT
-  echo "$$" >"$LOCK/pid" || fail "cannot write $LOCK/pid; make $ROOT/.dev writable, then start a new session"
 }
 
+# The detached job, launched only by the hook that took $LOCK for it.
 provision() {
-  take_lock || exit 0
-  # Only the job holding the lock writes the log, so a second session's job,
-  # which stops here, cannot truncate it.
+  trap 'rm -rf "$LOCK"' EXIT
+  echo "$$" >"$LOCK/pid" || fail "cannot write $LOCK/pid; make $ROOT/.dev writable, then start a new session"
   exec >"$LOG" 2>&1 || fail "cannot write $LOG; make $ROOT/.dev writable, then run: just setup"
   if ! _check_ready; then
     bash scripts/setup.sh || fail "scripts/setup.sh failed (above), so llmlint was not installed; fix it and run: just setup"
@@ -99,8 +99,8 @@ if ! $ready && [ -n "${LLMLINT_NO_AUTO_SETUP:-}" ]; then
   exit 0
 fi
 
-# The job opens its log only once it holds the lock, with its output detached,
-# so check here, where a failure can still be reported, that it is writable.
+# The job opens its log with its output detached, so check here, where a
+# failure can still be reported, that it is writable.
 if ! { mkdir -p .dev && : >>"$LOG"; }; then
   echo "[llmlint] Cannot write $ROOT/$LOG for the background setup; make the checkout writable, then run 'just setup'." >&2
   exit 1
@@ -111,9 +111,12 @@ command -v "$launcher" >/dev/null 2>&1 || {
   echo "[llmlint] Neither setsid nor nohup is on PATH to start the background setup; run 'just setup' instead." >&2
   exit 1
 }
-# Appended, so a job already running keeps its log; the job that takes the lock
-# replaces it, so a launcher's reason for failing to start stays there.
-"$launcher" bash scripts/session-setup.sh --provision >>"$LOG" 2>&1 </dev/null &
+# A job already provisioning for another session covers this one too.
+if take_lock; then
+  # Appended, so a launcher's reason for failing to start stays in the log the
+  # job replaces once it runs.
+  "$launcher" bash scripts/session-setup.sh --provision >>"$LOG" 2>&1 </dev/null &
+fi
 if $ready; then
   echo "[llmlint] Installing the released llmlint in the background (log: $LOG)."
 else
