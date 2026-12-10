@@ -20,12 +20,14 @@
     "budgets-host": {
       "executor": "nx:run-commands",
       "cache": false,
+      "parallelism": false,
       "inputs": [
         "default"
       ],
       "options": {
         "command": "onebudgetspec check pool-maintenance/budget/budgets.yaml --label host"
-      }
+      },
+      "//": "Runs alone (parallelism false): measure.sh builds, lists, backdates and prunes the shared target/, so a task compiling into it beside the measurement would vanish files from its listings, skew its before/after comparison and its timing, and could have entries it is using pruned. tools/tests/exclusive-targets.test.mjs holds the setting."
     }
   }
 }
