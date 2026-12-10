@@ -51,10 +51,10 @@ binary and the fixture they drive.
 - `LLMLINT_COVERAGE=off` runs the command unmeasured and skips `install` and
   `report`, as it does for `coverage.sh`.
 - **Why the shell floor is 50%, not 95%**: the gate cannot run most of what is
-  left — `scripts/install.sh` (POSIX `sh`, which bashcov does not trace, with no
-  journey yet), the network provisioning in `session-setup.sh`,
-  `setup-llmlint.sh` and `setup.sh`'s installs (a journey runs `setup.sh` only
-  against stand-in tools), the paid live tier, the PyPI network tier, and the
+  left — `scripts/install.sh` (POSIX `sh`, which bashcov does not trace, though
+  journeys run it), `setup-llmlint.sh`, the network installs in `setup.sh` and
+  `session-setup.sh` (journeys run both only against stand-in tools), the paid
+  live tier, the PyPI network tier, and the
   bench and screenshot harnesses past their input checks (they need hyperfine,
   valgrind, samply or freeze). Host-dependent branches (the architecture `case`
   arms, which tools are present) are the point of headroom, since CI runs x86_64.
