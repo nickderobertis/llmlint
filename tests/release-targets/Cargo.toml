@@ -14,6 +14,10 @@ publish = false
 name = "release_targets"
 path = "release_targets.rs"
 
+[[test]]
+name = "asset_names"
+path = "asset_names.rs"
+
 [dev-dependencies]
 serde.workspace = true
 serde-saphyr.workspace = true

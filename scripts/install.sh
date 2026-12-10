@@ -390,6 +390,8 @@ main() {
     version="$(latest_tag)"
   fi
 
+  # These names are release.yml's; tests/release-targets/asset_names.rs holds
+  # the two equal for every released target.
   archive="${BIN}-${version}-${TARGET}.${EXT}"
   # The release action names the checksum asset by replacing the archive
   # extension with `.sha256` (not appending), e.g. llmlint-v0.1.0-<t>.sha256.
