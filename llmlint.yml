@@ -36,11 +36,13 @@ rules:
   - name: crates_stay_in_one_cargo_workspace
     override: true
     files:
+      # llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] an override replaces `files` whole, so excluding one folder means restating the plugin's include list; a stale copy can only make this one rule miss a new kind of file, which a network-reading drift check costs more than it protects
       include:
         - "**/Cargo.toml"
         - "**/Cargo.lock"
         - "**/rust-toolchain.toml"
         - "**/rust-toolchain"
         - "**/project.json"
+      # llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
       exclude:
         - "llmlint-test/**"
