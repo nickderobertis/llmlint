@@ -60,11 +60,9 @@ take_lock() {
       return 1
     fi
     rm -rf "$LOCK" || fail "cannot remove the stale lock $LOCK; delete it, then start a new session"
-    if ! why="$(mkdir "$LOCK" 2>&1)"; then
-      # Another job replaced the stale lock first; anything else is a fault.
-      [ -d "$LOCK" ] && return 1
-      fail "cannot create $LOCK ($why); make $ROOT/.dev writable, then start a new session"
-    fi
+    # Start over: another job may have replaced the stale lock first.
+    take_lock
+    return
   fi
   trap 'rm -rf "$LOCK"' EXIT
   echo "$$" >"$LOCK/pid" || fail "cannot write $LOCK/pid; make $ROOT/.dev writable, then start a new session"
@@ -77,6 +75,8 @@ provision() {
   exec >"$LOG" 2>&1 || fail "cannot write $LOG; make $ROOT/.dev writable, then run: just setup"
   if ! _check_ready; then
     bash scripts/setup.sh || fail "scripts/setup.sh failed (above), so llmlint was not installed; fix it and run: just setup"
+    # setup.sh's PATH dies with it; pick up a just it installed into $LOCAL_BIN.
+    _load_tool_env
   fi
   if ! command -v llmlint >/dev/null 2>&1; then
     just setup-llmlint || fail "just setup-llmlint failed (above); fix it and run: just setup-llmlint"

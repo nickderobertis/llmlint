@@ -71,7 +71,6 @@ ensure_just() {
   ver="${ver#"${ver%%[![:space:]]*}"}"
   ver="${ver%%[[:space:]]*}"
   mkdir -p "$LOCAL_BIN" || fail "cannot create $LOCAL_BIN to install just into; make it writable, then re-run ./scripts/setup.sh"
-  # No pin in .tool-versions installs the latest just.
   local args=(--to "$LOCAL_BIN")
   if [ -n "$ver" ]; then args+=(--tag "$ver"); fi
   step "installing just ${ver:-latest} into $LOCAL_BIN" \
@@ -107,7 +106,6 @@ ensure_rust() {
 ensure_cargo_tool() {
   local bin="$1" crate="$2" pin="$3"
   have "$bin" && return 0
-  # No pin in the justfile installs the latest release.
   local args=(install --quiet "$crate" --locked)
   if [ -n "$pin" ]; then args+=(--version "$pin"); fi
   step "cargo install $crate ${pin:-latest}" cargo "${args[@]}"

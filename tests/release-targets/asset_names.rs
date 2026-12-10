@@ -198,7 +198,6 @@ fn downloaded(os: &str, arch: &str) -> Assets {
         &format!("#!/bin/sh\ncase \"$1\" in -s) echo {os} ;; *) echo {arch} ;; esac\n"),
     );
     let fetched = dir.path().join("fetched");
-    // Every asset downloads (as stand-in bytes), and each URL is recorded.
     write_exe(
         &bin.join("curl"),
         &format!(

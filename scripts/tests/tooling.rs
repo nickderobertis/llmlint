@@ -2868,6 +2868,73 @@ fn the_provisioning_job_leaves_a_held_lock_and_names_one_it_cannot_judge() {
 
 #[cfg(unix)]
 #[test]
+fn the_provisioning_job_names_a_pid_or_log_it_cannot_write_and_releases_its_lock() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // A umask that leaves the new lock unwritable: its pid cannot be written.
+    let host = SetupHost::new();
+    fs::create_dir_all(host.p.path().join(".dev")).unwrap();
+    let out = host
+        .command("-c", &[])
+        .arg("umask 222; exec bash scripts/session-setup.sh --provision")
+        .output()
+        .unwrap();
+    let lock = host.p.path().join(".dev/provision.lock");
+    if lock.exists() {
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("cannot write .dev/provision.lock/pid"),
+        "{out:?}"
+    );
+    assert!(!lock.exists(), "the lock it took is released");
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
+
+    // The log cannot be opened once the lock is held: named, and nothing runs.
+    let host = SetupHost::new();
+    let out = provision_against(&host, |_| {
+        fs::create_dir_all(host.p.path().join(".dev/setup.log")).unwrap();
+    });
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("cannot write .dev/setup.log"),
+        "{out:?}"
+    );
+    assert!(!host.p.path().join(".dev/provision.lock").exists());
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_session_on_a_machine_without_just_installs_it_then_hands_off_to_it() {
+    // Neither just nor ~/.local/bin exists: setup.sh installs just there, and
+    // the job finds it there for the llmlint handoff.
+    let host = SetupHost::new();
+    fs::remove_file(host.bin.join("just")).unwrap();
+    assert!(!host.home().join(".local/bin").exists());
+    let out = host.run("scripts/session-setup.sh", &[]);
+    assert!(out.status.success(), "{out:?}");
+    host.wait_for_provisioning();
+    let calls = host.calls();
+    assert!(
+        !host.log().contains("session-setup: "),
+        "{calls:?}; log: {}",
+        host.log()
+    );
+    let at = |call: &str| {
+        calls
+            .iter()
+            .position(|c| c.starts_with(call))
+            .unwrap_or_else(|| panic!("{call}: {calls:?}; log: {}", host.log()))
+    };
+    assert!(at("just-installer") < at("just bootstrap"), "{calls:?}");
+    assert!(at("just bootstrap") < at("just setup-llmlint"), "{calls:?}");
+    assert!(host.p.path().join(".dev/setup.stamp").exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn the_session_hook_falls_back_to_nohup_and_refuses_with_no_launcher() {
     let host = SetupHost::new();
     host.stamp();
