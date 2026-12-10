@@ -18,3 +18,6 @@ side, without reading this directory).
   budget list, passes.
 - Not released: `release-plz.toml` here lists every package with
   `release = false`.
+- Coverage: `llmlint-test-e2e:coverage` holds `llmlint-test/src` to 95% lines
+  from the unit tests and the journeys, apart from the root union (its profiles
+  live in `target/llmlint-test-cov`); `LLMLINT_COVERAGE=off` skips it.

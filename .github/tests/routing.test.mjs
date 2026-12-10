@@ -160,7 +160,7 @@ test('an llmlint-test-only change runs its suites, its cross builds and its audi
 
   const gate = nxTasks(s.job('gate'), GATE_STEP);
   assert.ok(gate.calls.every((c) => c[0] === 'affected'), JSON.stringify(gate.calls));
-  for (const t of ['llmlint-test:test', 'llmlint-test-e2e:test', 'llmlint-test-live:test', 'llmlint-test:budgets']) assert.ok(gate.tasks.includes(t), `gate runs ${t}: ${gate.tasks}`);
+  for (const t of ['llmlint-test:test', 'llmlint-test-e2e:test', 'llmlint-test-live:test', 'llmlint-test:budgets', 'llmlint-test-e2e:coverage']) assert.ok(gate.tasks.includes(t), `gate runs ${t}: ${gate.tasks}`);
   // The e2e suite drives the built llmlint and mock harness; nothing else of llmlint runs.
   const foreign = gate.tasks.filter((t) => !TEST_PROJECTS.includes(t.split(':')[0]));
   assert.deepEqual(foreign, ['llmlint-mock-oneharness:build', 'llmlint:build']);
