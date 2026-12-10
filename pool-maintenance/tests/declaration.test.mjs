@@ -8,7 +8,7 @@
 // skipped: onevcs pool maintenance runs on Unix hosts.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -67,4 +67,13 @@ unix("a failed pass fails the declared command, so onevcs sees it", () => {
   const r = maintain('echo "cargo-prune-superseded: target: cannot read" >&2\nexit 3\n');
   expect(r.code, r.out).not.toBe(0);
   expect(r.out).toContain("cargo-prune-superseded: target: cannot read");
+});
+
+unix("an unreadable pins.sh fails the declared command naming the file and its recovery, and prunes nothing", () => {
+  unlinkSync(join(dir, "pool-maintenance", "pins.sh"));
+  const r = maintain('echo "$*" >>"$CALLS"\n');
+  expect(r.code, r.out).toBe(1);
+  expect(r.out).toContain("pool-maintenance: cannot read");
+  expect(r.out).toContain("pins.sh, which names the target dirs to prune; restore it from git");
+  expect(() => readFileSync(join(dir, "calls.log"))).toThrow();
 });

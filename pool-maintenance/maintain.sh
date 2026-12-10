@@ -5,7 +5,8 @@
 # names, each unit's superseded builds older than 2 days, keeping each unit's
 # newest build and every build from the last 2 days.
 #
-# Exit status: the pruner's; 1 when the pruner is not on PATH.
+# Exit status: the pruner's; 1 when pins.sh cannot be read or the pruner is not
+# on PATH.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" \
@@ -14,7 +15,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" \
     exit 1
   }
 # shellcheck source=pool-maintenance/pins.sh
-. "$HERE/pins.sh"
+. "$HERE/pins.sh" || {
+  echo "pool-maintenance: cannot read $HERE/pins.sh, which names the target dirs to prune; restore it from git (git checkout -- pool-maintenance/pins.sh)." >&2
+  exit 1
+}
 cd "$HERE/.." || {
   echo "pool-maintenance: cannot enter the repository root $HERE/..; run it from an intact checkout." >&2
   exit 1
