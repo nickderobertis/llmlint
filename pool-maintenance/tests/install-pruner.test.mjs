@@ -6,7 +6,7 @@
 // asked for. Windows is skipped: the stand-ins are shell scripts.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -31,9 +31,9 @@ function calls() {
   return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
 }
 
-function install(args, { cargoExit = 0, path } = {}) {
+function install(args, { cargoExit = 0, path, script = SCRIPT } = {}) {
   const env = { ...process.env, PATH: path ?? [bin, cargoBin, "/usr/bin", "/bin"].join(delimiter), CALLS: log, CARGO_BIN: cargoBin, CARGO_EXIT: String(cargoExit) };
-  const r = spawnSync("bash", [SCRIPT, ...args], { cwd: dir, encoding: "utf8", env });
+  const r = spawnSync("bash", [script, ...args], { cwd: dir, encoding: "utf8", env });
   if (r.error) throw r.error;
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 }
@@ -124,4 +124,14 @@ unix("with no arguments (as just bootstrap runs it) it installs pins.sh's pins",
     `rustup toolchain install --profile minimal ${pin("PRUNE_SUPERSEDED_RUST")}`,
     `cargo +${pin("PRUNE_SUPERSEDED_RUST")} install --locked cargo-prune-superseded --version ${pin("PRUNE_SUPERSEDED_VERSION")}`,
   ]);
+});
+
+unix("with no arguments and no readable pins.sh it exits 2 naming the file and its recovery, and installs nothing", () => {
+  const copy = join(dir, "pool-maintenance");
+  mkdirSync(copy);
+  copyFileSync(SCRIPT, join(copy, "install-pruner.sh"));
+  const r = install([], { script: join(copy, "install-pruner.sh") });
+  expect(r.code, r.out).toBe(2);
+  expect(r.out).toContain("install-pruner: cannot read pool-maintenance/pins.sh; restore it from git");
+  expect(calls()).toEqual([]);
 });

@@ -21,9 +21,16 @@ import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// check-portable's --exclude list (justfile): Linux-only tooling projects.
-const PORTABLE_EXCLUDED = ['coverage-driver', 'shell-tools'];
-const PORTABLE_TARGETS = ['format', 'lint', 'test'];
+// The targets and --exclude list of the justfile's check-portable recipe, read
+// from the recipe itself so the route can never predict a different tier. Both of
+// its Nx lines (sweep and affected) must name the same ones.
+export function portableTier(cwd) {
+  const recipe = readFileSync(join(cwd, 'justfile'), 'utf8').match(/^check-portable\b[^\n]*:\n((?:[ \t][^\n]*\n)*)/m)?.[1] ?? '';
+  const tiers = [...recipe.matchAll(/scripts\/nx (?:run-many --all|affected --base="\$tier") -t ([\w -]+?) --exclude=(\S+);/g)]
+    .map(([, targets, excluded]) => JSON.stringify({ targets: targets.split(' '), excluded: excluded.split(',') }));
+  if (tiers.length !== 2 || tiers[0] !== tiers[1]) throw new Error('justfile check-portable: expected one `-t <targets> --exclude=<projects>` shared by its sweep and affected Nx lines');
+  return JSON.parse(tiers[0]);
+}
 
 const nx = (cwd, ...args) => execFileSync('bash', ['scripts/nx', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
 const toml = (path) => JSON.parse(execFileSync('python3', ['-c', 'import sys,json,tomllib; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))', path], { encoding: 'utf8' }));
@@ -63,7 +70,8 @@ export function route(cwd, tier, base) {
     ? Object.keys(nodes)
     : JSON.parse(nx(cwd, 'show', 'projects', '--affected', `--base=${base}`, '--json'));
   const has = (name) => selected.includes(name);
-  const portable = selected.some((p) => !PORTABLE_EXCLUDED.includes(p) && PORTABLE_TARGETS.some((t) => nodes[p].data.targets?.[t]));
+  const { targets: portableTargets, excluded: portableExcluded } = portableTier(cwd);
+  const portable = selected.some((p) => !portableExcluded.includes(p) && portableTargets.some((t) => nodes[p].data.targets?.[t]));
   const deny = supplyChains(cwd, nodes).filter((c) => has(c.owner) || c.members.some(has)).map((c) => c.owner);
   return {
     projects: JSON.stringify([...selected].sort()),

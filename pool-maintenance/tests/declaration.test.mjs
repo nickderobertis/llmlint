@@ -8,7 +8,7 @@
 // skipped: onevcs pool maintenance runs on Unix hosts.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -76,4 +76,13 @@ unix("an unreadable pins.sh fails the declared command naming the file and its r
   expect(r.out).toContain("pool-maintenance: cannot read");
   expect(r.out).toContain("pins.sh, which names the target dirs to prune; restore it from git");
   expect(() => readFileSync(join(dir, "calls.log"))).toThrow();
+});
+
+unix("with no pruner on PATH the declared command fails naming the recovery, and prunes nothing", () => {
+  const [cmd, ...args] = declaration().pool.maintain.command;
+  const path = process.env.PATH.split(delimiter).filter((d) => !existsSync(join(d, "cargo-prune-superseded"))).join(delimiter);
+  const r = spawnSync(cmd, args, { cwd: dir, encoding: "utf8", env: { ...process.env, PATH: path } });
+  if (r.error) throw r.error;
+  expect(r.status, `${r.stdout}${r.stderr}`).toBe(1);
+  expect(r.stderr).toContain("pool-maintenance: cargo-prune-superseded not found on PATH; run just bootstrap");
 });

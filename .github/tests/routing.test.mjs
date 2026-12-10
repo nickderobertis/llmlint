@@ -49,7 +49,7 @@ before(() => {
   // This checkout's tracked and unignored files: the graph under test is the one
   // being edited, committed or not.
   const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: repo, env: gitEnv });
-  execFileSync('bash', ['-c', `tar --null -T - -cf - | tar -xf - -C "${dir}"`], { cwd: repo, input: files });
+  execFileSync('bash', ['-c', 'tar --null -T - -cf - | tar -xf - -C "$1"', 'copy', dir], { cwd: repo, input: files });
   symlinkSync(join(repo, 'node_modules'), join(dir, 'node_modules'));
   // The recording scripts/nx is part of the base commit, so it is no change of
   // its own: with NX_LOG set it records its arguments, else it is the real one.
