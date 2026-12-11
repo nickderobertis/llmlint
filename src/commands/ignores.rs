@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use crate::domain::config::{Config, FileFilter, RelevanceMode, Rule};
 use crate::domain::ignore::{self, UnknownRuleIgnore, UnknownRules};
+use crate::domain::report::RelativePath;
 use crate::errors::{Error, Result};
 use crate::io::configfs::{self, RuleScope};
 use crate::io::files;
@@ -217,9 +218,9 @@ pub fn check(
     known: &BTreeSet<&str>,
     plugins: &[PluginResolution],
     policy: UnknownRules,
-) -> Result<Vec<(String, UnknownRuleIgnore)>> {
+) -> Result<Vec<(RelativePath, UnknownRuleIgnore)>> {
     let mut problems: Vec<String> = Vec::new();
-    let mut unknown: Vec<(String, UnknownRuleIgnore)> = Vec::new();
+    let mut unknown: Vec<(RelativePath, UnknownRuleIgnore)> = Vec::new();
     for rel in targets {
         let Some(text) = files::read_text(cwd, rel)? else {
             continue;
@@ -234,7 +235,9 @@ pub fn check(
             ));
         }
         for u in scan.unknown {
-            unknown.push((files::to_slash(rel), u));
+            let path = RelativePath::new(rel)
+                .map_err(|reason| Error::Io(format!("an ignore directive's file: {reason}")))?;
+            unknown.push((path, u));
         }
     }
 

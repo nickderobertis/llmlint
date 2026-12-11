@@ -60,6 +60,44 @@ pub struct Report {
     pub warnings: Vec<RunWarning>,
 }
 
+/// A file's path relative to the lint directory, `/`-separated: never empty,
+/// absolute, or leaving the directory through `..`. Built only by
+/// [`RelativePath::new`], which checks it; serializes as the bare string.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(transparent)]
+pub struct RelativePath(String);
+
+impl RelativePath {
+    /// `path` as a relative, `/`-separated path (`.` steps dropped), or why it
+    /// is not one.
+    pub fn new(path: &std::path::Path) -> Result<Self, String> {
+        use std::path::Component;
+        let mut parts = Vec::new();
+        for component in path.components() {
+            match component {
+                Component::Normal(part) => parts.push(part.to_string_lossy()),
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(format!(
+                        "{} is not a path inside the lint directory",
+                        path.display()
+                    ))
+                }
+            }
+        }
+        if parts.is_empty() {
+            return Err(format!("{:?} names no file", path.display().to_string()));
+        }
+        Ok(RelativePath(parts.join("/")))
+    }
+}
+
+impl std::fmt::Display for RelativePath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// One entry of the `lint --format json` report's top-level `warnings` array.
 /// A contract with llmlint-test, which reads it from the real binary: its
 /// shape is pinned by the e2e suite on both sides.
@@ -70,9 +108,8 @@ pub enum RunWarning {
     /// suppressed nothing.
     #[serde(rename = "unknown-rule-ignore")]
     UnknownRuleIgnore {
-        /// The file holding the directive, `/`-separated, relative to the lint
-        /// directory.
-        path: String,
+        /// The file holding the directive, relative to the lint directory.
+        path: RelativePath,
         /// The directive's 1-based line.
         line: usize,
         /// The undeclared rule it names.
@@ -361,6 +398,18 @@ mod tests {
     use super::*;
 
     use crate::domain::verdict::JudgeOpinion;
+
+    #[test]
+    fn a_relative_path_is_slash_separated_inside_the_lint_directory() {
+        use std::path::Path;
+        let ok = |p: &str| RelativePath::new(Path::new(p)).map(|r| r.to_string());
+        assert_eq!(ok("src/lib.rs"), Ok("src/lib.rs".to_string()));
+        assert_eq!(ok("./src/./lib.rs"), Ok("src/lib.rs".to_string()));
+        assert!(ok("../lib.rs").unwrap_err().contains("not a path inside"));
+        assert!(ok("/abs/lib.rs").unwrap_err().contains("not a path inside"));
+        assert!(ok(".").unwrap_err().contains("names no file"));
+        assert!(ok("").unwrap_err().contains("names no file"));
+    }
 
     fn fail(name: &str, v: Vec<Violation>) -> RuleOutcome {
         RuleOutcome {
