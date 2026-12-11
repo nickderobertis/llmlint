@@ -65,13 +65,17 @@ type Ending<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], i32, &'a str);
 
 #[test]
 fn check_and_run_leave_the_checkout_untouched_and_temp_storage_empty() {
-    let (s, _, second) = two_commits();
+    let (s, first, second) = two_commits();
     s.cases(&case_yaml(
         &s,
         "add-b",
         &second,
         "    expect:\n      - { rule: r, result: pass }\n",
     ));
+    // An extra branch, at a commit other than HEAD's.
+    s.git(&["branch", "user-feature", &first]);
+    let branch = || s.git(&["rev-parse", "--verify", "refs/heads/user-feature"]);
+    assert_eq!(branch().trim(), first);
     // A stash, a staged change, an unstaged change, an untracked and an
     // ignored file.
     s.write("src/lib.rs", "fn a() {}\nfn b() {}\nfn stashed() {}\n");
@@ -84,6 +88,11 @@ fn check_and_run_leave_the_checkout_untouched_and_temp_storage_empty() {
         .write("ignored.log", "log\n");
 
     let before = state(&s);
+    assert!(
+        before["refs"].contains(&format!("{first} commit\trefs/heads/user-feature")),
+        "{}",
+        before["refs"]
+    );
     // A check, then runs that pass, fail (llmlint says the rule fails) and
     // error (llmlint's judge answers garbage).
     let endings: [Ending; 4] = [
@@ -109,6 +118,7 @@ fn check_and_run_leave_the_checkout_untouched_and_temp_storage_empty() {
             assert_eq!(after.get(key), Some(value), "{ending} changed {key}");
         }
         assert_eq!(after.len(), before.len(), "{ending} added a file");
+        assert_eq!(branch().trim(), first, "{ending} moved the extra branch");
         let left: Vec<_> = std::fs::read_dir(s.tmp())
             .unwrap()
             .flatten()
