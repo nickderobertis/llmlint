@@ -96,13 +96,18 @@ test('forged, mixed, unknown-input and ordinary fork PRs route through the actua
 });
 test('release artifact transfers stay on the exact tagged run and wait for their producers',()=>{
   const docs=workflows(); const release=docs['release.yml'].jobs;
-  const rows=graph({id:'release-contract',eventName:'release',event:{action:'published'},paths:[],tag:'v1.0.1',publish:true,macosRequired:false});
-  const uploads=rows.flatMap(r=>r.artifacts.filter(a=>a.action.startsWith('actions/upload-artifact@')).map(a=>({row:r,artifact:a})));
-  for(const row of rows) for(const a of row.artifacts.filter(a=>a.action.startsWith('actions/download-artifact@'))) {
-    assert.equal(a['run-id'],undefined,'release artifacts must come from this exact tagged run');
-    const candidates=uploads.filter(u=>u.artifact.name===a.name||(a.pattern==='wheels-*'&&u.artifact.name.startsWith('wheels-')));
-    assert.ok(candidates.length,`no producer for ${a.name??a.pattern}`);
-    for(const u of candidates) assert.ok(row.needs.includes(u.row.job),`${row.job} must need ${u.row.job}`);
+  // Each package's release, in its own workflow: llmlint's and llmlint-test's.
+  const ran=(tag,workflow)=>graph({id:`release-contract/${tag}`,eventName:'release',event:{action:'published'},paths:[],tag,publish:true,macosRequired:false}).filter(r=>r.workflow===workflow);
+  const rows=ran('v1.0.1','release.yml');
+  for(const workflowRows of [rows,ran('llmlint-test-v0.1.1','release-llmlint-test.yml')]) {
+    assert.ok(workflowRows.length&&workflowRows.every(r=>r.result==='success'),JSON.stringify(workflowRows.map(r=>[r.job,r.result])));
+    const uploads=workflowRows.flatMap(r=>r.artifacts.filter(a=>a.action.startsWith('actions/upload-artifact@')).map(a=>({row:r,artifact:a})));
+    for(const row of workflowRows) for(const a of row.artifacts.filter(a=>a.action.startsWith('actions/download-artifact@'))) {
+      assert.equal(a['run-id'],undefined,'release artifacts must come from this exact tagged run');
+      const candidates=uploads.filter(u=>u.artifact.name===a.name||(a.pattern==='wheels-*'&&u.artifact.name.startsWith('wheels-')));
+      assert.ok(candidates.length,`no producer for ${a.name??a.pattern}`);
+      for(const u of candidates) assert.ok(row.needs.includes(u.row.job),`${row.job} must need ${u.row.job}`);
+    }
   }
   const steps=release.darwin.steps;
   const build=steps.findIndex(s=>s.run==='bash scripts/release-darwin.sh dist');

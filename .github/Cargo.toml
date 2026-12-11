@@ -21,6 +21,10 @@ path = "tests/ci_gate.rs"
 name = "publish"
 path = "tests/publish.rs"
 
+[[test]]
+name = "release"
+path = "tests/release.rs"
+
 [dev-dependencies]
 serde-saphyr.workspace = true
 tempfile.workspace = true

@@ -145,6 +145,26 @@ fn an_ordinary_pull_request_routes_to_the_affected_tier_from_the_merge_base() {
 }
 
 #[test]
+fn llmlint_tests_release_pull_request_routes_to_the_affected_tier_not_llmlints_sweep() {
+    // llmlint-test's release PR (llmlint-test/release-plz.toml's prefix) ships
+    // nothing of llmlint, so it is tested like any change: what it selects.
+    let repo = Repo::new();
+    let (out, recorded) = repo.tier(
+        "pull_request",
+        &pull_request(
+            "llmlint-test-release-2026-10-07T12-00-00Z",
+            "owner/llmlint",
+            &repo.head,
+        ),
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        recorded,
+        format!("tier=affected\nbase={}\nhead=\n", repo.main)
+    );
+}
+
+#[test]
 fn a_fork_branch_named_like_a_release_pr_is_not_swept_as_one() {
     // Only release-plz, pushing to this repository, opens release PRs; a fork
     // choosing the same branch name gets the ordinary affected tier.

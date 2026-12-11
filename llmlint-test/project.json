@@ -21,7 +21,7 @@
       "options": {
         "commands": [
           "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test -p llmlint-test-budgets -- --check",
-          "bash tools/shell/shell.sh format llmlint-test/budgets/*.sh llmlint-test/install.sh"
+          "bash tools/shell/shell.sh format llmlint-test/budgets/*.sh llmlint-test/install.sh llmlint-test/release/*.sh"
         ],
         "parallel": false
       },
@@ -29,7 +29,7 @@
         "write": {
           "commands": [
             "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test -p llmlint-test-budgets",
-            "bash tools/shell/shell.sh format --write llmlint-test/budgets/*.sh llmlint-test/install.sh"
+            "bash tools/shell/shell.sh format --write llmlint-test/budgets/*.sh llmlint-test/install.sh llmlint-test/release/*.sh"
           ]
         }
       }
@@ -40,7 +40,7 @@
         "commands": [
           "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test --all-targets --locked -- -D warnings",
           "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test-budgets --all-targets --locked --ignore-rust-version -- -D warnings",
-          "bash tools/shell/shell.sh lint llmlint-test/budgets/*.sh llmlint-test/install.sh"
+          "bash tools/shell/shell.sh lint llmlint-test/budgets/*.sh llmlint-test/install.sh llmlint-test/release/*.sh"
         ],
         "parallel": false
       },

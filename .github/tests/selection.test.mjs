@@ -15,8 +15,22 @@ const selects = (file) => JSON.parse(nx('show', 'projects', '--affected', `--fil
 const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-live'];
 
 test('a change only under llmlint-test/ selects exactly its three projects', () => {
-  for (const file of ['llmlint-test/src/lib.rs', 'llmlint-test/src/main.rs', 'llmlint-test/Cargo.toml', 'llmlint-test/Cargo.lock']) {
+  for (const file of ['llmlint-test/src/lib.rs', 'llmlint-test/src/main.rs']) {
     assert.deepEqual(selects(file), TEST_PROJECTS, file);
+  }
+});
+
+// llmlint-test's release PR changes exactly these files. They select its own
+// projects and the release proofs that read its release configuration (with
+// shell-coverage, which merges ci-workflows' shell record), never llmlint, its
+// suites or its packaging: the release PR of one package does not re-test the
+// other.
+const RELEASE_READERS = ['ci-workflows', 'shell-coverage'];
+test("llmlint-test's release files select its projects and the release proofs that read them, nothing of llmlint", () => {
+  for (const file of ['llmlint-test/Cargo.toml', 'llmlint-test/Cargo.lock', 'llmlint-test/CHANGELOG.md', 'llmlint-test/release-plz.toml']) {
+    const selected = selects(file);
+    assert.deepEqual(selected, [...TEST_PROJECTS, ...RELEASE_READERS].sort(), file);
+    for (const p of ['llmlint', 'llmlint-e2e', 'release-packaging', 'coverage']) assert.ok(!selected.includes(p), `${file} selects ${p}`);
   }
 });
 
