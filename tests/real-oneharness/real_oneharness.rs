@@ -405,6 +405,42 @@ fn fingerprint_reads_the_real_harness_configuration() {
     let env_model = fingerprint(&a, &[], &[("ONEHARNESS_MODEL", "env-model")]);
     assert_ne!(env_model, base, "an ONEHARNESS_MODEL override is the judge");
 
+    // The files `--format json` lists are the ones the real `config` report
+    // read, each absolute; the environment override it also lists as a layer
+    // is no file and is left out.
+    let mut cmd = Command::cargo_bin("llmlint").unwrap();
+    clear_steering_env(&mut cmd);
+    let out = cmd
+        .current_dir(a.path())
+        .env("LLMLINT_HISTORY_DIR", a.path().join(".llmlint-history"))
+        .env("ONEHARNESS_MODEL", "env-model")
+        .args(["fingerprint", "--format", "json", "--oneharness-bin"])
+        .arg(report_oneharness())
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    let canonical = |path: &Path| fs::canonicalize(path).unwrap();
+    let mut listed: Vec<PathBuf> = report["oneharness_config_files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no file list: {report}"))
+        .iter()
+        .map(|file| {
+            let file = Path::new(file.as_str().expect("a path"));
+            assert!(file.is_absolute(), "{report}");
+            canonical(file)
+        })
+        .collect();
+    listed.sort();
+    let mut read = vec![
+        canonical(&a.path().join("oneharness.toml")),
+        canonical(&a.path().join("harness/base.toml")),
+    ];
+    read.sort();
+    assert_eq!(listed, read, "{report}");
+
     let named = fingerprint(&a, &["--oneharness-config", "harness/named.toml"], &[]);
     assert_ne!(named, base);
     assert_eq!(
@@ -629,16 +665,21 @@ fn the_installer_reads_llmlint_tests_pin_from_its_file() {
         wanted.display().to_string()
     );
 
-    fs::write(
-        root.path().join("llmlint-test/oneharness-version"),
-        "latest\n",
-    )
-    .unwrap();
-    let out = run();
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(
-        err.contains("llmlint-test/oneharness-version is 'latest', not a release version"),
-        "{err}"
-    );
+    // A file that is not exactly one release is refused, never read past.
+    for (text, shown) in [
+        ("latest\n", "'latest'"),
+        ("0.3 7.0\n", "'0.3 7.0'"),
+        ("0.37.0\n0.18.0\n", "'0.37.0\n0.18.0'"),
+    ] {
+        fs::write(root.path().join("llmlint-test/oneharness-version"), text).unwrap();
+        let out = run();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{text:?}: {out:?}");
+        assert!(
+            err.contains(&format!(
+                "llmlint-test/oneharness-version is {shown}, not a release version"
+            )),
+            "{text:?}: {err}"
+        );
+    }
 }

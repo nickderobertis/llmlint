@@ -37,7 +37,9 @@ case "$pin" in
     example="$pin := \"0.14.0\""
     ;;
   llmlint-test-oneharness-version)
-    version="$(head -n1 llmlint-test/oneharness-version 2>/dev/null | tr -d '[:space:]' || true)"
+    # The whole file, trailing newlines aside: a second line or a space inside
+    # is no version, which the check below refuses, rather than read past.
+    version="$(cat llmlint-test/oneharness-version 2>/dev/null || true)"
     if [ -z "$version" ]; then
       echo "install-oneharness: no version in $ROOT/llmlint-test/oneharness-version" >&2
       echo "                    Restore the file with one line, a release such as 0.37.0" >&2

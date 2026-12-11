@@ -330,10 +330,17 @@ fn load_layer(
         fs::read_to_string(path).map_err(|e| format!("reading config {}: {e}", path.display()))?;
     let mut table: toml::Table =
         toml::from_str(&text).map_err(|e| format!("parsing config {}: {e}", path.display()))?;
-    let source = fs::canonicalize(path)
-        .unwrap_or_else(|_| path.to_path_buf())
-        .display()
-        .to_string();
+    // Real oneharness reports a file by the path it resolved: a `--config`
+    // given relative (to its working directory) comes back relative, and so
+    // do its `extends` parents. An absolute one is reported canonical.
+    let source = if path.is_relative() {
+        path.display().to_string()
+    } else {
+        fs::canonicalize(path)
+            .map_err(|e| format!("resolving config {}: {e}", path.display()))?
+            .display()
+            .to_string()
+    };
     let mut merged = Value::Object(Map::new());
     if let Some(parent) = table.remove("extends") {
         let parent = parent

@@ -69,7 +69,7 @@ pub enum LocalFile {
     /// An llmlint config file.
     Config {
         /// The file's absolute, lexically normalized path.
-        path: String,
+        path: PathBuf,
         /// Whether llmlint found it by its directory (nested discovery),
         /// rather than a `--config` flag naming it.
         discovered: bool,
@@ -77,8 +77,9 @@ pub enum LocalFile {
     /// A local file a `plugins:` entry loads.
     Plugin {
         /// The file's absolute, lexically normalized path.
-        path: String,
-        /// The config whose `plugins:` entry named it.
+        path: PathBuf,
+        /// What named it in its `plugins:` list: a config's or local plugin's
+        /// path, or a remote plugin's `url[@req]` key.
         referenced_by: String,
         /// The `plugins:` entry as written; when relative, it resolves
         /// against the directory of `referenced_by`.
@@ -336,7 +337,7 @@ fn load_explicit(entries: &[PathBuf], cwd: &Path) -> Result<Loaded> {
     for path in entries {
         let node = Node::File(absolutize(path, cwd));
         locals.push(LocalFile::Config {
-            path: node.key(),
+            path: node.local_path().expect("an entry config is a local file"),
             discovered: false,
         });
         load_node(
@@ -480,7 +481,7 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
         let mut acc: Option<Config> = None;
         let node = Node::File(unit.path.clone());
         locals.push(LocalFile::Config {
-            path: node.key(),
+            path: node.local_path().expect("an entry config is a local file"),
             discovered: true,
         });
         load_node(
@@ -666,6 +667,15 @@ impl Node {
         }
     }
 
+    /// A local file's absolute, lexically normalized path; `None` for a remote
+    /// plugin.
+    fn local_path(&self) -> Option<PathBuf> {
+        match self {
+            Node::File(p) => Some(normalize(p)),
+            Node::Remote { .. } => None,
+        }
+    }
+
     fn origin(&self) -> String {
         self.key()
     }
@@ -754,9 +764,9 @@ fn load_node(
 
     for spec in child_specs {
         let child = Node::resolve(&spec, base_dir.as_deref())?;
-        if let Node::File(_) = &child {
+        if let Some(path) = child.local_path() {
             locals.push(LocalFile::Plugin {
-                path: child.key(),
+                path,
                 referenced_by: origin.clone(),
                 reference: spec.clone(),
             });

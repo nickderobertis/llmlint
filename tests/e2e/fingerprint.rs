@@ -504,6 +504,33 @@ fn recording_only_settings_leave_the_digest_alone() {
     assert_ne!(digest(&mut fingerprint(&p)), base);
 }
 
+/// oneharness reports a `--config` it was given relative by that relative
+/// path, its `extends` parents too; `fingerprint --format json` still lists
+/// every file absolute, as the files resolution read.
+#[test]
+fn a_relative_harness_config_is_listed_by_its_absolute_path() {
+    let p = judge_project();
+    let out = fingerprint(&p)
+        .args([
+            "--oneharness-config",
+            "harness/named.toml",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let files = report["oneharness_config_files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no file list: {report}"));
+    assert_eq!(files.len(), 2, "named.toml and its parent: {report}");
+    for file in files {
+        let file = Path::new(file.as_str().expect("a path"));
+        assert!(file.is_absolute() && file.is_file(), "{report}");
+    }
+}
+
 #[test]
 fn the_unknown_rule_ignores_default_written_out_is_the_same_judge() {
     let p = judge_project();

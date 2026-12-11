@@ -337,9 +337,16 @@ impl Client {
             "--format".into(),
             "json".into(),
         ];
+        // oneharness resolves a relative `--config` against its own working
+        // directory, this process's, and reports the files it read by the
+        // path it resolved, so a relative one comes back relative, its
+        // `extends` parents too. Made absolute against that same directory,
+        // each resolves to the same file and every reported path is absolute.
         for c in configs {
+            let c = std::path::absolute(c)
+                .map_err(|e| io_err(format!("resolving {}", c.display()), e))?;
             args.push("--config".into());
-            args.push(c.as_os_str().to_os_string());
+            args.push(c.into_os_string());
         }
         let output = match Command::new(&self.bin)
             .args(&args)

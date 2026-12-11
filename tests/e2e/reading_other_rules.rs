@@ -220,6 +220,56 @@ fn warn_is_set_by_the_environment_and_the_config_with_the_flag_winning() {
 }
 
 #[test]
+fn config_sources_lists_a_rules_file_once_per_config_naming_it() {
+    let p = Project::new();
+    p.write(
+        "llmlint.yml",
+        &format!(
+            "version: 1\nplugins:\n  - ./rules/a.yml\n  - ./rules/b.yml\nrules:\n  \
+             - {{ name: root_rule, description: \"{RULE}\" }}\n"
+        ),
+    );
+    p.write(
+        "rules/a.yml",
+        &format!("rules:\n  - {{ name: a_rule, description: \"{RULE}\" }}\n"),
+    );
+    p.write(
+        "rules/b.yml",
+        &format!(
+            "plugins:\n  - ./a.yml\nrules:\n  - {{ name: b_rule, description: \"{RULE}\" }}\n"
+        ),
+    );
+    let out = p.bare().args(["config", "--sources"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let listed = report["local_files"].as_array().expect("local_files");
+    let named = |file: &Value, rel: &str| {
+        file.as_str()
+            .is_some_and(|path| Path::new(path).ends_with(rel))
+    };
+    // `a.yml`, loaded once, is listed under both configs that name it, each
+    // with its own reference as written.
+    let a: Vec<(&Value, &Value)> = listed
+        .iter()
+        .filter(|f| named(&f["path"], "rules/a.yml"))
+        .map(|f| (&f["reference"], &f["referenced_by"]))
+        .collect();
+    assert_eq!(a.len(), 2, "{listed:?}");
+    assert_eq!(a[0].0, "./rules/a.yml");
+    assert!(named(a[0].1, "llmlint.yml"), "{listed:?}");
+    assert_eq!(a[1].0, "./a.yml");
+    assert!(named(a[1].1, "rules/b.yml"), "{listed:?}");
+    assert_eq!(
+        listed.len(),
+        4,
+        "the config, b.yml and a.yml twice: {listed:?}"
+    );
+    // Its rule is declared once: a rule declared twice would refuse the load.
+    let out = p.bare().arg("config").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
 fn config_sources_lists_every_local_file_the_load_read() {
     let p = Project::new();
     p.write(
