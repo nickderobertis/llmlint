@@ -91,23 +91,19 @@ fn temp_file(contents: &str, suffix: &str) -> Result<tempfile::NamedTempFile> {
     Ok(file)
 }
 
-/// Decide `items` in one judge call, run from `cwd`. `Ok(Err(..))` is this
-/// case's judge failing, which errors the case alone.
+/// Decide `items` in one judge call through the oneharness `bin`, run from
+/// `cwd`. `Ok(Err(..))` is this case's judge failing, which errors the case
+/// alone.
 pub fn decide(
     settings: &JudgeSettings,
+    bin: &str,
     cwd: &Path,
     items: &[Item],
 ) -> Result<std::result::Result<BTreeMap<ExpectationId, Answer>, String>> {
     let schema = temp_file(&answer_schema(items).to_string(), ".json")?;
     let system = temp_file(SYSTEM, ".md")?;
     let args = command(settings, cwd, items, schema.path(), system.path());
-    let out = process::run(
-        Program::Oneharness,
-        &settings.oneharness_bin,
-        &args,
-        cwd,
-        &[],
-    )?;
+    let out = process::run(Program::Oneharness, bin, &args, cwd, &[])?;
     Ok(read_answer(&out, items))
 }
 
@@ -430,10 +426,7 @@ mod real_oneharness {
     /// One judge call over `items` against the real oneharness, its mock
     /// harness scripted by `mock`.
     fn judge(items: &[Item], mock: &[(&str, &str)]) -> (process::Output, ReadResult) {
-        let settings = JudgeSettings {
-            oneharness_bin: NonBlank::try_from(real_bin()).unwrap(),
-            ..JudgeSettings::default()
-        };
+        let settings = JudgeSettings::default();
         let harness = settings
             .harness
             .as_ref()
@@ -446,16 +439,10 @@ mod real_oneharness {
         // The mock stands in for the provider alone; no user config, history
         // or other harness reaches the run.
         args.extend(["--mock-harness".into(), harness, "--no-history".into()]);
-        let mut env = vec![("ONEHARNESS_NO_CONFIG", "1")];
-        env.extend_from_slice(mock);
-        let out = process::run(
-            Program::Oneharness,
-            &settings.oneharness_bin,
-            &args,
-            cwd.path(),
-            &env,
-        )
-        .expect("the released oneharness runs");
+        let mut env: Vec<(&str, &std::ffi::OsStr)> = vec![("ONEHARNESS_NO_CONFIG", "1".as_ref())];
+        env.extend(mock.iter().map(|(k, v)| (*k, v.as_ref())));
+        let out = process::run(Program::Oneharness, &real_bin(), &args, cwd.path(), &env)
+            .expect("the released oneharness runs");
         let read = read_answer(&out, items);
         (out, read)
     }

@@ -289,11 +289,32 @@ fn settings_resolve_cli_over_environment_over_file_over_default() {
     std::fs::create_dir_all(&lone).unwrap();
     let copy = lone.join(format!("llmlint-test{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(built("llmlint-test"), &copy).unwrap();
-    let mut cmd = Command::new(&copy);
-    cmd.arg("check").current_dir(s.root());
-    s.wire(&mut cmd);
-    let out = block(&mut cmd);
-    assert!(stderr(&out).contains("(llmlint)"), "the default: {out:?}");
+    let lone_check = || {
+        let mut cmd = Command::new(&copy);
+        cmd.arg("check").current_dir(s.root());
+        s.wire(&mut cmd);
+        block(&mut cmd)
+    };
+    // The default: no llmlint is configured, none is on PATH and none is
+    // beside llmlint-test, so the run names it and how to install it.
+    let out = lone_check();
+    assert_eq!(code(&out), 2, "the default: {out:?}");
+    let said = stderr(&out);
+    assert!(
+        said.contains("cannot find llmlint: no `llmlint` is on PATH or beside llmlint-test in")
+            && said.contains("pip install llmlint-cli")
+            && said.contains("`llmlint.bin` setting"),
+        "the default names the missing llmlint and how to install it: {out:?}"
+    );
+    // One beside llmlint-test, where a tool environment installs it, is found
+    // when PATH has none.
+    std::fs::copy(built("llmlint"), lone.join(&llmlint)).unwrap();
+    let out = lone_check();
+    assert_eq!(
+        code(&out),
+        0,
+        "the llmlint beside llmlint-test runs: {out:?}"
+    );
 }
 
 #[test]

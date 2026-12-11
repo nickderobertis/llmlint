@@ -16,10 +16,17 @@ rust-version.workspace = true
 license.workspace = true
 description = "Test llmlint rules against registered commits."
 repository = "https://github.com/nickderobertis/llmlint"
-# Not published until llmlint-test-release flips this (and release-plz.toml).
-publish = false
+homepage = "https://github.com/nickderobertis/llmlint/tree/main/llmlint-test"
+readme = "README.md"
+keywords = ["llmlint", "lint", "llm", "testing", "cli"]
+categories = ["command-line-utilities", "development-tools::testing"]
+# Published to crates.io by .github/workflows/release-llmlint-test.yml, and
+# released by release-plz under llmlint-test/release-plz.toml.
 # Its suites live in their own workspace members (tests/e2e, tests/live).
 autotests = false
+# What the crate ships: the sources and the files they read, never the repo
+# plumbing beside them (project.json, budgets, release config).
+include = ["src/**/*.rs", "schemas/*.json", "oneharness-version", "README.md", "CHANGELOG.md"]
 
 [lib]
 name = "llmlint_test"

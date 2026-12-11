@@ -2,27 +2,65 @@
 # own workspace (see AGENTS.md "Stack and composition"), so the root
 # `release-plz.toml` cannot name its packages: release-plz rejects a
 # `[[package]]` override for a package outside the workspace it reads.
+# release-plz.yml runs release-plz once per workspace, this file with
+# `--manifest-path llmlint-test/Cargo.toml --config llmlint-test/release-plz.toml`.
 #
-# Nothing here is released yet: llmlint-test is a placeholder, so the package
-# and its two test crates are listed with `release = false`.
+# Only the llmlint-test package is released, versioned, tagged and
+# changelogged apart from llmlint: its own tag (`llmlint-test-v<version>`),
+# its own changelog (llmlint-test/CHANGELOG.md, beside its Cargo.toml, the
+# default place), its own release PR branch and title. The GitHub Release it
+# cuts fires release-llmlint-test.yml (release.yml skips it by its tag).
 
 [workspace]
+# release-plz versions, changelogs, tags and cuts the GitHub Release; it never
+# runs `cargo publish`. crates.io and PyPI publishing are
+# release-llmlint-test.yml's jobs, as llmlint's are release.yml's.
 publish = false
 semver_check = false
 git_tag_name = "llmlint-test-v{{ version }}"
 git_release_name = "llmlint-test-v{{ version }}"
+# Never the repository's latest release: llmlint's scripts/install.sh installs
+# whatever `releases/latest` names, and copies of it already in use cannot be
+# changed. llmlint-test/install.sh finds the newest llmlint-test-v* itself.
+git_release_latest = false
 # Not `release-plz-`: the auto-merge step, `.github/scripts/ci-gate.sh` and
-# `.github/macos-policy.mjs` read that prefix as llmlint's own release PR.
+# `.github/macos-policy.mjs` read that prefix as llmlint's own release PR, which
+# runs llmlint's full sweep.
 pr_branch_prefix = "llmlint-test-release-"
+# The squash-merge subject (AGENTS.md: the PR title is the squash subject),
+# which release-plz.yml reads to skip re-opening this package's release PR on
+# its own release commit.
+pr_name = "chore(llmlint-test): release v{{ version }}"
+
+# The same Keep-a-Changelog grouping as llmlint's release-plz.toml.
+[changelog]
+commit_parsers = [
+  { message = "^feat", group = "Added" },
+  { message = "^fix", group = "Fixed" },
+  { message = "^perf", group = "Performance" },
+  { message = "^refactor", group = "Changed" },
+  { message = "^docs", group = "Documentation" },
+  { message = "^test", skip = true },
+  { message = "^ci", skip = true },
+  { message = "^chore", skip = true },
+  { message = "^build", skip = true },
+  { message = "^style", skip = true },
+  { body = ".*", group = "Other" },
+]
 
 [[package]]
 name = "llmlint-test"
-release = false
 
+# The workspace's other members are its test suites and budget measurer:
+# `publish = false`, never versioned.
 [[package]]
 name = "llmlint-test-e2e"
 release = false
 
 [[package]]
 name = "llmlint-test-live"
+release = false
+
+[[package]]
+name = "llmlint-test-budgets"
 release = false

@@ -23,7 +23,7 @@
       "description": "The llmlint every case runs.",
       "$ref": "#/$defs/LlmlintSettings",
       "default": {
-        "bin": "llmlint",
+        "bin": null,
         "args": []
       }
     },
@@ -31,7 +31,7 @@
       "description": "The judge that decides `rationale` expectations, through oneharness.",
       "$ref": "#/$defs/JudgeSettings",
       "default": {
-        "oneharness_bin": "oneharness",
+        "oneharness_bin": null,
         "harness": "claude-code",
         "model": null,
         "timeout_secs": 300
@@ -73,10 +73,13 @@
       "type": "object",
       "properties": {
         "bin": {
-          "description": "The llmlint binary: a path, or a name looked up on PATH.",
-          "type": "string",
+          "description": "The llmlint binary: a path, or a name looked up on PATH. Unset (`null`),\n`llmlint` is looked for on PATH, then beside llmlint-test's own binary.",
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "\\S",
-          "default": "llmlint"
+          "default": null
         },
         "args": {
           "description": "Extra `llmlint lint` arguments, such as `--rationales`. One that would\nchange the judged diff (`--diff`, `--diff-base`, FILES), the config\ndiscovery (`--config`, `--cwd`) or the report (`--format`,\n`--unknown-rule-ignores`, `--plan-only`) is refused.",
@@ -94,10 +97,13 @@
       "type": "object",
       "properties": {
         "oneharness_bin": {
-          "description": "The oneharness binary: a path, or a name looked up on PATH.",
-          "type": "string",
+          "description": "The oneharness binary: a path, or a name looked up on PATH. Unset\n(`null`), `oneharness` is looked for on PATH, then beside llmlint-test's\nown binary.",
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "\\S",
-          "default": "oneharness"
+          "default": null
         },
         "harness": {
           "description": "The harness oneharness runs the judge on; `null` lets oneharness choose.",

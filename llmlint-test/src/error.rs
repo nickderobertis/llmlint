@@ -50,6 +50,20 @@ pub enum Error {
         /// Why it could not start.
         reason: String,
     },
+    /// A program llmlint-test runs is not configured, and is neither on PATH
+    /// nor beside llmlint-test's own binary.
+    #[error(
+        "cannot find {what}: no `{what}` is on PATH{}. {}, or name it with the `{}` setting",
+        .beside.as_ref().map(|dir| format!(" or beside llmlint-test in {}", dir.display())).unwrap_or_default(),
+        .what.install_hint(),
+        .what.setting()
+    )]
+    NotFound {
+        /// The program missing.
+        what: Program,
+        /// The directory llmlint-test's own binary is in, also searched.
+        beside: Option<PathBuf>,
+    },
     /// A process printed output that is not UTF-8, which no report it prints
     /// can be.
     #[error("{what} ({program}) printed output that is not UTF-8: {reason}")]
@@ -63,8 +77,9 @@ pub enum Error {
     },
     /// The llmlint the settings name does not support what this package reads.
     #[error(
-        "{version} ({bin}) is too old for llmlint-test: it lacks {missing}. Install an \
-         llmlint that has it, or point llmlint.bin at one"
+        "{version} ({bin}) is too old for llmlint-test: it lacks {missing}. Install llmlint \
+         {min} or newer (`pip install --upgrade llmlint-cli`), or point llmlint.bin at one",
+        min = crate::llmlint::MIN_LLMLINT
     )]
     LlmlintTooOld {
         /// What `llmlint --version` printed.
@@ -193,6 +208,30 @@ pub enum Program {
     Llmlint,
     /// `judge.oneharness_bin`.
     Oneharness,
+}
+
+impl Program {
+    /// The setting that names this program's binary.
+    pub fn setting(self) -> &'static str {
+        match self {
+            Program::Llmlint => "llmlint.bin",
+            Program::Oneharness => "judge.oneharness_bin",
+        }
+    }
+
+    /// How a user installs it, as the error that cannot find it says.
+    pub fn install_hint(self) -> String {
+        match self {
+            Program::Llmlint => format!(
+                "Install llmlint {} or newer with `pip install llmlint-cli` (which brings \
+                 oneharness too) or `cargo install llmlint --locked`",
+                crate::llmlint::MIN_LLMLINT
+            ),
+            Program::Oneharness => "Install oneharness with `pip install oneharness-cli` \
+                 (`pip install llmlint-cli` brings it too)"
+                .to_string(),
+        }
+    }
 }
 
 impl std::fmt::Display for Program {

@@ -65,12 +65,13 @@ pub struct Settings {
 }
 
 /// The llmlint each case runs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LlmlintSettings {
-    /// The llmlint binary: a path, or a name looked up on PATH.
-    #[serde(default = "default_llmlint_bin")]
-    pub bin: NonBlank,
+    /// The llmlint binary: a path, or a name looked up on PATH. Unset (`null`),
+    /// `llmlint` is looked for on PATH, then beside llmlint-test's own binary.
+    #[serde(default)]
+    pub bin: Option<NonBlank>,
     /// Extra `llmlint lint` arguments, such as `--rationales`. One that would
     /// change the judged diff (`--diff`, `--diff-base`, FILES), the config
     /// discovery (`--config`, `--cwd`) or the report (`--format`,
@@ -83,9 +84,11 @@ pub struct LlmlintSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JudgeSettings {
-    /// The oneharness binary: a path, or a name looked up on PATH.
-    #[serde(default = "default_oneharness_bin")]
-    pub oneharness_bin: NonBlank,
+    /// The oneharness binary: a path, or a name looked up on PATH. Unset
+    /// (`null`), `oneharness` is looked for on PATH, then beside llmlint-test's
+    /// own binary.
+    #[serde(default)]
+    pub oneharness_bin: Option<NonBlank>,
     /// The harness oneharness runs the judge on; `null` lets oneharness choose.
     #[serde(default = "default_harness")]
     pub harness: Option<NonBlank>,
@@ -121,12 +124,6 @@ fn default_cases() -> Vec<Glob> {
 fn default_max_parallel() -> NonZeroUsize {
     NonZeroUsize::new(4).expect("4 is not zero")
 }
-fn default_llmlint_bin() -> NonBlank {
-    NonBlank::try_from("llmlint").expect("not blank")
-}
-fn default_oneharness_bin() -> NonBlank {
-    NonBlank::try_from("oneharness").expect("not blank")
-}
 fn default_harness() -> Option<NonBlank> {
     Some(NonBlank::try_from("claude-code").expect("not blank"))
 }
@@ -153,19 +150,10 @@ impl Default for Settings {
     }
 }
 
-impl Default for LlmlintSettings {
-    fn default() -> Self {
-        LlmlintSettings {
-            bin: default_llmlint_bin(),
-            args: Vec::new(),
-        }
-    }
-}
-
 impl Default for JudgeSettings {
     fn default() -> Self {
         JudgeSettings {
-            oneharness_bin: default_oneharness_bin(),
+            oneharness_bin: None,
             harness: default_harness(),
             model: None,
             timeout_secs: default_timeout(),
@@ -681,7 +669,7 @@ mod tests {
         let settings = resolve(None, &env, &["judge.timeout_secs=9".to_string()]).unwrap();
         assert_eq!(settings.judge.model.as_deref(), Some("m"));
         assert_eq!(settings.judge.timeout_secs.get(), 9);
-        assert_eq!(&*settings.judge.oneharness_bin, "oneharness");
+        assert_eq!(settings.judge.oneharness_bin, None);
     }
 
     #[test]
@@ -779,7 +767,7 @@ mod tests {
         refuse_args(&ok).unwrap();
         let settings = Settings {
             llmlint: LlmlintSettings {
-                bin: NonBlank::try_from("llmlint").unwrap(),
+                bin: None,
                 args: ok,
             },
             ..Settings::default()
@@ -787,7 +775,7 @@ mod tests {
         assert_eq!(settings.args_rationales(), Some(true));
         let valued = Settings {
             llmlint: LlmlintSettings {
-                bin: NonBlank::try_from("llmlint").unwrap(),
+                bin: None,
                 args: vec![
                     "--no-rationales".into(),
                     "--model".into(),
