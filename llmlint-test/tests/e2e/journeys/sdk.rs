@@ -14,10 +14,11 @@ fn wire_process(s: &Sandbox) {
     let mut probe = s.cmd(&[]);
     for (name, _) in std::env::vars_os() {
         let key = name.to_string_lossy().into_owned();
-        if ["LLMLINT_", "ONEHARNESS_", "GIT_"]
+        let steers = ["LLMLINT_", "ONEHARNESS_", "GIT_"]
             .iter()
-            .any(|p| key.starts_with(p))
-        {
+            .any(|p| key.starts_with(p));
+        // Where the driven binaries were built is the test's, not the run's.
+        if steers && key != DRIVEN_BIN_DIR {
             std::env::remove_var(&name);
         }
     }

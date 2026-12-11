@@ -10,14 +10,24 @@ use std::process::{Command, Output};
 use serde_json::Value;
 use tempfile::TempDir;
 
+/// The variable naming where the binaries llmlint-test drives (llmlint, the
+/// mock harness) were built, when not beside this test: the coverage target
+/// builds llmlint-test into a target directory of its own.
+pub const DRIVEN_BIN_DIR: &str = "LLMLINT_TEST_E2E_BIN_DIR";
+
 /// A binary in the target directory this test was built into
-/// (`<target>/debug/deps/<test>` -> `<target>/debug/<name>`).
+/// (`<target>/debug/deps/<test>` -> `<target>/debug/<name>`), or, for a binary
+/// llmlint-test drives, in `LLMLINT_TEST_E2E_BIN_DIR` when that is set.
 pub fn built(name: &str) -> PathBuf {
     let exe = std::env::current_exe().expect("the test binary knows its own path");
-    let dir = exe
-        .parent()
-        .and_then(|deps| deps.parent())
-        .expect("a test binary sits in <target>/<profile>/deps");
+    let dir = match std::env::var_os(DRIVEN_BIN_DIR) {
+        Some(dir) if name != "llmlint-test" => PathBuf::from(dir),
+        _ => exe
+            .parent()
+            .and_then(|deps| deps.parent())
+            .expect("a test binary sits in <target>/<profile>/deps")
+            .to_path_buf(),
+    };
     let bin = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     assert!(
         bin.is_file(),
