@@ -978,6 +978,7 @@ name = "llmlint-test"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "dunce",
  "globset",
  "ignore",
  "onevcs",

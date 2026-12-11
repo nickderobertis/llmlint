@@ -58,6 +58,13 @@ impl Context {
                 cwd.display()
             )));
         }
+        // Every path the run names is the directory's physical one, as the
+        // process's own working directory always is: a cwd reached through a
+        // symlink (macOS's `/var` is one) names the repository the same way
+        // from the SDK as from the CLI. `dunce` keeps a Windows path in the
+        // form `current_dir` gives, never the `\\?\` one.
+        let cwd = dunce::canonicalize(&cwd)
+            .map_err(|e| Error::io(crate::error::IoAction::Resolve, &cwd, e))?;
         let file = match config {
             Some(path) => {
                 let path = cwd.join(path);

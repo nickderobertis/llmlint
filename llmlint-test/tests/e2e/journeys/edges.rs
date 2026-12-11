@@ -783,4 +783,14 @@ fn a_file_name_holding_a_backslash_is_refused_not_aliased() {
         "{error}"
     );
     assert!(!error.contains("src/b.rs"), "{error}");
+
+    // Reached through a symlink (macOS's temporary directory is one), the
+    // SDK and the CLI name the repository by the same, physical, path: the
+    // parity check inside `json_in` compares the two refusals word for word.
+    let link = s.base().join("linked-repo");
+    std::os::unix::fs::symlink(s.root(), &link).unwrap();
+    let (code, report) = s.json_in(&link, &["check"]);
+    assert_eq!(code, 1, "{report:#}");
+    let error = case(&report, "odd")["error"].as_str().unwrap().to_string();
+    assert!(!error.contains("linked-repo"), "{error}");
 }
