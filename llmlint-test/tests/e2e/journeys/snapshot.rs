@@ -124,7 +124,10 @@ fn check_and_run_leave_the_checkout_untouched_and_temp_storage_empty() {
             .flatten()
             .map(|e| e.path())
             .collect();
-        assert!(left.is_empty(), "{ending} left {left:?} in TMPDIR");
+        assert!(
+            left.is_empty(),
+            "{ending} left {left:?} in the temporary directory"
+        );
     }
     // The run judged the uncommitted AGENTS.md, from the working tree.
     assert_eq!(
@@ -153,5 +156,5 @@ fn a_case_that_errors_still_closes_its_snapshot() {
         .flatten()
         .map(|e| e.path())
         .collect();
-    assert!(left.is_empty(), "left {left:?} in TMPDIR");
+    assert!(left.is_empty(), "left {left:?} in the temporary directory");
 }

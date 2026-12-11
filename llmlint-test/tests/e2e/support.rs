@@ -50,9 +50,9 @@ pub const ROOT_CONFIG: &str = "version: 1\nfiles:\n  include: [\"**\"]\nrules:\n
      - { name: r, description: \"Functions are small.\" }\n  \
      - { name: scoped, description: \"Docs are short.\", relevance: \"the change touches docs\" }\n";
 
-/// A temporary home for one journey: the repository, a private `TMPDIR` and
-/// `HOME`, and the mock harness's inputs and logs, all outside the repository
-/// so none of them is carried or diffed.
+/// A temporary home for one journey: the repository, a private temporary
+/// directory and `HOME`, and the mock harness's inputs and logs, all outside
+/// the repository so none of them is carried or diffed.
 pub struct Sandbox {
     dir: TempDir,
 }
@@ -89,7 +89,7 @@ impl Sandbox {
         self.base().join("repo")
     }
 
-    /// The private `TMPDIR` every command gets.
+    /// The private temporary directory every command gets.
     pub fn tmp(&self) -> PathBuf {
         self.base().join("tmp")
     }
@@ -164,7 +164,12 @@ impl Sandbox {
         }
         let mock = built("llmlint-mock-oneharness");
         let base = self.base();
+        // `TMPDIR` is the temporary directory on Unix, `TMP`/`TEMP` on Windows;
+        // no system git config (Git for Windows' turns on `core.autocrlf`).
         cmd.env("TMPDIR", self.tmp())
+            .env("TMP", self.tmp())
+            .env("TEMP", self.tmp())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("HOME", base.join("home"))
             .env("XDG_CONFIG_HOME", base.join("home/.config"))
             .env("XDG_DATA_HOME", base.join("home/.local/share"))
@@ -349,6 +354,9 @@ pub fn git_in(dir: &Path, args: &[&str]) -> String {
             cmd.env_remove(&name);
         }
     }
+    // As every wired command: no system config, so Git for Windows'
+    // `core.autocrlf` never rewrites a checkout's line endings.
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1");
     let out = cmd.output().expect("git runs");
     assert!(
         out.status.success(),

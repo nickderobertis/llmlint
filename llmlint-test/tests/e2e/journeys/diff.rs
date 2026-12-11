@@ -2,8 +2,6 @@
 //! config or the environment names, for an added file, a root commit, and
 //! never a carried file.
 
-use serde_json::json;
-
 use super::basics::two_commits;
 use crate::support::*;
 
@@ -215,7 +213,7 @@ fn a_commit_that_deletes_renames_and_retypes_files_is_judged_as_that_change() {
     );
     assert_eq!(
         tree["src/link.rs"],
-        json!({"symlink": "lib.rs"}),
+        serde_json::json!({"symlink": "lib.rs"}),
         "{tree:#}"
     );
     assert!(

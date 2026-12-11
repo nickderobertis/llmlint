@@ -298,20 +298,21 @@ fn config_sources_lists_every_local_file_the_load_read() {
     assert!(out.status.success(), "{out:?}");
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let root = fs::canonicalize(p.path()).unwrap_or_else(|_| p.path().to_path_buf());
-    let at = |rel: &str| {
-        let abs = p.path().join(rel);
-        let canon = root.join(rel);
-        (abs.display().to_string(), canon.display().to_string())
+    // Whether a reported path is `rel` in the project, by components: Windows
+    // reports may mix `\\` and `/`, and a temp dir's short or canonical name.
+    let is_at = |reported: &Value, rel: &str| {
+        reported
+            .as_str()
+            .is_some_and(|s| Path::new(s) == p.path().join(rel) || Path::new(s) == root.join(rel))
     };
     let listed = report["local_files"]
         .as_array()
         .expect("local_files")
         .clone();
     let find = |rel: &str| {
-        let (abs, canon) = at(rel);
         listed
             .iter()
-            .find(|f| f["path"] == abs.as_str() || f["path"] == canon.as_str())
+            .find(|f| is_at(&f["path"], rel))
             .unwrap_or_else(|| panic!("{rel} not listed in {listed:?}"))
             .clone()
     };
@@ -354,11 +355,7 @@ fn config_sources_lists_every_local_file_the_load_read() {
         .iter()
         .find(|f| f["kind"] == "config")
         .expect("the named config");
-    let (abs, canon) = at("svc/llmlint.yml");
-    assert!(
-        named["path"] == abs.as_str() || named["path"] == canon.as_str(),
-        "{named}"
-    );
+    assert!(is_at(&named["path"], "svc/llmlint.yml"), "{named}");
     assert_eq!(named["discovered"], false);
     let loaded = explicit
         .iter()
