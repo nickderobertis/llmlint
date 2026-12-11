@@ -19,3 +19,8 @@ path = "main.rs"
 llmlint-test = { path = "../.." }
 serde_json = "1"
 tempfile = "3"
+
+# An llmlint lacking one capability, for the journeys that prove each is named.
+[[bin]]
+name = "fake-llmlint"
+path = "fake_llmlint.rs"

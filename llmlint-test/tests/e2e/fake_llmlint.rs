@@ -1,0 +1,58 @@
+//! A stand-in for an llmlint that lacks one capability llmlint-test reads, or
+//! fails one command: it runs the real llmlint (`LLMLINT_E2E_REAL`) and takes
+//! away what `LLMLINT_E2E_LACKS` names.
+//!
+//! - `version-fails`: `--version` exits 1.
+//! - `config-fails`: `config` exits 2.
+//! - `local-files`: `config --sources` without `local_files`.
+//! - `fingerprint-format`: `fingerprint --format` is an unknown option.
+//! - `oneharness-files`: `fingerprint --format json` without `oneharness_config_files`.
+//! - `warnings`: `lint --format json` without `warnings`.
+//! - `lint-garbage`: `lint` prints no report and exits 2.
+
+use std::io::Write;
+use std::process::{Command, ExitCode};
+
+use serde_json::Value;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let lacks = std::env::var("LLMLINT_E2E_LACKS").unwrap_or_default();
+    let first = args.first().map(String::as_str).unwrap_or("");
+    let fail = |code: u8, message: &str| {
+        eprintln!("{message}");
+        ExitCode::from(code)
+    };
+    match (lacks.as_str(), first) {
+        ("version-fails", "--version") => return fail(1, "llmlint: broken install"),
+        ("config-fails", "config") => return fail(2, "llmlint: bad config"),
+        ("fingerprint-format", "fingerprint") if args.iter().any(|a| a == "--format") => {
+            return fail(2, "error: unexpected argument '--format' found");
+        }
+        ("lint-garbage", "lint") if args.iter().any(|a| a == "--diff") => {
+            return fail(2, "llmlint: the judge crashed");
+        }
+        _ => {}
+    }
+    let real = std::env::var("LLMLINT_E2E_REAL").expect("LLMLINT_E2E_REAL names the real llmlint");
+    let out = Command::new(real)
+        .args(&args)
+        .output()
+        .expect("the real llmlint runs");
+    let strip = match (lacks.as_str(), first) {
+        ("local-files", "config") => Some("local_files"),
+        ("oneharness-files", "fingerprint") => Some("oneharness_config_files"),
+        ("warnings", "lint") => Some("warnings"),
+        _ => None,
+    };
+    let mut stdout = out.stdout.clone();
+    if let Some(key) = strip {
+        if let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&out.stdout) {
+            map.remove(key);
+            stdout = serde_json::to_vec(&Value::Object(map)).expect("JSON");
+        }
+    }
+    std::io::stdout().write_all(&stdout).expect("write");
+    std::io::stderr().write_all(&out.stderr).expect("write");
+    ExitCode::from(out.status.code().unwrap_or(1) as u8)
+}

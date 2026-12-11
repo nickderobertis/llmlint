@@ -586,3 +586,145 @@ fn a_config_and_its_rules_file_with_no_place_warn_that_the_config_wont_load_as_t
     let (code, case) = check(&s, "add-b", &["--deny-warnings"]);
     assert_eq!(code, 0, "{case:#}");
 }
+
+/// A file long enough for git to see it renamed while edited.
+const BODY: &str = "fn x() -> u32 {\n    let a = 1;\n    let b = 2;\n    let c = 3;\n    \
+                    let d = 4;\n    a + b + c + d + RET\n}\n";
+
+#[test]
+fn a_commit_merged_in_from_a_side_branch_has_its_directory_followed_forward() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("service/x.rs", &BODY.replace("RET", "0"));
+    s.commit("chore: start");
+    // On a side branch: the case's commit, then `service/` renamed `api/`.
+    s.git(&["checkout", "-q", "-b", "side"]);
+    s.write("service/x.rs", &BODY.replace("RET", "1"));
+    let commit = s.commit("feat: x returns 1");
+    s.git(&["mv", "service", "api"]);
+    s.commit("refactor: service is api");
+    s.git(&["checkout", "-q", "main"]);
+    s.write("src/lib.rs", "fn a() {}\n");
+    s.commit("feat: a on main");
+    s.git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+    s.write("api/AGENTS.md", "API rules.\n");
+    s.commit("docs: api rules");
+    s.cases(&case_yaml(&s, "x", &commit, ""));
+    let (_, case) = check(&s, "x", &["--deny-warnings"]);
+    assert_eq!(
+        placed_at(&case, "api/AGENTS.md").as_deref(),
+        Some("service/AGENTS.md"),
+        "{case:#}"
+    );
+}
+
+#[test]
+fn a_directory_holding_only_subdirectories_is_followed_by_their_files() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("pkg/inner/x.rs", "fn x() {}\n");
+    s.commit("chore: start");
+    s.write("pkg/inner/x.rs", "fn x() { 1 }\n");
+    let commit = s.commit("feat: x returns 1");
+    s.git(&["mv", "pkg", "lib"]);
+    s.commit("refactor: pkg is lib");
+    // Untracked, so the directory's tracked files are all below it.
+    s.write("lib/AGENTS.md", "Library rules.\n");
+    s.cases(&case_yaml(&s, "x", &commit, ""));
+    let (_, case) = check(&s, "x", &["--deny-warnings"]);
+    assert_eq!(
+        placed_at(&case, "lib/AGENTS.md").as_deref(),
+        Some("pkg/AGENTS.md"),
+        "{case:#}"
+    );
+}
+
+#[test]
+fn files_out_of_reach_or_colliding_are_not_carried_with_a_warning() {
+    let s = no_counterpart();
+    // A config above the repository, which llmlint finds by walking up, and a
+    // rules file named by a relative path leaving the repository.
+    std::fs::write(
+        s.base().join("llmlint.yml"),
+        "version: 1\nrules:\n  - { name: above, description: \"From above.\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        s.base().join("shared.yml"),
+        "rules:\n  - { name: shared, description: \"Shared.\" }\n",
+    )
+    .unwrap();
+    s.write(
+        "llmlint.yml",
+        &ROOT_CONFIG.replace("rules:\n", "plugins:\n  - ../shared.yml\nrules:\n"),
+    );
+    // Two files mapped to one place.
+    s.write("docs/AGENTS.md", "Docs rules.\n");
+    s.write(
+        "llmlint-test.yaml",
+        "instructions:\n  map:\n    newdir/AGENTS.md: src\n    docs/AGENTS.md: src\n",
+    );
+    let (_, case) = check(&s, "add-b", &[]);
+    let keys = warning_keys(&case);
+    let above = format!(
+        "carried-not-placed:{}",
+        s.base()
+            .join("llmlint.yml")
+            .canonicalize()
+            .unwrap()
+            .display()
+    );
+    let shared = format!(
+        "carried-not-placed:{}",
+        s.base()
+            .join("shared.yml")
+            .canonicalize()
+            .unwrap()
+            .display()
+    );
+    assert!(keys.contains(&above), "{keys:?}");
+    assert!(keys.contains(&shared), "{keys:?}");
+    assert!(
+        keys.contains(&"instruction-not-placed:newdir/AGENTS.md".to_string()),
+        "{keys:?}"
+    );
+    let collision = case["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["key"] == "instruction-not-placed:newdir/AGENTS.md")
+        .unwrap()["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        collision.contains("docs/AGENTS.md is already placed at src/AGENTS.md"),
+        "{collision}"
+    );
+}
+
+#[test]
+fn a_config_the_commit_changes_where_today_carries_none_is_left_out() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("old/llmlint.yml", "version: 1\nrules: []\n")
+        .write("old/o.rs", "fn o() {}\n");
+    s.commit("chore: start");
+    s.write(
+        "old/llmlint.yml",
+        "version: 1\nrules:\n  - { name: gone, description: \"Gone.\" }\n",
+    )
+    .write("old/o.rs", "fn o() { 1 }\n");
+    let commit = s.commit("feat: o returns 1, with its rule");
+    std::fs::remove_dir_all(s.root().join("old")).unwrap();
+    s.commit("chore: drop old");
+    s.cases(&case_yaml(&s, "o", &commit, ""));
+    let (case, tree) = run(&s, "o");
+    assert_eq!(
+        warning_keys(&case),
+        ["config-changed:old/llmlint.yml"],
+        "{case:#}"
+    );
+    assert!(tree.get("old/llmlint.yml").is_none(), "{tree:#}");
+    assert_eq!(tree["old/o.rs"], "fn o() { 1 }\n");
+}

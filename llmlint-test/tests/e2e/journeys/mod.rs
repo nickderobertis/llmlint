@@ -3,6 +3,7 @@
 mod basics;
 mod commands;
 mod diff;
+mod edges;
 mod expectations;
 mod placement;
 mod rebase;
