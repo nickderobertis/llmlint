@@ -1,0 +1,549 @@
+//! Today's instruction files and llmlint configs, laid over each commit's
+//! parent at their historical places: followed through renames, warned about
+//! when they have no single place, steered by `instructions.map` and
+//! `instructions.ignore` at both levels, and read from the working tree
+//! (uncommitted, untracked and gitignored files included).
+
+use serde_json::{json, Value};
+
+use crate::support::*;
+
+/// `run` the suite, expecting success; the named case's report and the tree
+/// llmlint's judge read for it.
+fn run(s: &Sandbox, name: &str) -> (Value, Value) {
+    let (code, report) = s.json(&["run", name]);
+    assert_eq!(code, 0, "{report:#}");
+    let case = case(&report, name).clone();
+    let tree = s
+        .trees()
+        .into_iter()
+        .find(|t| {
+            t["rules"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|n| n == "r"))
+        })
+        .expect("llmlint judged the case")["files"]
+        .clone();
+    (case, tree)
+}
+
+/// `check` the suite; its exit code and the named case's report.
+fn check(s: &Sandbox, name: &str, extra: &[&str]) -> (i32, Value) {
+    let mut args = vec!["check", name];
+    args.extend(extra);
+    let (code, report) = s.json(&args);
+    (code, case(&report, name).clone())
+}
+
+const NESTED: &str = "version: 1\nfiles:\n  include: [\"**\"]\nplugins:\n  - ./rules.yml\n";
+const NESTED_RULES: &str =
+    "rules:\n  - { name: svc_rule, description: \"Service code logs errors.\" }\n";
+
+/// `service/` (with its AGENTS.md, a nested config and the rules file it
+/// loads) is renamed `svc/` after the cases' commits.
+fn renamed_service() -> (Sandbox, String, String) {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("src/lib.rs", "fn a() {}\n")
+        .write("service/AGENTS.md", "Service rules, as they were.\n")
+        .write("service/llmlint.yml", NESTED)
+        .write("service/rules.yml", NESTED_RULES)
+        .write("service/x.rs", "fn x() {}\n");
+    s.commit("chore: start");
+    s.write("service/x.rs", "fn x() { log(); }\n");
+    let in_service = s.commit("feat: log in x");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let at_root = s.commit("feat: add b");
+    s.git(&["mv", "service", "svc"]);
+    s.commit("refactor: rename service to svc");
+    s.write("svc/AGENTS.md", "Service rules, today.\n").write(
+        "svc/rules.yml",
+        &NESTED_RULES.replace("logs errors", "logs every error"),
+    );
+    s.commit("docs: today's service rules");
+    s.cases(&format!(
+        "{}{}",
+        case_yaml(
+            &s,
+            "in-service",
+            &in_service,
+            "    expect:\n      - { rule: svc_rule, relevant: true }\n"
+        ),
+        case_yaml(
+            &s,
+            "at-root",
+            &at_root,
+            "    expect:\n      - { rule: svc_rule, relevant: false }\n"
+        ),
+    ));
+    s.verdicts(r#"{"r": true, "svc_rule": true}"#);
+    (s, in_service, at_root)
+}
+
+#[test]
+fn a_renamed_directorys_files_go_to_its_historical_place_and_scope_its_changes() {
+    let (s, _, _) = renamed_service();
+    let (case, tree) = run(&s, "in-service");
+    assert_eq!(case["status"], "passed", "{case:#}");
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
+    for (current, at) in [
+        ("svc/AGENTS.md", "service/AGENTS.md"),
+        ("svc/llmlint.yml", "service/llmlint.yml"),
+        ("svc/rules.yml", "service/rules.yml"),
+    ] {
+        assert_eq!(placed_at(&case, current).as_deref(), Some(at), "{case:#}");
+    }
+    assert!(case["commits_walked"].as_u64().unwrap() >= 1, "{case:#}");
+    assert_eq!(tree["service/AGENTS.md"], "Service rules, today.\n");
+    assert!(tree["service/rules.yml"]
+        .as_str()
+        .unwrap()
+        .contains("logs every error"));
+    assert!(tree.get("svc/AGENTS.md").is_none(), "{tree:#}");
+    // The nested config's rule, from today's rules file, judged the service change.
+    let prompt = s.prompts()[0]["system"].as_str().unwrap().to_string();
+    assert!(
+        prompt.contains("Service code logs every error."),
+        "{prompt}"
+    );
+
+    // Nested scope: a change outside the directory is not the nested rule's.
+    s.clear_logs();
+    let (case, _) = run(&s, "at-root");
+    assert_eq!(case["status"], "passed", "{case:#}");
+}
+
+/// Today's `newdir/AGENTS.md` sits in a directory added after the case's
+/// commit, so it has no historical place.
+fn no_counterpart() -> Sandbox {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let commit = s.commit("feat: add b");
+    s.write("newdir/AGENTS.md", "New rules.\n")
+        .write("newdir/n.rs", "fn n() {}\n");
+    s.commit("feat: newdir");
+    s.cases(&case_yaml(&s, "add-b", &commit, ""));
+    s
+}
+
+#[test]
+fn a_file_with_no_historical_place_is_not_carried_with_a_warning() {
+    let s = no_counterpart();
+    let (code, case) = check(&s, "add-b", &[]);
+    assert_eq!(code, 0, "a warning alone passes: {case:#}");
+    assert_eq!(
+        warning_keys(&case),
+        ["instruction-not-placed:newdir/AGENTS.md"]
+    );
+    let message = case["warnings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("has no historical counterpart"),
+        "{message}"
+    );
+    assert!(message.contains("instructions.map") && message.contains("instructions.ignore"));
+    assert_eq!(placed_at(&case, "newdir/AGENTS.md"), None);
+    let (code, _) = check(&s, "add-b", &["--deny-warnings"]);
+    assert_eq!(code, 1, "--deny-warnings fails on it");
+}
+
+#[test]
+fn map_and_ignore_at_either_level_reach_zero_warnings() {
+    let s = no_counterpart();
+    // The settings' map places it.
+    s.write(
+        "llmlint-test.yaml",
+        "instructions:\n  map:\n    newdir/AGENTS.md: src\n",
+    );
+    let (code, case) = check(&s, "add-b", &["--deny-warnings"]);
+    assert_eq!(code, 0, "{case:#}");
+    assert_eq!(
+        placed_at(&case, "newdir/AGENTS.md").as_deref(),
+        Some("src/AGENTS.md")
+    );
+
+    // A case's map wins over the settings'.
+    let commit = case["commit"].as_str().unwrap().to_string();
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &commit,
+        "    instructions:\n      map:\n        newdir/AGENTS.md: .\n",
+    ));
+    let (code, case) = check(&s, "add-b", &["--deny-warnings"]);
+    assert_eq!(code, 0, "{case:#}");
+    assert_eq!(
+        placed_at(&case, "newdir/AGENTS.md").as_deref(),
+        Some("AGENTS.md")
+    );
+
+    // The settings' ignore leaves it out, silently.
+    s.write(
+        "llmlint-test.yaml",
+        "instructions:\n  ignore: [\"newdir/**\"]\n",
+    );
+    s.cases(&case_yaml(&s, "add-b", &commit, ""));
+    let (code, case) = check(&s, "add-b", &["--deny-warnings"]);
+    assert_eq!(code, 0, "{case:#}");
+    assert_eq!(placed_at(&case, "newdir/AGENTS.md"), None);
+
+    // So does a case's.
+    s.remove("llmlint-test.yaml");
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &commit,
+        "    instructions:\n      ignore: [newdir/AGENTS.md]\n",
+    ));
+    let (code, case) = check(&s, "add-b", &["--deny-warnings"]);
+    assert_eq!(code, 0, "{case:#}");
+    assert!(case["warnings"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_directory_gathered_from_several_is_split_and_not_carried() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("a/one.rs", "fn one() {}\n")
+        .write("b/two.rs", "fn two() {}\n");
+    s.commit("chore: start");
+    s.write("a/one.rs", "fn one() { 1 }\n");
+    let commit = s.commit("feat: one returns 1");
+    std::fs::create_dir_all(s.root().join("lib")).unwrap();
+    s.git(&["mv", "a/one.rs", "lib/one.rs"]);
+    s.git(&["mv", "b/two.rs", "lib/two.rs"]);
+    s.write("lib/AGENTS.md", "Library rules.\n");
+    s.commit("refactor: gather a and b into lib");
+    s.cases(&case_yaml(&s, "one", &commit, ""));
+    let (_, case) = check(&s, "one", &[]);
+    assert_eq!(
+        warning_keys(&case),
+        ["instruction-not-placed:lib/AGENTS.md"]
+    );
+    let message = case["warnings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("a/") && message.contains("b/"),
+        "{message}"
+    );
+}
+
+#[test]
+fn historical_instruction_files_give_way_to_todays_even_where_none_existed() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("src/lib.rs", "fn a() {}\n")
+        .write("old/AGENTS.md", "Old rules.\n")
+        .write("old/o.rs", "fn o() {}\n");
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let commit = s.commit("feat: add b");
+    std::fs::remove_dir_all(s.root().join("old")).unwrap();
+    s.write("AGENTS.md", "Root rules, today.\n");
+    s.commit("chore: drop old, add root rules");
+    s.cases(&case_yaml(&s, "add-b", &commit, ""));
+    let (case, tree) = run(&s, "add-b");
+    assert_eq!(placed_at(&case, "AGENTS.md").as_deref(), Some("AGENTS.md"));
+    assert_eq!(tree["AGENTS.md"], "Root rules, today.\n");
+    assert!(tree.get("old/AGENTS.md").is_none(), "{tree:#}");
+    assert_eq!(tree["old/o.rs"], "fn o() {}\n");
+}
+
+#[test]
+fn an_instruction_file_the_commit_changes_keeps_the_commits_version_with_a_notice() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("AGENTS.md", "Rules v1.\n")
+        .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("AGENTS.md", "Rules v2.\n")
+        .write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let commit = s.commit("feat: add b and its rule");
+    s.write("AGENTS.md", "Rules v3, today.\n");
+    s.commit("docs: v3");
+    s.cases(&case_yaml(&s, "add-b", &commit, ""));
+    let (case, tree) = run(&s, "add-b");
+    assert_eq!(tree["AGENTS.md"], "Rules v2.\n");
+    assert_eq!(
+        case["notices"][0]["key"], "instruction-changed:AGENTS.md",
+        "{case:#}"
+    );
+    assert!(
+        warning_keys(&case).is_empty(),
+        "a notice is no warning: {case:#}"
+    );
+    let prompt = s.prompts()[0]["system"].as_str().unwrap().to_string();
+    assert!(
+        prompt.contains("+Rules v2."),
+        "the commit's own change: {prompt}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_claude_md_is_carried_as_a_symlink() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let commit = s.commit("feat: add b");
+    s.write("AGENTS.md", "Shared rules.\n")
+        .symlink("CLAUDE.md", "AGENTS.md");
+    s.commit("docs: shared rules");
+    s.cases(&case_yaml(&s, "add-b", &commit, ""));
+    let (_, tree) = run(&s, "add-b");
+    assert_eq!(tree["CLAUDE.md"], json!({"symlink": "AGENTS.md"}));
+    assert_eq!(tree["AGENTS.md"], "Shared rules.\n");
+}
+
+#[test]
+fn rules_added_reworded_or_edited_uncommitted_since_the_commit_are_todays() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let commit = s.commit("feat: add b");
+    s.write(
+        "llmlint.yml",
+        &format!(
+            "{}  - {{ name: added, description: \"Names are clear.\" }}\n",
+            ROOT_CONFIG.replace("Functions are small.", "Functions are short.")
+        ),
+    );
+    s.commit("feat: add a rule, reword r");
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &commit,
+        "    expect:\n      - { rule: added, result: pass }\n",
+    ));
+    s.verdicts(r#"{"r": true, "added": true}"#);
+    let (case, _) = run(&s, "add-b");
+    assert_eq!(case["expectations"][0]["outcome"], "met", "{case:#}");
+    let prompt = s.prompts()[0]["system"].as_str().unwrap().to_string();
+    assert!(prompt.contains("Functions are short.") && prompt.contains("Names are clear."));
+
+    // An uncommitted edit is today's too.
+    let text = std::fs::read_to_string(s.root().join("llmlint.yml")).unwrap();
+    s.write(
+        "llmlint.yml",
+        &text.replace("Functions are short.", "Functions are tiny."),
+    );
+    s.clear_logs();
+    run(&s, "add-b");
+    let prompt = s.prompts()[0]["system"].as_str().unwrap().to_string();
+    assert!(prompt.contains("Functions are tiny."), "{prompt}");
+}
+
+#[test]
+fn a_local_rules_file_goes_where_its_config_names_it_whether_or_not_it_existed() {
+    let s = Sandbox::new();
+    let extra = |text: &str| format!("rules:\n  - {{ name: extra, description: \"{text}\" }}\n");
+    s.write(
+        "llmlint.yml",
+        &ROOT_CONFIG.replace("rules:\n", "plugins:\n  - ./rules/extra.yml\nrules:\n"),
+    )
+    .write("rules/extra.yml", &extra("Extra, at first."))
+    .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let before = s.commit("feat: add b");
+    s.write("rules/extra.yml", &extra("Extra, changed."))
+        .write("src/lib.rs", "fn a() {}\nfn b() {}\nfn c() {}\n");
+    let changes_it = s.commit("feat: add c, reword extra");
+    s.write("rules/extra.yml", &extra("Extra, today."))
+        .write(
+            "team/more.yml",
+            "rules:\n  - { name: more, description: \"More, today.\" }\n",
+        )
+        .write(
+            "llmlint.yml",
+            &ROOT_CONFIG.replace(
+                "rules:\n",
+                "plugins:\n  - ./rules/extra.yml\n  - ./team/more.yml\nrules:\n",
+            ),
+        );
+    s.commit("feat: team rules");
+    let expect = "    expect:\n      - { rule: extra, result: pass }\n      \
+                  - { rule: more, result: pass }\n";
+    s.cases(&format!(
+        "{}{}",
+        case_yaml(&s, "add-b", &before, expect),
+        case_yaml(&s, "add-c", &changes_it, expect),
+    ));
+    s.verdicts(r#"{"r": true, "extra": true, "more": true}"#);
+
+    // `team/` did not exist at the commit: the file goes where the config,
+    // placed at the root, names it.
+    let (case, tree) = run(&s, "add-b");
+    assert_eq!(case["status"], "passed", "{case:#}");
+    for path in ["rules/extra.yml", "team/more.yml"] {
+        assert_eq!(placed_at(&case, path).as_deref(), Some(path), "{case:#}");
+    }
+    assert!(tree["team/more.yml"]
+        .as_str()
+        .unwrap()
+        .contains("More, today."));
+    assert!(tree["rules/extra.yml"]
+        .as_str()
+        .unwrap()
+        .contains("Extra, today."));
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
+
+    // A commit changing the file: today's stays, out of the diff, with a
+    // warning.
+    s.clear_logs();
+    let (case, tree) = run(&s, "add-c");
+    assert_eq!(
+        warning_keys(&case),
+        ["config-changed:rules/extra.yml"],
+        "{case:#}"
+    );
+    assert!(tree["rules/extra.yml"]
+        .as_str()
+        .unwrap()
+        .contains("Extra, today."));
+    let prompt = s.prompts()[0]["system"].as_str().unwrap().to_string();
+    assert!(prompt.contains("+fn c() {}"), "{prompt}");
+    assert!(!prompt.contains("Extra, changed."), "{prompt}");
+}
+
+#[test]
+fn untracked_and_gitignored_files_are_carried_and_an_ignored_directory_is_not_searched() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write(".gitignore", "docs/AGENTS.md\ntarget/\n")
+        .write("docs/guide.md", "Guide.\n")
+        .write("svc/x.rs", "fn x() {}\n");
+    s.commit("chore: start");
+    s.write("svc/x.rs", "fn x() { log(); }\n");
+    let commit = s.commit("feat: log in x");
+    // Never committed: a nested config, the rules file it loads, its
+    // AGENTS.md; a gitignored AGENTS.md; one in a gitignored directory.
+    s.write("svc/llmlint.yml", NESTED)
+        .write("svc/rules.yml", NESTED_RULES)
+        .write("svc/AGENTS.md", "Service rules, untracked.\n")
+        .write("docs/AGENTS.md", "Docs rules, gitignored.\n")
+        .write("target/AGENTS.md", "Build output.\n");
+    s.cases(&case_yaml(
+        &s,
+        "log-x",
+        &commit,
+        "    expect:\n      - { rule: svc_rule, relevant: true }\n",
+    ));
+    s.verdicts(r#"{"r": true, "svc_rule": true}"#);
+    let (case, tree) = run(&s, "log-x");
+    assert_eq!(case["status"], "passed", "{case:#}");
+    for path in [
+        "svc/llmlint.yml",
+        "svc/rules.yml",
+        "svc/AGENTS.md",
+        "docs/AGENTS.md",
+    ] {
+        assert_eq!(placed_at(&case, path).as_deref(), Some(path), "{case:#}");
+        assert!(tree.get(path).is_some(), "{path}: {tree:#}");
+    }
+    assert_eq!(placed_at(&case, "target/AGENTS.md"), None);
+    assert!(tree.get("target/AGENTS.md").is_none());
+}
+
+#[test]
+fn oneharness_configs_named_by_a_config_and_beside_it_are_carried() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let commit = s.commit("feat: add b");
+    s.write(
+        "llmlint.yml",
+        &ROOT_CONFIG.replace(
+            "version: 1\n",
+            "version: 1\noneharness:\n  config: [harness/named.toml]\n",
+        ),
+    )
+    .write("harness/base.toml", "model = \"base-model\"\n")
+    .write("harness/named.toml", "extends = \"base.toml\"\n")
+    .write("oneharness.toml", "model = \"beside\"\n");
+    s.commit("chore: harness configs");
+    s.cases(&case_yaml(&s, "add-b", &commit, ""));
+    let (case, tree) = run(&s, "add-b");
+    for path in ["harness/named.toml", "harness/base.toml", "oneharness.toml"] {
+        assert_eq!(placed_at(&case, path).as_deref(), Some(path), "{case:#}");
+        assert!(tree.get(path).is_some(), "{path}: {tree:#}");
+    }
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
+}
+
+#[test]
+fn a_rules_file_outside_the_repository_is_used_where_it_is() {
+    let s = Sandbox::new();
+    let shared = s.base().join("shared.yml");
+    std::fs::write(
+        &shared,
+        "rules:\n  - { name: shared, description: \"Shared rule.\" }\n",
+    )
+    .unwrap();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let commit = s.commit("feat: add b");
+    s.write(
+        "llmlint.yml",
+        &ROOT_CONFIG.replace(
+            "rules:\n",
+            &format!("plugins:\n  - {}\nrules:\n", shared.display()),
+        ),
+    );
+    s.commit("chore: shared rules");
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &commit,
+        "    expect:\n      - { rule: shared, result: pass }\n",
+    ));
+    s.verdicts(r#"{"r": true, "shared": true}"#);
+    let (case, _) = run(&s, "add-b");
+    assert_eq!(case["status"], "passed", "{case:#}");
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
+}
+
+#[test]
+fn a_config_the_commit_changes_warns_until_acknowledged() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("llmlint.yml", &ROOT_CONFIG.replace("small", "smallish"))
+        .write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let commit = s.commit("feat: add b, loosen r");
+    s.cases(&case_yaml(&s, "add-b", &commit, ""));
+    s.verdicts(r#"{"r": true}"#);
+    let (code, report) = s.json(&["run", "--deny-warnings"]);
+    assert_eq!(code, 1, "{report:#}");
+    let case = case(&report, "add-b");
+    assert_eq!(warning_keys(case), ["config-changed:llmlint.yml"]);
+    let prompt = s.prompts()[0]["system"].as_str().unwrap().to_string();
+    assert!(
+        !prompt.contains("+version: 1") && !prompt.contains("smallish\""),
+        "{prompt}"
+    );
+
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &commit,
+        "    acknowledge: [\"config-changed:llmlint.yml\"]\n",
+    ));
+    let (code, report) = s.json(&["run", "--deny-warnings"]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(case_ack(&report), json!(true));
+}
+
+fn case_ack(report: &Value) -> Value {
+    case(report, "add-b")["warnings"][0]["acknowledged"].clone()
+}

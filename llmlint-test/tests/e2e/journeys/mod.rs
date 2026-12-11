@@ -3,3 +3,4 @@
 mod basics;
 mod diff;
 mod expectations;
+mod placement;

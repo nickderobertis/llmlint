@@ -177,6 +177,14 @@ pub fn resolve(root: &Path, names: &[String], today: &Today) -> Result<CarrySet>
         })
         .collect();
     harness.extend(today.oneharness_files.iter().cloned());
+    // The one oneharness discovers from the run's directory, carried whether
+    // or not a config's named files take its place today.
+    harness.extend(
+        HARNESS_NAMES
+            .iter()
+            .map(|name| root.join(name))
+            .filter(|path| path.is_file()),
+    );
     for path in harness {
         let path = canonical(&path);
         let Some(current) = inside(&root, &path) else {
