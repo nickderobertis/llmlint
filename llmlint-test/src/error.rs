@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crate::names::CaseName;
+use crate::names::{CaseName, LlmlintVersion};
 
 /// A failure that stops a command before or outside any one case.
 #[derive(Debug, thiserror::Error)]
@@ -68,7 +68,7 @@ pub enum Error {
     )]
     LlmlintTooOld {
         /// What `llmlint --version` printed.
-        version: String,
+        version: LlmlintVersion,
         /// The binary as configured.
         bin: String,
         /// What it lacks.

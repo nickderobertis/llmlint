@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cases::Ask;
 use crate::llmlint::LintOutcome;
-use crate::names::{CaseName, CommitId, NoticeKey, RuleName, WarningKey};
+use crate::names::{CaseName, CommitId, LlmlintVersion, NoticeKey, RuleName, WarningKey};
 use crate::place::{Note, Placement};
 use crate::validate::Refusal;
 
@@ -192,7 +192,7 @@ pub struct SuiteReport {
     /// The command.
     pub mode: Mode,
     /// What `llmlint --version` printed.
-    pub llmlint: String,
+    pub llmlint: LlmlintVersion,
     /// Whether the command succeeds: no case failed, refused or errored, and
     /// no unacknowledged warning under `--deny-warnings`.
     pub ok: bool,
@@ -212,7 +212,7 @@ impl SuiteReport {
     /// Assemble the report, deciding `ok`.
     pub fn new(
         mode: Mode,
-        llmlint: String,
+        llmlint: LlmlintVersion,
         cases: Vec<CaseReport>,
         deny_warnings: bool,
         setup_seconds: f64,

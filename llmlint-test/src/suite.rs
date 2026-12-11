@@ -176,7 +176,7 @@ pub fn run_suite(
     }
     Ok(SuiteReport::new(
         mode,
-        shared.llmlint.version.to_string(),
+        shared.llmlint.version.clone(),
         reports,
         deny_warnings,
         setup_seconds,

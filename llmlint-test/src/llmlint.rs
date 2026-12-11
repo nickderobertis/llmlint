@@ -296,7 +296,7 @@ impl Llmlint {
 
     fn too_old(&self, missing: &str) -> Error {
         Error::LlmlintTooOld {
-            version: self.version.to_string(),
+            version: self.version.clone(),
             bin: self.bin.to_string(),
             missing: missing.to_string(),
         }
