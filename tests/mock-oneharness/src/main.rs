@@ -55,6 +55,10 @@
 //! - `LLMLINT_MOCK_PROMPTLOG=<dir>` — one JSON file per `run` call holding the
 //!   `system` prompt and the user `prompt` it received, so a test can assert
 //!   every prompt's size and contents (not only the last one, as `DUMP` keeps).
+//! - `LLMLINT_MOCK_TREELOG=<dir>` — one JSON file per `run` call holding the
+//!   rule names it was asked about (`rules`, from `--schema`) and every file
+//!   under its `--cwd` (`.git` aside) as `path -> contents`, a symlink as
+//!   `{"symlink": <target>}`: the working tree the judge could read.
 //! - `LLMLINT_MOCK_DUMP_SCHEMA=<path>` — copy the generated `--schema` JSON so a
 //!   test can assert its shape (per-rule `name`/`rationale`/`holds` ordering).
 //! - `LLMLINT_MOCK_RUNLOG=<dir>` — record one file per invocation listing the
@@ -497,6 +501,40 @@ fn config_command(args: &[String]) -> i32 {
     0
 }
 
+/// Every file under `dir` (relative to `root`, `/`-separated), `.git` aside:
+/// a file's contents, or a symlink's target, never followed.
+fn record_tree(root: &Path, dir: &Path, files: &mut Map<String, Value>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            let target = fs::read_link(&path).unwrap_or_default();
+            files.insert(
+                rel,
+                json!({"symlink": target.to_string_lossy().replace('\\', "/")}),
+            );
+        } else if kind.is_dir() {
+            record_tree(root, &path, files);
+        } else {
+            let text = fs::read(&path).unwrap_or_default();
+            files.insert(rel, json!(String::from_utf8_lossy(&text)));
+        }
+    }
+}
+
 fn next_count(rule: &str) -> usize {
     let Some(dir) = env::var_os("LLMLINT_MOCK_STATE") else {
         return 0;
@@ -608,6 +646,17 @@ fn main() {
 
     let schema_path = arg_value(&args, "--schema").unwrap_or_default();
     let names = rule_names(&schema_path);
+
+    if let Some(dir) = env::var_os("LLMLINT_MOCK_TREELOG") {
+        let path = claim_indexed(&PathBuf::from(dir), "tree");
+        let cwd = arg_value(&args, "--cwd")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| env::current_dir().unwrap());
+        let mut files = Map::new();
+        record_tree(&cwd, &cwd, &mut files);
+        let record = json!({"rules": names, "files": files});
+        let _ = fs::write(&path, record.to_string());
+    }
 
     // Optionally copy the generated `--schema` JSON so a test can assert its
     // shape (e.g. that each rule requires/orders `name`, `rationale`, `holds`).
