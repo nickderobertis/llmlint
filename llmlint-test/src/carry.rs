@@ -113,9 +113,9 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 /// Every instruction file in the working tree, repository-relative: a file or
-/// a symlink named one of `names` in any directory git does not ignore. The
-/// file itself may be untracked or gitignored (a harness reads it all the
-/// same); a gitignored directory (`target/`) is never searched.
+/// a symlink named one of `names` that git does not ignore, tracked or not. A
+/// gitignored one (a local note, one in `target/` or an installed dependency)
+/// is not discovered.
 pub fn instruction_files(root: &Path, names: &[String]) -> Vec<String> {
     let mut found = BTreeSet::new();
     for entry in ignore::WalkBuilder::new(root)
@@ -125,20 +125,14 @@ pub fn instruction_files(root: &Path, names: &[String]) -> Vec<String> {
         .build()
         .flatten()
     {
-        if !entry.file_type().is_some_and(|kind| kind.is_dir()) {
+        if entry.file_type().is_none_or(|kind| kind.is_dir()) {
             continue;
         }
-        for name in names {
-            let path = entry.path().join(name);
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if !(meta.is_file() || meta.file_type().is_symlink()) {
-                continue;
-            }
-            if let Ok(relative) = path.strip_prefix(root) {
-                found.insert(slash(relative));
-            }
+        if !names.iter().any(|name| entry.file_name() == name.as_str()) {
+            continue;
+        }
+        if let Ok(relative) = entry.path().strip_prefix(root) {
+            found.insert(slash(relative));
         }
     }
     found.into_iter().collect()

@@ -4,6 +4,8 @@
 //! `instructions.ignore` at both levels, and read from the working tree
 //! (uncommitted, untracked and gitignored files included).
 
+use std::fs;
+
 use serde_json::{json, Value};
 
 use crate::support::*;
@@ -501,7 +503,7 @@ fn a_local_rules_file_goes_where_its_config_names_it_whether_or_not_it_existed()
 }
 
 #[test]
-fn untracked_and_gitignored_files_are_carried_and_an_ignored_directory_is_not_searched() {
+fn untracked_files_are_carried_and_left_as_they_were_and_gitignored_ones_are_not_discovered() {
     let s = Sandbox::new();
     s.write("llmlint.yml", ROOT_CONFIG)
         .write(".gitignore", "docs/AGENTS.md\ntarget/\n")
@@ -510,12 +512,18 @@ fn untracked_and_gitignored_files_are_carried_and_an_ignored_directory_is_not_se
     s.commit("chore: start");
     s.write("svc/x.rs", "fn x() { log(); }\n");
     let commit = s.commit("feat: log in x");
-    // Never committed: a nested config, the rules file it loads, its
-    // AGENTS.md; a gitignored AGENTS.md; one in a gitignored directory.
-    s.write("svc/llmlint.yml", NESTED)
-        .write("svc/rules.yml", NESTED_RULES)
-        .write("svc/AGENTS.md", "Service rules, untracked.\n")
-        .write("docs/AGENTS.md", "Docs rules, gitignored.\n")
+    // Never committed: a nested config, the rules file it loads, an
+    // AGENTS.md in a directory with a historical counterpart; a gitignored
+    // AGENTS.md; one in a gitignored directory.
+    let untracked = [
+        ("svc/llmlint.yml", NESTED),
+        ("svc/rules.yml", NESTED_RULES),
+        ("svc/AGENTS.md", "Service rules, untracked.\n"),
+    ];
+    for (path, text) in untracked {
+        s.write(path, text);
+    }
+    s.write("docs/AGENTS.md", "Docs rules, gitignored.\n")
         .write("target/AGENTS.md", "Build output.\n");
     s.cases(&case_yaml(
         &s,
@@ -526,17 +534,27 @@ fn untracked_and_gitignored_files_are_carried_and_an_ignored_directory_is_not_se
     s.verdicts(r#"{"r": true, "svc_rule": true}"#);
     let (case, tree) = run(&s, "log-x");
     assert_eq!(case["status"], "passed", "{case:#}");
-    for path in [
-        "svc/llmlint.yml",
-        "svc/rules.yml",
-        "svc/AGENTS.md",
-        "docs/AGENTS.md",
-    ] {
+    // Each reached the judge with today's contents, at today's place, so the
+    // nested config scopes `svc/` as it does today.
+    for (path, text) in untracked {
         assert_eq!(placed_at(&case, path).as_deref(), Some(path), "{case:#}");
-        assert!(tree.get(path).is_some(), "{path}: {tree:#}");
+        assert_eq!(tree[path], text, "{path}: {tree:#}");
     }
-    assert_eq!(placed_at(&case, "target/AGENTS.md"), None);
-    assert!(tree.get("target/AGENTS.md").is_none());
+    // Gitignored instruction files are neither carried nor warned about.
+    for path in ["docs/AGENTS.md", "target/AGENTS.md"] {
+        assert_eq!(placed_at(&case, path), None, "{case:#}");
+        assert!(tree.get(path).is_none(), "{path}: {tree:#}");
+        assert!(
+            !case["warnings"].to_string().contains(path),
+            "{path}: {case:#}"
+        );
+    }
+    // In the user's checkout they are still untracked, and unchanged.
+    let status = s.git(&["status", "--porcelain", "--untracked-files=all"]);
+    for (path, text) in untracked {
+        assert!(status.contains(&format!("?? {path}")), "{path}: {status}");
+        assert_eq!(fs::read_to_string(s.root().join(path)).unwrap(), text);
+    }
 }
 
 #[test]

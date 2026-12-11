@@ -133,9 +133,10 @@ to do:
 
 Carried files are:
 
-- every instruction file (`instructions.names`) in the working tree, including
-  uncommitted, untracked and gitignored ones (a gitignored directory such as
-  `target/` is never searched);
+- every instruction file (`instructions.names`) in the working tree that git
+  does not ignore, uncommitted and untracked ones included (one git ignores,
+  such as a local note or one under `target/` or an installed dependency, is
+  not discovered);
 - every llmlint config llmlint discovers, and the local rules files those
   configs load;
 - the oneharness configs the configs name, and the discovered `oneharness.toml`.
