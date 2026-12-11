@@ -2,14 +2,18 @@
 //! dropped by a shallow clone, hand-edited or is a merge is refused, naming
 //! what moved and what to do; `register` refuses the same commits.
 
+use std::path::Path;
+
 use serde_json::Value;
 
 use super::basics::two_commits;
+use super::commands::without_timings;
 use crate::support::*;
 
 /// Register the root, `feat: add b` and `feat: add c`, then swap the last two
-/// (as an interactive rebase reordering them would). Returns the sandbox and
-/// the rewritten `add b` and its new parent.
+/// with a real `git rebase -i` (its todo list reordered by a sequence editor).
+/// Returns the sandbox and the rewritten `add b` and `add c`, newest first:
+/// `add b` now sits on `add c`, and `add c` on the root.
 fn swapped() -> (Sandbox, String, String) {
     let (s, _, _) = two_commits();
     s.write("src/other.rs", "fn c() {}\n");
@@ -18,12 +22,20 @@ fn swapped() -> (Sandbox, String, String) {
         let (code, out) = s.json(&["register", rev]);
         assert_eq!(code, 0, "{out:#}");
     }
-    let (b, c) = (s.sha("HEAD~1"), s.sha("HEAD"));
-    s.git(&["reset", "-q", "--hard", "HEAD~2"]);
-    s.git(&["cherry-pick", &c]);
-    s.git(&["cherry-pick", &b]);
-    let (new_b, new_parent) = (s.sha("HEAD"), s.sha("HEAD~1"));
-    (s, new_b, new_parent)
+    let (old_b, old_c) = (s.sha("HEAD~1"), s.sha("HEAD"));
+    let editor = s.base().join("swap-todo.sh");
+    std::fs::write(
+        &editor,
+        "awk 'NR==1{a=$0;next} NR==2{print;print a;next} {print}' \"$1\" > \"$1.swap\" && mv \"$1.swap\" \"$1\"\n",
+    )
+    .unwrap();
+    let editor = format!("sequence.editor=sh '{}'", editor.display());
+    s.git(&["-c", &editor, "rebase", "-q", "-i", "HEAD~2"]);
+    let (new_b, new_c) = (s.sha("HEAD"), s.sha("HEAD~1"));
+    assert_eq!(s.git(&["log", "-1", "--format=%s", &new_b]), "feat: add b");
+    assert_eq!(s.git(&["log", "-1", "--format=%s", &new_c]), "feat: add c");
+    assert!(new_b != old_b && new_c != old_c, "the rebase rewrote both");
+    (s, new_b, new_c)
 }
 
 fn refusal<'a>(report: &'a Value, name: &str) -> (&'a str, &'a str) {
@@ -35,33 +47,90 @@ fn refusal<'a>(report: &'a Value, name: &str) -> (&'a str, &'a str) {
     )
 }
 
-#[test]
-fn a_reordered_commit_is_no_longer_in_history_and_its_counterpart_is_named() {
-    let (s, new_b, new_parent) = swapped();
-    let (code, report) = s.json(&["check"]);
-    assert_eq!(code, 1, "{report:#}");
-    let (kind, message) = refusal(&report, "feat-add-b");
-    assert_eq!(kind, "not-in-history");
-    assert!(
-        message.contains("no longer part of the checkout's history"),
-        "{message}"
-    );
-    assert!(
-        message.contains(&format!("{new_b} (parent {new_parent})")),
-        "{message}"
-    );
-    // The root, outside the rewritten range, still holds.
+/// Each moved case (`add b` and `add c`, rewritten to `b` and `c`) is refused
+/// in `dir` as `kind`, naming its counterpart and that counterpart's parent.
+fn both_moved_refused(report: &Value, kind: &str, phrase: &str, dir: &Path, b: &str, c: &str) {
+    let root = git_in(dir, &["rev-list", "--max-parents=0", "HEAD"]);
+    for (name, counterpart, parent) in [("feat-add-b", b, c), ("feat-add-c", c, root.as_str())] {
+        let (got, message) = refusal(report, name);
+        assert_eq!(got, kind, "{name}: {message}");
+        assert!(message.contains(phrase), "{name}: {message}");
+        assert!(
+            message.contains(&format!("{counterpart} (parent {parent})")),
+            "{name}: {message}"
+        );
+    }
+}
+
+/// Judge calls a `run` of only the root case makes, from scratch.
+fn root_case_calls(s: &Sandbox, dir: &Path) -> usize {
+    s.clear_logs();
+    let out = s
+        .cmd_in(dir, &["run", "chore-start", "--format", "json"])
+        .output()
+        .unwrap();
+    let report = parse(&out);
     assert_eq!(
         case(&report, "chore-start")["status"],
-        "ready",
+        "passed",
         "{report:#}"
     );
-    assert!(s.judge_calls().is_empty());
+    let calls = s.judge_calls().len();
+    assert!(calls > 0, "the root case was judged");
+    s.clear_logs();
+    calls
+}
+
+#[test]
+fn a_reordered_commit_is_no_longer_in_history_and_its_counterpart_is_named() {
+    let (s, new_b, new_c) = swapped();
+    s.verdicts(r#"{"r": true}"#);
+    for command in ["check", "run"] {
+        s.clear_logs();
+        let (code, report) = s.json(&[command]);
+        assert_eq!(code, 1, "{command}: {report:#}");
+        both_moved_refused(
+            &report,
+            "not-in-history",
+            "no longer part of the checkout's history",
+            &s.root(),
+            &new_b,
+            &new_c,
+        );
+        // The root, outside the rewritten range, still holds, and runs.
+        let want = if command == "check" {
+            "ready"
+        } else {
+            "passed"
+        };
+        assert_eq!(case(&report, "chore-start")["status"], want, "{report:#}");
+        let calls = s.judge_calls().len();
+        if command == "check" {
+            assert_eq!(calls, 0, "check makes no judge call");
+        } else {
+            // Every call the run made was the root case's own.
+            assert_eq!(calls, root_case_calls(&s, &s.root()), "{report:#}");
+        }
+    }
+
+    // The SDK, on this same repository, refuses exactly what the binary did.
+    super::sdk::wire_process(&s);
+    let (_, cli) = s.json(&["check"]);
+    let response = llmlint_test::Request::Check(llmlint_test::SuiteRequest {
+        options: super::sdk::options(&s),
+        ..llmlint_test::SuiteRequest::default()
+    })
+    .execute()
+    .expect("the SDK runs");
+    assert_eq!(i32::from(response.exit_code()), 1);
+    let sdk = serde_json::to_value(&response).unwrap();
+    assert_eq!(without_timings(sdk), without_timings(cli));
 }
 
 #[test]
 fn in_a_fresh_clone_the_rewritten_commit_is_missing_and_called_a_rewrite() {
-    let (s, new_b, new_parent) = swapped();
+    let (s, new_b, new_c) = swapped();
+    s.verdicts(r#"{"r": true}"#);
     let fresh = s.base().join("fresh");
     git_in(
         s.base(),
@@ -78,20 +147,38 @@ fn in_a_fresh_clone_the_rewritten_commit_is_missing_and_called_a_rewrite() {
         fresh.join("llmlint-tests/cases.yaml"),
     )
     .unwrap();
-    let out = s
-        .cmd_in(&fresh, &["check", "--format", "json"])
-        .output()
-        .unwrap();
-    assert_eq!(code(&out), 1, "{out:?}");
-    let report = parse(&out);
-    let (kind, message) = refusal(&report, "feat-add-b");
-    assert_eq!(kind, "commit-missing");
-    assert!(message.contains("history was rewritten"), "{message}");
-    assert!(
-        message.contains(&format!("{new_b} (parent {new_parent})")),
-        "{message}"
-    );
-    assert_eq!(case(&report, "chore-start")["status"], "ready");
+    // Only the case file and the rewritten repository remain: the original
+    // clone, and every object of the old commits, are gone.
+    std::fs::remove_dir_all(s.root()).unwrap();
+    for command in ["check", "run"] {
+        s.clear_logs();
+        let out = s
+            .cmd_in(&fresh, &[command, "--format", "json"])
+            .output()
+            .unwrap();
+        assert_eq!(code(&out), 1, "{command}: {out:?}");
+        let report = parse(&out);
+        both_moved_refused(
+            &report,
+            "commit-missing",
+            "history was rewritten",
+            &fresh,
+            &new_b,
+            &new_c,
+        );
+        let want = if command == "check" {
+            "ready"
+        } else {
+            "passed"
+        };
+        assert_eq!(case(&report, "chore-start")["status"], want, "{report:#}");
+        let calls = s.judge_calls().len();
+        if command == "check" {
+            assert_eq!(calls, 0);
+        } else {
+            assert_eq!(calls, root_case_calls(&s, &fresh), "{report:#}");
+        }
+    }
 }
 
 #[test]

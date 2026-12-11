@@ -10,7 +10,7 @@ use crate::support::*;
 
 /// Give this test process the environment the binary gets (nextest runs each
 /// test in its own process, so this reaches no other test).
-fn wire_process(s: &Sandbox) {
+pub fn wire_process(s: &Sandbox) {
     let mut probe = s.cmd(&[]);
     for (name, _) in std::env::vars_os() {
         let key = name.to_string_lossy().into_owned();
@@ -30,7 +30,7 @@ fn wire_process(s: &Sandbox) {
     }
 }
 
-fn options(s: &Sandbox) -> Options {
+pub fn options(s: &Sandbox) -> Options {
     Options {
         cwd: Some(s.root()),
         ..Options::default()
