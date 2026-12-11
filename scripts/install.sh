@@ -118,6 +118,7 @@ select_package() {
       TAG_PREFIX="v"
       ASSET_PREFIX="llmlint-"
       PROVENANCE_IDENTITY_RE="^https://github.com/${REPO}/\\.github/workflows/release\\.yml@"
+      NEXT_STEP="run 'llmlint doctor' to confirm oneharness is reachable."
       ;;
     llmlint-test)
       BIN="llmlint-test"
@@ -125,6 +126,7 @@ select_package() {
       # Its tag already names it: llmlint-test-v0.1.0-<target>.tar.gz.
       ASSET_PREFIX=""
       PROVENANCE_IDENTITY_RE="^https://github.com/${REPO}/\\.github/workflows/release-llmlint-test\\.yml@"
+      NEXT_STEP="llmlint-test runs llmlint and oneharness: install them with 'pip install llmlint-cli'."
       ;;
     *) err "unknown package: $1 (llmlint or llmlint-test)" ;;
   esac
@@ -469,12 +471,9 @@ main() {
 
   detect_target
 
-  if [ -z "$version" ] && [ "$BIN" = "llmlint" ]; then
+  if [ -z "$version" ]; then
     say "resolving latest release..."
-    version="$(latest_tag)"
-  elif [ -z "$version" ]; then
-    say "resolving the newest ${BIN} release..."
-    version="$(newest_tag)"
+    if [ "$BIN" = "llmlint" ]; then version="$(latest_tag)"; else version="$(newest_tag)"; fi
   fi
 
   # These names are release.yml's (and release-llmlint-test.yml's);
@@ -546,11 +545,7 @@ main() {
       ;;
   esac
 
-  if [ "$BIN" = "llmlint" ]; then
-    say "run '${BIN} doctor' to confirm oneharness is reachable."
-  else
-    say "${BIN} runs llmlint and oneharness: install them with 'pip install llmlint-cli'."
-  fi
+  say "$NEXT_STEP"
 }
 
 main "$@"
