@@ -138,6 +138,18 @@ fn install_release_plz_reuses_its_pin_and_refuses_what_it_cannot_install() {
         said(&out).contains("install-release-plz: failed (above)"),
         "{out:?}"
     );
+    // A failed `uname -s` is a failure, never an unsupported host, even when
+    // `uname -m` answers.
+    let out = install_release_plz(
+        root.path(),
+        "case \"$1\" in -s) exit 1 ;; -m) echo x86_64 ;; esac",
+        "exit 1",
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        said(&out).contains("install-release-plz: failed (above)"),
+        "{out:?}"
+    );
 
     let out = install_release_plz(
         root.path(),

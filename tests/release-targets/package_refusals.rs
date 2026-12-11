@@ -132,4 +132,22 @@ fn package_sh_refuses_what_it_cannot_build_naming_the_next_step() {
         said.contains("Python 3 is missing; install Python 3.11"),
         "{said}"
     );
+
+    // A python3 older than 3.11 has no tomllib: the shell names its version
+    // and the upgrade, rather than a traceback.
+    let old = dir.path().join("old-python");
+    fs::create_dir_all(&old).unwrap();
+    let shim = old.join("python3");
+    fs::write(
+        &shim,
+        "#!/bin/sh\ncase \"$1\" in -V) echo 'Python 3.10.12' ;; -c) exit 1 ;; *) exit 9 ;; esac\n",
+    )
+    .unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    let said = refused(&package(&[out, target], &tag, &old));
+    assert!(
+        said.contains("python3 is Python 3.10.12, older than the 3.11 this needs")
+            && said.contains("install Python 3.11 or newer and rerun"),
+        "{said}"
+    );
 }

@@ -19,6 +19,11 @@ command -v python3 >/dev/null 2>&1 || {
   echo 'llmlint-test package: Python 3 is missing; install Python 3.11 or newer and rerun' >&2
   exit 1
 }
+# tomllib, which the script below reads the manifests with, is 3.11's.
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || {
+  echo "llmlint-test package: python3 is $(python3 -V 2>&1), older than the 3.11 this needs; install Python 3.11 or newer and rerun" >&2
+  exit 1
+}
 exec python3 - "$@" <<'PY'
 import email, hashlib, json, os, pathlib, re, shutil, subprocess, sys, tarfile, tempfile, tomllib, zipfile
 

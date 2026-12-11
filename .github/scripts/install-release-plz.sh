@@ -13,7 +13,9 @@ trap 'echo "install-release-plz: failed (above); nothing was installed: fix that
 
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/.dev/release-plz-$VERSION"
 if [ ! -x "$dir/release-plz" ]; then
-  host="$(uname -s)-$(uname -m)"
+  os="$(uname -s)"
+  arch="$(uname -m)"
+  host="$os-$arch"
   case "$host" in
     Linux-x86_64) target=x86_64-unknown-linux-gnu sum=eb1a51fd41dbbef60cb1fc279aa191f849fca748b8389f6de4a418937234e665 ;;
     Linux-aarch64) target=aarch64-unknown-linux-gnu sum=dc921d451703015c879e3898bc9735db57487654cee4111635e9d82e7871b940 ;;
