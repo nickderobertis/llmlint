@@ -32,13 +32,12 @@
         "name": {
           "description": "The case's name, unique across the suite (a case filter names it).",
           "type": "string",
-          "minLength": 1,
           "pattern": "\\S"
         },
         "commit": {
           "description": "The commit's full id.",
           "type": "string",
-          "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
+          "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
         },
         "base": {
           "description": "The commit's only parent, as registered; `null` only for a root commit.\nA case whose commit's parents are not exactly this is refused.",
@@ -46,7 +45,7 @@
             "string",
             "null"
           ],
-          "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
+          "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
         },
         "subject": {
           "description": "The commit's subject line, as registered. Optional; used only to name a\nlikely counterpart when the commit has left the checkout's history.",
@@ -54,7 +53,6 @@
             "string",
             "null"
           ],
-          "minLength": 1,
           "pattern": "\\S"
         },
         "instructions": {
@@ -66,7 +64,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^(instruction-not-placed|carried-not-placed|config-changed|unknown-rule-ignore):.*\\S"
+            "pattern": "^(?:(instruction-not-placed|config-changed):((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*)|carried-not-placed:((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*|(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)[^\\n]*)|unknown-rule-ignore:((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*):([A-Za-z][A-Za-z0-9_]*))$"
           }
         },
         "expect": {
@@ -91,8 +89,12 @@
         "map": {
           "description": "Current file -> historical directory, over the settings' map.",
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
+          "additionalProperties": false,
+          "patternProperties": {
+            "^(?:(?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*)$": {
+              "type": "string",
+              "pattern": "^(?:(?:(?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*|\\.(?:/\\.?)*)?)$"
+            }
           }
         },
         "ignore": {
@@ -106,59 +108,62 @@
       "additionalProperties": false
     },
     "Expectation": {
-      "description": "An expectation as a case file writes it: exactly one of `result`,\n`relevant` and `rationale` is given.",
-      "type": "object",
-      "properties": {
-        "rule": {
-          "description": "The rule, as today's configs name it.",
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
-        },
-        "result": {
-          "description": "The rule was judged and passed or failed. A rule that was not judged\nfails this expectation.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Verdict"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "relevant": {
-          "description": "Whether the rule was judged (passed or failed) at all.",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "rationale": {
-          "description": "What the rule's rationale should say, decided by a judge. Needs\nrationales on for the rule.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "rule"
-      ],
+      "description": "One expectation about one rule: `rule`, and exactly one of `result`, `relevant` and `rationale`.",
       "oneOf": [
         {
+          "description": "The rule was judged and passed or failed. A rule that was not judged\nfails this expectation.",
+          "type": "object",
+          "properties": {
+            "result": {
+              "$ref": "#/$defs/Verdict"
+            },
+            "rule": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z][A-Za-z0-9_]*)$"
+            }
+          },
           "required": [
+            "rule",
             "result"
-          ]
+          ],
+          "additionalProperties": false
         },
         {
+          "description": "Whether the rule was judged (passed or failed) at all.",
+          "type": "object",
+          "properties": {
+            "relevant": {
+              "type": "boolean"
+            },
+            "rule": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z][A-Za-z0-9_]*)$"
+            }
+          },
           "required": [
+            "rule",
             "relevant"
-          ]
+          ],
+          "additionalProperties": false
         },
         {
+          "description": "What the rule's rationale should say, decided by a judge. Needs\nrationales on for the rule.",
+          "type": "object",
+          "properties": {
+            "rationale": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "rule": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z][A-Za-z0-9_]*)$"
+            }
+          },
           "required": [
+            "rule",
             "rationale"
-          ]
+          ],
+          "additionalProperties": false
         }
       ]
     },

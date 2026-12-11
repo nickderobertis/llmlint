@@ -77,9 +77,11 @@ impl CaseInstructions {
     }
 }
 
-/// One expectation about one rule: what it asks of the rule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "RawExpectation", into = "RawExpectation")]
+/// One expectation about one rule: what it asks of the rule. A case file
+/// writes it as `rule` beside exactly one of [`Ask`]'s keys
+/// (`{rule: no_raw_sql, result: fail}`); `Ask` is the one source of those
+/// keys and their values, for reading, writing and the JSON Schema alike.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expectation {
     /// The rule, as today's configs name it.
     pub rule: RuleName,
@@ -87,79 +89,81 @@ pub struct Expectation {
     pub ask: Ask,
 }
 
-/// An expectation as a case file writes it: exactly one of `result`,
-/// `relevant` and `rationale` is given.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(extend("oneOf" = [
-    {"required": ["result"]},
-    {"required": ["relevant"]},
-    {"required": ["rationale"]}
-]))]
-#[schemars(rename = "Expectation")]
-struct RawExpectation {
-    /// The rule, as today's configs name it.
-    rule: RuleName,
-    /// The rule was judged and passed or failed. A rule that was not judged
-    /// fails this expectation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    result: Option<Verdict>,
-    /// Whether the rule was judged (passed or failed) at all.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    relevant: Option<bool>,
-    /// What the rule's rationale should say, decided by a judge. Needs
-    /// rationales on for the rule.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    rationale: Option<String>,
+impl<'de> Deserialize<'de> for Expectation {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let mut fields = serde_json::Map::<String, serde_json::Value>::deserialize(deserializer)?;
+        let rule = fields
+            .remove("rule")
+            .ok_or_else(|| D::Error::missing_field("rule"))?;
+        let rule = RuleName::deserialize(rule).map_err(D::Error::custom)?;
+        if fields.len() != 1 {
+            return Err(D::Error::custom(format!(
+                "an expectation about rule {rule:?} gives exactly one of `result`, `relevant` \
+                 and `rationale`"
+            )));
+        }
+        let ask = Ask::deserialize(serde_json::Value::Object(fields))
+            .map_err(|e| D::Error::custom(format!("an expectation about rule {rule:?}: {e}")))?;
+        Ok(Expectation { rule, ask })
+    }
+}
+
+impl Serialize for Expectation {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::{Error as _, SerializeMap as _};
+        let ask = match serde_json::to_value(&self.ask).map_err(S::Error::custom)? {
+            serde_json::Value::Object(ask) => ask,
+            other => return Err(S::Error::custom(format!("an ask wrote {other}, not a key"))),
+        };
+        let mut map = serializer.serialize_map(Some(1 + ask.len()))?;
+        map.serialize_entry("rule", &self.rule)?;
+        for (key, value) in &ask {
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
 }
 
 impl JsonSchema for Expectation {
     fn schema_name() -> std::borrow::Cow<'static, str> {
-        RawExpectation::schema_name()
+        "Expectation".into()
     }
 
+    /// [`Ask`]'s schema (one object per key, exactly one key each), with
+    /// `rule` added to every one of them.
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        RawExpectation::json_schema(generator)
-    }
-}
-
-impl TryFrom<RawExpectation> for Expectation {
-    type Error = String;
-
-    fn try_from(raw: RawExpectation) -> std::result::Result<Self, String> {
-        let ask = match (raw.result, raw.relevant, raw.rationale) {
-            (Some(result), None, None) => Ask::Result(result),
-            (None, Some(relevant), None) => Ask::Relevant(relevant),
-            (None, None, Some(text)) => Ask::Rationale(ExpectationText::try_from(text)?),
-            _ => {
-                return Err(format!(
-                    "an expectation about rule {:?} gives exactly one of `result`, `relevant` \
-                     and `rationale`",
-                    raw.rule
-                ))
-            }
-        };
-        Ok(Expectation {
-            rule: raw.rule,
-            ask,
-        })
-    }
-}
-
-impl From<Expectation> for RawExpectation {
-    fn from(expectation: Expectation) -> Self {
-        let mut raw = RawExpectation {
-            rule: expectation.rule,
-            result: None,
-            relevant: None,
-            rationale: None,
-        };
-        match expectation.ask {
-            Ask::Result(verdict) => raw.result = Some(verdict),
-            Ask::Relevant(relevant) => raw.relevant = Some(relevant),
-            Ask::Rationale(text) => raw.rationale = Some(text.into()),
+        let rule = generator.subschema_for::<RuleName>();
+        let mut schema = Ask::json_schema(generator);
+        let branches = schema
+            .get_mut("oneOf")
+            .and_then(serde_json::Value::as_array_mut)
+            .expect("an externally tagged enum's schema is a oneOf");
+        for branch in branches {
+            let branch = branch.as_object_mut().expect("each ask is an object");
+            branch
+                .get_mut("properties")
+                .and_then(serde_json::Value::as_object_mut)
+                .expect("each ask has its key's property")
+                .insert("rule".to_string(), rule.clone().into());
+            branch
+                .get_mut("required")
+                .and_then(serde_json::Value::as_array_mut)
+                .expect("each ask requires its key")
+                .insert(0, "rule".into());
         }
-        raw
+        schema.insert(
+            "description".to_string(),
+            "One expectation about one rule: `rule`, and exactly one of `result`, `relevant` \
+             and `rationale`."
+                .into(),
+        );
+        schema
     }
 }
 
@@ -183,16 +187,18 @@ impl Verdict {
     }
 }
 
-/// What an expectation asks; a report writes it as the case file does
-/// (`{"result": "fail"}`).
+/// What an expectation asks: exactly one key, written as a case file and a
+/// report write it (`{"result": "fail"}`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Ask {
-    /// `result:`.
+    /// The rule was judged and passed or failed. A rule that was not judged
+    /// fails this expectation.
     Result(Verdict),
-    /// `relevant:`.
+    /// Whether the rule was judged (passed or failed) at all.
     Relevant(bool),
-    /// `rationale:`.
+    /// What the rule's rationale should say, decided by a judge. Needs
+    /// rationales on for the rule.
     Rationale(ExpectationText),
 }
 
@@ -451,6 +457,12 @@ mod tests {
                 "expect: [{rule: no-raw-sql, result: pass}]",
                 "not a rule name",
             ),
+            ("expect: [{rule: r, result: null}]", "null"),
+            ("expect: [{rule: r, relevant: null}]", "null"),
+            ("expect: [{rule: r, rationale: null}]", "null"),
+            ("expect: [{rule: r, rationale: ''}]", "empty"),
+            ("expect: [{rule: r, verdict: pass}]", "verdict"),
+            ("expect: [{result: pass}]", "rule"),
         ];
         for (line, says) in bad {
             let mut fields = format!("    commit: {}\n    base: null\n", "a".repeat(40));

@@ -167,6 +167,19 @@ fn settings_resolve_cli_over_environment_over_file_over_default() {
     );
     let real = built("llmlint");
     let real = real.to_str().unwrap();
+    // The default is `llmlint` looked up on PATH: a PATH holding git's
+    // directory alone (onevcs runs git), and no llmlint, so the default is seen
+    // by name whatever the host has installed.
+    let git = format!("git{}", std::env::consts::EXE_SUFFIX);
+    let llmlint = format!("llmlint{}", std::env::consts::EXE_SUFFIX);
+    let git_only = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .find(|dir| dir.join(&git).is_file())
+        .expect("git is on PATH");
+    assert!(
+        !git_only.join(&llmlint).exists(),
+        "{} holds both git and an llmlint, so no PATH here lacks llmlint",
+        git_only.display()
+    );
     let run = |env: Option<&str>, set: Option<&str>| {
         let mut args = vec!["check"];
         let assignment = set.map(|v| format!("llmlint.bin={v}"));
@@ -178,6 +191,7 @@ fn settings_resolve_cli_over_environment_over_file_over_default() {
             Some(value) => cmd.env("LLMLINT_TEST_LLMLINT__BIN", value),
             None => cmd.env_remove("LLMLINT_TEST_LLMLINT__BIN"),
         };
+        cmd.env("PATH", &git_only);
         cmd.output().unwrap()
     };
     let out = run(Some("from-the-env"), Some(real));
@@ -194,7 +208,6 @@ fn settings_resolve_cli_over_environment_over_file_over_default() {
     );
     s.remove("llmlint-test.yaml");
     let out = run(None, None);
-    // The default, `llmlint` on PATH: absent, or some installed release.
     assert!(stderr(&out).contains("(llmlint)"), "the default: {out:?}");
 }
 

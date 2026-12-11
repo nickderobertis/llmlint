@@ -60,7 +60,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "^(instruction-not-placed|carried-not-placed|config-changed|unknown-rule-ignore):.*\\S"
+        "pattern": "^(?:(instruction-not-placed|config-changed):((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*)|carried-not-placed:((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*|(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)[^\\n]*)|unknown-rule-ignore:((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*):([A-Za-z][A-Za-z0-9_]*))$"
       },
       "default": []
     }
@@ -74,7 +74,6 @@
         "bin": {
           "description": "The llmlint binary: a path, or a name looked up on PATH.",
           "type": "string",
-          "minLength": 1,
           "pattern": "\\S",
           "default": "llmlint"
         },
@@ -96,7 +95,6 @@
         "oneharness_bin": {
           "description": "The oneharness binary: a path, or a name looked up on PATH.",
           "type": "string",
-          "minLength": 1,
           "pattern": "\\S",
           "default": "oneharness"
         },
@@ -106,7 +104,6 @@
             "string",
             "null"
           ],
-          "minLength": 1,
           "pattern": "\\S",
           "default": "claude-code"
         },
@@ -116,7 +113,6 @@
             "string",
             "null"
           ],
-          "minLength": 1,
           "pattern": "\\S",
           "default": null
         },
@@ -139,8 +135,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
-            "pattern": "^(?!\\.{1,2}$)[^/\\\\]*\\S[^/\\\\]*$"
+            "pattern": "^(?:[^/\\\\]*[^/\\\\.\\s][^/\\\\]*)$"
           },
           "default": [
             "AGENTS.md",
@@ -150,8 +145,12 @@
         "map": {
           "description": "A current file (repository-relative, `/`-separated) mapped to the\nhistorical directory it is placed in (`\"\"` or `.` for the root),\noverriding where moves would place it.",
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
+          "additionalProperties": false,
+          "patternProperties": {
+            "^(?:(?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*)$": {
+              "type": "string",
+              "pattern": "^(?:(?:(?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*|\\.(?:/\\.?)*)?)$"
+            }
           },
           "default": {}
         },

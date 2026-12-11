@@ -519,8 +519,9 @@ fn the_installer_refuses_a_pin_that_is_not_a_release_version() {
 }
 
 /// The installer's argument names which pin to install, and only the tier's
-/// two justfile pins and llmlint-test's `oneharness-version` are installable — any other name is refused before anything
-/// is read, created or fetched. Offline, like the pin check above.
+/// two justfile pins and llmlint-test's `oneharness-version` are installable —
+/// any other name is refused before anything is read, created or fetched.
+/// Offline, like the pin check above.
 #[cfg(unix)]
 #[test]
 fn the_installer_refuses_a_pin_name_it_does_not_install() {
@@ -572,4 +573,72 @@ fn the_installer_refuses_a_pin_name_it_does_not_install() {
         "{err}"
     );
     assert!(!root.path().join(".dev").exists(), "nothing created");
+}
+
+/// llmlint-test's pin is read from `llmlint-test/oneharness-version`: the
+/// release it names selects that release's install, which an existing one at
+/// the pin satisfies, so this stays offline. A pin in that file that is not a
+/// release version is refused naming the file.
+#[cfg(unix)]
+#[test]
+fn the_installer_reads_llmlint_tests_pin_from_its_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("install-oneharness.sh");
+    let root = TempDir::new().unwrap();
+    let dir = root.path().join("tests/real-oneharness");
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy(&script, dir.join("install-oneharness.sh")).unwrap();
+    fs::create_dir_all(root.path().join("llmlint-test")).unwrap();
+    // The justfile's pins name other releases: the file's pin is the one read.
+    fs::write(
+        root.path().join("justfile"),
+        "oneharness-cli-version := \"0.18.0\"\n",
+    )
+    .unwrap();
+    let install = |version: &str| {
+        let bin = root
+            .path()
+            .join(format!(".dev/oneharness-cli-{version}/bin/oneharness"));
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::write(
+            &bin,
+            format!("#!/usr/bin/env bash\necho \"oneharness {version}\"\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    };
+    let wanted = install("0.37.0");
+    install("0.18.0");
+    let run = || {
+        std::process::Command::new("bash")
+            .arg(dir.join("install-oneharness.sh"))
+            .arg("llmlint-test-oneharness-version")
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        root.path().join("llmlint-test/oneharness-version"),
+        "0.37.0\n",
+    )
+    .unwrap();
+    let out = run();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        wanted.display().to_string()
+    );
+
+    fs::write(
+        root.path().join("llmlint-test/oneharness-version"),
+        "latest\n",
+    )
+    .unwrap();
+    let out = run();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        err.contains("llmlint-test/oneharness-version is 'latest', not a release version"),
+        "{err}"
+    );
 }

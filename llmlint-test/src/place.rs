@@ -17,15 +17,16 @@ use serde::Serialize;
 
 use crate::carry::{Carried, CarrySet, How, Kind};
 use crate::error::{Error, Result};
-use crate::names::{FileName, RepoDir, RepoFile, WarningKind};
+use crate::names::{CarriedFile, FileName, NoticeKey, RepoDir, RepoFile, WarningKey};
 use crate::repo::{slash, touched, Repo};
 
-/// Something a case's preparation noticed. A warning fails the case under
-/// `--deny-warnings` unless acknowledged; a notice never does.
+/// Something a case's preparation noticed, under its stable key: a
+/// [`WarningKey`], which fails the case under `--deny-warnings` unless
+/// acknowledged, or a [`NoticeKey`], which never does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, schemars::JsonSchema)]
-pub struct Note {
-    /// The stable key `acknowledge` accepts (`instruction-not-placed:<path>`).
-    pub key: String,
+pub struct Note<K> {
+    /// The stable key (`instruction-not-placed:<path>`).
+    pub key: K,
     /// What happened and why.
     pub message: String,
 }
@@ -64,9 +65,9 @@ pub struct Plan {
     /// Every carried file placed, in carry order.
     pub placements: Vec<Placement>,
     /// Warnings, unacknowledged and acknowledged alike.
-    pub warnings: Vec<Note>,
+    pub warnings: Vec<Note<WarningKey>>,
     /// Notices.
-    pub notices: Vec<Note>,
+    pub notices: Vec<Note<NoticeKey>>,
     /// Paths the commit changes whose change is left out of the judged tree.
     pub exclude: BTreeSet<RepoFile>,
     /// Every path the commit changes.
@@ -236,10 +237,10 @@ fn follow(
     Ok(out)
 }
 
-fn not_placed_kind(kind: Kind) -> WarningKind {
+fn not_placed_key(kind: Kind, current: &RepoFile) -> WarningKey {
     match kind {
-        Kind::Instruction => WarningKind::InstructionNotPlaced,
-        _ => WarningKind::CarriedNotPlaced,
+        Kind::Instruction => WarningKey::InstructionNotPlaced(current.clone()),
+        _ => WarningKey::CarriedNotPlaced(CarriedFile::Repo(current.clone())),
     }
 }
 
@@ -268,8 +269,12 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
         if rules.ignored(&path) {
             continue;
         }
+        let file = CarriedFile::try_from(path.as_str()).map_err(|reason| Error::Repository {
+            repo: repo.root.clone(),
+            reason,
+        })?;
         plan.warnings.push(Note {
-            key: WarningKind::CarriedNotPlaced.key(&path).to_string(),
+            key: WarningKey::CarriedNotPlaced(file),
             message: format!(
                 "{} {} is not carried: {}",
                 unreachable.kind.noun(),
@@ -297,7 +302,7 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
     let mut taken: HashMap<RepoFile, RepoFile> = HashMap::new();
     let mut not_placed = |plan: &mut Plan, file: &Carried, why: String| {
         plan.warnings.push(Note {
-            key: not_placed_kind(file.kind).key(&file.current).to_string(),
+            key: not_placed_key(file.kind, &file.current),
             message: format!(
                 "{} {} is not carried: {why}.{} Map it to a historical directory with \
                  instructions.map, or leave it out with instructions.ignore.",
@@ -378,6 +383,8 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
             pending.entry(file.current.clone()).or_default().push(file);
         }
     }
+    // Files left out with the config that loads them, down the chain.
+    let mut left_out: BTreeSet<RepoFile> = BTreeSet::new();
     loop {
         let ready: Vec<RepoFile> = pending
             .iter()
@@ -402,8 +409,9 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
                         Some(config_at) => {
                             targets.insert(resolve_reference(parent(config_at), reference));
                         }
-                        // A config the settings leave out takes its files with it.
-                        None if rules.ignored(config) => {}
+                        // A config the settings leave out takes its files with it,
+                        // and so does each file left out that way.
+                        None if rules.ignored(config) || left_out.contains(config) => {}
                         None => {
                             unplaced.insert(config);
                         }
@@ -412,7 +420,9 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
             }
             let file = refs[0];
             if targets.is_empty() {
-                if !unplaced.is_empty() {
+                if unplaced.is_empty() {
+                    left_out.insert(current);
+                } else {
                     let configs: Vec<&str> = unplaced.into_iter().collect();
                     not_placed(
                         &mut plan,
@@ -477,7 +487,7 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
             if *kind != Kind::Instruction {
                 plan.exclude.insert(path.clone());
                 plan.warnings.push(Note {
-                    key: WarningKind::ConfigChanged.key(&path).to_string(),
+                    key: WarningKey::ConfigChanged(path.clone()),
                     message: format!(
                         "commit {} changes {path}, where today's {} is placed; the rules under \
                          test are today's, so it stays at today's version and the commit's \
@@ -490,7 +500,7 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
         } else if config_names.contains(name) {
             plan.exclude.insert(path.clone());
             plan.warnings.push(Note {
-                key: WarningKind::ConfigChanged.key(&path).to_string(),
+                key: WarningKey::ConfigChanged(path.clone()),
                 message: format!(
                     "commit {} changes {path}, a config today's checkout does not carry there; \
                      the rules under test are today's, so it is left out of the judged tree and \
@@ -501,7 +511,7 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
         }
         if instruction_names.contains(name) {
             plan.notices.push(Note {
-                key: format!("instruction-changed:{path}"),
+                key: NoticeKey::InstructionChanged(path.clone()),
                 message: format!(
                     "commit {} changes the instruction file {path}; the judged tree keeps the \
                      commit's version, so a rule about that change is judged on the change \

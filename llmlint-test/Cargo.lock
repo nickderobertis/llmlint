@@ -981,6 +981,7 @@ dependencies = [
  "globset",
  "ignore",
  "onevcs",
+ "regex",
  "schemars",
  "serde",
  "serde-saphyr 3.0.0",

@@ -730,6 +730,20 @@ fn a_malformed_harness_configuration_report_fails_with_nothing_on_stdout() {
             "{reply}: {msg}"
         );
     }
+    // A config file that is not an absolute path is refused, naming it, for
+    // both the digest and the JSON report that lists the files.
+    for format in ["human", "json"] {
+        let msg = failure(fingerprint(&p).args(["--format", format]).env(
+            "LLMLINT_MOCK_CONFIG_REPLY",
+            r#"{"config_files": ["environment", "harness/oneharness.toml"]}"#,
+        ));
+        assert!(
+            msg.contains(
+                "reported the config file \"harness/oneharness.toml\", which is not an absolute path"
+            ),
+            "{format}: {msg}"
+        );
+    }
     // A domain entry of the wrong shape is refused, naming the entry, rather
     // than hashed as whatever it happened to hold.
     for (reply, entry) in [

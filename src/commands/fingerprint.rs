@@ -67,22 +67,32 @@ pub fn run(args: FingerprintArgs) -> Result<i32> {
     Ok(0)
 }
 
-/// The files `oneharness config` reports it read, as absolute paths: its
-/// `config_files` list less the `environment` pseudo-entry (the `ONEHARNESS_*`
-/// overrides, which are no file).
-fn oneharness_files(report: &Value) -> Vec<String> {
-    report
+/// The files `oneharness config` reports it read: its `config_files` list less
+/// the `environment` pseudo-entry (the `ONEHARNESS_*` overrides, which are no
+/// file). Each is an absolute path, as oneharness reports a file it read; one
+/// that is not is refused, never passed on as a path a reader would resolve
+/// against its own directory. (That the list holds strings is checked where the
+/// report is read.)
+fn oneharness_files(report: &Value) -> Result<Vec<String>> {
+    let files = report
         .get("config_files")
         .and_then(Value::as_array)
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|f| *f != "environment")
-                .map(str::to_string)
-                .collect()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|f| *f != "environment");
+    files
+        .map(|file| {
+            if Path::new(file).is_absolute() {
+                Ok(file.to_string())
+            } else {
+                Err(Error::HarnessConfig(format!(
+                    "`oneharness config` reported the config file {file:?}, which is not an \
+                     absolute path; upgrade oneharness"
+                )))
+            }
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// Resolve the judge a `lint` with `args` would run and digest it.
@@ -121,7 +131,7 @@ fn compute(args: crate::cli::LintArgs) -> Result<(String, Vec<String>)> {
     let oh_version = client.check_min_version()?;
     oneharness::Client::check_layered_config_version(&oh_version, oh_files.len())?;
     let oh_config = client.resolved_config(&cwd, &oh_files)?;
-    let oneharness_files = oneharness_files(&oh_config);
+    let oneharness_files = oneharness_files(&oh_config)?;
 
     // The llmlint side: the effective config, with each default made explicit
     // (so a changed built-in default reads as a change, and a setting spelled

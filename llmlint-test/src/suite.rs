@@ -15,7 +15,7 @@ use crate::cases::{self, Ask, Case, Loaded};
 use crate::error::{Error, Result};
 use crate::judge;
 use crate::llmlint::{LintOutcome, LintReport, Llmlint, ReportWarning, RuleResult, Today};
-use crate::names::{CaseName, CommitId, NonBlank, WarningKey, WarningKind};
+use crate::names::{CaseName, CommitId, NonBlank, WarningKey};
 use crate::place::{self, Plan, Rules};
 use crate::repo::{slash, Repo};
 use crate::report::{
@@ -364,7 +364,7 @@ fn prepare_and_run(
     report.placements = plan.placements.clone();
     report.notices = plan.notices.clone();
     let accepted = acknowledged(shared, case);
-    let mut warnings: Vec<(String, String)> = plan
+    let mut warnings: Vec<(WarningKey, String)> = plan
         .warnings
         .iter()
         .map(|w| (w.key.clone(), w.message.clone()))
@@ -386,7 +386,7 @@ fn prepare_and_run(
     report.warnings = warnings
         .into_iter()
         .map(|(key, message)| Warning {
-            acknowledged: accepted.contains(key.as_str()),
+            acknowledged: accepted.contains(&key),
             key,
             message,
         })
@@ -404,7 +404,7 @@ fn in_snapshot(
     rules: &Rules,
     snapshot: &mut Snapshot,
     report: &mut CaseReport,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<(WarningKey, String)>> {
     let applied = place::apply(snapshot, commit, plan, rules)?;
     report.timings.place = applied.place_secs;
     report.timings.apply = applied.apply_secs;
@@ -428,9 +428,10 @@ fn in_snapshot(
         .iter()
         .map(|warning| match warning {
             ReportWarning::UnknownRuleIgnore { path, line, rule } => (
-                WarningKind::UnknownRuleIgnore
-                    .key(&format!("{path}:{rule}"))
-                    .to_string(),
+                WarningKey::UnknownRuleIgnore {
+                    path: path.clone(),
+                    rule: rule.clone(),
+                },
                 format!(
                     "{path}:{line} ignores rule {rule:?}, which no config llmlint loads at this \
                      commit declares; the ignore suppresses nothing"

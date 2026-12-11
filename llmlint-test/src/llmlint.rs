@@ -146,8 +146,9 @@ pub enum ReportWarning {
         path: RepoFile,
         /// The directive's line, counted from 1.
         line: std::num::NonZeroU64,
-        /// The undeclared rule, as the directive writes it.
-        rule: NonBlank,
+        /// The undeclared rule, as the directive writes it: llmlint warns
+        /// only of a well-formed rule name.
+        rule: RuleName,
     },
 }
 

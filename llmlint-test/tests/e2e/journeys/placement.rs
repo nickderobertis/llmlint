@@ -910,3 +910,110 @@ fn warning(case: &Value, key: &str) -> String {
         .unwrap()
         .to_string()
 }
+
+/// `pkg/`'s config loads `./rules/base.yml`, which loads `./more/extra.yml`
+/// in turn: each rules file is placed only once the file loading it is, from
+/// where that one went.
+const CHAIN_CONFIG: &str =
+    "version: 1\nfiles:\n  include: [\"**\"]\nplugins:\n  - ./rules/base.yml\n";
+const CHAIN_BASE: &str = "plugins:\n  - ./more/extra.yml\nrules:\n  \
+     - { name: base_rule, description: \"Base, today.\" }\n";
+const CHAIN_EXTRA: &str = "rules:\n  - { name: extra_rule, description: \"Extra, today.\" }\n";
+
+#[test]
+fn a_rules_file_another_rules_file_loads_goes_where_its_loader_went() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("pkg/llmlint.yml", CHAIN_CONFIG)
+        .write(
+            "pkg/rules/base.yml",
+            "rules:\n  - { name: base_rule, description: \"Base, at first.\" }\n",
+        )
+        .write("pkg/x.rs", "fn x() {}\n");
+    s.commit("chore: start");
+    s.write("pkg/x.rs", "fn x() { y(); }\n");
+    let in_pkg = s.commit("feat: call y");
+    // After the commit: `pkg/` is renamed `lib/`, and the loaded rules file
+    // gains a rules file of its own, which did not exist at the commit.
+    s.git(&["mv", "pkg", "lib"]);
+    s.write("lib/rules/base.yml", CHAIN_BASE)
+        .write("lib/rules/more/extra.yml", CHAIN_EXTRA);
+    s.commit("refactor: pkg is lib, with chained rules");
+    s.cases(&case_yaml(
+        &s,
+        "in-pkg",
+        &in_pkg,
+        "    expect:\n      - { rule: base_rule, result: pass }\n      \
+         - { rule: extra_rule, result: pass }\n",
+    ));
+    s.verdicts(r#"{"r": true, "base_rule": true, "extra_rule": true}"#);
+
+    let (case, tree) = run(&s, "in-pkg");
+    assert_eq!(case["status"], "passed", "{case:#}");
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
+    for (current, at) in [
+        ("lib/llmlint.yml", "pkg/llmlint.yml"),
+        ("lib/rules/base.yml", "pkg/rules/base.yml"),
+        ("lib/rules/more/extra.yml", "pkg/rules/more/extra.yml"),
+    ] {
+        assert_eq!(placed_at(&case, current).as_deref(), Some(at), "{case:#}");
+    }
+    assert_eq!(tree["pkg/rules/more/extra.yml"], CHAIN_EXTRA);
+    assert_eq!(tree["pkg/rules/base.yml"], CHAIN_BASE);
+    let prompt = s.prompts()[0]["system"].as_str().unwrap().to_string();
+    assert!(prompt.contains("Extra, today."), "{prompt}");
+    assert!(prompt.contains("Base, today."), "{prompt}");
+    assert!(!prompt.contains("Base, at first."), "{prompt}");
+    // The commit's own change, and none of the carried rules files.
+    assert!(prompt.contains("+fn x() { y(); }"), "{prompt}");
+    assert!(!prompt.contains("+  - ./more/extra.yml"), "{prompt}");
+
+    // Leaving out a loader takes what it loads with it, without a warning.
+    s.write(
+        "llmlint-test.yaml",
+        "instructions:\n  ignore: [\"lib/llmlint.yml\"]\n",
+    );
+    let (_, case) = check(&s, "in-pkg", &[]);
+    assert!(
+        warning_keys(&case).is_empty(),
+        "an ignored config takes the files it loads with it: {case:#}"
+    );
+    assert!(
+        placed_at(&case, "lib/rules/more/extra.yml").is_none(),
+        "{case:#}"
+    );
+    s.write(
+        "llmlint-test.yaml",
+        "instructions:\n  ignore: [\"lib/rules/base.yml\"]\n",
+    );
+    let (_, case) = check(&s, "in-pkg", &[]);
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
+    assert!(
+        placed_at(&case, "lib/rules/more/extra.yml").is_none(),
+        "{case:#}"
+    );
+    s.remove("llmlint-test.yaml");
+
+    // A loader with no place leaves what it loads without one: each file down
+    // the chain warns, naming the file that would have loaded it.
+    let renamed = |text: &str| text.replace("_rule", "_new").replace("today", "new");
+    s.write("newpkg/llmlint.yml", CHAIN_CONFIG)
+        .write("newpkg/rules/base.yml", &renamed(CHAIN_BASE))
+        .write("newpkg/rules/more/extra.yml", &renamed(CHAIN_EXTRA));
+    s.commit("feat: newpkg, with chained rules of its own");
+    let (_, case) = check(&s, "in-pkg", &[]);
+    assert_eq!(
+        warning_keys(&case),
+        [
+            "carried-not-placed:newpkg/llmlint.yml",
+            "carried-not-placed:newpkg/rules/base.yml",
+            "carried-not-placed:newpkg/rules/more/extra.yml",
+        ],
+        "{case:#}"
+    );
+    assert!(
+        warning(&case, "carried-not-placed:newpkg/rules/more/extra.yml")
+            .contains("the config that loads it (newpkg/rules/base.yml) is not carried"),
+        "{case:#}"
+    );
+}

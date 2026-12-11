@@ -400,6 +400,100 @@ fn rationale_expectations_with_nothing_to_judge_or_a_failing_judge() {
     );
 }
 
+/// The rationale judge's answer is held to what it was asked: a run whose
+/// answer failed its schema, an answer missing an expectation, and one
+/// answering an expectation it was not asked about each error the case,
+/// naming what was wrong. llmlint's own judge answers throughout.
+#[test]
+fn a_rationale_judge_answer_that_is_not_what_was_asked_errors_the_case() {
+    let (s, _, second) = two_commits();
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &second,
+        "    expect:\n      - { rule: r, rationale: \"says b is small\" }\n      \
+         - { rule: r, rationale: \"says why\" }\n",
+    ));
+    s.verdicts(r#"{"r": {"holds": true, "rationale": "b is small"}}"#);
+    let errored = |env: &[(&str, &str)]| -> String {
+        let mut env = env.to_vec();
+        env.push(("LLMLINT_MOCK_ONLY_FOR", "e1"));
+        let (code, report) = s.json_env(&["run"], &env);
+        assert_eq!(code, 1, "{report:#}");
+        let case = case(&report, "add-b");
+        assert_eq!(case["status"], "errored", "{case:#}");
+        case["error"].as_str().unwrap().to_string()
+    };
+
+    let error = errored(&[("LLMLINT_MOCK_FAIL_SCHEMA", "1")]);
+    assert!(
+        error.starts_with("the judge's oneharness run did not complete"),
+        "{error}"
+    );
+
+    let met = r#"{"reason": "it says so", "met": true}"#;
+    let replies = s.base().join("replies.json");
+    let script = |reply: String| {
+        std::fs::write(&replies, format!("[{reply}]")).unwrap();
+        let calls = s.base().join("replies.json.calls");
+        let _ = std::fs::remove_dir_all(calls);
+    };
+    let replies_env = replies.to_str().unwrap();
+    script(format!(r#"{{"e1": {met}}}"#));
+    let error = errored(&[("LLMLINT_MOCK_REPLIES", replies_env)]);
+    assert_eq!(
+        error,
+        "the judge's answer has no `met` and `reason` for e2 (rule r)"
+    );
+
+    script(format!(r#"{{"e1": {met}, "e2": {met}, "e3": {met}}}"#));
+    let error = errored(&[("LLMLINT_MOCK_REPLIES", replies_env)]);
+    assert_eq!(
+        error,
+        "the judge's answer has items it was not asked about (e3); it was asked about e1, e2"
+    );
+
+    // Answered as asked, the same case passes.
+    script(format!(r#"{{"e1": {met}, "e2": {met}}}"#));
+    let (code, report) = s.json_env(
+        &["run"],
+        &[
+            ("LLMLINT_MOCK_REPLIES", replies_env),
+            ("LLMLINT_MOCK_ONLY_FOR", "e1"),
+        ],
+    );
+    assert_eq!(code, 0, "{report:#}");
+}
+
+/// The mock's record of the judged tree is all of it or nothing: a file it
+/// cannot read stops the mock (exit 2, naming it) rather than leaving the file
+/// out of a record a journey would read as the tree.
+#[cfg(unix)]
+#[test]
+fn the_mock_refuses_a_tree_it_cannot_record() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Sandbox::new();
+    s.write("sealed.txt", "x\n");
+    let sealed = s.root().join("sealed.txt");
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&sealed).is_ok() {
+        // Run as root, which reads any file: nothing here can be unreadable.
+        return;
+    }
+    let mut cmd = std::process::Command::new(built("llmlint-mock-oneharness"));
+    cmd.args(["run", "--format", "json", "--cwd"]).arg(s.root());
+    s.wire(&mut cmd);
+    let out = cmd.output().unwrap();
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(code(&out), 2, "{out:?}");
+    assert!(
+        stderr(&out).contains("mock: LLMLINT_MOCK_TREELOG: reading ")
+            && stderr(&out).contains("sealed.txt"),
+        "{out:?}"
+    );
+    assert!(out.stdout.is_empty(), "{out:?}");
+}
+
 #[test]
 fn the_rationale_judge_reads_the_harness_a_fallback_ran_and_no_other() {
     let (s, _, second) = two_commits();

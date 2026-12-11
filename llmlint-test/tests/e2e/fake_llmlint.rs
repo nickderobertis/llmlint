@@ -59,6 +59,17 @@ fn main() -> ExitCode {
         .args(&args)
         .output()
         .expect("the real llmlint runs");
+    // Only a call that prints the report a journey breaks is edited: a lint
+    // run, `config --sources`, `fingerprint --format`. Others (`lint --help`,
+    // say) pass through as the real llmlint printed them.
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    let reports = match first {
+        "lint" => has("--diff"),
+        "config" => has("--sources"),
+        "fingerprint" => has("--format"),
+        _ => false,
+    };
+    let first = if reports { first } else { "" };
     // The field to take away, and what (if anything) stands in its place.
     let malformed = || Some(Value::String("not a list".to_string()));
     let change = match (lacks.as_str(), first) {
@@ -77,50 +88,78 @@ fn main() -> ExitCode {
         ("rules-malformed", "lint") => Some(("rules", malformed())),
         _ => None,
     };
+    // Every edit a journey asks for is made, or the stand-in fails naming
+    // why: a report it could not edit passed on as it was would let a journey
+    // pass against the real llmlint's output instead.
+    let edit = |stdout: &[u8], how: &dyn Fn(&mut serde_json::Map<String, Value>) -> bool| {
+        let mut report = match serde_json::from_slice::<Value>(stdout) {
+            Ok(Value::Object(report)) => report,
+            other => {
+                eprintln!("fake-llmlint: {lacks}: the real llmlint's output is not a JSON object: {other:?}");
+                std::process::exit(99);
+            }
+        };
+        if !how(&mut report) {
+            eprintln!("fake-llmlint: {lacks}: the real llmlint's report has nothing to edit");
+            std::process::exit(99);
+        }
+        serde_json::to_vec(&Value::Object(report)).expect("a JSON object serializes")
+    };
     let mut stdout = out.stdout.clone();
     if let Some((key, replacement)) = change {
-        if let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&out.stdout) {
-            map.remove(key);
-            if let Some(value) = replacement {
+        stdout = edit(&stdout, &|map| {
+            let had = map.remove(key).is_some();
+            if let Some(value) = replacement.clone() {
                 map.insert(key.to_string(), value);
             }
-            stdout = serde_json::to_vec(&Value::Object(map)).expect("JSON");
-        }
+            had
+        });
     }
+    let first_of = |map: &mut serde_json::Map<String, Value>, key: &str| -> Option<Value> {
+        map.get(key)?.as_array()?.first().cloned()
+    };
     if lacks == "local-files-relative" && first == "config" {
-        if let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&stdout) {
-            if let Some(Value::Array(files)) = map.get_mut("local_files") {
-                if let Some(Value::Object(file)) = files.first_mut() {
-                    file.insert("path".into(), Value::String("llmlint.yml".into()));
-                }
-            }
-            stdout = serde_json::to_vec(&Value::Object(map)).expect("JSON");
-        }
+        stdout = edit(&stdout, &|map| {
+            let Some(Value::Object(mut file)) = first_of(map, "local_files") else {
+                return false;
+            };
+            file.insert("path".into(), Value::String("llmlint.yml".into()));
+            map["local_files"][0] = Value::Object(file);
+            true
+        });
     }
     if lacks == "rules-bad-name" && first == "lint" {
-        if let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&stdout) {
-            if let Some(Value::Array(rules)) = map.get_mut("rules") {
-                if let Some(Value::Object(rule)) = rules.first_mut() {
-                    rule.insert("name".into(), Value::String("not a rule".into()));
-                }
-            }
-            stdout = serde_json::to_vec(&Value::Object(map)).expect("JSON");
-        }
+        stdout = edit(&stdout, &|map| {
+            let Some(Value::Object(mut rule)) = first_of(map, "rules") else {
+                return false;
+            };
+            rule.insert("name".into(), Value::String("not a rule".into()));
+            map["rules"][0] = Value::Object(rule);
+            true
+        });
     }
     if lacks == "rules-duplicate" && first == "lint" {
-        if let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&stdout) {
-            if let Some(Value::Array(rules)) = map.get_mut("rules") {
-                if let Some(rule) = rules.first().cloned() {
-                    rules.push(rule);
-                }
-            }
-            stdout = serde_json::to_vec(&Value::Object(map)).expect("JSON");
-        }
+        stdout = edit(&stdout, &|map| {
+            let Some(rule) = first_of(map, "rules") else {
+                return false;
+            };
+            map["rules"]
+                .as_array_mut()
+                .expect("rules is the list first_of read")
+                .push(rule);
+            true
+        });
     }
     std::io::stdout().write_all(&stdout).expect("write");
     std::io::stderr().write_all(&out.stderr).expect("write");
     if lacks == "lint-exit-3" && first == "lint" {
         return ExitCode::from(3);
     }
-    ExitCode::from(out.status.code().unwrap_or(1) as u8)
+    match out.status.code() {
+        Some(code) => ExitCode::from(code as u8),
+        None => fail(
+            99,
+            &format!("fake-llmlint: the real llmlint was killed: {}", out.status),
+        ),
+    }
 }

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cases::Ask;
 use crate::llmlint::LintOutcome;
-use crate::names::{CaseName, CommitId, RuleName};
+use crate::names::{CaseName, CommitId, NoticeKey, RuleName, WarningKey};
 use crate::place::{Note, Placement};
 use crate::validate::Refusal;
 
@@ -49,7 +49,7 @@ pub enum Ending {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Warning {
     /// The key `acknowledge` accepts.
-    pub key: String,
+    pub key: WarningKey,
     /// What happened.
     pub message: String,
     /// Accepted by `acknowledge`: reported, never failing.
@@ -123,7 +123,7 @@ pub struct CaseReport {
     /// Warnings, acknowledged or not.
     pub warnings: Vec<Warning>,
     /// Notices, which never fail anything.
-    pub notices: Vec<Note>,
+    pub notices: Vec<Note<NoticeKey>>,
     /// Where each carried file was placed.
     pub placements: Vec<Placement>,
     /// Every expectation, in the case's order.

@@ -33,6 +33,8 @@ case "$pin" in
       echo "                    Restore the line: $pin := \"<version>\"" >&2
       exit 1
     fi
+    source="$ROOT/justfile"
+    example="$pin := \"0.14.0\""
     ;;
   llmlint-test-oneharness-version)
     version="$(head -n1 llmlint-test/oneharness-version 2>/dev/null | tr -d '[:space:]' || true)"
@@ -41,6 +43,8 @@ case "$pin" in
       echo "                    Restore the file with one line, a release such as 0.37.0" >&2
       exit 1
     fi
+    source="$ROOT/llmlint-test/oneharness-version"
+    example="0.37.0"
     ;;
   *)
     echo "install-oneharness: '$pin' is not a pin this script installs" >&2
@@ -51,8 +55,8 @@ esac
 # The pin names a directory this script deletes and rebuilds, so it must be a
 # plain release version: digits and dots, never a path.
 if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then
-  echo "install-oneharness: $pin in $ROOT/justfile is '$version', not a release version" >&2
-  echo "                    Set it to one like: $pin := \"0.14.0\"" >&2
+  echo "install-oneharness: $pin in $source is '$version', not a release version" >&2
+  echo "                    Set it to one like: $example" >&2
   exit 1
 fi
 
