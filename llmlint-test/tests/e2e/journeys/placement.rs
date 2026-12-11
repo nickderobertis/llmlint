@@ -393,6 +393,7 @@ fn a_symlinked_claude_md_is_carried_as_a_symlink() {
 /// A discovered config that is a symlink keeps its discovered name and stays
 /// a symlink, and the file it links to is carried beside it, so llmlint finds
 /// the config in the snapshot and reads today's rules through the link.
+#[cfg(unix)]
 #[test]
 fn a_symlinked_config_is_carried_as_a_symlink_to_todays_rules() {
     let s = Sandbox::new();
