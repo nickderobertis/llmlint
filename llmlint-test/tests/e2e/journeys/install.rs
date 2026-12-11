@@ -234,6 +234,11 @@ impl Forge {
         self.dir.path()
     }
 
+    /// Stop serving `path`: a request for it answers 404.
+    fn drop_path(&self, path: &str) -> Vec<u8> {
+        self.files.lock().unwrap().remove(path).unwrap()
+    }
+
     fn put(&self, path: &str, body: &[u8]) {
         self.files
             .lock()
@@ -319,6 +324,19 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
         "{said}"
     );
     forge.put(&format!("/sums/{}/{}.sha256", forge.tag, forge.stem), &good);
+
+    // A release-list page that fails to download refuses the install,
+    // whether it is the first page or one after a page that was read.
+    for page in [PAGE_2, LIST] {
+        let body = forge.drop_path(page);
+        let to = forge.path().join("unlisted");
+        let said = refused(&forge.install(&to, &["--package", "llmlint-test"]), &to);
+        assert!(
+            said.contains("could not query the release list"),
+            "{page}: {said}"
+        );
+        forge.put(page, &body);
+    }
 
     // A list with no llmlint-test release says so, and how to pick one.
     forge.put(
