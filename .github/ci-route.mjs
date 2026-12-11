@@ -48,7 +48,9 @@ export function memberRoot(workspace, member) {
 // nearest directory at or above the project's root whose Cargo.toml declares
 // `[workspace]`. Its members are that manifest's `members` plus the root package
 // ("."), each mapped to the project rooted at the member (or at its `src/`, as
-// the root llmlint package is).
+// the root llmlint package is), else to the project owning it as Nx does: the
+// deepest project root above it, within the workspace (a helper crate inside a
+// project's tree, like llmlint-test/budgets, is that project's).
 function supplyChains(cwd, nodes) {
   const byRoot = new Map(Object.entries(nodes).map(([name, node]) => [node.data.root, name]));
   const chains = [];
@@ -64,7 +66,11 @@ function supplyChains(cwd, nodes) {
     }
     const members = [...new Set(['.', ...(manifest.workspace.members ?? [])])].map((m) => {
       const memberDir = memberRoot(dir, m);
-      const project = byRoot.get(memberDir) ?? byRoot.get(posix.join(memberDir, 'src'));
+      let project = byRoot.get(memberDir) ?? byRoot.get(posix.join(memberDir, 'src'));
+      for (let up = memberDir; !project && up !== dir && up !== '.' && up !== '';) {
+        up = posix.dirname(up);
+        project = byRoot.get(up);
+      }
       if (!project) throw new Error(`Cargo workspace member ${memberDir} (${dir}/Cargo.toml) is no Nx project`);
       return project;
     });
