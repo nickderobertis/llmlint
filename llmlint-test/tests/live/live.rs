@@ -92,8 +92,8 @@ fn a_planted_violation_is_caught_by_the_real_judge_and_explained() {
     write(
         repo,
         "llmlint.yml",
-        "version: 1\nfiles:\n  include: [\"src/**\"]\nrationales: true\nrules:\n  \
-         - name: no_unwrap\n    description: \"Library code never calls `unwrap()` or \
+        "version: 1\nfiles:\n  include: [\"src/**\"]\nrationales: true\nagents:\n  \
+         judge:\n    harness: claude-code\nrules:\n  - name: no_unwrap\n    agent: judge\n    description: \"Library code never calls `unwrap()` or \
          `expect()`; it returns errors to the caller. Fails when the change adds such a call \
          under src/.\"\n",
     );
