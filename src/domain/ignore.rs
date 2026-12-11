@@ -112,6 +112,18 @@ pub enum UnknownRules {
     Warn,
 }
 
+impl std::str::FromStr for UnknownRules {
+    type Err = String;
+
+    /// Parse a CLI or environment spelling through the same serde names the
+    /// config file reads, so the three layers accept exactly one set of words.
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        use serde::Deserialize as _;
+        let words = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(value.trim());
+        UnknownRules::deserialize(words).map_err(|e| e.to_string())
+    }
+}
+
 /// One directive naming a rule no loaded config declares, recorded under
 /// [`UnknownRules::Warn`] rather than failing the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,16 +164,20 @@ pub fn validate_with(text: &str, known_rules: &BTreeSet<&str>, policy: UnknownRu
             continue;
         };
 
-        let (messages, rules, undeclared) = check_body(body, known_rules, kind, policy);
+        let (messages, mut rules, undeclared) = check_body(body, known_rules, kind, policy);
         for message in messages {
             problems.push(Problem { line, message });
         }
-        for rule in undeclared {
+        for rule in &undeclared {
             unknown.push(UnknownRuleIgnore {
                 line,
                 rule: rule.to_string(),
             });
         }
+        // An undeclared rule a warned directive names still pairs its blocks:
+        // it suppresses nothing, but an unclosed, unmatched or reopened block is
+        // malformed whatever rule it names.
+        rules.extend(undeclared);
 
         match kind {
             Kind::Line | Kind::File => {}
@@ -507,6 +523,33 @@ mod tests {
             .iter()
             .any(|p| p.line == 1 && p.message.contains("unknown rule")));
         assert_eq!(validate(text, &rules), strict.problems);
+    }
+
+    #[test]
+    fn warn_still_pairs_the_blocks_of_an_undeclared_rule() {
+        let text = "// llmlint: ignore-block[gone_rule] opened\n\
+                    // llmlint: ignore-block[gone_rule] reopened\n\
+                    // llmlint: ignore-end[gone_rule]\n\
+                    // llmlint: ignore-end[gone_rule]\n\
+                    // llmlint: ignore-block[other_gone] never closed\n";
+        let scan = validate_with(text, &known(&["no_todo"]), UnknownRules::Warn);
+        let found: Vec<String> = scan
+            .problems
+            .iter()
+            .map(|p| format!("{}:{}", p.line, p.message))
+            .collect();
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert!(found[0].starts_with("2:rule \"gone_rule\" already has an open ignore-block"));
+        assert!(found[1].starts_with("4:ignore-end for rule \"gone_rule\" with no open"));
+        assert!(found[2].starts_with("5:unclosed ignore-block for rule \"other_gone\""));
+    }
+
+    #[test]
+    fn the_policy_parses_the_spellings_the_config_reads_and_names_them_otherwise() {
+        assert_eq!("error".parse(), Ok(UnknownRules::Error));
+        assert_eq!(" warn ".parse(), Ok(UnknownRules::Warn));
+        let err = "loud".parse::<UnknownRules>().unwrap_err();
+        assert!(err.contains("`error`") && err.contains("`warn`"), "{err}");
     }
 
     #[test]

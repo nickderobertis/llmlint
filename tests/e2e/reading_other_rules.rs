@@ -4,6 +4,8 @@
 //! `fingerprint --format json`. The `warnings` array is a contract with
 //! llmlint-test, whose own e2e suite reads it from this same binary.
 
+// llmlint: ignore-file[e2e_not_mocked] every journey drives the built llmlint binary as a subprocess over real temp projects; only the oneharness subprocess, the paid model boundary, is the repository's mock-oneharness fixture (AGENTS.md: "only the oneharness subprocess is stood in"), and the real oneharness is driven by the real-oneharness and live projects
+
 use super::*;
 
 /// A project whose `src/old.rs` carries an inline ignore naming `gone_rule`,
@@ -113,6 +115,39 @@ fn the_default_still_refuses_an_ignore_naming_an_undeclared_rule() {
     let out = p.lint().args(["--format", "json"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(json_report(&out)["warnings"], serde_json::json!([]));
+}
+
+#[test]
+fn warn_still_refuses_a_malformed_block_naming_an_undeclared_rule() {
+    let (p, verdicts) = project_with_a_stale_ignore();
+    p.write(
+        "src/old.rs",
+        "// llmlint: ignore-block[gone_rule] opened\n\
+         // llmlint: ignore-block[gone_rule] reopened\n\
+         fn bad() {}\n\
+         // llmlint: ignore-end[gone_rule]\n\
+         // llmlint: ignore-end[gone_rule]\n\
+         // llmlint: ignore-block[old_rule] never closed\n",
+    );
+    let out = p
+        .lint()
+        .args(["--unknown-rule-ignores", "warn", "--format", "json"])
+        .env("LLMLINT_MOCK_VERDICTS", &verdicts)
+        .env("LLMLINT_MOCK_RUNLOG", p.path().join("runs"))
+        .output()
+        .unwrap();
+    // A malformed directive is refused whatever rule it names: an exit-2
+    // boundary error before any judge runs.
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    for expected in [
+        "src/old.rs:2: rule \"gone_rule\" already has an open ignore-block at line 1",
+        "src/old.rs:5: ignore-end for rule \"gone_rule\" with no open ignore-block above it",
+        "src/old.rs:6: unclosed ignore-block for rule \"old_rule\"",
+    ] {
+        assert!(err.contains(expected), "{expected}\n{err}");
+    }
+    assert!(!p.path().join("runs").exists(), "no judge ran");
 }
 
 #[test]
@@ -226,6 +261,43 @@ fn config_sources_lists_every_local_file_the_load_read() {
     assert_eq!(svc["reference"], "../rules/svc.yml");
     assert_eq!(svc["referenced_by"], find("svc/llmlint.yml")["path"]);
     assert_eq!(listed.len(), 4, "{listed:?}");
+    assert_eq!(
+        report["config_names"],
+        serde_json::json!([
+            "llmlint.yml",
+            "llmlint.yaml",
+            ".llmlint.yml",
+            ".llmlint.yaml"
+        ])
+    );
+
+    // A config named by `--config` is listed as not discovered, with the
+    // local files it loads, and nothing nested is.
+    let out = p
+        .bare()
+        .args(["config", "--sources", "--config", "svc/llmlint.yml"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let explicit: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let explicit = explicit["local_files"].as_array().expect("local_files");
+    assert_eq!(explicit.len(), 2, "{explicit:?}");
+    let named = explicit
+        .iter()
+        .find(|f| f["kind"] == "config")
+        .expect("the named config");
+    let (abs, canon) = at("svc/llmlint.yml");
+    assert!(
+        named["path"] == abs.as_str() || named["path"] == canon.as_str(),
+        "{named}"
+    );
+    assert_eq!(named["discovered"], false);
+    let loaded = explicit
+        .iter()
+        .find(|f| f["kind"] == "plugin")
+        .expect("the rules file it loads");
+    assert_eq!(loaded["reference"], "../rules/svc.yml");
+    assert_eq!(loaded["referenced_by"], named["path"]);
 
     // Without `--sources` the report is unchanged.
     let out = p.bare().arg("config").output().unwrap();

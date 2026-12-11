@@ -40,6 +40,9 @@ pub fn run(args: ConfigArgs) -> Result<i32> {
             "local_files".into(),
             serde_json::to_value(&loaded.local_files).map_err(|e| Error::Io(e.to_string()))?,
         );
+        // The file names nested discovery looks for, so such a tool can tell a
+        // config file by its name without restating this list.
+        obj.insert("config_names".into(), configfs::CONFIG_NAMES.into());
     }
     obj.insert(
         "config".into(),

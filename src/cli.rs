@@ -313,17 +313,8 @@ pub struct LintArgs {
     /// human report, on stderr. For judging code written under other rules,
     /// such as an old commit. Overrides `LLMLINT_UNKNOWN_RULE_IGNORES` and the
     /// config `unknown_rule_ignores`.
-    #[arg(long = "unknown-rule-ignores", value_name = "MODE", value_parser = parse_unknown_rules)]
+    #[arg(long = "unknown-rule-ignores", value_name = "MODE", value_parser = str::parse::<crate::domain::ignore::UnknownRules>)]
     pub unknown_rule_ignores: Option<crate::domain::ignore::UnknownRules>,
-}
-
-/// Parse `--unknown-rule-ignores`'s value.
-fn parse_unknown_rules(value: &str) -> Result<crate::domain::ignore::UnknownRules, String> {
-    match value {
-        "error" => Ok(crate::domain::ignore::UnknownRules::Error),
-        "warn" => Ok(crate::domain::ignore::UnknownRules::Warn),
-        other => Err(format!("expected `error` or `warn`, got {other:?}")),
-    }
 }
 
 impl LintArgs {
@@ -814,7 +805,8 @@ pub struct ConfigArgs {
     /// is more direct. Adds a `local_files` list too: every local file the load
     /// read — each config (with whether it was discovered by its directory) and
     /// each local `plugins:` file (with the config that named it and the entry
-    /// as written).
+    /// as written) — and a `config_names` list, the file names nested discovery
+    /// looks for.
     #[arg(long = "sources")]
     pub sources: bool,
 
