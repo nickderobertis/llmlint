@@ -526,7 +526,8 @@ fn config_command(args: &[String]) -> i32 {
     0
 }
 
-/// Every file under `dir` (relative to `root`, `/`-separated), `.git` aside:
+/// Every file under `dir` (relative to `root`, joined by `/` from its own
+/// components, so a Unix name keeps a literal backslash), `.git` aside:
 /// a file's contents, or a symlink's target, never followed. A directory,
 /// entry, symlink or file it cannot read is an error naming it: a record
 /// missing a file would read as a tree without it.
@@ -544,18 +545,36 @@ fn record_tree(root: &Path, dir: &Path, files: &mut Map<String, Value>) -> Resul
         let rel = path
             .strip_prefix(root)
             .map_err(|_| format!("mock: {} is not under {}", path.display(), root.display()))?
-            .to_string_lossy()
-            .replace('\\', "/");
+            .components()
+            .map(|part| {
+                part.as_os_str().to_str().ok_or_else(|| {
+                    format!(
+                        "mock: LLMLINT_MOCK_TREELOG: {} is not UTF-8",
+                        path.display()
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .join("/");
         let kind = entry
             .file_type()
             .map_err(|e| failed("reading the type of", &path, e))?;
         if kind.is_symlink() {
             let target =
                 fs::read_link(&path).map_err(|e| failed("reading the symlink", &path, e))?;
-            files.insert(
-                rel,
-                json!({"symlink": target.to_string_lossy().replace('\\', "/")}),
-            );
+            let target = target.to_str().ok_or_else(|| {
+                format!(
+                    "mock: LLMLINT_MOCK_TREELOG: the target of {} is not UTF-8",
+                    path.display()
+                )
+            })?;
+            // A backslash separates only on Windows; on Unix it is part of a name.
+            let target = if cfg!(windows) {
+                target.replace('\\', "/")
+            } else {
+                target.to_string()
+            };
+            files.insert(rel, json!({ "symlink": target }));
         } else if kind.is_dir() {
             record_tree(root, &path, files)?;
         } else {

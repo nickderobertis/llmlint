@@ -120,7 +120,15 @@ impl ShownPath {
     pub fn of(base: &std::path::Path, path: &std::path::Path) -> Self {
         ShownPath(path.strip_prefix(base).map_or_else(
             |_| path.display().to_string(),
-            |relative| relative.display().to_string().replace('\\', "/"),
+            |relative| {
+                let shown = relative.display().to_string();
+                // Only Windows separates with `\`; elsewhere it is part of a name.
+                if cfg!(windows) {
+                    shown.replace('\\', "/")
+                } else {
+                    shown
+                }
+            },
         ))
     }
 }

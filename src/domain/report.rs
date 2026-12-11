@@ -69,13 +69,22 @@ pub struct RelativePath(String);
 
 impl RelativePath {
     /// `path` as a relative, `/`-separated path (`.` steps dropped), or why it
-    /// is not one.
+    /// is not one. A component that is not UTF-8 is refused rather than
+    /// converted lossily, which could name a different file or alias two.
     pub fn new(path: &std::path::Path) -> Result<Self, String> {
         use std::path::Component;
         let mut parts = Vec::new();
         for component in path.components() {
             match component {
-                Component::Normal(part) => parts.push(part.to_string_lossy()),
+                Component::Normal(part) => match part.to_str() {
+                    Some(part) => parts.push(part),
+                    None => {
+                        return Err(format!(
+                            "{} is not valid UTF-8, so it cannot be reported by name",
+                            path.display()
+                        ))
+                    }
+                },
                 Component::CurDir => {}
                 Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                     return Err(format!(
@@ -409,6 +418,15 @@ mod tests {
         assert!(ok("/abs/lib.rs").unwrap_err().contains("not a path inside"));
         assert!(ok(".").unwrap_err().contains("names no file"));
         assert!(ok("").unwrap_err().contains("names no file"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_path_refuses_a_component_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"src/bad\xff.rs"));
+        let err = RelativePath::new(path).unwrap_err();
+        assert!(err.contains("not valid UTF-8"), "{err}");
     }
 
     fn fail(name: &str, v: Vec<Violation>) -> RuleOutcome {
