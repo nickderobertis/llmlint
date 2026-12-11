@@ -42,7 +42,7 @@ test("llmlint-test's release files select its projects and the release proofs th
 
 test('a src change selects llmlint and its dependents, the llmlint-test e2e suite among them, but not llmlint-test', () => {
   assert.deepEqual(selects('src/main.rs'), [
-    'bench', 'ci-workflows', 'coverage', 'fingerprint-version', 'live', 'llmlint', 'llmlint-e2e', 'llmlint-mock-oneharness',
+    'bench', 'coverage', 'fingerprint-version', 'live', 'llmlint', 'llmlint-e2e', 'llmlint-mock-oneharness',
     'llmlint-test-e2e', 'real-oneharness', 'release-packaging', 'release-targets', 'repo-tooling', 'screenshots', 'shell-coverage', 'win-color',
   ]);
 });
