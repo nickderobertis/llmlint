@@ -64,7 +64,7 @@ fn exit_codes_say_passed_failed_or_refused_and_usage_errors() {
     for (args, says) in [
         (&["run", "nope"][..], "case filter \"nope\" selects no case; the suite's cases are: pass, fail, warned, refused"),
         (&["run", "--set", "no.such=1"][..], "setting no.such: no such setting"),
-        (&["run", "--set", "max_parallel=0"][..], "max_parallel: must be at least 1"),
+        (&["run", "--set", "max_parallel=0"][..], "setting max_parallel: invalid value: integer `0`, expected a nonzero"),
         (&["run", "--config", "missing.yaml"][..], "missing.yaml: no such settings file"),
     ] {
         let out = s.cmd(args).output().unwrap();
@@ -78,7 +78,7 @@ fn exit_codes_say_passed_failed_or_refused_and_usage_errors() {
     let out = s.cmd(&["check"]).output().unwrap();
     assert_eq!(code(&out), 2, "{out:?}");
     assert!(
-        stderr(&out).contains("commit \"abc\" is not a full commit id"),
+        stderr(&out).contains("\"abc\" is not a full commit id"),
         "{out:?}"
     );
     s.write("llmlint-tests/bad.yaml", "schema_version: 2\ncases: []\n");
@@ -217,6 +217,7 @@ fn schema_prints_the_committed_schemas() {
     }
 }
 
+// llmlint: ignore-block[e2e_not_mocked] the llmlint this journey needs is a released one older than the capability, which a test cannot install offline; a two-line script answering `--version` and `lint --help` as llmlint 0.4.12 did is the whole surface llmlint-test probes before refusing it
 #[cfg(unix)]
 #[test]
 fn an_llmlint_too_old_is_refused_naming_its_version_and_what_it_lacks() {
@@ -245,6 +246,7 @@ fn an_llmlint_too_old_is_refused_naming_its_version_and_what_it_lacks() {
     );
     assert!(s.judge_calls().is_empty());
 }
+// llmlint: ignore-end[e2e_not_mocked]
 
 #[test]
 fn an_ignore_naming_a_rule_no_config_declares_warns_until_acknowledged() {
@@ -282,4 +284,64 @@ fn an_ignore_naming_a_rule_no_config_declares_warns_until_acknowledged() {
     let (code, report) = s.json(&["run", "--deny-warnings"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["summary"]["acknowledged"], 1);
+}
+
+/// llmlint-test's lists of `llmlint lint` options (those taking a value, and
+/// those it refuses in `llmlint.args`) match the built llmlint's own
+/// `lint --help`: every option there that takes a value is listed, and every
+/// listed option exists there, so a flag llmlint adds or renames fails here.
+#[test]
+fn the_llmlint_args_option_lists_match_the_built_llmlints_lint_help() {
+    use llmlint_test::settings::{REFUSED_FLAGS, VALUE_FLAGS};
+    use std::collections::BTreeSet;
+
+    let out = std::process::Command::new(built("llmlint"))
+        .args(["lint", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let help = String::from_utf8_lossy(&out.stdout);
+    // `  -c, --config <PATH>`: each name an option line gives, and whether it
+    // requires a value (`<V>`; an optional `[<V>]` does not).
+    let mut options: BTreeSet<String> = BTreeSet::new();
+    let mut valued: BTreeSet<String> = BTreeSet::new();
+    for line in help.lines() {
+        let line = line.trim_start();
+        if !line.starts_with('-') {
+            continue;
+        }
+        let spec = line.split("  ").next().unwrap_or(line);
+        let takes_value = spec.contains(" <");
+        for name in spec.split([',', ' ']).filter(|part| part.starts_with('-')) {
+            let name = name.trim_end_matches("...").to_string();
+            options.insert(name.clone());
+            if takes_value {
+                valued.insert(name);
+            }
+        }
+    }
+    let refused: BTreeSet<String> = REFUSED_FLAGS.iter().map(|(f, _)| f.to_string()).collect();
+    let listed: BTreeSet<String> = VALUE_FLAGS.iter().map(|f| f.to_string()).collect();
+    let unlisted: Vec<&String> = valued
+        .iter()
+        .filter(|f| !listed.contains(*f) && !refused.contains(*f))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "llmlint lint options taking a value that llmlint-test's VALUE_FLAGS and \
+         REFUSED_FLAGS lack: {unlisted:?}"
+    );
+    let gone: Vec<&String> = listed
+        .union(&refused)
+        .filter(|f| !options.contains(*f))
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "options llmlint-test lists that llmlint lint no longer has: {gone:?}"
+    );
+    let not_valued: Vec<&String> = listed.iter().filter(|f| !valued.contains(*f)).collect();
+    assert!(
+        not_valued.is_empty(),
+        "VALUE_FLAGS entries llmlint lint gives no value: {not_valued:?}"
+    );
 }

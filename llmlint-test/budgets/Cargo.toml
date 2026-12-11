@@ -16,5 +16,7 @@ name = "measure-check"
 path = "src/main.rs"
 
 [dependencies]
+# The report types `check --format json` prints, read back as they are written.
+llmlint-test = { path = ".." }
 onebudgetspec-core = "0.3"
 serde_json = "1.0.157"

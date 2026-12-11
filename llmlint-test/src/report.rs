@@ -3,13 +3,16 @@
 //! (`--format json`, the SDK's value) and human text render the same report.
 
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use crate::cases::Ask;
+use crate::llmlint::LintOutcome;
+use crate::names::{CaseName, CommitId};
 use crate::place::{Note, Placement};
 use crate::validate::Refusal;
 
 /// The command a report is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// Validation and preparation, no model turn.
@@ -18,24 +21,32 @@ pub enum Mode {
     Run,
 }
 
-/// A case's outcome.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum Status {
+/// How a case ended, with what explains it: a refused case carries its
+/// refusal and an errored one its error, and no other does. Written as
+/// `"status"` beside the `refusal` or `error` it carries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum Ending {
     /// `check`: validated and prepared.
     Ready,
     /// `run`: every expectation met.
     Passed,
     /// `run`: an expectation not met.
     Failed,
-    /// Refused before any model turn (see `refusal`).
-    Refused,
-    /// Something failed for this case alone (see `error`).
-    Errored,
+    /// Refused before any model turn.
+    Refused {
+        /// Why.
+        refusal: Refusal,
+    },
+    /// Something failed for this case alone.
+    Errored {
+        /// What.
+        error: String,
+    },
 }
 
 /// A warning, and whether a case or the settings acknowledge it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Warning {
     /// The key `acknowledge` accepts.
     pub key: String,
@@ -46,7 +57,7 @@ pub struct Warning {
 }
 
 /// Whether an expectation held.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Outcome {
     /// It held.
@@ -58,24 +69,24 @@ pub enum Outcome {
 }
 
 /// One expectation's result.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ExpectationReport {
     /// The rule.
     pub rule: String,
-    /// What was expected (`result: fail`, `relevant: true`, `rationale: ...`).
-    pub expected: String,
+    /// What was expected, as the case file writes it (`{"result": "fail"}`).
+    pub expected: Ask,
     /// Whether it held.
     pub outcome: Outcome,
     /// What llmlint said about the rule (its outcome).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub actual: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual: Option<LintOutcome>,
     /// Why it did not hold, or the judge's reason for a rationale expectation.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
 
 /// Seconds each phase of a case took. A phase that did not run is 0.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Timings {
     /// Step 1: validating the commit and its base.
     pub validate: f64,
@@ -98,22 +109,17 @@ pub struct Timings {
 }
 
 /// One case's report.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CaseReport {
     /// The case's name.
-    pub name: String,
+    pub name: CaseName,
     /// The case file, relative to the working directory when inside it.
     pub file: String,
     /// The registered commit.
-    pub commit: String,
-    /// Its outcome.
-    pub status: Status,
-    /// Why it was refused.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub refusal: Option<Refusal>,
-    /// What failed for this case.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub commit: CommitId,
+    /// How it ended.
+    #[serde(flatten)]
+    pub ending: Ending,
     /// Warnings, acknowledged or not.
     pub warnings: Vec<Warning>,
     /// Notices, which never fail anything.
@@ -138,7 +144,7 @@ impl CaseReport {
 }
 
 /// Counts across the suite.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Summary {
     /// Cases ready (`check`).
     pub ready: usize,
@@ -157,7 +163,7 @@ pub struct Summary {
 }
 
 /// A `check` or `run` report.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(title = "llmlint-test report")]
 pub struct SuiteReport {
     /// The command.
@@ -191,12 +197,12 @@ impl SuiteReport {
     ) -> Self {
         let mut summary = Summary::default();
         for case in &cases {
-            match case.status {
-                Status::Ready => summary.ready += 1,
-                Status::Passed => summary.passed += 1,
-                Status::Failed => summary.failed += 1,
-                Status::Refused => summary.refused += 1,
-                Status::Errored => summary.errored += 1,
+            match case.ending {
+                Ending::Ready => summary.ready += 1,
+                Ending::Passed => summary.passed += 1,
+                Ending::Failed => summary.failed += 1,
+                Ending::Refused { .. } => summary.refused += 1,
+                Ending::Errored { .. } => summary.errored += 1,
             }
             summary.warnings += case.open_warnings();
             summary.acknowledged += case.warnings.len() - case.open_warnings();
@@ -223,25 +229,24 @@ impl SuiteReport {
     pub fn to_human(&self) -> String {
         let mut out = String::new();
         for case in &self.cases {
-            let status = match case.status {
-                Status::Ready => "ready",
-                Status::Passed => "PASS",
-                Status::Failed => "FAIL",
-                Status::Refused => "REFUSED",
-                Status::Errored => "ERROR",
+            let status = match case.ending {
+                Ending::Ready => "ready",
+                Ending::Passed => "PASS",
+                Ending::Failed => "FAIL",
+                Ending::Refused { .. } => "REFUSED",
+                Ending::Errored { .. } => "ERROR",
             };
             out.push_str(&format!(
                 "{status} {} ({:.2}s)\n",
                 case.name, case.timings.total
             ));
-            if let Some(refusal) = &case.refusal {
-                out.push_str(&format!(
+            match &case.ending {
+                Ending::Refused { refusal } => out.push_str(&format!(
                     "  refused [{}]: {}\n",
                     refusal.kind, refusal.message
-                ));
-            }
-            if let Some(error) = &case.error {
-                out.push_str(&format!("  error: {error}\n"));
+                )),
+                Ending::Errored { error } => out.push_str(&format!("  error: {error}\n")),
+                _ => {}
             }
             for expectation in &case.expectations {
                 let mark = match expectation.outcome {
@@ -254,7 +259,7 @@ impl SuiteReport {
                     expectation.rule, expectation.expected
                 ));
                 if let Some(actual) = &expectation.actual {
-                    out.push_str(&format!(" (llmlint: {actual})"));
+                    out.push_str(&format!(" (llmlint: {})", actual.as_str()));
                 }
                 out.push('\n');
                 if let Some(reason) = &expectation.reason {

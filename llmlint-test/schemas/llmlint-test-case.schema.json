@@ -31,18 +31,22 @@
       "properties": {
         "name": {
           "description": "The case's name, unique across the suite (a case filter names it).",
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
         },
         "commit": {
           "description": "The commit's full id.",
-          "type": "string"
+          "type": "string",
+          "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
         },
         "base": {
           "description": "The commit's only parent, as registered; `null` only for a root commit.\nA case whose commit's parents are not exactly this is refused.",
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
         },
         "subject": {
           "description": "The commit's subject line, as registered. Optional; used only to name a\nlikely counterpart when the commit has left the checkout's history.",
@@ -99,7 +103,7 @@
       "additionalProperties": false
     },
     "Expectation": {
-      "description": "One expectation about one rule. Exactly one of `result`, `relevant` and\n`rationale` is given.",
+      "description": "An expectation as a case file writes it: exactly one of `result`,\n`relevant` and `rationale` is given.",
       "type": "object",
       "properties": {
         "rule": {

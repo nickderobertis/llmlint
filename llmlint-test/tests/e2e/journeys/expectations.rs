@@ -36,12 +36,12 @@ fn result_and_relevant_expectations_pass_and_fail_with_what_llmlint_said() {
     let e = case["expectations"].as_array().unwrap();
     assert_eq!(
         e[0],
-        json!({"rule": "r", "expected": "result: pass", "outcome": "met", "actual": "pass"})
+        json!({"rule": "r", "expected": {"result": "pass"}, "outcome": "met", "actual": "pass"})
     );
     assert_eq!(e[1]["outcome"], "met");
     assert_eq!(
         e[2],
-        json!({"rule": "scoped", "expected": "relevant: false", "outcome": "met", "actual": "not_relevant"})
+        json!({"rule": "scoped", "expected": {"relevant": false}, "outcome": "met", "actual": "not_relevant"})
     );
     // A `result` on a rule llmlint did not judge fails, saying so.
     assert_eq!(e[3]["outcome"], "unmet");

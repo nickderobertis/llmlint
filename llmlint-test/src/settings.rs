@@ -10,6 +10,7 @@
 //! text bare (`LLMLINT_TEST_JUDGE__MODEL=opus`).
 
 use std::collections::BTreeMap;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 
 use schemars::JsonSchema;
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::error::{Error, Result};
+use crate::names::{RepoDir, RepoFile};
 
 /// The prefix every setting's environment variable starts with.
 pub const ENV_PREFIX: &str = "LLMLINT_TEST_";
@@ -48,8 +50,7 @@ pub struct Settings {
     pub judge: JudgeSettings,
     /// How many cases run at once (at least 1).
     #[serde(default = "default_max_parallel")]
-    #[schemars(range(min = 1))]
-    pub max_parallel: usize,
+    pub max_parallel: NonZeroUsize,
     /// How today's instruction files and configs are carried onto each case's
     /// historical tree.
     #[serde(default)]
@@ -91,8 +92,7 @@ pub struct JudgeSettings {
     pub model: Option<String>,
     /// Seconds one judge call may take (at least 1).
     #[serde(default = "default_timeout")]
-    #[schemars(range(min = 1))]
-    pub timeout_secs: u64,
+    pub timeout_secs: NonZeroU64,
 }
 
 /// How instruction files are found and carried.
@@ -107,7 +107,7 @@ pub struct InstructionSettings {
     /// historical directory it is placed in (`""` or `.` for the root),
     /// overriding where moves would place it.
     #[serde(default)]
-    pub map: BTreeMap<String, String>,
+    pub map: BTreeMap<RepoFile, RepoDir>,
     /// Globs of current files (repository-relative) never carried.
     #[serde(default)]
     pub ignore: Vec<String>,
@@ -116,8 +116,8 @@ pub struct InstructionSettings {
 fn default_cases() -> Vec<String> {
     vec!["llmlint-tests/**/*.yaml".to_string()]
 }
-fn default_max_parallel() -> usize {
-    4
+fn default_max_parallel() -> NonZeroUsize {
+    NonZeroUsize::new(4).expect("4 is not zero")
 }
 fn default_llmlint_bin() -> String {
     "llmlint".to_string()
@@ -128,8 +128,8 @@ fn default_oneharness_bin() -> String {
 fn default_harness() -> Option<String> {
     Some("claude-code".to_string())
 }
-fn default_timeout() -> u64 {
-    300
+fn default_timeout() -> NonZeroU64 {
+    NonZeroU64::new(300).expect("300 is not zero")
 }
 fn default_names() -> Vec<String> {
     vec!["AGENTS.md".to_string(), "CLAUDE.md".to_string()]
@@ -387,8 +387,10 @@ pub fn resolve(
 }
 
 /// `llmlint lint` options that take a value, so the token after one is its
-/// value, not a FILES argument.
-const VALUE_FLAGS: &[&str] = &[
+/// value, not a FILES argument. The e2e suite holds this and
+/// [`REFUSED_FLAGS`] to the built llmlint's `lint --help`: every option there
+/// that takes a value is in one of them, and every entry is an option there.
+pub const VALUE_FLAGS: &[&str] = &[
     "--exclude",
     "--oneharness-config",
     "--oneharness-bin",
@@ -406,7 +408,7 @@ const VALUE_FLAGS: &[&str] = &[
 ];
 
 /// `llmlint lint` options llmlint-test sets itself, and what each would change.
-const REFUSED_FLAGS: &[(&str, &str)] = &[
+pub const REFUSED_FLAGS: &[(&str, &str)] = &[
     ("--diff", "the judged diff"),
     ("--diff-base", "the judged diff's base"),
     ("--config", "the config discovery"),
@@ -420,18 +422,6 @@ const REFUSED_FLAGS: &[(&str, &str)] = &[
 impl Settings {
     /// Hold the resolved settings to what no layer may set.
     pub fn validate(&self) -> Result<()> {
-        if self.max_parallel == 0 {
-            return Err(Error::Setting {
-                setting: "max_parallel".to_string(),
-                reason: "must be at least 1".to_string(),
-            });
-        }
-        if self.judge.timeout_secs == 0 {
-            return Err(Error::Setting {
-                setting: "judge.timeout_secs".to_string(),
-                reason: "must be at least 1".to_string(),
-            });
-        }
         for glob in self.instructions.ignore.iter().chain(&self.cases) {
             globset::Glob::new(glob).map_err(|e| Error::Setting {
                 setting: "a glob".to_string(),
@@ -526,9 +516,9 @@ mod tests {
             "max_parallel" => [json!(2), json!(3), json!(5)],
             "instructions.names" => [json!(["A.md"]), json!(["B.md"]), json!(["C.md"])],
             "instructions.map" => [
-                json!({"x/AGENTS.md": "a/"}),
-                json!({"x/AGENTS.md": "b/"}),
-                json!({"x/AGENTS.md": "c/"}),
+                json!({"x/AGENTS.md": "a"}),
+                json!({"x/AGENTS.md": "b"}),
+                json!({"x/AGENTS.md": "c"}),
             ],
             "instructions.ignore" => [json!(["a/**"]), json!(["b/**"]), json!(["c/**"])],
             "acknowledge" => [json!(["k:a"]), json!(["k:b"]), json!(["k:c"])],
@@ -617,7 +607,7 @@ mod tests {
         let env = |key: &str| (key == "LLMLINT_TEST_JUDGE").then(|| r#"{"model":"m"}"#.into());
         let settings = resolve(None, &env, &["judge.timeout_secs=9".to_string()]).unwrap();
         assert_eq!(settings.judge.model.as_deref(), Some("m"));
-        assert_eq!(settings.judge.timeout_secs, 9);
+        assert_eq!(settings.judge.timeout_secs.get(), 9);
         assert_eq!(settings.judge.oneharness_bin, "oneharness");
     }
 
@@ -632,7 +622,16 @@ mod tests {
         let err = resolve(None, &no_env, &["max_parallel=0".into()])
             .unwrap_err()
             .to_string();
-        assert!(err.contains("max_parallel: must be at least 1"), "{err}");
+        assert!(
+            err.contains("max_parallel") && err.contains("nonzero"),
+            "{err}"
+        );
+        for map in [r#"{"a/AGENTS.md": "../out"}"#, r#"{"/etc/AGENTS.md": "a"}"#] {
+            let err = resolve(None, &no_env, &[format!("instructions.map={map}")])
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("relative to the repository"), "{map}: {err}");
+        }
         let err = resolve(None, &no_env, &["nope=1".into()])
             .unwrap_err()
             .to_string();

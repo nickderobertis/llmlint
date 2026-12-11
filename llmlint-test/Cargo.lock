@@ -993,6 +993,7 @@ dependencies = [
 name = "llmlint-test-budgets"
 version = "0.0.0"
 dependencies = [
+ "llmlint-test",
  "onebudgetspec-core",
  "serde_json",
 ]

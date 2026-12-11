@@ -32,7 +32,13 @@ directory).
   committed_schemas`. A case-file change that old files cannot read bumps
   `schema_version`.
 - **llmlint support is detected by capability, never by version**
-  (`llmlint.rs`): a workspace-built llmlint passes before its release.
+  (`llmlint.rs`): a workspace-built llmlint passes before its release. What
+  llmlint reports is read into closed types and refused when malformed; a
+  lint report counts only when llmlint's exit code is the one it calls for.
+- **llmlint's surface is read, not restated**: config file names come from
+  `config --sources`'s `config_names`; `settings.rs`'s `VALUE_FLAGS` and
+  `REFUSED_FLAGS` are held to the built llmlint's `lint --help` by a journey,
+  so a new `llmlint lint` option taking a value goes in one of them.
 
 ## Journeys (`tests/e2e/journeys/`)
 
@@ -40,12 +46,7 @@ Real git repositories built with the git CLI, the built `llmlint-test` driving
 the built llmlint and the mock harness. The mock's `LLMLINT_MOCK_TREELOG`
 records the tree each judge call could read (placement), `PROMPTLOG` the diff
 llmlint judged, `RUNLOG` every judge call (llmlint's rules vs. llmlint-test's
-own `e1..` rationale judge). `basics` register/run; `diff` the judged diff;
-`expectations` result/relevant/rationale and their refusals; `placement`
-carrying; `rebase` step-1 refusals; `snapshot` the checkout left untouched;
-`commands` exit codes, filters, precedence, schema, too-old llmlint, unknown
-rule ignores; `sdk` the SDK's schemas and own entry points. SDK/CLI parity is
-not a suite of its own: `Sandbox::json`/`json_in` run every journey's
+own `e1..` rationale judge). SDK/CLI parity is not a suite of its own: `Sandbox::json`/`json_in` run every journey's
 `register`, `check` and `run` through the typed SDK request first, put back
 what it left in the sandbox, then run the binary and assert the same exit
 code, JSON (timings aside) and repository changes. Use them, not `cmd`, for

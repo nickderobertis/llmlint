@@ -15,13 +15,14 @@ use std::time::Instant;
 use onevcs::history::{Change, Commit, Snapshot};
 use serde::Serialize;
 
-use crate::carry::{Carried, CarrySet, How, Kind, CONFIG_NAMES, HARNESS_NAMES};
+use crate::carry::{Carried, CarrySet, How, Kind};
 use crate::error::{Error, Result};
+use crate::names::{RepoDir, RepoFile};
 use crate::repo::{slash, touched, Repo};
 
 /// Something a case's preparation noticed. A warning fails the case under
 /// `--deny-warnings` unless acknowledged; a notice never does.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct Note {
     /// The stable key `acknowledge` accepts (`instruction-not-placed:<path>`).
     pub key: String,
@@ -30,7 +31,7 @@ pub struct Note {
 }
 
 /// Where one carried file was placed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct Placement {
     /// Its current path, repository-relative.
     pub current: String,
@@ -46,7 +47,7 @@ pub struct Rules {
     /// The instruction file names.
     pub names: Vec<String>,
     /// Current file -> historical directory.
-    pub map: BTreeMap<String, String>,
+    pub map: BTreeMap<RepoFile, RepoDir>,
     /// Current files never carried.
     pub ignore: Option<globset::GlobSet>,
 }
@@ -75,6 +76,8 @@ pub struct Plan {
     /// Seconds spent following moves.
     pub follow_secs: f64,
     sources: HashMap<String, PathBuf>,
+    /// The config file names whose historical files the judged tree drops.
+    config_names: BTreeSet<String>,
 }
 
 /// `dir/name`, or `name` at the root.
@@ -93,18 +96,6 @@ fn parent(path: &str) -> &str {
 
 fn base_name(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
-}
-
-/// A mapped directory as the settings write it, normalized: no `./`, no
-/// trailing `/`, `""` for the root.
-fn mapped_dir(dir: &str) -> String {
-    let dir = dir.trim().trim_end_matches('/');
-    let dir = dir.strip_prefix("./").unwrap_or(dir);
-    if dir == "." {
-        String::new()
-    } else {
-        dir.to_string()
-    }
 }
 
 /// `dir/reference` collapsed lexically, or `None` when it leaves the root.
@@ -283,7 +274,9 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
         .collect();
     let dirs: BTreeSet<String> = wanted
         .iter()
-        .filter(|file| file.how == How::ByDirectory && !rules.map.contains_key(&file.current))
+        .filter(|file| {
+            file.how == How::ByDirectory && !rules.map.contains_key(file.current.as_str())
+        })
         .map(|file| parent(&file.current).to_string())
         .filter(|dir| !dir.is_empty())
         .collect();
@@ -306,8 +299,8 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
     };
 
     for file in &wanted {
-        let at = if let Some(dir) = rules.map.get(&file.current) {
-            Some(join(&mapped_dir(dir), base_name(&file.current)))
+        let at = if let Some(dir) = rules.map.get(file.current.as_str()) {
+            Some(join(dir, base_name(&file.current)))
         } else {
             match &file.how {
                 How::Fixed => Some(file.current.clone()),
@@ -371,7 +364,9 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
     // rules file loads waits for its loader); it must lead to one place.
     let mut pending: BTreeMap<String, Vec<&Carried>> = BTreeMap::new();
     for file in &wanted {
-        if matches!(file.how, How::ByReference { .. }) && !rules.map.contains_key(&file.current) {
+        if matches!(file.how, How::ByReference { .. })
+            && !rules.map.contains_key(file.current.as_str())
+        {
             pending.entry(file.current.clone()).or_default().push(file);
         }
     }
@@ -460,7 +455,8 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
 
     // What the commit changes among the judged tree's carried kinds.
     let instruction_names: BTreeSet<&str> = rules.names.iter().map(String::as_str).collect();
-    let config_names: BTreeSet<&str> = CONFIG_NAMES.iter().chain(HARNESS_NAMES).copied().collect();
+    plan.config_names = carry.config_names.iter().cloned().collect();
+    let config_names = plan.config_names.clone();
     let placed_at: BTreeMap<String, Kind> = plan
         .placements
         .iter()
@@ -539,56 +535,84 @@ fn place_one(
     });
 }
 
-/// Every file in `tree` (`.git` aside), repository-relative.
-fn tree_files(tree: &Path) -> Vec<String> {
+/// Every file in `tree` (`.git` aside), repository-relative. A directory or
+/// entry that cannot be read fails the case: skipping it would leave a
+/// historical config or instruction file in the judged tree.
+fn tree_files(tree: &Path) -> Result<Vec<String>> {
     let mut out = Vec::new();
     let mut stack = vec![tree.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| Error::io("list", &dir, e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| Error::io("list", &dir, e))?;
             if entry.file_name() == ".git" {
                 continue;
             }
             let path = entry.path();
-            match entry.file_type() {
-                Ok(kind) if kind.is_dir() => stack.push(path),
-                Ok(_) => {
-                    if let Ok(relative) = path.strip_prefix(tree) {
-                        out.push(slash(relative));
-                    }
-                }
-                Err(_) => {}
+            let kind = entry.file_type().map_err(|e| Error::io("read", &path, e))?;
+            if kind.is_dir() {
+                stack.push(path);
+            } else if let Ok(relative) = path.strip_prefix(tree) {
+                out.push(slash(relative));
             }
         }
     }
-    out
+    Ok(out)
 }
 
-/// Copy `source` to `target`, a symlink as a symlink.
-fn copy_one(source: &Path, target: &Path) -> Result<()> {
+/// Copy `source` to `at` (repository-relative) in `tree`, a symlink as a
+/// symlink. A historical directory on the way that is a symlink is refused:
+/// writing through it could land outside the snapshot.
+fn copy_one(tree: &Path, source: &Path, at: &str) -> Result<()> {
+    let target = tree.join(at);
+    let mut dir = tree.to_path_buf();
+    for part in parent(at).split('/').filter(|p| !p.is_empty()) {
+        dir.push(part);
+        match std::fs::symlink_metadata(&dir) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(Error::Io {
+                    action: "place a carried file under".to_string(),
+                    path: dir,
+                    reason: format!(
+                        "{at} would be written through this symlinked directory of the \
+                         commit's tree; map the file elsewhere with instructions.map, or \
+                         leave it out with instructions.ignore"
+                    ),
+                });
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(Error::io("read", &dir, e)),
+        }
+    }
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir).map_err(|e| Error::io("create", dir, e))?;
     }
-    if std::fs::symlink_metadata(target).is_ok() {
-        std::fs::remove_file(target).map_err(|e| Error::io("replace", target, e))?;
+    if std::fs::symlink_metadata(&target).is_ok() {
+        std::fs::remove_file(&target).map_err(|e| Error::io("replace", &target, e))?;
     }
     let meta = std::fs::symlink_metadata(source).map_err(|e| Error::io("read", source, e))?;
     if meta.file_type().is_symlink() {
         let link = std::fs::read_link(source).map_err(|e| Error::io("read", source, e))?;
         #[cfg(unix)]
-        return std::os::unix::fs::symlink(&link, target).map_err(|e| Error::io("link", target, e));
+        return std::os::unix::fs::symlink(&link, &target)
+            .map_err(|e| Error::io("link", &target, e));
+        // Windows creates a symlink only with Developer Mode or the privilege;
+        // without them the file's contents stand in for the link. Testing that
+        // needs a Windows host lacking the privilege, which no CI runner is
+        // (GitHub's run as administrators): a job of its own, for a fallback
+        // that is the same std::fs::copy every other placement performs and
+        // the placement journeys prove. The symlink journey proves the link.
         #[cfg(windows)]
         {
-            if std::os::windows::fs::symlink_file(&link, target).is_ok() {
+            if std::os::windows::fs::symlink_file(&link, &target).is_ok() {
                 return Ok(());
             }
         }
     }
-    std::fs::copy(source, target)
+    std::fs::copy(source, &target)
         .map(|_| ())
-        .map_err(|e| Error::io("copy", target, e))
+        .map_err(|e| Error::io("copy", &target, e))
 }
 
 /// Seconds the steps of [`apply`] took.
@@ -612,9 +636,9 @@ pub fn apply(
     let started = Instant::now();
     let tree = snapshot.path().to_path_buf();
     let instruction_names: BTreeSet<&str> = rules.names.iter().map(String::as_str).collect();
-    for path in tree_files(&tree) {
+    for path in tree_files(&tree)? {
         let name = base_name(&path);
-        let config_kind = CONFIG_NAMES.contains(&name) || HARNESS_NAMES.contains(&name);
+        let config_kind = plan.config_names.contains(name);
         let instruction = instruction_names.contains(name);
         let keep = instruction && plan.changed.contains(&path);
         if (config_kind || instruction) && !keep {
@@ -624,7 +648,7 @@ pub fn apply(
     }
     for placement in &plan.placements {
         let source = &plan.sources[&placement.at];
-        copy_one(source, &tree.join(&placement.at))?;
+        copy_one(&tree, source, &placement.at)?;
     }
     let place_secs = started.elapsed().as_secs_f64();
     let started = Instant::now();
@@ -666,16 +690,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mapped_directory_is_normalized() {
-        for (written, dir) in [
-            ("api/", "api"),
-            ("./api", "api"),
-            (".", ""),
-            ("", ""),
-            ("/", ""),
-        ] {
-            assert_eq!(mapped_dir(written), dir, "{written}");
-        }
+    fn a_path_joins_its_directory_and_names_its_parent() {
         assert_eq!(join("", "AGENTS.md"), "AGENTS.md");
         assert_eq!(parent("a/b/AGENTS.md"), "a/b");
         assert_eq!(parent("AGENTS.md"), "");

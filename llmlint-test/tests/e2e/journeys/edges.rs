@@ -3,6 +3,8 @@
 //! repository, registering into an existing file, the judge failing, and
 //! expectations with nothing to judge.
 
+// llmlint: ignore-file[e2e_not_mocked] fake-llmlint runs the real built llmlint and only takes away or breaks the one output field a journey names, because no real llmlint lacks a capability llmlint-test reads or prints a malformed report; everything else is the built binaries over real repositories, with only the oneharness model boundary stood in by the repository's fixture
+
 use std::process::Output;
 
 use super::basics::two_commits;
@@ -45,7 +47,14 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
         ("version-fails", "llmlint --version failed"),
         ("config-fails", "llmlint config --sources failed"),
         ("fingerprint-fails", "llmlint: unreadable harness config"),
-        ("local-files-malformed", "its `local_files` are malformed"),
+        (
+            "local-files-malformed",
+            "its output is malformed: invalid type: string",
+        ),
+        (
+            "config-names",
+            "it lacks `config --sources`'s `config_names`",
+        ),
     ] {
         let out = with_fake(&s, lacks, &["run"]);
         assert_eq!(code(&out), 2, "{lacks}: {out:?}");
@@ -59,7 +68,7 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
     assert_eq!(errored["status"], "errored");
     assert_eq!(
         errored["error"],
-        "llmlint lint exited 2 with no JSON report: llmlint: the judge crashed"
+        "llmlint lint exited with 2 and printed no JSON report: llmlint: the judge crashed"
     );
     for (lacks, field) in [
         ("warnings-malformed", "warnings"),
@@ -72,10 +81,22 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
             error
                 .as_str()
                 .unwrap()
-                .contains(&format!("llmlint's report has malformed `{field}`")),
-            "{lacks}: {error}"
+                .contains("llmlint's report is malformed: invalid type: string"),
+            "{lacks} ({field}): {error}"
         );
     }
+    // A report whose run exited otherwise than that report calls for is no
+    // completed lint: the case errors, naming both.
+    let out = with_fake(&s, "lint-exit-3", &["run", "--format", "json"]);
+    assert_eq!(code(&out), 1, "{out:?}");
+    let error = case(&parse(&out), "add-b")["error"].clone();
+    assert!(
+        error
+            .as_str()
+            .unwrap()
+            .starts_with("llmlint lint exited with 3, but its report calls for exit 0"),
+        "{error}"
+    );
     let out = with_fake(&s, "lint-garbage", &["run"]);
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("ERROR add-b"),
@@ -94,7 +115,7 @@ fn bad_settings_from_any_layer_are_named() {
         ("nope: 1\n", "unknown field `nope`"),
         (
             "judge:\n  timeout_secs: 0\n",
-            "judge.timeout_secs: must be at least 1",
+            "llmlint-test.yaml: invalid value: integer `0`, expected a nonzero",
         ),
         ("instructions:\n  ignore: [\"a[\"]\n", "\"a[\""),
     ] {
@@ -149,7 +170,7 @@ fn bad_case_files_and_places_are_named() {
         ),
         (
             &format!("schema_version: 1\ncases:\n  - {{ name: a, commit: {second}, base: abc }}\n"),
-            "base \"abc\" is not a full commit id",
+            "\"abc\" is not a full commit id",
         ),
         (
             &format!(
@@ -333,17 +354,58 @@ fn rationale_expectations_with_nothing_to_judge_or_a_failing_judge() {
     );
     assert_eq!(s.rationale_judge_calls(), 0);
 
-    // The judge answering without `met` errors the case, naming it.
+    // The judge answering outside its schema errors the case, naming it.
     s.verdicts(r#"{"r": {"holds": true, "rationale": "b is small"}, "e2": {"holds": true}}"#);
     let (code, report) = s.json(&["run"]);
     assert_eq!(code, 1);
-    let case = case(&report, "add-b");
-    assert_eq!(case["status"], "errored", "{case:#}");
+    let errored = case(&report, "add-b");
+    assert_eq!(errored["status"], "errored", "{errored:#}");
     assert!(
-        case["error"]
+        errored["error"]
             .as_str()
             .unwrap()
-            .contains("no `met` and `reason` for e2"),
-        "{case:#}"
+            .contains("the judge's answer does not match its schema"),
+        "{errored:#}"
     );
+}
+
+#[test]
+fn the_rationale_judge_reads_the_harness_a_fallback_ran_and_no_other() {
+    let (s, _, second) = two_commits();
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &second,
+        "    expect:\n      - { rule: r, rationale: \"says b is small\" }\n",
+    ));
+    s.verdicts(
+        r#"{"r": {"holds": true, "rationale": "b is small"},
+            "e1": {"reason": "it says b is small", "met": true}}"#,
+    );
+    // oneharness fell through a skipped harness to the one that answered:
+    // that one's answer decides the expectation.
+    let (code, report) = s.json_env(&["run"], &[("LLMLINT_MOCK_FALLBACK", "1")]);
+    assert_eq!(code, 0, "{report:#}");
+    let passed = case(&report, "add-b");
+    assert_eq!(passed["expectations"][0]["outcome"], "met", "{passed:#}");
+    assert_eq!(passed["expectations"][0]["reason"], "it says b is small");
+
+    // A fallback run naming no harness that ran gave no answer, whatever a
+    // result carries: the case errors, listing each harness and its status.
+    let (code, report) = s.json_env(
+        &["run"],
+        &[
+            ("LLMLINT_MOCK_FALLBACK", "1"),
+            ("LLMLINT_MOCK_FALLBACK_NO_RAN", "1"),
+        ],
+    );
+    assert_eq!(code, 1, "{report:#}");
+    let errored = case(&report, "add-b");
+    assert_eq!(errored["status"], "errored", "{errored:#}");
+    let error = errored["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("the judge gave no answer: codex (skipped: "),
+        "{error}"
+    );
+    assert!(error.contains("; claude-code (ok: no answer)"), "{error}");
 }

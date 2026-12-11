@@ -2,7 +2,8 @@
 //! parent at their historical places: followed through renames, warned about
 //! when they have no single place, steered by `instructions.map` and
 //! `instructions.ignore` at both levels, and read from the working tree
-//! (uncommitted, untracked and gitignored files included).
+//! (uncommitted and untracked files included; an instruction file git ignores
+//! is not discovered, while a file a config names is carried either way).
 
 use std::fs;
 

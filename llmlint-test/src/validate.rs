@@ -5,28 +5,53 @@
 
 use onevcs::history::Commit;
 use onevcs::Sha;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 use crate::repo::Repo;
 
+/// What kind of refusal a [`Refusal`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum RefusalKind {
+    /// The commit is gone from a full clone: history was rewritten.
+    CommitMissing,
+    /// The commit or its base is not in a shallow clone.
+    HistoryMissing,
+    /// The commit is readable but not in HEAD's history.
+    NotInHistory,
+    /// The commit is a merge.
+    MergeCommit,
+    /// The stored base is not the commit's only parent.
+    BaseMismatch,
+    /// `register` was given something that names no commit.
+    NotACommit,
+    /// An expectation names a rule no config declares today.
+    UnknownRule,
+    /// A rationale expectation on a rule whose rationales are off.
+    RationalesOff,
+}
+
+impl std::fmt::Display for RefusalKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let word = serde_json::to_value(self).expect("a kind serializes");
+        f.write_str(word.as_str().expect("a kind is a string"))
+    }
+}
+
 /// Why a case (or a commit given to `register`) is refused.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Refusal {
-    /// A stable kind: `commit-missing`, `history-missing`,
-    /// `not-in-history`, `merge-commit`, `base-mismatch`, `not-a-commit`,
-    /// `unknown-rule`, `rationales-off`.
-    pub kind: String,
+    /// What kind it is.
+    pub kind: RefusalKind,
     /// What moved, and what to do.
     pub message: String,
 }
 
 impl Refusal {
-    fn new(kind: &str, message: String) -> Self {
-        Refusal {
-            kind: kind.to_string(),
-            message,
-        }
+    /// A refusal of `kind`, saying `message`.
+    pub fn new(kind: RefusalKind, message: String) -> Self {
+        Refusal { kind, message }
     }
 }
 
@@ -63,7 +88,7 @@ pub fn check_commit(
     let Some(commit) = repo.commit(commit_id)? else {
         if repo.is_shallow()? {
             return Ok(Err(Refusal::new(
-                "history-missing",
+                RefusalKind::HistoryMissing,
                 format!(
                     "{label}: commit {commit_id} is not in this shallow clone, so the history \
                      it needs is missing; fetch more history (`git fetch --deepen=<n>`, or \
@@ -72,7 +97,7 @@ pub fn check_commit(
             )));
         }
         return Ok(Err(Refusal::new(
-            "commit-missing",
+            RefusalKind::CommitMissing,
             format!(
                 "{label}: commit {commit_id} is no longer in the repository, so history was \
                  rewritten{}",
@@ -82,7 +107,7 @@ pub fn check_commit(
     };
     if !repo.is_ancestor(&commit.id, &repo.head.id)? {
         return Ok(Err(Refusal::new(
-            "not-in-history",
+            RefusalKind::NotInHistory,
             format!(
                 "{label}: commit {} is no longer part of the checkout's history (HEAD {}): it \
                  was reordered or rewritten out of it{}",
@@ -95,7 +120,7 @@ pub fn check_commit(
     if commit.parents.len() > 1 {
         let parents: Vec<&str> = commit.parents.iter().map(|p| p.0.as_str()).collect();
         return Ok(Err(Refusal::new(
-            "merge-commit",
+            RefusalKind::MergeCommit,
             format!(
                 "{label}: commit {} is a merge (parents {}); register the commit that brought \
                  the change in on its branch, or a squash of it, instead",
@@ -133,7 +158,7 @@ pub fn check_case(
             actual.join(", ")
         };
         return Ok(Err(Refusal::new(
-            "base-mismatch",
+            RefusalKind::BaseMismatch,
             format!(
                 "{label}: the stored base is {} but commit {}'s actual parent is {actual}; the \
                  stored base was edited, or the commit is not the one registered. Re-register \
@@ -147,7 +172,7 @@ pub fn check_case(
         if repo.commit(base)?.is_none() {
             return Ok(Err(if repo.is_shallow()? {
                 Refusal::new(
-                    "history-missing",
+                    RefusalKind::HistoryMissing,
                     format!(
                         "{label}: base {base} is not in this shallow clone, so the history the \
                          case needs is missing; fetch more history (`git fetch --deepen=<n>`, \
@@ -156,7 +181,7 @@ pub fn check_case(
                 )
             } else {
                 Refusal::new(
-                    "commit-missing",
+                    RefusalKind::CommitMissing,
                     format!("{label}: base {base} is not in the repository"),
                 )
             }));
@@ -168,7 +193,7 @@ pub fn check_case(
 /// A refusal for a rule today's configs do not declare.
 pub fn unknown_rule(name: &str, rule: &str) -> Refusal {
     Refusal::new(
-        "unknown-rule",
+        RefusalKind::UnknownRule,
         format!(
             "case {name:?}: an expectation names rule {rule:?}, which no config llmlint loads \
              today declares; fix the rule's name"
@@ -191,7 +216,7 @@ pub fn rationales_off(name: &str, rule: &str, by_rule: bool) -> Refusal {
             .to_string()
     };
     Refusal::new(
-        "rationales-off",
+        RefusalKind::RationalesOff,
         format!(
             "case {name:?}: a rationale expectation on rule {rule:?} cannot be decided, \
              because {why}"

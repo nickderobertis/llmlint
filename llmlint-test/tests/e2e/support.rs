@@ -3,6 +3,8 @@
 //! `llmlint-test` run in it against the built `llmlint` and the mock harness,
 //! with nothing from the ambient environment steering either.
 
+// llmlint: ignore-file[e2e_not_mocked] every journey runs the built llmlint-test and the built llmlint as subprocesses over real git repositories; the one stand-in is the repository's mock-oneharness fixture for the oneharness subprocess, the paid model boundary, which AGENTS.md makes the only thing the e2e suites stand in, and the llmlint-test-live project drives the real oneharness and a real judge
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

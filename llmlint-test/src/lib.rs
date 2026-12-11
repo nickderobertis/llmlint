@@ -29,6 +29,7 @@ pub mod cli;
 mod error;
 pub mod judge;
 pub mod llmlint;
+pub mod names;
 pub mod place;
 mod process;
 pub mod repo;

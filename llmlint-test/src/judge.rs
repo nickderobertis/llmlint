@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::Path;
 
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::error::{Error, Result};
@@ -131,53 +132,124 @@ pub fn decide(
     Ok(read_answer(&out, items))
 }
 
-/// The structured answer of the harness that ran: the one a fallback run
-/// names, else the first that produced one.
+/// oneharness's `--format json` report, as far as the judge reads it.
+#[derive(Debug, Deserialize)]
+struct HarnessReport {
+    results: Vec<HarnessResult>,
+    #[serde(default)]
+    fallback: Option<Fallback>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Fallback {
+    #[serde(default)]
+    ran: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HarnessResult {
+    harness: String,
+    status: RunStatus,
+    #[serde(default)]
+    structured: Option<Value>,
+    #[serde(default)]
+    schema_valid: Option<bool>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+/// A harness run's status: only `ok` carries an answer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RunStatus {
+    Ok,
+    #[serde(untagged)]
+    Other(String),
+}
+
+/// One item's answer as the schema asks for it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAnswer {
+    reason: String,
+    met: bool,
+}
+
+impl HarnessResult {
+    fn describe(&self) -> String {
+        let status = match &self.status {
+            RunStatus::Ok => "ok",
+            RunStatus::Other(status) => status,
+        };
+        format!(
+            "{} ({status}: {})",
+            self.harness,
+            self.error.as_deref().unwrap_or("no answer")
+        )
+    }
+}
+
+/// The structured answer of the harness that ran: in a fallback run the one
+/// `fallback.ran` names, else the run's only result. It counts only from a
+/// run that exited 0 with that harness `ok` and its answer schema-valid.
 fn read_answer(
     out: &process::Output,
     items: &[Item],
 ) -> std::result::Result<BTreeMap<String, Answer>, String> {
-    let report: Value = serde_json::from_str(&out.stdout).map_err(|e| {
+    let report: HarnessReport = serde_json::from_str(&out.stdout).map_err(|e| {
         format!(
-            "the judge's oneharness output is not JSON ({e}); exit {:?}; stderr: {}",
+            "the judge's oneharness output is not its JSON report ({e}); exit {:?}; stderr: {}",
             out.code,
             out.stderr.trim()
         )
     })?;
-    let results = report["results"].as_array().cloned().unwrap_or_default();
-    let ran = report["fallback"]["ran"].as_str();
-    let winner = ran
-        .and_then(|name| results.iter().find(|r| r["harness"].as_str() == Some(name)))
-        .or_else(|| results.iter().find(|r| r["structured"].is_object()))
-        .ok_or_else(|| {
-            let why: Vec<String> = results
-                .iter()
-                .map(|r| {
-                    format!(
-                        "{} ({}: {})",
-                        r["harness"].as_str().unwrap_or("?"),
-                        r["status"].as_str().unwrap_or("?"),
-                        r["error"].as_str().unwrap_or("no answer")
-                    )
-                })
-                .collect();
-            format!("the judge gave no answer: {}", why.join("; "))
-        })?;
-    let structured = &winner["structured"];
+    let every = || {
+        report
+            .results
+            .iter()
+            .map(HarnessResult::describe)
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let winner = match &report.fallback {
+        Some(fallback) => fallback
+            .ran
+            .as_deref()
+            .and_then(|ran| report.results.iter().find(|r| r.harness == ran)),
+        None if report.results.len() == 1 => report.results.first(),
+        None => None,
+    };
+    let Some(winner) = winner else {
+        return Err(format!("the judge gave no answer: {}", every()));
+    };
+    if out.code != Some(0) || winner.status != RunStatus::Ok || winner.schema_valid == Some(false) {
+        return Err(format!(
+            "the judge's oneharness run did not complete (exit {:?}): {}; stderr: {}",
+            out.code,
+            winner.describe(),
+            out.stderr.trim()
+        ));
+    }
+    let structured: BTreeMap<String, RawAnswer> = winner
+        .structured
+        .clone()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| format!("the judge's answer does not match its schema: {e}"))?
+        .unwrap_or_default();
     let mut answers = BTreeMap::new();
     for item in items {
-        let entry = &structured[&item.id];
-        let (Some(met), Some(reason)) = (entry["met"].as_bool(), entry["reason"].as_str()) else {
+        let Some(entry) = structured.get(&item.id) else {
             return Err(format!(
-                "the judge's answer has no `met` and `reason` for {} (rule {}): {entry}",
+                "the judge's answer has no `met` and `reason` for {} (rule {})",
                 item.id, item.rule
             ));
         };
         answers.insert(
             item.id.clone(),
             Answer {
-                met,
-                reason: reason.to_string(),
+                met: entry.met,
+                reason: entry.reason.clone(),
             },
         );
     }
@@ -225,14 +297,39 @@ mod tests {
     #[test]
     fn a_missing_or_malformed_answer_is_named() {
         let err = read_answer(&out("nope"), &[item("e1")]).unwrap_err();
-        assert!(err.contains("not JSON"), "{err}");
+        assert!(err.contains("not its JSON report"), "{err}");
         let report = r#"{"results": [{"harness": "h", "status": "error", "error": "boom",
             "structured": null}]}"#;
         let err = read_answer(&out(report), &[item("e1")]).unwrap_err();
         assert!(err.contains("h (error: boom)"), "{err}");
-        let report = r#"{"results": [{"harness": "h", "structured": {"e1": {"holds": true}}}]}"#;
+        let report = r#"{"results": [{"harness": "h", "status": "ok",
+            "structured": {"e1": {"holds": true}}}]}"#;
+        let err = read_answer(&out(report), &[item("e1")]).unwrap_err();
+        assert!(err.contains("does not match its schema"), "{err}");
+        let report = r#"{"results": [{"harness": "h", "status": "ok", "structured": {}}]}"#;
         let err = read_answer(&out(report), &[item("e1")]).unwrap_err();
         assert!(err.contains("no `met` and `reason` for e1"), "{err}");
+    }
+
+    #[test]
+    fn an_answer_counts_only_from_a_run_that_completed() {
+        let answered = r#"{"results": [{"harness": "h", "status": "ok",
+            "structured": {"e1": {"reason": "r", "met": true}}}]}"#;
+        let failed = process::Output {
+            code: Some(1),
+            stdout: answered.into(),
+            stderr: "boom".into(),
+        };
+        let err = read_answer(&failed, &[item("e1")]).unwrap_err();
+        assert!(err.contains("did not complete (exit Some(1))"), "{err}");
+        let invalid = r#"{"results": [{"harness": "h", "status": "ok", "schema_valid": false,
+            "structured": {"e1": {"reason": "r", "met": true}}}]}"#;
+        let err = read_answer(&out(invalid), &[item("e1")]).unwrap_err();
+        assert!(err.contains("did not complete"), "{err}");
+        let unnamed = r#"{"results": [{"harness": "h", "status": "ok",
+            "structured": {"e1": {"reason": "r", "met": true}}}], "fallback": {"ran": null}}"#;
+        let err = read_answer(&out(unnamed), &[item("e1")]).unwrap_err();
+        assert!(err.contains("gave no answer: h (ok: no answer)"), "{err}");
     }
 
     #[test]

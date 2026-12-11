@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
@@ -24,21 +25,25 @@ pub struct Llmlint {
 }
 
 /// One entry of `llmlint config --sources`'s `local_files`.
-#[derive(Debug, Clone, Deserialize)]
-pub struct LocalFile {
-    /// Absolute path.
-    pub path: String,
-    /// `config` or `plugin`.
-    pub kind: String,
-    /// Found by its directory.
-    #[serde(default)]
-    pub discovered: bool,
-    /// The config naming a plugin.
-    #[serde(default)]
-    pub referenced_by: Option<String>,
-    /// The `plugins:` entry as written.
-    #[serde(default)]
-    pub reference: Option<String>,
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LocalFile {
+    /// An llmlint config file.
+    Config {
+        /// Absolute path.
+        path: String,
+        /// Found by its directory, rather than named by `--config`.
+        discovered: bool,
+    },
+    /// A local file a config's `plugins:` entry loads.
+    Plugin {
+        /// Absolute path.
+        path: String,
+        /// The config whose `plugins:` entry names it, absolute.
+        referenced_by: String,
+        /// The `plugins:` entry as written.
+        reference: String,
+    },
 }
 
 /// What today's llmlint resolution reads, from the user's checkout.
@@ -50,10 +55,41 @@ pub struct Today {
     pub rationales: Option<bool>,
     /// Every local file the config load read.
     pub local_files: Vec<LocalFile>,
+    /// The file names llmlint's nested discovery looks for.
+    pub config_names: Vec<String>,
     /// The merged `oneharness.config` entries, as written.
     pub oneharness_config: Vec<String>,
     /// Every oneharness config file the judge run would read, absolute.
     pub oneharness_files: Vec<PathBuf>,
+}
+
+/// A rule's outcome in llmlint's JSON report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LintOutcome {
+    /// Judged, and it held.
+    Pass,
+    /// Judged, and it was violated.
+    Fail,
+    /// No file it covers changed.
+    Skipped,
+    /// Every file it covers is ignored by an `ignore-file` directive.
+    Ignored,
+    /// Its judges ruled it not relevant to the change.
+    NotRelevant,
+}
+
+impl LintOutcome {
+    /// The word llmlint's report uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LintOutcome::Pass => "pass",
+            LintOutcome::Fail => "fail",
+            LintOutcome::Skipped => "skipped",
+            LintOutcome::Ignored => "ignored",
+            LintOutcome::NotRelevant => "not_relevant",
+        }
+    }
 }
 
 /// One rule's result in llmlint's JSON report.
@@ -61,8 +97,8 @@ pub struct Today {
 pub struct RuleResult {
     /// The rule.
     pub name: String,
-    /// `pass`, `fail`, `skipped`, `ignored` or `not_relevant`.
-    pub outcome: String,
+    /// What llmlint decided.
+    pub outcome: LintOutcome,
     /// The representative rationale.
     #[serde(default)]
     pub rationale: Option<String>,
@@ -74,32 +110,29 @@ pub struct RuleResult {
 /// One judge's opinion of a multi-judge rule.
 #[derive(Debug, Clone, Deserialize)]
 pub struct JudgeOpinion {
-    /// Whether it held.
-    #[serde(default)]
-    pub holds: bool,
     /// Its rationale.
     #[serde(default)]
     pub rationale: Option<String>,
 }
 
 /// One entry of the report's `warnings` array.
-#[derive(Debug, Clone, Deserialize)]
-pub struct ReportWarning {
-    /// `unknown-rule-ignore`.
-    pub kind: String,
-    /// The file.
-    #[serde(default)]
-    pub path: String,
-    /// The line.
-    #[serde(default)]
-    pub line: u64,
-    /// The undeclared rule.
-    #[serde(default)]
-    pub rule: String,
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind")]
+pub enum ReportWarning {
+    /// An inline ignore directive naming a rule no loaded config declares.
+    #[serde(rename = "unknown-rule-ignore")]
+    UnknownRuleIgnore {
+        /// The file, relative to the snapshot.
+        path: String,
+        /// The directive's line.
+        line: u64,
+        /// The undeclared rule.
+        rule: String,
+    },
 }
 
 /// llmlint's JSON report, as far as llmlint-test reads it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct LintReport {
     /// Every rule's result.
     pub rules: Vec<RuleResult>,
@@ -109,10 +142,59 @@ pub struct LintReport {
     pub warnings: Vec<ReportWarning>,
 }
 
+impl LintReport {
+    /// The exit code llmlint gives this report: 2 when a judge run failed,
+    /// else 1 when a rule failed, else 0.
+    fn exit_code(&self) -> i32 {
+        if !self.errors.is_empty() {
+            2
+        } else if self.rules.iter().any(|r| r.outcome == LintOutcome::Fail) {
+            1
+        } else {
+            0
+        }
+    }
+}
+
+/// The parts of `config --sources` llmlint-test reads.
+#[derive(Debug, Deserialize)]
+struct ConfigSources {
+    local_files: Option<Vec<LocalFile>>,
+    config_names: Option<Vec<String>>,
+    config: MergedConfig,
+}
+
+#[derive(Debug, Deserialize)]
+struct MergedConfig {
+    rules: Vec<ConfigRule>,
+    #[serde(default)]
+    rationales: Option<bool>,
+    #[serde(default)]
+    oneharness: Option<OneharnessSection>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ConfigRule {
+    name: String,
+    #[serde(default)]
+    rationale: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OneharnessSection {
+    #[serde(default)]
+    config: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Fingerprint {
+    oneharness_config_files: Option<Vec<PathBuf>>,
+}
+
 impl RuleResult {
     /// Whether the rule was judged: it passed or failed.
     pub fn judged(&self) -> bool {
-        self.outcome == "pass" || self.outcome == "fail"
+        matches!(self.outcome, LintOutcome::Pass | LintOutcome::Fail)
     }
 }
 
@@ -165,45 +247,26 @@ impl Llmlint {
     /// What today's resolution reads, run in the user's checkout `root`.
     pub fn today(&self, root: &Path) -> Result<Today> {
         let args = ["config", "--sources"];
-        let config = self.json(&args, root)?.map_err(|reason| Error::Llmlint {
+        let malformed = |reason: String| Error::Llmlint {
             command: command_line(&args),
             cwd: root.to_path_buf(),
             reason,
-        })?;
-        let Some(local_files) = config.get("local_files") else {
-            return Err(self.too_old("`config --sources`'s `local_files`"));
         };
-        let local_files: Vec<LocalFile> =
-            serde_json::from_value(local_files.clone()).map_err(|e| Error::Llmlint {
-                command: command_line(&args),
-                cwd: root.to_path_buf(),
-                reason: format!("its `local_files` are malformed: {e}"),
-            })?;
-        let merged = &config["config"];
-        let rules = merged["rules"]
-            .as_array()
-            .map(|rules| {
-                rules
-                    .iter()
-                    .filter_map(|rule| {
-                        Some((
-                            rule.get("name")?.as_str()?.to_string(),
-                            rule.get("rationale").and_then(Value::as_bool),
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let oneharness_config = merged["oneharness"]["config"]
-            .as_array()
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let config = self.json(&args, root)?.map_err(malformed)?;
+        if config.get("local_files").is_none() {
+            return Err(self.too_old("`config --sources`'s `local_files`"));
+        }
+        if config.get("config_names").is_none() {
+            return Err(self.too_old("`config --sources`'s `config_names`"));
+        }
+        let config: ConfigSources = serde_json::from_value(config)
+            .map_err(|e| malformed(format!("its output is malformed: {e}")))?;
+        let mut rules = BTreeMap::new();
+        for rule in config.config.rules {
+            if rules.insert(rule.name.clone(), rule.rationale).is_some() {
+                return Err(malformed(format!("it declares rule {:?} twice", rule.name)));
+            }
+        }
 
         let args = ["fingerprint", "--format", "json"];
         let fingerprint = self.json(&args, root)?;
@@ -220,22 +283,37 @@ impl Llmlint {
                 })
             }
         };
-        let Some(files) = fingerprint
-            .get("oneharness_config_files")
-            .and_then(Value::as_array)
-        else {
+        let fingerprint: Fingerprint =
+            serde_json::from_value(fingerprint).map_err(|e| Error::Llmlint {
+                command: command_line(&args),
+                cwd: root.to_path_buf(),
+                reason: format!("its output is malformed: {e}"),
+            })?;
+        let Some(files) = fingerprint.oneharness_config_files else {
             return Err(self.too_old("`fingerprint --format json`'s `oneharness_config_files`"));
         };
+        if let Some(relative) = files.iter().find(|f| !f.is_absolute()) {
+            return Err(Error::Llmlint {
+                command: command_line(&args),
+                cwd: root.to_path_buf(),
+                reason: format!(
+                    "it names the oneharness config file {} by a relative path; llmlint \
+                     reports them absolute",
+                    relative.display()
+                ),
+            });
+        }
         Ok(Today {
             rules,
-            rationales: merged.get("rationales").and_then(Value::as_bool),
-            local_files,
-            oneharness_config,
-            oneharness_files: files
-                .iter()
-                .filter_map(Value::as_str)
-                .map(PathBuf::from)
-                .collect(),
+            rationales: config.config.rationales,
+            local_files: config.local_files.unwrap_or_default(),
+            config_names: config.config_names.unwrap_or_default(),
+            oneharness_config: config
+                .config
+                .oneharness
+                .and_then(|o| o.config)
+                .unwrap_or_default(),
+            oneharness_files: files,
         })
     }
 
@@ -268,42 +346,38 @@ impl Llmlint {
         .collect();
         args.extend(extra.iter().cloned());
         let out = process::run("llmlint", &self.bin, &args, snapshot, &[])?;
+        let exited = out
+            .code
+            .map_or("by a signal".to_string(), |c| format!("with {c}"));
         let report: Value = match serde_json::from_str(&out.stdout) {
             Ok(report) => report,
             Err(_) => {
                 return Ok(Err(format!(
-                    "llmlint lint exited {} with no JSON report: {}",
-                    out.code
-                        .map_or("by a signal".to_string(), |c| c.to_string()),
+                    "llmlint lint exited {exited} and printed no JSON report: {}",
                     out.stderr.trim()
                 )))
             }
         };
-        let Some(warnings) = report.get("warnings") else {
+        if report.get("warnings").is_none() {
             return Err(
                 self.too_old("the `lint --format json` report's top-level `warnings` array")
             );
-        };
-        let field = |what: &str| {
-            report
-                .get(what)
-                .cloned()
-                .unwrap_or(Value::Array(Vec::new()))
-        };
-        let malformed = |what: &str, e: serde_json::Error| Error::Llmlint {
+        }
+        let report: LintReport = serde_json::from_value(report).map_err(|e| Error::Llmlint {
             command: "lint".to_string(),
             cwd: snapshot.to_path_buf(),
-            reason: format!("llmlint's report has malformed `{what}`: {e}"),
-        };
-        let rules: Vec<RuleResult> =
-            serde_json::from_value(field("rules")).map_err(|e| malformed("rules", e))?;
-        let errors: Vec<String> = serde_json::from_value(field("errors")).unwrap_or_default();
-        let warnings: Vec<ReportWarning> =
-            serde_json::from_value(warnings.clone()).map_err(|e| malformed("warnings", e))?;
-        Ok(Ok(LintReport {
-            rules,
-            errors,
-            warnings,
-        }))
+            reason: format!("llmlint's report is malformed: {e}"),
+        })?;
+        // A report counts only as the run's own result: one llmlint exits
+        // with, never one a failed or killed run left half-written.
+        let expected = report.exit_code();
+        if out.code != Some(expected) {
+            return Ok(Err(format!(
+                "llmlint lint exited {exited}, but its report calls for exit {expected}, so \
+                 the run did not complete: {}",
+                out.stderr.trim()
+            )));
+        }
+        Ok(Ok(report))
     }
 }

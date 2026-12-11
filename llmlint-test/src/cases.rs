@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::names::{CaseName, CommitId, RepoDir, RepoFile};
 
 /// The case-file format's version.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -34,12 +35,12 @@ pub struct CaseFile {
 #[serde(deny_unknown_fields)]
 pub struct Case {
     /// The case's name, unique across the suite (a case filter names it).
-    pub name: String,
+    pub name: CaseName,
     /// The commit's full id.
-    pub commit: String,
+    pub commit: CommitId,
     /// The commit's only parent, as registered; `null` only for a root commit.
     /// A case whose commit's parents are not exactly this is refused.
-    pub base: Option<String>,
+    pub base: Option<CommitId>,
     /// The commit's subject line, as registered. Optional; used only to name a
     /// likely counterpart when the commit has left the checkout's history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,7 +63,7 @@ pub struct Case {
 pub struct CaseInstructions {
     /// Current file -> historical directory, over the settings' map.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub map: BTreeMap<String, String>,
+    pub map: BTreeMap<RepoFile, RepoDir>,
     /// Globs of current files never carried, beside the settings' globs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignore: Vec<String>,
@@ -74,8 +75,18 @@ impl CaseInstructions {
     }
 }
 
-/// One expectation about one rule. Exactly one of `result`, `relevant` and
-/// `rationale` is given.
+/// One expectation about one rule: what it asks of the rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawExpectation", into = "RawExpectation")]
+pub struct Expectation {
+    /// The rule, as today's configs name it.
+    pub rule: String,
+    /// What it asks.
+    pub ask: Ask,
+}
+
+/// An expectation as a case file writes it: exactly one of `result`,
+/// `relevant` and `rationale` is given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("oneOf" = [
@@ -83,20 +94,72 @@ impl CaseInstructions {
     {"required": ["relevant"]},
     {"required": ["rationale"]}
 ]))]
-pub struct Expectation {
+#[schemars(rename = "Expectation")]
+struct RawExpectation {
     /// The rule, as today's configs name it.
-    pub rule: String,
+    rule: String,
     /// The rule was judged and passed or failed. A rule that was not judged
     /// fails this expectation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result: Option<Verdict>,
+    result: Option<Verdict>,
     /// Whether the rule was judged (passed or failed) at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relevant: Option<bool>,
+    relevant: Option<bool>,
     /// What the rule's rationale should say, decided by a judge. Needs
     /// rationales on for the rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rationale: Option<String>,
+    rationale: Option<String>,
+}
+
+impl JsonSchema for Expectation {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        RawExpectation::schema_name()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        RawExpectation::json_schema(generator)
+    }
+}
+
+impl TryFrom<RawExpectation> for Expectation {
+    type Error = String;
+
+    fn try_from(raw: RawExpectation) -> std::result::Result<Self, String> {
+        let ask = match (raw.result, raw.relevant, raw.rationale) {
+            (Some(result), None, None) => Ask::Result(result),
+            (None, Some(relevant), None) => Ask::Relevant(relevant),
+            (None, None, Some(text)) if !text.trim().is_empty() => Ask::Rationale(text),
+            (None, None, Some(_)) => return Err("its `rationale` is empty".to_string()),
+            _ => {
+                return Err(format!(
+                    "an expectation about rule {:?} gives exactly one of `result`, `relevant` \
+                     and `rationale`",
+                    raw.rule
+                ))
+            }
+        };
+        Ok(Expectation {
+            rule: raw.rule,
+            ask,
+        })
+    }
+}
+
+impl From<Expectation> for RawExpectation {
+    fn from(expectation: Expectation) -> Self {
+        let mut raw = RawExpectation {
+            rule: expectation.rule,
+            result: None,
+            relevant: None,
+            rationale: None,
+        };
+        match expectation.ask {
+            Ask::Result(verdict) => raw.result = Some(verdict),
+            Ask::Relevant(relevant) => raw.relevant = Some(relevant),
+            Ask::Rationale(text) => raw.rationale = Some(text),
+        }
+        raw
+    }
 }
 
 /// A rule's verdict.
@@ -119,8 +182,10 @@ impl Verdict {
     }
 }
 
-/// What an expectation asks.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What an expectation asks; a report writes it as the case file does
+/// (`{"result": "fail"}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Ask {
     /// `result:`.
     Result(Verdict),
@@ -130,19 +195,12 @@ pub enum Ask {
     Rationale(String),
 }
 
-impl Expectation {
-    /// The one thing this expectation asks.
-    pub fn ask(&self) -> std::result::Result<Ask, String> {
-        match (&self.result, &self.relevant, &self.rationale) {
-            (Some(result), None, None) => Ok(Ask::Result(*result)),
-            (None, Some(relevant), None) => Ok(Ask::Relevant(*relevant)),
-            (None, None, Some(text)) if !text.trim().is_empty() => Ok(Ask::Rationale(text.clone())),
-            (None, None, Some(_)) => Err("its `rationale` is empty".to_string()),
-            _ => Err(format!(
-                "an expectation about rule {:?} gives exactly one of `result`, `relevant` \
-                 and `rationale`",
-                self.rule
-            )),
+impl std::fmt::Display for Ask {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Ask::Result(verdict) => write!(f, "result: {}", verdict.as_str()),
+            Ask::Relevant(relevant) => write!(f, "relevant: {relevant}"),
+            Ask::Rationale(text) => write!(f, "rationale: {text}"),
         }
     }
 }
@@ -181,35 +239,13 @@ pub fn read(path: &Path) -> Result<CaseFile> {
     Ok(file)
 }
 
-fn is_full_id(id: &str) -> bool {
-    (id.len() == 40 || id.len() == 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 fn check_case(path: &Path, case: &Case) -> Result<()> {
-    let refuse = |reason: String| Error::Case {
-        path: path.to_path_buf(),
-        case: case.name.clone(),
-        reason,
-    };
-    if case.name.trim().is_empty() {
-        return Err(refuse("a case needs a name".to_string()));
-    }
-    if !is_full_id(&case.commit) {
-        return Err(refuse(format!(
-            "commit {:?} is not a full commit id",
-            case.commit
-        )));
-    }
-    if let Some(base) = &case.base {
-        if !is_full_id(base) {
-            return Err(refuse(format!("base {base:?} is not a full commit id")));
-        }
-    }
-    for expectation in &case.expect {
-        expectation.ask().map_err(refuse)?;
-    }
     for glob in &case.instructions.ignore {
-        globset::Glob::new(glob).map_err(|e| refuse(format!("{glob:?}: {e}")))?;
+        globset::Glob::new(glob).map_err(|e| Error::Case {
+            path: path.to_path_buf(),
+            case: case.name.to_string(),
+            reason: format!("{glob:?}: {e}"),
+        })?;
     }
     Ok(())
 }
@@ -233,8 +269,12 @@ pub fn discover(root: &Path, globs: &[String]) -> Result<Vec<Loaded>> {
         .hidden(false)
         .filter_entry(|entry| entry.file_name() != ".git")
         .build()
-        .flatten()
     {
+        // An unreadable directory would silently shrink the suite.
+        let entry = entry.map_err(|e| Error::File {
+            path: root.to_path_buf(),
+            reason: format!("cannot list the case files: {e}"),
+        })?;
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
@@ -246,13 +286,13 @@ pub fn discover(root: &Path, globs: &[String]) -> Result<Vec<Loaded>> {
         }
     }
     let mut loaded = Vec::new();
-    let mut seen: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut seen: BTreeMap<CaseName, PathBuf> = BTreeMap::new();
     for file in files {
         for case in read(&file)?.cases {
             if let Some(first) = seen.insert(case.name.clone(), file.clone()) {
                 return Err(Error::Case {
                     path: file,
-                    case: case.name,
+                    case: case.name.to_string(),
                     reason: format!("the name is already used in {}", first.display()),
                 });
             }
@@ -288,7 +328,7 @@ pub fn append(path: &Path, case: &Case) -> Result<()> {
     if existing.cases.iter().any(|c| c.name == case.name) {
         return Err(Error::Case {
             path: path.to_path_buf(),
-            case: case.name.clone(),
+            case: case.name.to_string(),
             reason: "the name is already used in this file; pass another --name".to_string(),
         });
     }
@@ -326,9 +366,9 @@ mod tests {
 
     fn case(name: &str) -> Case {
         Case {
-            name: name.to_string(),
-            commit: "a".repeat(40),
-            base: Some("b".repeat(40)),
+            name: CaseName::try_from(name).unwrap(),
+            commit: CommitId::try_from("a".repeat(40)).unwrap(),
+            base: Some(CommitId::try_from("b".repeat(40)).unwrap()),
             subject: Some("feat: x".to_string()),
             instructions: CaseInstructions::default(),
             acknowledge: Vec::new(),
@@ -350,7 +390,7 @@ mod tests {
             .unwrap()
             .cases
             .into_iter()
-            .map(|c| c.name)
+            .map(|c| c.name.to_string())
             .collect();
         assert_eq!(names, ["one", "two"]);
         let err = append(&path, &case("two")).unwrap_err().to_string();

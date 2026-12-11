@@ -10,8 +10,11 @@
 //! - `warnings`: `lint --format json` without `warnings`.
 //! - `lint-garbage`: `lint` prints no report and exits 2.
 //! - `fingerprint-fails`: `fingerprint` exits 2 for a reason other than `--format`.
+//! - `config-names`: `config --sources` without `config_names`.
 //! - `local-files-malformed`, `warnings-malformed`, `rules-malformed`: that
 //!   field of `config --sources` or the lint report is a string, not a list.
+//! - `lint-exit-3`: `lint` prints its report but exits 3, as a run cut short
+//!   after writing it would.
 
 use std::io::Write;
 use std::process::{Command, ExitCode};
@@ -49,6 +52,7 @@ fn main() -> ExitCode {
     let malformed = || Some(Value::String("not a list".to_string()));
     let change = match (lacks.as_str(), first) {
         ("local-files", "config") => Some(("local_files", None)),
+        ("config-names", "config") => Some(("config_names", None)),
         ("local-files-malformed", "config") => Some(("local_files", malformed())),
         ("oneharness-files", "fingerprint") => Some(("oneharness_config_files", None)),
         ("warnings", "lint") => Some(("warnings", None)),
@@ -68,5 +72,8 @@ fn main() -> ExitCode {
     }
     std::io::stdout().write_all(&stdout).expect("write");
     std::io::stderr().write_all(&out.stderr).expect("write");
+    if lacks == "lint-exit-3" && first == "lint" {
+        return ExitCode::from(3);
+    }
     ExitCode::from(out.status.code().unwrap_or(1) as u8)
 }

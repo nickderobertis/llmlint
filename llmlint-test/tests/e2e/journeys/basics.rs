@@ -50,7 +50,7 @@ fn register_then_run_judges_the_commit_and_passes_its_expectations() {
     assert_eq!(case["status"], "passed", "{case:#}");
     assert_eq!(
         case["expectations"],
-        json!([{"rule": "r", "expected": "result: fail", "outcome": "met", "actual": "fail"}])
+        json!([{"rule": "r", "expected": {"result": "fail"}, "outcome": "met", "actual": "fail"}])
     );
     // The judge's tree: the commit's after-state under today's instruction
     // file and config.

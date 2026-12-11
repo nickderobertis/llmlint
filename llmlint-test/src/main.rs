@@ -44,7 +44,7 @@ fn human(response: &Response) -> String {
         Response::Registered(registered) => {
             let mut out = format!(
                 "registered case {:?} for commit {} in {}\n",
-                registered.case.name, registered.case.commit, registered.file
+                &*registered.case.name, registered.case.commit, registered.file
             );
             if !registered.selected {
                 out.push_str(
