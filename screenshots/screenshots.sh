@@ -234,7 +234,6 @@ render_scene() {
   cp "$SHOTS_OUT/$image" "$docs_dir/$image"
 }
 
-# --- lint: the report (default + `-v` verbose) and the `-v` debug view --------
 # `--color always` forces ANSI through the pipe; `--max-parallel 1` keeps the
 # multi-judge order stable so the per-judge lines render identically every run.
 # `-c` pins the fixture config so upward config discovery never picks up a parent
@@ -283,7 +282,6 @@ mv "$out.sed" "$out" || {
 }
 render_scene "lint" '{"view":"debug"}' "lint-debug.svg" "$out" 0
 
-# --- multi-judge: the per-judge breakdown, its own fixture + scene ------------
 # The headline `lint` report is single-judge; a `judges: N` rule prints each
 # judge's held/violated + rationale under the header. That is a distinct shape,
 # so it gets its own scene driven by a separate, nested fixture (pinned with `-c`
@@ -297,14 +295,13 @@ out="$tmp_state/multi-judge.ansi"
     --color always --max-parallel 1) >"$out" 2>/dev/null || true
 render_scene "multi-judge" "{}" "multi-judge.svg" "$out" 1
 
-# --- init: write a starter config (in a clean dir so the message is stable) ---
+# A clean dir, so the message is stable.
 init_dir="$tmp_state/init"
 mkdir -p "$init_dir"
 out="$tmp_state/init.txt"
 (cd "$init_dir" && "$llmlint_bin" init) >"$out" 2>/dev/null || true
 render_scene "init" "{}" "init.svg" "$out" 0
 
-# --- config: the effective merged config + its sources, as JSON ---------------
 # `--cwd`/`-c` pin the fixture; the lone source is then the fixture's absolute
 # llmlint.yml path, which varies per checkout — strip the fixture prefix so the
 # captured text (and its hash) is the same on every machine, leaving the natural
@@ -322,7 +319,6 @@ mv "$out.sed" "$out" || {
 }
 render_scene "config" "{}" "config.svg" "$out" 0
 
-# --- doctor: the oneharness preflight check -----------------------------------
 # Put the mock on PATH as `oneharness` (no --oneharness-bin / env override) so the
 # resolved binary is the bare `oneharness` a user with it installed would see,
 # rather than an absolute, per-machine path.

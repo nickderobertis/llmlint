@@ -83,7 +83,9 @@ for tool in curl mktemp python3; do
   command -v "$tool" >/dev/null 2>&1 || unanswered "$tool is not on PATH, so '$id' cannot be looked up; install $tool or add it to PATH, then re-run"
 done
 
-body=$(mktemp)
+# An explicit template: with none, macOS mktemp falls back to /tmp when TMPDIR
+# is missing, rather than failing as GNU mktemp does.
+body=$(mktemp "${TMPDIR:-/tmp}/llmlint-probe.XXXXXX") || unanswered "mktemp could not create a scratch file, so '$id' was not looked up; check that TMPDIR is writable, then re-run"
 trap 'rm -f "$body"' EXIT
 
 status=$(curl -q --silent --show-error --location \

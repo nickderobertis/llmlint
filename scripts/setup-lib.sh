@@ -35,8 +35,10 @@ STAMP=".dev/setup.stamp"
 # may be installed yet unresolved; this normalises that without a fresh login.
 # Idempotent and safe when nothing is installed.
 _load_tool_env() {
-  # shellcheck disable=SC1091
-  [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+  if [ -f "$HOME/.cargo/env" ]; then
+    # shellcheck disable=SC1091  # rustup writes this file at install time, outside the repo, so shellcheck has nothing to follow.
+    . "$HOME/.cargo/env"
+  fi
   local dir
   for dir in "$HOME/.cargo/bin" "$LOCAL_BIN"; do
     [ -d "$dir" ] || continue
@@ -88,8 +90,10 @@ _fingerprint() {
 # Echo the subset of $1 (a space-separated list of binary names) that does not
 # resolve on PATH, each prefixed with a space; empty when all resolve.
 _missing_bins() {
-  local b out=""
-  for b in $1; do
+  local b out="" bins
+  # read splits on blanks without the pathname expansion an unquoted $1 would do.
+  read -r -a bins <<<"$1"
+  for b in ${bins[@]+"${bins[@]}"}; do
     command -v "$b" >/dev/null 2>&1 || out="$out $b"
   done
   printf '%s' "$out"

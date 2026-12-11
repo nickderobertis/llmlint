@@ -17,6 +17,10 @@ path = "tests/workflows.rs"
 name = "ci_gate"
 path = "tests/ci_gate.rs"
 
+[[test]]
+name = "publish"
+path = "tests/publish.rs"
+
 [dev-dependencies]
 serde-saphyr.workspace = true
 tempfile.workspace = true

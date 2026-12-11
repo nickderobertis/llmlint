@@ -13,13 +13,20 @@ manifests' package names, and an unrecognised registry publish (`npm publish`,
 real, with a cleared environment, against a stand-in registry on localhost
 (`LLMLINT_RELEASE_PROBE_{CRATES,PYPI}_URL`): a served version for each target,
 404 → no release yet, error status / refused connection / a stalled connection
-(within the 60s bound) → not answered, planted credentials never sent, and any
+(stopped by the probe's own curl timeout) → not answered, planted credentials never sent, and any
 identifier but the two declared ids → not answered. Unix-only. Two tests need
 the network and are `#[ignore]`-d (`just test-release-targets`): the probe
 against the live registries, and the restated schema reconciled against onevcs's
 canonical implementation (constants, version-1 key sets, rule expressions, and
 that `schema_version = 1` is still in the range it reads).
 <!-- llmlint: ignore-end[agents_md_durable_and_terse] -->
+
+## Release asset names (`asset_names.rs`)
+
+`scripts/install.sh` builds each asset name itself, since it runs on a user's
+machine. For every released target, the archive, `.sha256` and Sigstore bundle the
+real installer fetches must equal what `release.yml` (and the Darwin scripts it
+runs) publishes.
 
 ## Running
 

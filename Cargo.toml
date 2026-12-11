@@ -118,15 +118,19 @@ anstream = "1"
 # corrupt captured output" property this view needs; the command layer owns the
 # `--progress`/agent/CI decision and hands it a concrete draw target. Default
 # features only (its `console` backend handles Windows VT/legacy consoles too).
-indicatif = "0.17"
+indicatif = "0.18"
 serde = { version = "1", features = ["derive"] }
 # `preserve_order` keeps JSON object keys in insertion order, so the structured-
 # output schema can present each rule's fields in the exact order the judge
 # should emit them (name -> rationale -> result). Used everywhere we hand-build
 # JSON (schema, report) and round-trip configs.
 serde_json = { version = "1", features = ["preserve_order"] }
-serde-saphyr = "1.3"
-minijinja = "2"
+serde-saphyr = "3"
+# Held at 2.21.x: 2.22 renders a boolean as `True`/`False` where 2.21 rendered
+# `true`/`false`, which would change what a custom `prompt_template` sends the
+# judge, and 3.0 drops `set_keep_trailing_newline`. Move it in a change of its own
+# that restores (or deliberately changes) that rendering.
+minijinja = "~2.21"
 ignore = "0.4"
 globset = "0.4"
 thiserror = "2"
@@ -135,8 +139,10 @@ tempfile = "3"
 # HTTPS client for fetching remote `plugins` URLs. Pure Rust (rustls) so the
 # binary stays self-contained and cross-platform with no external tools (no
 # `curl`) and no system TLS/OpenSSL link. Minimal features: the rustls backend
-# with bundled Mozilla roots — no gzip/json/cookies/charset.
-ureq = { version = "3", default-features = false, features = ["rustls", "rustls-webpki-roots"] }
+# with bundled Mozilla roots — no gzip/json/cookies/charset. Held at 3.5.x: 3.6
+# moves its `rustls` feature from ring to aws-lc-rs, a C/CMake build in every
+# release target and wheel; take it in a change that proves those builds.
+ureq = { version = "~3.5", default-features = false, features = ["rustls", "rustls-webpki-roots"] }
 # Derives the public config JSON Schema (`assets/llmlint.schema.json`) straight
 # from the `Config` model, so the schema referenced by `llmlint init` can never
 # drift from the Rust types. Default features only (derive + std); emits 2020-12.
@@ -152,10 +158,10 @@ predicates = "3"
 # tree — and the `cargo deny` surface — small; `cargo_bench_support` is the only
 # feature `cargo bench` needs, and it still emits the per-bench `estimates.json`
 # that `critcmp` diffs.
-criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 # Reads `release-targets.toml` (and the TOML manifests it names) in the
 # release-target drift gate (the `llmlint-release-targets` member). Test-only.
-toml = "0.9"
+toml = "1"
 
 # A CLI binary: optimize for a small, fast-starting artifact.
 [profile.release]

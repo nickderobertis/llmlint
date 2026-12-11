@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { workflows } from '../workflow-graph.mjs';
+import { workflows, stepTargets } from '../workflow-graph.mjs';
 // Forge artifact downloads and the OIDC attestation action supply these bytes.
 // This journey proves transport/handoff; release-packaging:packaging proves package validity.
 test('actual Darwin bundle staging and Linux release upload preserve every artifact byte',()=>{
@@ -14,7 +14,8 @@ test('actual Darwin bundle staging and Linux release upload preserve every artif
     const stage=jobs.darwin.steps.find(s=>s.name==='Stage attestation bundle');
     const upload=jobs['upload-darwin'].steps.find(s=>s.run);
     const tag='v1.2.3';
-    const targets=jobs.darwin.steps.find(s=>s.with?.targets).with.targets.split(',');
+    const targets=jobs.darwin.steps.flatMap(s=>stepTargets(s,jobs.darwin['runs-on']));
+    assert.deepEqual(targets,['aarch64-apple-darwin']);
     const builder=join(dir,'builder'),linux=join(dir,'linux'),forge=join(dir,'forge'),bin=join(dir,'bin');
     for(const path of [join(builder,'dist'),join(linux,'dist'),forge,bin])mkdirSync(path,{recursive:true});
     const bundle=join(dir,'attestation.json');

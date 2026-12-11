@@ -30,14 +30,11 @@ treats actionlint's answer, the `actionlint` binary.
 
 ## Setup and the session hook
 
-- `just setup` (or `./scripts/setup.sh` on a machine with no `just`) is
-  idempotent and stamped (`.dev/setup.stamp`); `scripts/setup-lib.sh`
-  (`REQUIRED_BINS` + a fingerprint of the toolchain and tool pins) is the one
-  source of "ready", so bumping a pin invalidates the stamp. Setup checks for
-  Node and Ruby but does not install them.
-- The Claude Code **SessionStart hook** (`session-setup.sh`) never blocks the
-  session: it runs the fast `setup-check` and, when not ready, launches `just
-  setup` detached. It also puts the **released** llmlint on PATH for dogfooding
-  (pip-installing `llmlint-cli` into `.dev/llmlint-venv`, which works where
-  github.com is blocked but PyPI is not). `LLMLINT_NO_AUTO_SETUP=1` only advises;
-  `LLMLINT_SKIP_SETUP=1` does nothing.
+- `scripts/setup-lib.sh` is the one source of "ready": its fingerprint covers
+  every pin, so bumping one invalidates `.dev/setup.stamp`.
+- The SessionStart hook (`session-setup.sh`) must never block the session, and
+  must never install llmlint before the toolchain: the released llmlint comes
+  only from `just setup-llmlint`. Its lock must hold on every host the hook
+  runs on, so it rests only on link(2) and rename(2): `flock` is absent on
+  macOS, and uutils `mkdir` (Ubuntu 26.04) reports success when it loses the
+  race, so two hooks would both provision.

@@ -308,8 +308,6 @@ fn file_url(path: &Path) -> String {
     }
 }
 
-// ---- happy path ----------------------------------------------------------
-
 #[test]
 fn all_rules_pass_exits_zero() {
     let p = Project::new();
@@ -523,8 +521,6 @@ fn color_is_off_when_piped_but_forced_by_color_always() {
         .stdout(predicate::str::contains('\u{1b}'));
 }
 
-// ---- live progress view (audience detection) ------------------------------
-
 /// A project with one passing and one failing rule, for the progress journeys.
 fn progress_project() -> (Project, PathBuf) {
     let p = Project::new();
@@ -652,8 +648,6 @@ fn progress_invalid_value_is_rejected() {
 // steady-tick path). A real-OS PTY round-trip (incl. Windows ConPTY) is a deferred
 // separate tier, like `win-color` — see `docs/design/interactive-progress.md`.
 
-// ---- multi-judge majority vote -------------------------------------------
-
 #[test]
 fn majority_vote_flips_a_single_dissent_to_pass() {
     let p = Project::new();
@@ -773,8 +767,6 @@ fn multi_judge_failure_shows_each_judges_result_and_rationale() {
         ))
         .stdout(predicate::str::contains("src/lib.rs:1: inline SQL"));
 }
-
-// ---- includes / plugin system --------------------------------------------
 
 #[test]
 fn includes_merge_rules_from_another_file() {
@@ -2034,8 +2026,6 @@ fn an_ignore_naming_a_rule_nothing_declares_names_the_loaded_plugins() {
     assert!(err.contains("llmlint plugins"), "got:\n{err}");
 }
 
-// ---- file selection -------------------------------------------------------
-
 #[test]
 fn include_exclude_globs_select_the_right_files() {
     let p = Project::new();
@@ -2685,8 +2675,6 @@ fn a_config_glob_that_matches_nothing_is_reported_not_rejected() {
         .stdout(predicate::str::contains("not judged:"))
         .stdout(predicate::str::contains("typo_rule — no files matched"));
 }
-
-// ---- --diff (changed-line context in the prompt) --------------------------
 
 /// Run `git` in `dir`, asserting success. Through llmlint's own [`git_command`]
 /// for the same reason the production path is: this suite's own gate runs inside
@@ -4556,8 +4544,6 @@ fn diff_base_from_config_is_inert_without_diff() {
     assert!(system.contains("- src/a.rs"), "system:\n{system}");
 }
 
-// ---- check-version-bump / validate (deterministic, model-free) ------------
-
 /// A git repo whose committed baseline is a versioned config (`version: 1`) plus
 /// a source file, so a test can edit afterward and diff against `HEAD`. Reuses the
 /// `--diff` helpers (`init_repo`, `git`).
@@ -4887,8 +4873,6 @@ fn validate_accepts_an_explicit_config_path() {
         .stdout(predicate::str::contains("static checks passed"));
 }
 
-// ---- filters --------------------------------------------------------------
-
 #[test]
 fn rule_filter_limits_which_rules_run() {
     let p = Project::new();
@@ -4940,8 +4924,6 @@ fn rules_with_no_matching_files_are_skipped() {
         .success()
         .stdout(predicate::str::contains("SKIP lonely_rule"));
 }
-
-// ---- init -----------------------------------------------------------------
 
 #[test]
 fn init_scaffolds_a_config_then_refuses_to_clobber() {
@@ -5015,8 +4997,6 @@ fn init_then_self_lint_is_clean() {
         .assert()
         .success();
 }
-
-// ---- config / doctor ------------------------------------------------------
 
 #[test]
 fn config_command_prints_merged_config_and_sources() {
@@ -5410,8 +5390,6 @@ fn doctor_probe_detects_a_deferred_tool() {
         .stderr(predicate::str::contains("standalone shell or in CI"));
 }
 
-// ---- sibling oneharness resolution -----------------------------------------
-
 /// Copy the built llmlint binary and the mock (named `oneharness`) into one
 /// directory, mimicking how `uv tool install` / `pipx` lay out the llmlint-cli
 /// wheel and its oneharness-cli dependency inside a private venv `bin/`: both
@@ -5543,8 +5521,6 @@ fn lint_fails_clearly_when_oneharness_is_too_old() {
     );
 }
 // llmlint: ignore-end[e2e_not_mocked]
-
-// ---- failure / recovery ---------------------------------------------------
 
 #[test]
 fn missing_config_is_a_usage_error() {
@@ -5781,8 +5757,6 @@ fn lint_project() -> Project {
     p.write("src/lib.rs", "// code\n");
     p
 }
-
-// ---- additional coverage: filters, passthrough, more failure shapes -------
 
 #[test]
 fn empty_rule_selection_exits_zero() {
@@ -6622,8 +6596,6 @@ fn init_global_falls_back_to_home_config() {
     assert!(home.join(".config/llmlint/llmlint.yml").is_file());
 }
 
-// ---- explicit --config (replaces discovery; repeatable merge) -------------
-
 #[test]
 fn explicit_config_flag_replaces_discovery_and_merges_multiple() {
     let p = Project::new();
@@ -6705,8 +6677,6 @@ fn config_command_honors_explicit_config_and_cwd() {
     assert!(names.contains(&"explicit_rule"), "got: {names:?}");
 }
 
-// ---- --cwd (config discovery + the harness working directory) -------------
-
 #[test]
 fn cwd_flag_drives_discovery_and_the_harness_directory() {
     let p = Project::new();
@@ -6742,8 +6712,6 @@ fn cwd_flag_drives_discovery_and_the_harness_directory() {
         .expect("--cwd flag should be forwarded to oneharness");
     assert_eq!(Path::new(cwd_val), proj);
 }
-
-// ---- nested discovery (walk up the tree; most-local wins) -----------------
 
 #[test]
 fn nested_configs_are_discovered_up_the_tree_and_most_local_wins() {
@@ -7498,8 +7466,6 @@ fn check_ignores_scopes_explicit_files_to_subtrees_like_lint() {
         );
 }
 
-// ---- --timeout (forwarded to oneharness) ----------------------------------
-
 #[test]
 fn timeout_flag_is_forwarded_to_oneharness() {
     let p = lint_project();
@@ -7518,8 +7484,6 @@ fn timeout_flag_is_forwarded_to_oneharness() {
         .expect("--timeout flag should be forwarded to oneharness");
     assert_eq!(timeout_val, "7");
 }
-
-// ---- per-rule files precedence over global globs --------------------------
 
 #[test]
 fn per_rule_files_override_global_globs() {
@@ -7574,8 +7538,6 @@ fn agent_files_is_a_removed_field() {
         .stderr(predicate::str::contains("files"));
 }
 
-// ---- model passthrough (global default + per-agent override) --------------
-
 #[test]
 fn model_is_forwarded_with_agent_override_taking_precedence() {
     let p = Project::new();
@@ -7625,8 +7587,6 @@ fn model_is_forwarded_with_agent_override_taking_precedence() {
         .expect("--model should be forwarded for a pinned agent");
     assert_eq!(pinned_model, "agent-model");
 }
-
-// ---- JSON output contract (failure + run-error shapes) --------------------
 
 #[test]
 fn json_output_reports_violations_and_summary_on_failure() {
@@ -7695,8 +7655,6 @@ fn json_output_reports_run_errors_and_exits_two() {
         "errors: {errors:?}"
     );
 }
-
-// ---- custom prompt templates reach the judge ------------------------------
 
 #[test]
 fn global_prompt_template_override_reaches_the_judge() {
@@ -7808,8 +7766,6 @@ fn yaml_anchors_merge_keys_and_stash_keys_resolve() {
         .expect("the merged harness should be forwarded");
     assert_eq!(harness, "codex");
 }
-
-// ---- batching (one oneharness call per batch) -----------------------------
 
 #[test]
 fn rules_for_one_agent_share_a_single_oneharness_call_by_default() {
@@ -7932,8 +7888,6 @@ fn runlog_calls(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-// ---- validation exit-2 journeys -------------------------------------------
-
 #[test]
 fn invalid_rule_name_is_rejected() {
     let p = Project::new();
@@ -8005,8 +7959,6 @@ fn rule_referencing_unknown_agent_is_rejected() {
         .code(2)
         .stderr(predicate::str::contains("unknown agent"));
 }
-
-// ---- inline `llmlint: ignore` directive journeys --------------------------
 
 /// A project with one rule (`no_todo`) over `src/**`, plus `src/lib.rs` carrying
 /// `body`. The directive *structure* is validated by llmlint; honoring it is the
@@ -8304,8 +8256,6 @@ fn default_prompt_documents_block_directives() {
     );
 }
 
-// ---- standalone `check-ignores` command -----------------------------------
-
 #[test]
 fn check_ignores_validates_well_formed_directives_with_no_harness() {
     // The point of the standalone command: a deterministic, model-free check.
@@ -8529,8 +8479,6 @@ fn check_ignores_resolves_subtree_files_via_the_cascade_like_lint() {
     );
 }
 
-// ---- oneharness passthrough actually forwarded ----------------------------
-
 #[test]
 fn schema_max_retries_is_forwarded_to_oneharness() {
     let p = Project::new();
@@ -8615,8 +8563,6 @@ fn config_level_oneharness_bin_is_used() {
         .stdout(predicate::str::contains("PASS bin_rule"));
 }
 
-// ---- plugin cache refresh -------------------------------------------------
-
 #[test]
 fn plugin_refresh_forces_a_refetch() {
     let p = Project::new();
@@ -8659,8 +8605,6 @@ fn plugin_refresh_forces_a_refetch() {
         "refresh must refetch the cached pin"
     );
 }
-
-// ---- --max-parallel concurrency (rendezvous barrier) ----------------------
 
 /// A two-agent project: each rule is its own oneharness run, so `--max-parallel`
 /// controls whether the two runs overlap.
@@ -8723,8 +8667,6 @@ fn serial_wave_does_not_satisfy_the_concurrency_barrier() {
         .code(2)
         .stdout(predicate::str::contains("no structured output"));
 }
-
-// ---- rationales -----------------------------------------------------------
 
 /// The ordered key list of a JSON object (relies on `serde_json`'s
 /// `preserve_order`, which is unified on for this whole package).
@@ -8913,8 +8855,6 @@ fn per_rule_rationale_overrides_the_session_default() {
     );
 }
 
-// ---- CLI overrides of top-level settings ---------------------------------
-
 #[test]
 fn cli_model_overrides_config_model() {
     let p = Project::new();
@@ -9016,8 +8956,6 @@ fn cli_prompt_template_file_overrides_config_template() {
     );
     assert!(system.contains("rule=templated_rule"), "system:\n{system}");
 }
-
-// ---- env overrides of top-level settings (LLMLINT_*) ---------------------
 
 #[test]
 fn env_model_overrides_config_and_cli_wins_over_env() {
@@ -9936,8 +9874,6 @@ fn rationale_guidance_reaches_the_prompt_only_when_enabled() {
     assert!(!off.contains("## Rationale"), "system:\n{off}");
 }
 
-// ---- relevance ------------------------------------------------------------
-
 #[test]
 fn conditional_relevance_gates_the_schema_with_an_if_then() {
     let p = Project::new();
@@ -10232,8 +10168,6 @@ fn relevance_guidance_and_condition_reach_the_prompt_only_when_conditional() {
     assert!(!off.contains("## Relevance"), "system:\n{off}");
 }
 
-// ---- line attribution -----------------------------------------------------
-
 #[test]
 fn require_line_attribution_marks_file_and_line_required_in_the_schema() {
     let p = Project::new();
@@ -10379,8 +10313,6 @@ fn an_unlocalized_violation_for_a_require_line_attribution_rule_is_an_error() {
         .stdout(predicate::str::contains("\"errored\": 1"))
         .stdout(predicate::str::contains("requires a file and line"));
 }
-
-// ---- per-file applicability, scope validation + deterministic ignores ------
 
 #[test]
 fn agent_rules_with_distinct_files_merge_into_one_call_with_per_rule_scope() {
@@ -11125,8 +11057,6 @@ fn per_rule_scope_says_all_target_files_when_every_file_is_covered() {
     assert!(system.contains("- src/lib.rs\n"), "system:\n{system}");
     assert!(!system.contains("all rules apply"), "system:\n{system}");
 }
-
-// ---- results logging + `history` command ---------------------------------
 
 /// A project with a passing, a failing (located), and a skipped rule — the
 /// shape the history journeys inspect. Returns the verdicts path.

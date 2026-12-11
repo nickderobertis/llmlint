@@ -294,6 +294,9 @@ fn declaration_text() -> String {
 struct ReleaseConfig {
     /// `(repo-relative workflow path, text)` for every workflow.
     workflows: Vec<(String, String)>,
+    /// `(repo-relative path, text)` for every CI script a workflow step runs
+    /// (`.github/scripts/*.sh`), so a publish inside one is still derived.
+    scripts: Vec<(String, String)>,
     cargo_toml: String,
     pyproject: String,
     release_plz: String,
@@ -317,8 +320,19 @@ impl ReleaseConfig {
             })
             .collect();
         workflows.sort();
+        let mut scripts: Vec<(String, String)> = fs::read_dir(root.join(".github/scripts"))
+            .expect("reading .github/scripts")
+            .map(|entry| entry.expect("script dir entry").path())
+            .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("sh"))
+            .map(|path| {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                (format!(".github/scripts/{name}"), read(&path))
+            })
+            .collect();
+        scripts.sort();
         Self {
             workflows,
+            scripts,
             cargo_toml: read(&root.join("Cargo.toml")),
             pyproject: read(&root.join("pyproject.toml")),
             release_plz: read(&root.join("release-plz.toml")),
@@ -395,7 +409,18 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                     .get("uses")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("");
-                let words: Vec<&str> = run.split_whitespace().collect();
+                let mut words: Vec<&str> = run.split_whitespace().collect();
+                // A step that runs a CI script publishes whatever that script does.
+                let ran: Vec<&str> = words
+                    .windows(2)
+                    .filter(|w| w[0] == "bash")
+                    .map(|w| w[1])
+                    .collect();
+                for script in ran {
+                    if let Some((_, text)) = config.scripts.iter().find(|(p, _)| p == script) {
+                        words.extend(text.split_whitespace());
+                    }
+                }
                 let has = |a: &str, b: &str| words.windows(2).any(|w| w[0] == a && w[1] == b);
                 let mut publish = |id: String, manifest: &'static str| {
                     out.entry(id).or_default().push(Publisher {
@@ -780,8 +805,8 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
     expect(
         ReleaseConfig::real().with_workflow(release, |t| {
             t.replace(
-                "      - run: cargo publish --locked\n",
-                "      - run: cargo publish --locked\n      - run: npm publish\n",
+                "        run: bash .github/scripts/publish-crate.sh\n",
+                "        run: bash .github/scripts/publish-crate.sh\n      - run: npm publish\n",
             )
         }),
         "runs `npm publish`",
@@ -793,7 +818,7 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
     // The publishing step removed: a declared target nothing publishes.
     expect(
         ReleaseConfig::real().with_workflow(release, |t| {
-            t.replace("      - uses: pypa/gh-action-pypi-publish@release/v1\n        with:\n          packages-dir: dist\n", "")
+            t.replace("      - uses: pypa/gh-action-pypi-publish@release/v1\n        with:\n          packages-dir: dist\n          skip-existing: true\n", "")
         }),
         "pypi:llmlint-cli is declared but nothing",
     );
@@ -1015,19 +1040,22 @@ fn a_document_that_does_not_conform_is_refused() {
 mod probe {
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
-    use std::process::{Command, Output};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Output, Stdio};
     use std::sync::{Arc, Mutex};
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use tempfile::TempDir;
+    use wait_timeout::ChildExt;
 
     use super::repo_root;
 
     const CRATES_URL: &str = "LLMLINT_RELEASE_PROBE_CRATES_URL";
     const PYPI_URL: &str = "LLMLINT_RELEASE_PROBE_PYPI_URL";
-    /// The bound every answer must arrive within.
-    const BOUND: Duration = Duration::from_secs(60);
+    /// A probe still running after this has hung: it is stopped and the test
+    /// fails. Only a guard; no test asserts how long an answer took.
+    const HANG_GUARD: Duration = Duration::from_secs(60);
 
     /// How the stand-in registry answers every request.
     #[derive(Clone)]
@@ -1084,7 +1112,7 @@ mod probe {
 
     /// Run the real probe from the repository root with nothing in its
     /// environment but PATH, a scratch HOME, and `extra`.
-    fn run(args: &[&str], extra: &[(&str, &str)]) -> (Output, Duration, TempDir) {
+    fn run(args: &[&str], extra: &[(&str, &str)]) -> (Output, TempDir) {
         let home = TempDir::new().unwrap();
         let mut command = Command::new(repo_root().join("scripts/release-probe.sh"));
         command
@@ -1102,17 +1130,33 @@ mod probe {
         for (key, value) in extra {
             command.env(key, value);
         }
-        let started = Instant::now();
-        let output = command.output().expect("spawning scripts/release-probe.sh");
-        (output, started.elapsed(), home)
+        // Its own process group, so a hung probe is stopped with the curl it
+        // started, which would otherwise hold the output pipes open.
+        let mut child = command
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawning scripts/release-probe.sh");
+        if child.wait_timeout(HANG_GUARD).unwrap().is_none() {
+            let _ = Command::new("kill")
+                .args(["-KILL", "--", &format!("-{}", child.id())])
+                .status();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "release-probe.sh {args:?} hung and was stopped; stderr: {}",
+                stderr(&output)
+            );
+        }
+        (child.wait_with_output().unwrap(), home)
     }
 
-    fn against(registry: &Registry, id: &str) -> (Output, Duration) {
-        let (output, elapsed, _home) = run(
+    fn against(registry: &Registry, id: &str) -> Output {
+        let (output, _home) = run(
             &[id],
             &[(CRATES_URL, &registry.url), (PYPI_URL, &registry.url)],
         );
-        (output, elapsed)
+        output
     }
 
     fn stdout(output: &Output) -> String {
@@ -1123,19 +1167,17 @@ mod probe {
         String::from_utf8_lossy(&output.stderr).into_owned()
     }
 
-    fn assert_version(output: &Output, elapsed: Duration, version: &str) {
+    fn assert_version(output: &Output, version: &str) {
         assert!(output.status.success(), "stderr: {}", stderr(output));
         assert_eq!(stdout(output), format!("{version}\n"));
-        assert!(elapsed < BOUND, "took {elapsed:?}");
     }
 
-    fn assert_no_release_yet(output: &Output, elapsed: Duration) {
+    fn assert_no_release_yet(output: &Output) {
         assert!(output.status.success(), "stderr: {}", stderr(output));
         assert_eq!(stdout(output), "", "no release yet is empty stdout");
-        assert!(elapsed < BOUND, "took {elapsed:?}");
     }
 
-    fn assert_not_answered(output: &Output, elapsed: Duration, reason: &str) {
+    fn assert_not_answered(output: &Output, reason: &str) {
         assert!(!output.status.success(), "not answered must exit non-zero");
         assert_eq!(stdout(output), "", "not answered must leave stdout empty");
         let err = stderr(output);
@@ -1143,7 +1185,6 @@ mod probe {
             err.contains(reason),
             "expected {reason:?} on stderr, got {err:?}"
         );
-        assert!(elapsed < BOUND, "took {elapsed:?}");
     }
 
     const CRATE_BODY: &str = r#"{"crate":{"name":"llmlint","max_stable_version":"0.4.2","newest_version":"0.5.0-rc.1"}}"#;
@@ -1152,8 +1193,8 @@ mod probe {
     #[test]
     fn the_crate_answers_the_stable_version_crates_io_serves() {
         let registry = registry(Reply::Status(200, CRATE_BODY));
-        let (output, elapsed) = against(&registry, "crate:llmlint");
-        assert_version(&output, elapsed, "0.4.2");
+        let output = against(&registry, "crate:llmlint");
+        assert_version(&output, "0.4.2");
         let requests = registry.requests.lock().unwrap();
         assert!(
             requests[0].starts_with("GET /api/v1/crates/llmlint HTTP/1.1\r\n"),
@@ -1167,15 +1208,15 @@ mod probe {
             200,
             r#"{"crate":{"max_stable_version":null,"newest_version":"0.1.0-alpha.1"}}"#,
         ));
-        let (output, elapsed) = against(&registry, "crate:llmlint");
-        assert_version(&output, elapsed, "0.1.0-alpha.1");
+        let output = against(&registry, "crate:llmlint");
+        assert_version(&output, "0.1.0-alpha.1");
     }
 
     #[test]
     fn the_wheel_answers_the_version_pypi_serves() {
         let registry = registry(Reply::Status(200, PYPI_BODY));
-        let (output, elapsed) = against(&registry, "pypi:llmlint-cli");
-        assert_version(&output, elapsed, "0.4.2");
+        let output = against(&registry, "pypi:llmlint-cli");
+        assert_version(&output, "0.4.2");
         let requests = registry.requests.lock().unwrap();
         assert!(
             requests[0].starts_with("GET /pypi/llmlint-cli/json HTTP/1.1\r\n"),
@@ -1187,8 +1228,8 @@ mod probe {
     fn a_registry_with_no_release_answers_no_release_yet() {
         for id in ["crate:llmlint", "pypi:llmlint-cli"] {
             let registry = registry(Reply::Status(404, r#"{"errors":[{"detail":"Not Found"}]}"#));
-            let (output, elapsed) = against(&registry, id);
-            assert_no_release_yet(&output, elapsed);
+            let output = against(&registry, id);
+            assert_no_release_yet(&output);
         }
     }
 
@@ -1196,8 +1237,8 @@ mod probe {
     fn a_registry_error_status_is_not_answered() {
         for status in [500, 403] {
             let registry = registry(Reply::Status(status, "{}"));
-            let (output, elapsed) = against(&registry, "pypi:llmlint-cli");
-            assert_not_answered(&output, elapsed, &format!("answered HTTP {status}"));
+            let output = against(&registry, "pypi:llmlint-cli");
+            assert_not_answered(&output, &format!("answered HTTP {status}"));
         }
     }
 
@@ -1210,8 +1251,8 @@ mod probe {
             r#"{"info":{"version":"1.0\n2.0"}}"#,
         ] {
             let registry = registry(Reply::Status(200, body));
-            let (output, elapsed) = against(&registry, "pypi:llmlint-cli");
-            assert_not_answered(&output, elapsed, "with no version this probe could read");
+            let output = against(&registry, "pypi:llmlint-cli");
+            assert_not_answered(&output, "with no version this probe could read");
         }
     }
 
@@ -1224,15 +1265,15 @@ mod probe {
             .unwrap()
             .port();
         let url = format!("http://127.0.0.1:{port}");
-        let (output, elapsed, _home) = run(&["crate:llmlint"], &[(CRATES_URL, &url)]);
-        assert_not_answered(&output, elapsed, "could not read");
+        let (output, _home) = run(&["crate:llmlint"], &[(CRATES_URL, &url)]);
+        assert_not_answered(&output, "could not read");
     }
 
     #[test]
-    fn a_registry_that_stalls_is_not_answered_within_the_bound() {
+    fn a_registry_that_stalls_is_not_answered() {
         let registry = registry(Reply::Stall);
-        let (output, elapsed) = against(&registry, "crate:llmlint");
-        assert_not_answered(&output, elapsed, "could not read");
+        let output = against(&registry, "crate:llmlint");
+        assert_not_answered(&output, "could not read");
         assert!(
             !registry.requests.lock().unwrap().is_empty(),
             "the connection was accepted"
@@ -1246,8 +1287,8 @@ mod probe {
     #[test]
     fn it_answers_with_no_credential_and_sends_none_it_finds() {
         let registry = registry(Reply::Status(200, CRATE_BODY));
-        let (output, elapsed, _home) = run(&["crate:llmlint"], &[(CRATES_URL, &registry.url)]);
-        assert_version(&output, elapsed, "0.4.2");
+        let (output, _home) = run(&["crate:llmlint"], &[(CRATES_URL, &registry.url)]);
+        assert_version(&output, "0.4.2");
 
         const SECRET: &str = "sekrit-probe-credential";
         let home = TempDir::new().unwrap();
@@ -1279,8 +1320,8 @@ mod probe {
         ] {
             env.push((var, SECRET));
         }
-        let (output, elapsed, _scratch) = run(&["crate:llmlint"], &env);
-        assert_version(&output, elapsed, "0.4.2");
+        let (output, _scratch) = run(&["crate:llmlint"], &env);
+        assert_version(&output, "0.4.2");
         let requests = registry.requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
         for request in requests.iter() {
@@ -1314,8 +1355,8 @@ mod probe {
                 "not a release target of this repository",
             ),
         ] {
-            let (output, elapsed) = against(&registry, id);
-            assert_not_answered(&output, elapsed, reason);
+            let output = against(&registry, id);
+            assert_not_answered(&output, reason);
         }
         assert!(
             registry.requests.lock().unwrap().is_empty(),
@@ -1338,20 +1379,29 @@ mod probe {
             "https://crates.io /",
             "https://crates .io",
         ] {
-            let (output, elapsed, _home) = run(&["crate:llmlint"], &[(CRATES_URL, base)]);
-            assert_not_answered(
-                &output,
-                elapsed,
-                "is not a bare http(s)://host[:port] origin",
-            );
+            let (output, _home) = run(&["crate:llmlint"], &[(CRATES_URL, base)]);
+            assert_not_answered(&output, "is not a bare http(s)://host[:port] origin");
         }
+    }
+
+    /// No scratch file for the registry's answer: not answered, naming TMPDIR,
+    /// and no lookup is made.
+    #[test]
+    fn a_probe_that_cannot_make_its_scratch_file_is_not_answered() {
+        let registry = registry(Reply::Status(200, CRATE_BODY));
+        let (output, _home) = run(
+            &["crate:llmlint"],
+            &[(CRATES_URL, &registry.url), ("TMPDIR", "/nonexistent/tmp")],
+        );
+        assert_not_answered(&output, "check that TMPDIR is writable");
+        assert!(registry.requests.lock().unwrap().is_empty());
     }
 
     #[test]
     fn the_probe_takes_exactly_one_identifier() {
         for args in [&[][..], &["crate:llmlint", "pypi:llmlint-cli"][..]] {
-            let (output, elapsed, _home) = run(args, &[]);
-            assert_not_answered(&output, elapsed, "exactly one argument");
+            let (output, _home) = run(args, &[]);
+            assert_not_answered(&output, "exactly one argument");
         }
     }
 
@@ -1361,14 +1411,13 @@ mod probe {
     #[ignore = "network: reads crates.io and PyPI; run via `just test-release-targets`"]
     fn the_public_registries_answer_every_declared_target() {
         for id in ["crate:llmlint", "pypi:llmlint-cli"] {
-            let (output, elapsed, _home) = run(&[id], &[]);
+            let (output, _home) = run(&[id], &[]);
             assert!(output.status.success(), "{id}: {}", stderr(&output));
             let out = stdout(&output);
             assert!(
                 out.is_empty() || (out.ends_with('\n') && out.trim().lines().count() == 1),
                 "{id}: {out:?}"
             );
-            assert!(elapsed < BOUND);
         }
     }
 }
@@ -1400,9 +1449,10 @@ fn darwin_release_stages_archives_and_wheels_before_linux_publication() {
         .skip(3)
         .collect();
     assert_eq!(targets, ["aarch64-apple-darwin"]);
+    // The rust-toolchain.toml toolchain, which carries the arm64 Apple target.
     assert!(steps
         .iter()
-        .any(|s| s["with"]["targets"].as_str() == Some("aarch64-apple-darwin")));
+        .any(|s| s["run"].as_str() == Some("rustup toolchain install")));
     // Native only: no Rosetta install, no x86_64 toolchain or translated run.
     let job = serde_json::to_string(&jobs["darwin"]).unwrap();
     for intel in ["rosetta", "x86_64", "arch -"] {
@@ -1482,6 +1532,7 @@ fn every_publishing_job_waits_for_the_mac_release_job() {
             let uses = step["uses"].as_str().unwrap_or_default();
             run.contains("gh release upload")
                 || run.contains("cargo publish")
+                || run.contains("publish-crate.sh")
                 || uses.starts_with("taiki-e/upload-rust-binary-action")
                 || uses.starts_with("pypa/gh-action-pypi-publish")
         })
@@ -1611,12 +1662,23 @@ fn darwin_release_is_arm64_only_and_proved_natively_on_the_macos_lane() {
     let release: serde_json::Value =
         serde_saphyr::from_str(&read(&root.join(".github/workflows/release.yml"))).unwrap();
     let steps = release["jobs"]["darwin"]["steps"].as_array().unwrap();
-    let targets: Vec<&str> = steps
+    // The job installs the rust-toolchain.toml toolchain, whose one Apple target
+    // is arm64.
+    assert!(
+        steps
+            .iter()
+            .any(|s| s["run"].as_str() == Some("rustup toolchain install")),
+        "release.yml's darwin job installs the pinned toolchain"
+    );
+    let pin: toml::Value = toml::from_str(&read(&root.join("rust-toolchain.toml"))).unwrap();
+    let apple: Vec<&str> = pin["toolchain"]["targets"]
+        .as_array()
+        .unwrap()
         .iter()
-        .filter_map(|s| s["with"]["targets"].as_str())
-        .flat_map(|t| t.split(','))
+        .filter_map(|t| t.as_str())
+        .filter(|t| t.ends_with("-apple-darwin"))
         .collect();
-    assert_eq!(targets, ["aarch64-apple-darwin"]);
+    assert_eq!(apple, ["aarch64-apple-darwin"]);
     let temp = tempfile::tempdir().unwrap();
 
     // The builder refuses Intel macOS before compiling anything.

@@ -220,6 +220,7 @@ jobs:
         if: needs.policy.outputs.packaging == 'true'
         run: just test-packaging
 
+      # Stock stable, as in the install jobs: this step stands in for a user's Mac.
       - uses: dtolnay/rust-toolchain@stable
         if: needs.policy.outputs.install == 'true'
       - name: Install (recommended end-user method)

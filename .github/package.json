@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@actions/expressions": "0.3.61",
-    "@onebudgetspec/sdk": "0.1.4",
-    "yaml": "2.8.1"
+    "@actions/expressions": "0.3.62",
+    "@onebudgetspec/sdk": "0.3.0",
+    "yaml": "2.9.1"
   }
 }

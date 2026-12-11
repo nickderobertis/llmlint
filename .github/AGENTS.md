@@ -2,7 +2,8 @@
 
 The GitHub Actions workflows, the CI-only script beside them
 (`scripts/ci-gate.sh`), and the tests that hold them (`tests/workflows.rs`, the
-drift gates; `tests/ci_gate.rs`, the routing and release-verdict journeys). Its
+drift gates; `tests/ci_gate.rs`, the routing and release-verdict journeys;
+`tests/publish.rs`, the crate publish step). Its
 `lint-workflows` target is actionlint over every workflow; its `format` and
 `lint` run shfmt and shellcheck over `scripts/` beside cargo fmt and clippy.
 
@@ -69,13 +70,18 @@ retrigger release.yml); the workflow no-ops until the secret exists.
 - **crates.io**: `publish-crate` self-activates on the `CARGO_REGISTRY_TOKEN`
   secret and depends on the `verdict` job only, never on the binary `upload`
   matrix, so a flaky platform upload and the immutable crate publish never block
-  each other. `verify-crate` installs the published version from the registry: a
-  failure there means a broken release, not a blocked publish.
+  each other. Its step (`scripts/publish-crate.sh`) publishes only a version
+  crates.io lacks, so a re-run after a successful publish succeeds; any other
+  registry answer or publish failure fails it (`tests/publish.rs` drives the
+  real step against a stand-in registry). `verify-crate` installs the published
+  version from the registry: a failure there means a broken release, not a
+  blocked publish.
 - **PyPI** (`llmlint-cli`; PyPI rejected `llmlint`): its dependency on
   `oneharness-cli` mirrors `oneharness::MIN_VERSION`, so bump both together.
   `build-wheels` runs unconditioned, so a packaging break reddens a release before
   publishing is activated. Publishing gates on the `PYPI_PUBLISH` repository
-  variable, not a secret, because Trusted Publishing is keyless. Version and
+  variable, not a secret, because Trusted Publishing is keyless. It uploads with
+  `skip-existing`, so a re-run skips the wheels PyPI already holds. Version and
   metadata stay single-sourced from `Cargo.toml`; release-plz is the only version
   driver.
 - **Signing**: each archive's Sigstore bundle ships as a release asset, not only

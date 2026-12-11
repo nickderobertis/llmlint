@@ -132,7 +132,7 @@ test("the workflow lint runs the policy helpers' lint as a task dependency, not 
     const r = run("bash", ["scripts/nx", "run", "ci-workflows:lint-workflows", `--graph=${file}`]);
     expect(r.code, r.stderr).toBe(0);
     const { dependencies } = JSON.parse(readFileSync(file, "utf8")).tasks;
-    expect(dependencies["ci-workflows:lint-workflows"]).toEqual(["github-workflows:lint"]);
+    expect(dependencies["ci-workflows:lint-workflows"].map((d) => d.id)).toEqual(["github-workflows:lint"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

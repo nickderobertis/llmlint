@@ -51,6 +51,8 @@
 # If nothing independent of the mirror can vouch for the archive, the install
 # aborts.
 
+# POSIX sh has no portable pipefail (dash lacks it), so this script runs no
+# pipelines: every command's exit status is checked on its own.
 set -eu
 
 REPO="nickderobertis/llmlint"
@@ -185,10 +187,12 @@ download() {
 latest_tag() {
   _body="$(api_get "https://api.github.com/repos/$REPO/releases/latest")" \
     || err "could not query the latest release (set GITHUB_TOKEN if rate-limited)"
-  _tag="$(printf '%s\n' "$_body" \
-    | grep -m1 '"tag_name"' \
-    | sed -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/')"
-  [ -n "$_tag" ] || err "could not parse the latest release tag from the GitHub API"
+  _tag="$(
+    sed -n -E '/"tag_name"/{s/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/p;q;}' <<EOF
+$_body
+EOF
+  )" || err "could not read the latest release tag from the GitHub API's answer; pass the release with --version <tag>"
+  [ -n "$_tag" ] || err "could not parse the latest release tag from the GitHub API; pass the release with --version <tag>"
   printf '%s\n' "$_tag"
 }
 
@@ -197,11 +201,14 @@ latest_tag() {
 sha256_of() {
   _f="$1"
   if have sha256sum; then
-    sha256sum "$_f" | awk '{print $1}'
+    _sum="$(sha256sum "$_f")" || err "sha256sum could not read $_f (above); check that TMPDIR is readable, then re-run"
+    printf '%s\n' "${_sum%% *}"
   elif have shasum; then
-    shasum -a 256 "$_f" | awk '{print $1}'
+    _sum="$(shasum -a 256 "$_f")" || err "shasum could not read $_f (above); check that TMPDIR is readable, then re-run"
+    printf '%s\n' "${_sum%% *}"
   elif have openssl; then
-    openssl dgst -sha256 "$_f" | awk '{print $NF}'
+    _sum="$(openssl dgst -sha256 "$_f")" || err "openssl could not read $_f (above); check that TMPDIR is readable, then re-run"
+    printf '%s\n' "${_sum##* }"
   else
     err "no SHA-256 tool (need sha256sum, shasum, or openssl); refusing to install unverified"
   fi
@@ -232,17 +239,18 @@ verify_sigstore() {
 
   if have cosign; then
     say "verifying build provenance with cosign (Sigstore, offline)..."
-    if cosign verify-blob-attestation \
+    if _said="$(cosign verify-blob-attestation \
       --new-bundle-format \
       --bundle "$_bundle" \
       --type "$PROVENANCE_TYPE" \
       --certificate-oidc-issuer "$OIDC_ISSUER" \
       --certificate-identity-regexp "$PROVENANCE_IDENTITY_RE" \
-      "$_archive" >/dev/null 2>&1; then
+      "$_archive" 2>&1)"; then
       say "verified: attested by ${REPO}'s release workflow (cosign)."
       return 0
     fi
-    say "cosign could not verify the attestation; trying the next root."
+    say "cosign could not verify the attestation; trying the next root. cosign said:"
+    printf '%s\n' "$_said" >&2
   fi
 
   # sigstore-python pins the repository (any workflow in $REPO may sign) —
@@ -250,25 +258,26 @@ verify_sigstore() {
   # mirror or third party can forge.
   if have sigstore; then
     say "verifying build provenance with sigstore-python (offline)..."
-    if sigstore verify github \
+    if _said="$(sigstore verify github \
       --bundle "$_bundle" \
       --offline \
       --repository "$REPO" \
-      "$_archive" >/dev/null 2>&1; then
+      "$_archive" 2>&1)"; then
       say "verified: attested by ${REPO}'s release workflow (sigstore)."
       return 0
     fi
-    say "sigstore could not verify the attestation; trying the next root."
+    say "sigstore could not verify the attestation; trying the next root. sigstore said:"
+    printf '%s\n' "$_said" >&2
   fi
 
   if have gh; then
     say "verifying build provenance with gh (Sigstore, offline)..."
-    if gh attestation verify "$_archive" --bundle "$_bundle" --repo "$REPO" \
-      >/dev/null 2>&1; then
+    if _said="$(gh attestation verify "$_archive" --bundle "$_bundle" --repo "$REPO" 2>&1)"; then
       say "verified: attested by ${REPO}'s release workflow (gh)."
       return 0
     fi
-    say "gh could not verify the attestation; trying the next root."
+    say "gh could not verify the attestation; trying the next root. gh said:"
+    printf '%s\n' "$_said" >&2
   fi
 
   return 1
@@ -390,6 +399,8 @@ main() {
     version="$(latest_tag)"
   fi
 
+  # These names are release.yml's; tests/release-targets/asset_names.rs holds
+  # the two equal for every released target.
   archive="${BIN}-${version}-${TARGET}.${EXT}"
   # The release action names the checksum asset by replacing the archive
   # extension with `.sha256` (not appending), e.g. llmlint-v0.1.0-<t>.sha256.
@@ -422,14 +433,18 @@ main() {
 
   verify_archive "${tmp}/${archive}" "${bundle_url}" "${sum_url}" "${sum_trusted}"
 
-  mkdir -p "${tmp}/unpack"
-  extract "${tmp}/${archive}" "${tmp}/unpack"
+  mkdir -p "${tmp}/unpack" || err "could not create ${tmp}/unpack to unpack the archive into; check that TMPDIR is writable"
+  extract "${tmp}/${archive}" "${tmp}/unpack" \
+    || err "could not unpack ${archive} (above); the archive is damaged, so nothing was installed: re-run, or pick another release with --version <tag>"
 
   src="${tmp}/unpack/${BIN_FILE}"
   if [ ! -f "$src" ]; then
     # taiki-e/upload-rust-binary-action keeps the binary at the archive
     # root, but fall back to a search so a leading-dir layout still works.
-    src="$(find "${tmp}/unpack" -type f -name "$BIN_FILE" -print 2>/dev/null | head -n1)"
+    src="$(find "${tmp}/unpack" -type f -name "$BIN_FILE" -print)" \
+      || err "could not search ${tmp}/unpack for '$BIN_FILE' (above); check that TMPDIR is readable, then re-run"
+    src="${src%%
+*}"
     { [ -n "$src" ] && [ -f "$src" ]; } || err "binary '$BIN_FILE' not found in ${archive}; pick another release with --version <tag>"
   fi
 

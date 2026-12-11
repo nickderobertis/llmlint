@@ -12,10 +12,20 @@ const read = path => readFileSync(new URL(path, root), 'utf8');
 export const workflows = () => Object.fromEntries(readdirSync(new URL('.github/workflows/', root)).filter(p => /\.ya?ml$/.test(p)).sort().map(p => [p, parse(read(`.github/workflows/${p}`))]));
 // llmlint: ignore-block[changed_behavior_has_e2e, contracts_have_one_source_or_a_drift_gate] Published routing and proof inputs are tracked repository files; telemetry freshness uses that committed source contract, while untracked draft workflows and filesystem mutation probes are outside this release proof boundary.
 export function digest() {
-  const files = execFileSync('git', ['ls-files', '.github', 'screencomp.toml', 'release-targets.toml', 'pyproject.toml'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(p => !p.startsWith('.github/.telemetry/'));
+  const files = execFileSync('git', ['ls-files', '.github', 'screencomp.toml', 'release-targets.toml', 'pyproject.toml', 'rust-toolchain.toml'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(p => !p.startsWith('.github/.telemetry/'));
   return createHash('sha256').update(files.map(p => `${p}\0${read(p)}`).join('\0')).digest('hex');
 }
 // llmlint: ignore-end[changed_behavior_has_e2e, contracts_have_one_source_or_a_drift_gate]
+// The Rust targets a step installs: a `with.targets` list, or, for a bare
+// `rustup toolchain install`, rust-toolchain.toml's targets a macOS runner
+// builds natively (its Apple ones; the others are built on other runners).
+export function stepTargets(step, runner) {
+  if (typeof step.with?.targets === 'string') return step.with.targets.split(',');
+  if (step.run?.trim() !== 'rustup toolchain install' || !String(runner).startsWith('macos-')) return [];
+  const list = /^targets\s*=\s*\[([^\]]*)\]/m.exec(read('rust-toolchain.toml'));
+  if (!list) throw new Error('rust-toolchain.toml: expected a `targets = [...]` list');
+  return [...list[1].matchAll(/"([^"]+)"/g)].map(m => m[1]).filter(t => t.endsWith('-apple-darwin'));
+}
 function wrap(v) {
   if (v === null || v === undefined) return new data.Null();
   if (typeof v === 'string') return new data.StringData(v);
@@ -181,7 +191,7 @@ export function graph(scenario, docs = workflows()) {
           if (typeof runner !== 'string' || !/^(ubuntu|windows|macos)-/.test(runner)) throw new Error(`${workflow}/${id}: unresolved runner ${JSON.stringify(runner)}`);
           const base = resolve(job.name ?? id, ctx);
           const name = job.name ? base : Object.keys(matrix).length ? `${base} (${Object.values(matrix).join(', ')})` : base;
-          rows.push(Object.defineProperties({ workflow, event: scenario.id, job: `${prefix}${id}`, name: `${prefix}${name}`, runner, target: matrix.target ?? matrix.arch ?? '', targets: (job.steps ?? []).flatMap(s => typeof s.with?.targets === 'string' ? s.with.targets.split(',') : []), result, macos: enabled && runner.startsWith('macos-'), needs: names, artifacts: (job.steps ?? []).filter(s => /actions\/(upload|download)-artifact@/.test(s.uses ?? '')).map(s => ({ action:s.uses, ...Object.fromEntries(Object.entries(s.with ?? {}).map(([k,v]) => [k,resolve(v,ctx)])) })) }, {
+          rows.push(Object.defineProperties({ workflow, event: scenario.id, job: `${prefix}${id}`, name: `${prefix}${name}`, runner, target: matrix.target ?? matrix.arch ?? '', targets: (job.steps ?? []).flatMap(s => stepTargets(s, runner)), result, macos: enabled && runner.startsWith('macos-'), needs: names, artifacts: (job.steps ?? []).filter(s => /actions\/(upload|download)-artifact@/.test(s.uses ?? '')).map(s => ({ action:s.uses, ...Object.fromEntries(Object.entries(s.with ?? {}).map(([k,v]) => [k,resolve(v,ctx)])) })) }, {
             // What a test needs to follow a job into its steps; kept out of the telemetry JSON.
             steps: { value: job.steps ?? [] }, context: { value: ctx }, outputs: { value: outcomes[id].outputs },
           }));
