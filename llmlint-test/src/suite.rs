@@ -15,7 +15,7 @@ use crate::cases::{self, Ask, Case, Loaded};
 use crate::error::{Error, Result};
 use crate::judge;
 use crate::llmlint::{LintOutcome, LintReport, Llmlint, ReportWarning, RuleResult, Today};
-use crate::names::{CaseName, CommitId, ExpectationId, Glob, NonBlank, WarningKey};
+use crate::names::{self, CaseName, CommitId, ExpectationId, Glob, NonBlank, WarningKey};
 use crate::place::{self, Plan, ResolvedInstructions};
 use crate::repo::Repo;
 use crate::report::{
@@ -92,9 +92,12 @@ fn select(loaded: Vec<Loaded>, filters: &[String]) -> Result<Vec<Loaded>> {
     }
     let mut matchers = Vec::new();
     for filter in filters {
-        let glob = globset::Glob::new(filter)
+        // Parsed and built as every other glob is, so one past the matcher's
+        // size limit is a usage error, never a panic.
+        let matcher = names::Glob::try_from(filter.as_str())
+            .and_then(|glob| names::glob_set([&glob]))
             .map_err(|e| Error::Usage(format!("case filter {filter:?}: {e}")))?;
-        matchers.push((filter, glob.compile_matcher()));
+        matchers.push((filter, matcher));
     }
     for (filter, matcher) in &matchers {
         if !loaded.iter().any(|l| matcher.is_match(&*l.case.name)) {

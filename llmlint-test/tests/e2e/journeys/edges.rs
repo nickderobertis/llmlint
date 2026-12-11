@@ -300,6 +300,26 @@ fn globs_too_large_to_match_are_refused_where_they_are_built() {
     s.cases(&case_yaml(&s, "add-b", &second, ""));
     let out = s.cmd(&["check"]).output().unwrap();
     assert_eq!(code(&out), 0, "{}", stderr(&out));
+
+    // A case filter past the size limit is a usage error, never a panic. No
+    // such filter fits in one command-line argument on Linux, so the SDK,
+    // which takes filters of any length, carries it.
+    super::sdk::wire_process(&s);
+    let err = llmlint_test::Request::Check(llmlint_test::SuiteRequest {
+        options: super::sdk::options(&s),
+        cases: vec![whole.clone()],
+        ..llmlint_test::SuiteRequest::default()
+    })
+    .execute()
+    .expect_err("an oversized case filter is refused");
+    let said = err.to_string();
+    assert!(
+        matches!(err, llmlint_test::Error::Usage(_))
+            && said.contains("case filter")
+            && said.contains("cannot be matched")
+            && said.contains("(300000 characters)"),
+        "{said:.300}"
+    );
 }
 
 #[test]
