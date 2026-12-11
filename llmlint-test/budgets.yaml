@@ -5,7 +5,9 @@
 # 15 s leaves room for a cold cache and a slower runner while still catching a
 # per-case cost growing past linear in history. The suite: ten non-merge commits
 # of llmlint's own history, from its first week to main's tip, on both sides of
-# the tests/AGENTS.md move (fcc5737).
+# the tests/AGENTS.md move (fcc5737). Labelled host-variable: it is wall-clock
+# time on a shared, variably loaded host (9.05 s at load 89, 18.7 s at load 107
+# on the same tree), so a reading carries the host's load with it.
 schema_version: 1
 budgets:
   - id: llmlint-test-check-seconds
@@ -16,6 +18,7 @@ budgets:
       applying the commit, with no model turn. Protects how long a rule author
       waits to learn whether their suite still lines up with history before
       any paid run, the step they repeat after every rebase.
+    labels: [host-variable]
     measure: reported
     command: ["./budgets/measure-check.sh"]
     unit: seconds
