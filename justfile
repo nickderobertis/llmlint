@@ -85,7 +85,7 @@ bootstrap:
     bash tools/coverage/shcov.sh install
     bash pool-maintenance/install-pruner.sh
     bash tests/real-oneharness/install-oneharness.sh llmlint-test-oneharness-version >/dev/null
-    bash .github/scripts/install-release-plz.sh >/dev/null
+    bash .github/scripts/install-release-plz.sh >/dev/null || [ $? -eq 3 ]
 
 # Remove superseded cargo builds older than 2 days from every target dir, keeping
 # each unit's newest build and every build from the last 2 days: the pass

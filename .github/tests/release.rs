@@ -633,6 +633,114 @@ fn release_plz() -> PathBuf {
     bin
 }
 
+/// `.github/scripts/install-release-plz.sh`, run as `just bootstrap` runs it,
+/// from a copy laid out as in a checkout so it installs under a scratch
+/// `.dev/`. `uname` and `curl` are stand-ins first on PATH: the host it names
+/// and the bytes the download returns are the inputs under test.
+#[cfg(unix)]
+fn install_release_plz(root: &Path, uname: &str, curl: &str) -> Output {
+    use std::os::unix::fs::PermissionsExt;
+    let scripts = root.join(".github/scripts");
+    let stubs = root.join("stubs");
+    for dir in [&scripts, &stubs] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let script = scripts.join("install-release-plz.sh");
+    fs::write(&script, read(".github/scripts/install-release-plz.sh")).unwrap();
+    for (name, body) in [("uname", uname), ("curl", curl)] {
+        let stub = stubs.join(name);
+        fs::write(&stub, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path =
+        std::env::join_paths(std::iter::once(stubs).chain(std::env::split_paths(&path))).unwrap();
+    clean(Command::new("bash"))
+        .arg(&script)
+        .env("PATH", path)
+        .env("TMPDIR", root)
+        .output()
+        .unwrap()
+}
+
+/// Every path of the release-plz installer but a real download, whose
+/// success the release-plz journey proves by running what it installed: an
+/// install at the pin is reused, a host with no pinned build exits 3 (which
+/// `just bootstrap` accepts) and a failed `uname`, a failed download and a
+/// download whose SHA-256 is not the pin each exit 1, naming the cause and
+/// the next step, and install nothing.
+#[cfg(unix)]
+#[test]
+fn install_release_plz_reuses_its_pin_and_refuses_what_it_cannot_install() {
+    let installer = read(".github/scripts/install-release-plz.sh");
+    let version = installer
+        .lines()
+        .find_map(|l| l.strip_prefix("readonly VERSION=\""))
+        .and_then(|v| v.strip_suffix('"'))
+        .expect("the installer pins VERSION");
+    let linux = "case \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac";
+    let said = |out: &Output| String::from_utf8_lossy(&out.stderr).to_string();
+    let bin = |root: &Path| root.join(format!(".dev/release-plz-{version}/release-plz"));
+
+    let root = tempfile::tempdir().unwrap();
+    let out = install_release_plz(
+        root.path(),
+        "case \"$1\" in -s) echo Plan9 ;; -m) echo mips ;; esac",
+        "exit 1",
+    );
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(
+        said(&out).contains("no pinned release-plz build for Plan9-mips; skipped"),
+        "{out:?}"
+    );
+    assert!(out.stdout.is_empty() && !bin(root.path()).exists());
+    let out = install_release_plz(root.path(), "exit 1", "exit 1");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        said(&out).contains("uname -s could not name this host's OS"),
+        "{out:?}"
+    );
+
+    let out = install_release_plz(
+        root.path(),
+        linux,
+        "echo 'curl: (6) no network' >&2; exit 6",
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        said(&out).contains("could not download https://github.com/release-plz/")
+            && said(&out).contains("re-run just bootstrap"),
+        "{out:?}"
+    );
+
+    // The download's bytes are not the pinned archive.
+    let out = install_release_plz(
+        root.path(),
+        linux,
+        "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && echo tampered > \"$2\"; shift; done",
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        said(&out).contains("not the pinned") && said(&out).contains("nothing was installed"),
+        "{out:?}"
+    );
+    assert!(!bin(root.path()).exists());
+
+    // An install at the pin is reused without a download.
+    fs::create_dir_all(bin(root.path()).parent().unwrap()).unwrap();
+    fs::write(bin(root.path()), "").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(bin(root.path()), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let out = install_release_plz(root.path(), "exit 1", "exit 1");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        bin(root.path()).to_str().unwrap()
+    );
+}
+
 /// A scratch git repository holding this checkout's files (tracked and
 /// unignored, as committed or not), committed once and tagged as both
 /// packages' current versions have been released.
@@ -716,6 +824,7 @@ fn update(
         .unwrap()
 }
 
+// llmlint: ignore-block[shell_test_tiers_stay_split] the manager's amended bar for this change (ruling c7.0) requires the ci-workflows project's test to assert that the real release-plz accepts each package's configuration against its own workspace; the pinned binary is installed once by `just bootstrap`, and this journey runs it offline over a local scratch repository, reaching no network, so an unrelated workflow edit pays one local release-plz run
 /// The real, pinned release-plz accepts each package's configuration against
 /// its own workspace and versions only the package a change touches: a change
 /// only under llmlint-test/ gives no new llmlint version (nor changelog
@@ -841,6 +950,7 @@ fn release_plz_versions_each_package_from_its_own_configuration_and_changes() {
         "{out:?}"
     );
 }
+// llmlint: ignore-end[shell_test_tiers_stay_split]
 
 /// release-llmlint-test.yml's archive targets, each with its `.sha256` and
 /// `.sigstore.json`, are exactly release.yml's.
