@@ -561,8 +561,10 @@ fn the_version_baseline_steps_pick_each_packages_own_newest_tag() {
 
 /// With both packages' release PRs open, each auto-merge step enables
 /// auto-merge on its own package's PR and never the other's; with only the
-/// other's open, it merges nothing. GitHub's API is a stand-in `gh` answering
-/// `pr list` through the step's own `--jq` and recording `pr merge`.
+/// other's open, it merges nothing. When GitHub refuses the merge (auto-merge
+/// already on, or the PR already merging) the step warns and still succeeds.
+/// GitHub's API is a stand-in `gh` answering `pr list` through the step's own
+/// `--jq` and recording `pr merge`, or refusing it under `MERGE_FAILS`.
 #[cfg(unix)]
 #[test]
 fn each_auto_merge_step_merges_only_its_own_packages_release_pr() {
@@ -573,14 +575,14 @@ fn each_auto_merge_step_merges_only_its_own_packages_release_pr() {
     let gh = bin.join("gh");
     fs::write(
         &gh,
-        "#!/usr/bin/env bash\nset -euo pipefail\ncase \"$1 $2\" in\n  'pr list')\n    while [ \"$1\" != --jq ]; do shift; done\n    jq -r \"$2\" \"$OPEN_PRS\" ;;\n  'pr merge') echo \"$3\" >>\"$MERGED\" ;;\n  *) echo \"gh stand-in: $*\" >&2; exit 1 ;;\nesac\n",
+        "#!/usr/bin/env bash\nset -euo pipefail\ncase \"$1 $2\" in\n  'pr list')\n    while [ \"$1\" != --jq ]; do shift; done\n    jq -r \"$2\" \"$OPEN_PRS\" ;;\n  'pr merge')\n    if [ -n \"${MERGE_FAILS:-}\" ]; then echo 'auto-merge is already enabled' >&2; exit 1; fi\n    echo \"$3\" >>\"$MERGED\" ;;\n  *) echo \"gh stand-in: $*\" >&2; exit 1 ;;\nesac\n",
     )
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let merged = scratch.path().join("merged");
     let open_prs = scratch.path().join("open.json");
-    let run = |step: &str, open: &str| -> Vec<String> {
+    let run_with = |step: &str, open: &str, merge_fails: &str| -> (Vec<String>, String) {
         fs::write(&open_prs, open).unwrap();
         let _ = fs::remove_file(&merged);
         let out = clean(Command::new("bash"))
@@ -594,15 +596,18 @@ fn each_auto_merge_step_merges_only_its_own_packages_release_pr() {
             .env("OPEN_PRS", &open_prs)
             .env("MERGED", &merged)
             .env("GITHUB_REPOSITORY", "owner/llmlint")
+            .env("MERGE_FAILS", merge_fails)
             .output()
             .unwrap();
         assert!(out.status.success(), "{step}: {out:?}");
-        fs::read_to_string(&merged)
+        let merged = fs::read_to_string(&merged)
             .unwrap_or_default()
             .lines()
             .map(str::to_string)
-            .collect()
+            .collect();
+        (merged, String::from_utf8(out.stdout).unwrap())
     };
+    let run = |step: &str, open: &str| run_with(step, open, "").0;
     let both = r#"[{"number": 7, "headRefName": "feature/x"},
                    {"number": 8, "headRefName": "llmlint-test-release-2026-12-11T00-00-00Z"},
                    {"number": 9, "headRefName": "release-plz-2026-12-11T00-00-00Z"}]"#;
@@ -613,6 +618,15 @@ fn each_auto_merge_step_merges_only_its_own_packages_release_pr() {
     assert!(run(AUTO_MERGE, only_test).is_empty());
     let only_llmlint = r#"[{"number": 9, "headRefName": "release-plz-2026-12-11T00-00-00Z"}]"#;
     assert!(run(TEST_AUTO_MERGE, only_llmlint).is_empty());
+
+    for (step, pr) in [(AUTO_MERGE, "9"), (TEST_AUTO_MERGE, "8")] {
+        let (merged, stdout) = run_with(step, both, "1");
+        assert!(merged.is_empty(), "{step}: {merged:?}");
+        assert!(
+            stdout.contains(&format!("::warning::could not enable auto-merge on #{pr}")),
+            "{step}: {stdout}"
+        );
+    }
 }
 
 /// release-llmlint-test.yml's archive targets, each with its `.sha256` and
