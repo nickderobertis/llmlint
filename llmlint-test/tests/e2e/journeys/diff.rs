@@ -29,16 +29,24 @@ fn the_diff_is_the_commits_own_whatever_diff_base_config_or_environment_name() {
         "    expect:\n      - { rule: r, result: pass }\n",
     ));
     s.verdicts(r#"{"r": true}"#);
-    let (code, report) = s.json_env(&["run"], &[("LLMLINT_DIFF_BASE", root.as_str())]);
-    assert_eq!(code, 0, "{report:#}");
-    let prompts = system_prompts(&s);
-    assert_eq!(prompts.len(), 1, "{prompts:?}");
-    assert!(prompts[0].contains("+fn c() {}"), "{}", prompts[0]);
-    assert!(
-        !prompts[0].contains("+fn b() {}"),
-        "b was the parent's: {}",
-        prompts[0]
-    );
+    let judged_alone = |env: &[(&str, &str)]| {
+        s.clear_logs();
+        let (code, report) = s.json_env(&["run"], env);
+        assert_eq!(code, 0, "{env:?}: {report:#}");
+        let prompts = system_prompts(&s);
+        assert_eq!(prompts.len(), 1, "{prompts:?}");
+        assert!(prompts[0].contains("+fn c() {}"), "{env:?}: {}", prompts[0]);
+        assert!(
+            !prompts[0].contains("+fn b() {}"),
+            "{env:?}: b was the parent's: {}",
+            prompts[0]
+        );
+    };
+    // Today's config names the root as its diff base.
+    judged_alone(&[]);
+    // The environment does, with today's config (uncommitted) naming none.
+    s.write("llmlint.yml", ROOT_CONFIG);
+    judged_alone(&[("LLMLINT_DIFF_BASE", root.as_str())]);
 }
 
 #[test]

@@ -37,6 +37,12 @@ fn register_then_run_judges_the_commit_and_passes_its_expectations() {
     assert!(text.contains("result: fail"), "{text}");
     std::fs::write(&path, text).unwrap();
     s.verdicts(r#"{"r": {"holds": false, "rationale": "b is new", "violations": []}}"#);
+    // Today's instructions and rule differ from the commit's, uncommitted.
+    s.write("AGENTS.md", "Keep functions small, today.\n")
+        .write(
+            "llmlint.yml",
+            &ROOT_CONFIG.replace("Functions are small.", "Functions are small today."),
+        );
 
     let (code, report) = s.json(&["run"]);
     assert_eq!(code, 0, "{report:#}");
@@ -46,7 +52,26 @@ fn register_then_run_judges_the_commit_and_passes_its_expectations() {
         case["expectations"],
         json!([{"rule": "r", "expected": "result: fail", "outcome": "met", "actual": "fail"}])
     );
-    // llmlint judged exactly the commit's change: `src/lib.rs`, with `b` added.
-    let prompt = &s.prompts()[0]["system"];
-    assert!(prompt.as_str().unwrap().contains("+fn b() {}"), "{prompt}");
+    // The judge's tree: the commit's after-state under today's instruction
+    // file and config.
+    let tree = &s.trees()[0]["files"];
+    assert_eq!(tree["src/lib.rs"], "fn a() {}\nfn b() {}\n", "{tree:#}");
+    assert_eq!(tree["AGENTS.md"], "Keep functions small, today.\n");
+    assert!(
+        tree["llmlint.yml"]
+            .as_str()
+            .unwrap()
+            .contains("Functions are small today."),
+        "{tree:#}"
+    );
+    // llmlint judged exactly the commit's change: `src/lib.rs`, with `b`
+    // added, and neither laid-over file.
+    let prompt = s.prompts()[0]["system"].as_str().unwrap().to_string();
+    assert!(prompt.contains("Functions are small today."), "{prompt}");
+    assert!(prompt.contains("+fn b() {}"), "{prompt}");
+    assert!(prompt.contains("+++ b/src/lib.rs"), "{prompt}");
+    for laid_over in ["AGENTS.md", "llmlint.yml"] {
+        assert!(!prompt.contains(&format!("+++ b/{laid_over}")), "{prompt}");
+    }
+    assert!(!prompt.contains("+Keep functions small"), "{prompt}");
 }
