@@ -116,10 +116,11 @@ impl std::str::FromStr for UnknownRules {
     type Err = String;
 
     /// Parse a CLI or environment spelling through the same serde names the
-    /// config file reads, so the three layers accept exactly one set of words.
+    /// config file reads, so the three layers accept exactly one set of words
+    /// (untrimmed, as the config reads them).
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         use serde::Deserialize as _;
-        let words = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(value.trim());
+        let words = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(value);
         UnknownRules::deserialize(words).map_err(|e| e.to_string())
     }
 }
@@ -131,7 +132,7 @@ pub struct UnknownRuleIgnore {
     /// 1-based line of the directive.
     pub line: usize,
     /// The undeclared rule it names.
-    pub rule: String,
+    pub rule: crate::domain::rule_listing::RuleName,
 }
 
 /// What [`validate_with`] found: the structural problems, and (under
@@ -171,7 +172,7 @@ pub fn validate_with(text: &str, known_rules: &BTreeSet<&str>, policy: UnknownRu
         for rule in &undeclared {
             unknown.push(UnknownRuleIgnore {
                 line,
-                rule: rule.to_string(),
+                rule: crate::domain::rule_listing::RuleName(rule.to_string()),
             });
         }
         // An undeclared rule a warned directive names still pairs its blocks:
@@ -501,7 +502,7 @@ mod tests {
         let found: Vec<(usize, &str)> = scan
             .unknown
             .iter()
-            .map(|u| (u.line, u.rule.as_str()))
+            .map(|u| (u.line, u.rule.0.as_str()))
             .collect();
         assert_eq!(
             found,
@@ -547,7 +548,8 @@ mod tests {
     #[test]
     fn the_policy_parses_the_spellings_the_config_reads_and_names_them_otherwise() {
         assert_eq!("error".parse(), Ok(UnknownRules::Error));
-        assert_eq!(" warn ".parse(), Ok(UnknownRules::Warn));
+        assert_eq!("warn".parse(), Ok(UnknownRules::Warn));
+        assert!(" warn ".parse::<UnknownRules>().is_err());
         let err = "loud".parse::<UnknownRules>().unwrap_err();
         assert!(err.contains("`error`") && err.contains("`warn`"), "{err}");
     }

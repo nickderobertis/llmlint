@@ -215,10 +215,12 @@ validated!(
 );
 
 validated!(
-    /// A commit's full id: 40 (SHA-1) or 64 (SHA-256) hexadecimal digits.
+    /// A commit's full id: 40 (SHA-1) or 64 (SHA-256) hexadecimal digits,
+    /// held lower-case as git writes it, so an id written in upper case
+    /// compares equal to git's.
     CommitId,
     pattern: grammar::whole(grammar::COMMIT),
-    normalize: as_written,
+    normalize: |id| id.to_ascii_lowercase(),
     refuse: |id| format!("{id:?} is not a full commit id")
 );
 
@@ -294,12 +296,106 @@ impl fmt::Display for CarriedFile {
     }
 }
 
+validated!(
+    /// What `llmlint --version` prints: `llmlint` and a release version
+    /// (`llmlint 0.4.14`), a pre-release or build suffix allowed.
+    LlmlintVersion,
+    pattern: grammar::whole(r"llmlint [0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*"),
+    normalize: as_written,
+    refuse: |text| format!("{text:?} is not `llmlint <version>`")
+);
+
+validated!(
+    /// The id of one rationale expectation in a judge call: `e` and its place
+    /// among the case's expectations, counted from 1 (`e1`, `e2`).
+    ExpectationId,
+    pattern: grammar::whole("e[1-9][0-9]*"),
+    normalize: as_written,
+    refuse: |text| format!("{text:?} is not an expectation id (`e1`, `e2`, ...)")
+);
+
+impl ExpectationId {
+    /// The id of the expectation at `index` among a case's, counted from 0.
+    pub fn at(index: usize) -> ExpectationId {
+        ExpectationId::try_from(format!("e{}", index + 1)).expect("e and a count is an id")
+    }
+}
+
 /// A path the grammar accepted, without `.` steps and empty segments.
 fn normalized(path: String) -> String {
     path.split('/')
         .filter(|part| !part.is_empty() && *part != ".")
         .collect::<Vec<_>>()
         .join("/")
+}
+
+/// A glob over `/`-separated paths, compiled when read: one that does not
+/// compile is refused where it is written. Its grammar is globset's, which a
+/// JSON Schema pattern cannot state, so the schema says it in words.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Glob(String);
+
+impl Glob {
+    /// The compiled glob.
+    pub fn compiled(&self) -> globset::Glob {
+        globset::Glob::new(&self.0).expect("a Glob compiled when it was read")
+    }
+}
+
+impl fmt::Debug for Glob {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl fmt::Display for Glob {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for Glob {
+    type Error = String;
+
+    fn try_from(glob: String) -> Result<Self, String> {
+        match globset::Glob::new(&glob) {
+            Ok(_) => Ok(Glob(glob)),
+            Err(e) => Err(format!("{glob:?} is not a glob: {e}")),
+        }
+    }
+}
+
+impl TryFrom<&str> for Glob {
+    type Error = String;
+
+    fn try_from(glob: &str) -> Result<Self, String> {
+        Glob::try_from(glob.to_string())
+    }
+}
+
+impl From<Glob> for String {
+    fn from(glob: Glob) -> String {
+        glob.0
+    }
+}
+
+impl JsonSchema for Glob {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "Glob".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "description": "A glob over `/`-separated paths (`*`, `**`, `?`, `[...]`, `{a,b}`), \
+                            refused when it does not compile."
+        })
+    }
 }
 
 /// The kinds of warning a case reports, each the first part of its key.
@@ -316,6 +412,14 @@ pub enum WarningKind {
 }
 
 impl WarningKind {
+    /// Every kind.
+    pub const ALL: [WarningKind; 4] = [
+        WarningKind::InstructionNotPlaced,
+        WarningKind::CarriedNotPlaced,
+        WarningKind::ConfigChanged,
+        WarningKind::UnknownRuleIgnore,
+    ];
+
     /// The kinds whose subject is one repository file.
     const ABOUT_A_REPO_FILE: [WarningKind; 2] = [
         WarningKind::InstructionNotPlaced,
@@ -410,11 +514,17 @@ impl TryFrom<String> for WarningKey {
 
     fn try_from(key: String) -> Result<Self, String> {
         let refuse = || {
+            let shapes: Vec<String> = WarningKind::ALL
+                .iter()
+                .map(|kind| match kind {
+                    WarningKind::UnknownRuleIgnore => format!("`{}:<file>:<rule>`", kind.as_str()),
+                    _ => format!("`{}:<file>`", kind.as_str()),
+                })
+                .collect();
             format!(
-                "{key:?} is not a warning key: `instruction-not-placed:<file>`, \
-                 `carried-not-placed:<file>`, `config-changed:<file>` or \
-                 `unknown-rule-ignore:<file>:<rule>`, each file relative to the repository \
-                 (a carried one may be absolute, outside it)"
+                "{key:?} is not a warning key: one of {}, each file relative to the repository \
+                 (a carried one may be absolute, outside it)",
+                shapes.join(", ")
             )
         };
         let parts = WarningKey::regex().captures(&key).ok_or_else(refuse)?;
@@ -657,6 +767,22 @@ mod tests {
         assert!(NonBlank::try_from(" \t").is_err());
     }
 
+    /// The README lists every warning key's shape, as `acknowledge` takes it.
+    #[test]
+    fn the_readme_lists_every_warning_key() {
+        let readme = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"),
+        )
+        .expect("read the README");
+        for kind in WarningKind::ALL {
+            let shape = match kind {
+                WarningKind::UnknownRuleIgnore => format!("- `{}:<path>:<rule>`", kind.as_str()),
+                _ => format!("- `{}:<path>`", kind.as_str()),
+            };
+            assert!(readme.contains(&shape), "the README lacks {shape}");
+        }
+    }
+
     /// llmlint owns the rule-name grammar: its published config schema
     /// states it, and this one must be that one.
     #[test]
@@ -685,7 +811,10 @@ mod tests {
         assert!(CommitId::try_from("abc").is_err());
         assert!(CommitId::try_from("g".repeat(40)).is_err());
         assert!(CommitId::try_from("a".repeat(40)).is_ok());
-        assert!(CommitId::try_from("B".repeat(64)).is_ok());
+        assert_eq!(
+            &*CommitId::try_from("B".repeat(64)).unwrap(),
+            "b".repeat(64)
+        );
         assert!(CommitId::try_from(format!("{}\n", "a".repeat(40))).is_err());
     }
 }

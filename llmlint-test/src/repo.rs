@@ -18,7 +18,7 @@ pub struct Repo {
     pub root: PathBuf,
     /// The checkout's HEAD commit (H).
     pub head: Commit,
-    head_files: OnceLock<BTreeSet<String>>,
+    head_files: OnceLock<BTreeSet<RepoFile>>,
     history: OnceLock<Vec<Commit>>,
     shallow: OnceLock<bool>,
     commits: Mutex<HashMap<String, Option<Commit>>>,
@@ -47,9 +47,23 @@ pub fn find_root(start: &Path) -> Result<PathBuf> {
         })
 }
 
-/// A path as git spells it: `/`-separated.
-pub fn slash(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+/// A path as git spells it: `/`-separated. A path that is not UTF-8 is
+/// refused, naming it, rather than placed or compared under a mangled name.
+pub fn slash(path: &Path) -> std::result::Result<String, String> {
+    path.to_str()
+        .map(|text| text.replace('\\', "/"))
+        .ok_or_else(|| {
+            format!(
+                "{} is not UTF-8, so no case can name or place it",
+                path.display()
+            )
+        })
+}
+
+/// A path git or the working tree reports, as a repository file: refused,
+/// naming it, when it is not UTF-8 or names no file in the repository.
+pub fn repo_file(path: &Path) -> std::result::Result<RepoFile, String> {
+    RepoFile::try_from(slash(path)?)
 }
 
 impl Repo {
@@ -107,7 +121,7 @@ impl Repo {
     }
 
     /// Every path tracked at HEAD.
-    pub fn head_files(&self) -> Result<&BTreeSet<String>> {
+    pub fn head_files(&self) -> Result<&BTreeSet<RepoFile>> {
         if let Some(files) = self.head_files.get() {
             return Ok(files);
         }
@@ -115,10 +129,14 @@ impl Repo {
         let files = listed
             .into_iter()
             .filter_map(|change| match change {
-                Change::Added { path } => Some(slash(&path)),
+                Change::Added { path } => Some(repo_file(&path)),
                 _ => None,
             })
-            .collect();
+            .collect::<std::result::Result<BTreeSet<_>, _>>()
+            .map_err(|reason| Error::Repository {
+                repo: self.root.clone(),
+                reason,
+            })?;
         Ok(self.head_files.get_or_init(|| files))
     }
 
@@ -172,6 +190,9 @@ impl Repo {
                     while let Some(commit) =
                         commits.get(next.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
                     {
+                        // Only a cache fill: a failed read is not cached, so
+                        // the case that needs this commit reads it again and
+                        // reports the error itself.
                         let _ = self.commit_changes(commit);
                     }
                 });
@@ -200,8 +221,8 @@ pub fn touched(change: &Change) -> std::result::Result<Vec<RepoFile>, String> {
         Change::Added { path }
         | Change::Deleted { path }
         | Change::Modified { path }
-        | Change::TypeChanged { path } => vec![slash(path)],
-        Change::Renamed { from, to } => vec![slash(from), slash(to)],
+        | Change::TypeChanged { path } => vec![path],
+        Change::Renamed { from, to } => vec![from, to],
     };
-    paths.into_iter().map(RepoFile::try_from).collect()
+    paths.into_iter().map(|path| repo_file(path)).collect()
 }

@@ -71,6 +71,8 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
             "local-files-relative",
             "it names llmlint.yml by a relative path; llmlint reports its files absolute",
         ),
+        ("config-garbage", "its output is not JSON"),
+        ("config-rules-duplicate", "it declares rule \"r\" twice"),
     ] {
         let out = with_fake(&s, lacks, &["run"]);
         assert_eq!(code(&out), 2, "{lacks}: {out:?}");
@@ -149,6 +151,14 @@ fn bad_settings_from_any_layer_are_named() {
             "acknowledge[0]: \"made-up\" is not a warning key",
         ),
         ("llmlint:\n  bin: \" \"\n", "llmlint.bin: it is blank"),
+        (
+            "instructions:\n  map:\n    ../out/AGENTS.md: src\n",
+            "\"../out/AGENTS.md\" names no file relative to the repository",
+        ),
+        (
+            "instructions:\n  map:\n    svc/AGENTS.md: /etc\n",
+            "\"/etc\" names no directory relative to the repository",
+        ),
     ] {
         s.write("llmlint-test.yaml", file);
         let out = s.cmd(&["check"]).output().unwrap();
@@ -179,6 +189,25 @@ fn bad_settings_from_any_layer_are_named() {
         stderr(&out).contains("LLMLINT_TEST_MAX_PARALLEL"),
         "{out:?}"
     );
+    // A setting's variable that is not UTF-8 is refused, never read as unset.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let out = s
+            .cmd(&["check"])
+            .env(
+                "LLMLINT_TEST_JUDGE__MODEL",
+                std::ffi::OsStr::from_bytes(b"m\xff"),
+            )
+            .output()
+            .unwrap();
+        assert_eq!(code(&out), 2, "{out:?}");
+        assert!(
+            stderr(&out)
+                .contains("LLMLINT_TEST_JUDGE__MODEL (judge.model): its value is not UTF-8"),
+            "{out:?}"
+        );
+    }
     for set in ["max_parallel", "max_parallel=many", "max_parallel=-1"] {
         let out = s.cmd(&["check", "--set", set]).output().unwrap();
         assert_eq!(code(&out), 2, "{set}: {out:?}");
@@ -223,6 +252,17 @@ fn bad_case_files_and_places_are_named() {
                  expect: [{{ rule: r, rationale: \" \" }}] }}\n"
             ),
             "its `rationale` is empty",
+        ),
+        (
+            &format!("schema_version: 1\ncases:\n  - {{ name: a, commit: {second} }}\n"),
+            "missing field `base`",
+        ),
+        (
+            &format!(
+                "schema_version: 1\ncases:\n  - {{ name: a, commit: {second}, base: null, \
+                 instructions: {{ map: {{ \"C:/x/AGENTS.md\": src }} }} }}\n"
+            ),
+            "\"C:/x/AGENTS.md\" names no file relative to the repository",
         ),
     ] {
         s.write("llmlint-tests/cases.yaml", file);
@@ -401,7 +441,7 @@ fn rationale_expectations_with_nothing_to_judge_or_a_failing_judge() {
 }
 
 /// The rationale judge's answer is held to what it was asked: a run whose
-/// answer failed its schema, an answer missing an expectation, and one
+/// answer failed its schema, output that is no report, an answer missing an expectation, and one
 /// answering an expectation it was not asked about each error the case,
 /// naming what was wrong. llmlint's own judge answers throughout.
 #[test]
@@ -428,6 +468,12 @@ fn a_rationale_judge_answer_that_is_not_what_was_asked_errors_the_case() {
     let error = errored(&[("LLMLINT_MOCK_FAIL_SCHEMA", "1")]);
     assert!(
         error.starts_with("the judge's oneharness run did not complete"),
+        "{error}"
+    );
+
+    let error = errored(&[("LLMLINT_MOCK_GARBAGE", "1")]);
+    assert!(
+        error.starts_with("the judge's oneharness output is not its JSON report"),
         "{error}"
     );
 

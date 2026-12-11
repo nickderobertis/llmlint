@@ -45,6 +45,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use error::{Error, Result};
+use names::CaseName;
 pub use report::SuiteReport;
 pub use suite::Registered;
 
@@ -83,6 +84,17 @@ impl Options {
             Some(cwd) => cwd.clone(),
             None => std::env::current_dir().map_err(|e| Error::io("read", ".", e))?,
         };
+        // A setting's variable that is set but not UTF-8 is refused, naming
+        // it, never read as unset.
+        for path in settings::paths().keys() {
+            let name = settings::env_name(path);
+            if let Err(std::env::VarError::NotUnicode(_)) = std::env::var(&name) {
+                return Err(Error::Setting {
+                    setting: format!("{name} ({path})"),
+                    reason: "its value is not UTF-8".to_string(),
+                });
+            }
+        }
         suite::Context::load(
             &cwd,
             self.config.as_deref(),
@@ -104,7 +116,7 @@ pub struct RegisterRequest {
     pub commit: String,
     /// The case's name (default: from the commit's subject).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    pub name: Option<CaseName>,
     /// The case file to add it to (default: `llmlint-tests/cases.yaml` beside
     /// the settings file).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -200,7 +212,7 @@ pub fn register(request: &RegisterRequest) -> Result<Registered> {
     suite::register(
         &ctx,
         &request.commit,
-        request.name.as_deref(),
+        request.name.as_ref(),
         request.file.as_deref(),
     )
 }

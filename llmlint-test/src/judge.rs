@@ -11,8 +11,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::error::{Error, Result};
-use crate::names::{ExpectationText, NonBlank, RuleName};
+use crate::error::{Error, Program, Result};
+use crate::names::{ExpectationId, ExpectationText, NonBlank, RuleName};
 use crate::process;
 use crate::settings::JudgeSettings;
 
@@ -20,7 +20,7 @@ use crate::settings::JudgeSettings;
 #[derive(Debug, Clone)]
 pub struct Item {
     /// Its id in the judge's answer (`e1`, `e2`, ...).
-    pub id: String,
+    pub id: ExpectationId,
     /// The rule.
     pub rule: RuleName,
     /// What llmlint's judge said about the rule, verbatim.
@@ -35,7 +35,7 @@ pub struct Answer {
     /// Whether the rationale meets the expectation.
     pub met: bool,
     /// Why, in the judge's words.
-    pub reason: String,
+    pub reason: NonBlank,
 }
 
 const SYSTEM: &str = "You check what an LLM-as-judge linter said. For each numbered item you \
@@ -57,12 +57,12 @@ pub fn answer_schema(items: &[Item]) -> Value {
     }
     let mut properties = Map::new();
     for item in items {
-        properties.insert(item.id.clone(), answer.clone());
+        properties.insert(item.id.to_string(), answer.clone());
     }
     json!({
         "type": "object",
         "properties": properties,
-        "required": items.iter().map(|i| i.id.clone()).collect::<Vec<_>>(),
+        "required": items.iter().map(|i| i.id.to_string()).collect::<Vec<_>>(),
         "additionalProperties": false
     })
 }
@@ -97,11 +97,17 @@ pub fn decide(
     settings: &JudgeSettings,
     cwd: &Path,
     items: &[Item],
-) -> Result<std::result::Result<BTreeMap<String, Answer>, String>> {
+) -> Result<std::result::Result<BTreeMap<ExpectationId, Answer>, String>> {
     let schema = temp_file(&answer_schema(items).to_string(), ".json")?;
     let system = temp_file(SYSTEM, ".md")?;
     let args = command(settings, cwd, items, schema.path(), system.path());
-    let out = process::run("oneharness", &settings.oneharness_bin, &args, cwd, &[])?;
+    let out = process::run(
+        Program::Oneharness,
+        &settings.oneharness_bin,
+        &args,
+        cwd,
+        &[],
+    )?;
     Ok(read_answer(&out, items))
 }
 
@@ -118,12 +124,12 @@ struct HarnessReport {
 #[derive(Debug, Deserialize)]
 struct Fallback {
     #[serde(default)]
-    ran: Option<String>,
+    ran: Option<NonBlank>,
 }
 
 #[derive(Debug, Deserialize)]
 struct HarnessResult {
-    harness: String,
+    harness: NonBlank,
     status: RunStatus,
     #[serde(default)]
     structured: Option<Value>,
@@ -210,7 +216,7 @@ impl HarnessResult {
 fn read_answer(
     out: &process::Output,
     items: &[Item],
-) -> std::result::Result<BTreeMap<String, Answer>, String> {
+) -> std::result::Result<BTreeMap<ExpectationId, Answer>, String> {
     let report: HarnessReport = serde_json::from_str(&out.stdout).map_err(|e| {
         format!(
             "the judge's oneharness output is not its JSON report ({e}); exit {:?}; stderr: {}",
@@ -230,7 +236,7 @@ fn read_answer(
         Some(fallback) => fallback
             .ran
             .as_deref()
-            .and_then(|ran| report.results.iter().find(|r| r.harness == ran)),
+            .and_then(|ran| report.results.iter().find(|r| &*r.harness == ran)),
         None if report.results.len() == 1 => report.results.first(),
         None => None,
     };
@@ -245,16 +251,15 @@ fn read_answer(
             out.stderr.trim()
         ));
     }
-    let structured: BTreeMap<String, RawAnswer> = winner
+    let structured = winner
         .structured
         .clone()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|e| format!("the judge's answer does not match its schema: {e}"))?
-        .unwrap_or_default();
+        .ok_or_else(|| format!("the judge's run reported no answer: {}", winner.describe()))?;
+    let structured: BTreeMap<String, RawAnswer> = serde_json::from_value(structured)
+        .map_err(|e| format!("the judge's answer does not match its schema: {e}"))?;
     // The answer schema closes its key set (`additionalProperties: false`);
     // that is held here too, whatever the harness reported of its validation.
-    let asked: std::collections::BTreeSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+    let asked: std::collections::BTreeSet<&str> = items.iter().map(|i| &*i.id).collect();
     let extra: Vec<&str> = structured
         .keys()
         .map(String::as_str)
@@ -269,7 +274,7 @@ fn read_answer(
     }
     let mut answers = BTreeMap::new();
     for item in items {
-        let Some(entry) = structured.get(&item.id) else {
+        let Some(entry) = structured.get(&*item.id) else {
             return Err(format!(
                 "the judge's answer has no `met` and `reason` for {} (rule {})",
                 item.id, item.rule
@@ -279,7 +284,7 @@ fn read_answer(
             item.id.clone(),
             Answer {
                 met: entry.met,
-                reason: entry.reason.to_string(),
+                reason: entry.reason.clone(),
             },
         );
     }
@@ -292,7 +297,7 @@ mod tests {
 
     fn item(id: &str) -> Item {
         Item {
-            id: id.into(),
+            id: ExpectationId::try_from(id).unwrap(),
             rule: RuleName::try_from("r").unwrap(),
             rationale: NonBlank::try_from("why").unwrap(),
             expectation: ExpectationText::try_from("says why").unwrap(),
@@ -319,7 +324,7 @@ mod tests {
             answers["e1"],
             Answer {
                 met: true,
-                reason: "it does".into()
+                reason: NonBlank::try_from("it does").unwrap()
             }
         );
     }
@@ -444,7 +449,7 @@ mod real_oneharness {
         let mut env = vec![("ONEHARNESS_NO_CONFIG", "1")];
         env.extend_from_slice(mock);
         let out = process::run(
-            "oneharness",
+            Program::Oneharness,
             &settings.oneharness_bin,
             &args,
             cwd.path(),
@@ -455,11 +460,11 @@ mod real_oneharness {
         (out, read)
     }
 
-    type ReadResult = std::result::Result<BTreeMap<String, Answer>, String>;
+    type ReadResult = std::result::Result<BTreeMap<ExpectationId, Answer>, String>;
 
     fn item(id: &str) -> Item {
         Item {
-            id: id.into(),
+            id: ExpectationId::try_from(id).unwrap(),
             rule: RuleName::try_from("no_unwrap").unwrap(),
             rationale: NonBlank::try_from("parse_port calls unwrap() on the parse").unwrap(),
             expectation: ExpectationText::try_from("names the unwrap() call").unwrap(),
@@ -487,14 +492,14 @@ mod real_oneharness {
             answers["e1"],
             Answer {
                 met: true,
-                reason: "it names the unwrap() call".into()
+                reason: NonBlank::try_from("it names the unwrap() call").unwrap()
             }
         );
         assert_eq!(
             answers["e2"],
             Answer {
                 met: false,
-                reason: "it names no call".into()
+                reason: NonBlank::try_from("it names no call").unwrap()
             }
         );
     }

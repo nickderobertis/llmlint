@@ -15,8 +15,8 @@
 //!   per `run` call in arrival order (the last repeating), emitted verbatim as a
 //!   schema-valid reply — e.g. `{}`, or a reply naming only some rules.
 //! - `LLMLINT_MOCK_FAIL_SCHEMA=1` — emit `schema_valid=false` (validation fail).
-//! - `LLMLINT_MOCK_ONLY_FOR=<name>` — `LLMLINT_MOCK_REPLIES` and
-//!   `LLMLINT_MOCK_FAIL_SCHEMA` apply only to a `run` whose `--schema` asks
+//! - `LLMLINT_MOCK_ONLY_FOR=<name>` — `LLMLINT_MOCK_REPLIES`,
+//!   `LLMLINT_MOCK_FAIL_SCHEMA` and `LLMLINT_MOCK_GARBAGE` apply only to a `run` whose `--schema` asks
 //!   about `<name>` (a rule, or llmlint-test's expectation id `e1`); every
 //!   other call answers from `LLMLINT_MOCK_VERDICTS`. So a journey can break
 //!   one judge's answer and leave the others answering.
@@ -504,7 +504,7 @@ fn config_command(args: &[String]) -> i32 {
         merge_into(&mut merged, json!({ field: leaf }));
     }
     if from_env {
-        files.push("environment".into());
+        files.push(llmlint::io::oneharness::ENVIRONMENT_ENTRY.into());
     }
     let replacements = resolve_domain(&mut merged);
     let mut report = Map::new();
@@ -553,7 +553,13 @@ fn record_tree(root: &Path, dir: &Path, files: &mut Map<String, Value>) -> Resul
             record_tree(root, &path, files)?;
         } else {
             let text = fs::read(&path).map_err(|e| failed("reading", &path, e))?;
-            files.insert(rel, json!(String::from_utf8_lossy(&text)));
+            let text = String::from_utf8(text).map_err(|e| {
+                format!(
+                    "mock: LLMLINT_MOCK_TREELOG: {} is not UTF-8: {e}",
+                    path.display()
+                )
+            })?;
+            files.insert(rel, json!(text));
         }
     }
     Ok(())
@@ -670,12 +676,26 @@ fn main() {
 
     let schema_path = arg_value(&args, "--schema").unwrap_or_default();
     let names = rule_names(&schema_path);
+    // Whether the switches `LLMLINT_MOCK_ONLY_FOR` scopes apply to this call.
+    // Set, it must name something: an empty or non-UTF-8 value is a broken
+    // fixture, refused, never read as "every call".
+    let targeted = match env::var("LLMLINT_MOCK_ONLY_FOR") {
+        Err(env::VarError::NotPresent) => true,
+        Ok(name) if !name.is_empty() => names.contains(&name),
+        other => {
+            eprintln!("mock: LLMLINT_MOCK_ONLY_FOR is {other:?}, not a rule or expectation id");
+            std::process::exit(2);
+        }
+    };
 
     if let Some(dir) = env::var_os("LLMLINT_MOCK_TREELOG") {
         let path = claim_indexed(&PathBuf::from(dir), "tree");
-        let cwd = arg_value(&args, "--cwd")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| env::current_dir().unwrap());
+        // llmlint and llmlint-test always name the judge's `--cwd`; a run
+        // without one records nothing it could be checked against.
+        let Some(cwd) = arg_value(&args, "--cwd").map(PathBuf::from) else {
+            eprintln!("mock: LLMLINT_MOCK_TREELOG needs the run's --cwd");
+            std::process::exit(2);
+        };
         let mut files = Map::new();
         let recorded = record_tree(&cwd, &cwd, &mut files).and_then(|()| {
             let record = json!({"rules": names, "files": files});
@@ -714,7 +734,7 @@ fn main() {
         std::process::exit(1);
     }
 
-    if flag("LLMLINT_MOCK_GARBAGE") {
+    if targeted && flag("LLMLINT_MOCK_GARBAGE") {
         println!("this is not json");
         return;
     }
@@ -730,8 +750,6 @@ fn main() {
         return;
     }
 
-    // Whether the switches `LLMLINT_MOCK_ONLY_FOR` scopes apply to this call.
-    let targeted = env::var("LLMLINT_MOCK_ONLY_FOR").map_or(true, |name| names.contains(&name));
     let fail_schema = targeted && flag("LLMLINT_MOCK_FAIL_SCHEMA");
     let result = if flag("LLMLINT_MOCK_BAD_SHAPE") {
         // Valid JSON, valid against no schema check here, but not a verdict map.

@@ -76,7 +76,7 @@ pub enum RunWarning {
         /// The directive's 1-based line.
         line: usize,
         /// The undeclared rule it names.
-        rule: String,
+        rule: crate::domain::rule_listing::RuleName,
     },
 }
 
@@ -85,7 +85,7 @@ impl RunWarning {
     pub fn to_human(&self) -> String {
         match self {
             RunWarning::UnknownRuleIgnore { path, line, rule } => format!(
-                "warning: {path}:{line}: ignore directive names rule {rule:?}, which no loaded \
+                "warning: {path}:{line}: ignore directive names rule \"{rule}\", which no loaded \
                  config declares; it suppresses nothing"
             ),
         }
@@ -117,7 +117,8 @@ impl Report {
         if let Value::Object(map) = &mut obj {
             map.insert(
                 "warnings".to_string(),
-                serde_json::to_value(&self.warnings).unwrap_or_else(|_| json!([])),
+                serde_json::to_value(&self.warnings)
+                    .expect("a warning is strings and numbers, which always serialize"),
             );
         }
         obj

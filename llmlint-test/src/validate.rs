@@ -8,6 +8,7 @@ use onevcs::Sha;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
+use crate::names::{CaseName, CommitId, NonBlank, RuleName};
 use crate::repo::Repo;
 
 /// What kind of refusal a [`Refusal`] is.
@@ -81,10 +82,11 @@ fn counterpart_clause(repo: &Repo, subject: Option<&str>) -> Result<String> {
 /// in HEAD's history, not a merge. `register` applies exactly these.
 pub fn check_commit(
     repo: &Repo,
-    commit_id: &str,
-    subject: Option<&str>,
+    commit_id: &CommitId,
+    subject: Option<&NonBlank>,
     label: &str,
 ) -> Result<std::result::Result<Commit, Refusal>> {
+    let subject = subject.map(|s| &**s);
     let Some(commit) = repo.commit(commit_id)? else {
         if repo.is_shallow()? {
             return Ok(Err(Refusal::new(
@@ -136,11 +138,12 @@ pub fn check_commit(
 /// commit's actual parents, then the base's presence.
 pub fn check_case(
     repo: &Repo,
-    name: &str,
-    commit_id: &str,
-    base: Option<&str>,
-    subject: Option<&str>,
+    name: &CaseName,
+    commit_id: &CommitId,
+    base: Option<&CommitId>,
+    subject: Option<&NonBlank>,
 ) -> Result<std::result::Result<Commit, Refusal>> {
+    let base = base.map(|b| &**b);
     let label = format!("case {name:?}");
     let commit = match check_commit(repo, commit_id, subject, &label)? {
         Ok(commit) => commit,
@@ -168,30 +171,26 @@ pub fn check_case(
             ),
         )));
     }
+    // The base is the commit's parent here, which a full clone always holds
+    // (git keeps a commit's parents with it); only a shallow clone's boundary
+    // commit lacks its parent, and that is history missing, never a rewrite.
     if let Some(base) = base {
-        if repo.commit(base)?.is_none() {
-            return Ok(Err(if repo.is_shallow()? {
-                Refusal::new(
-                    RefusalKind::HistoryMissing,
-                    format!(
-                        "{label}: base {base} is not in this shallow clone, so the history the \
-                         case needs is missing; fetch more history (`git fetch --deepen=<n>`, \
-                         or `git fetch --unshallow`) and run again"
-                    ),
-                )
-            } else {
-                Refusal::new(
-                    RefusalKind::CommitMissing,
-                    format!("{label}: base {base} is not in the repository"),
-                )
-            }));
+        if repo.commit(base)?.is_none() && repo.is_shallow()? {
+            return Ok(Err(Refusal::new(
+                RefusalKind::HistoryMissing,
+                format!(
+                    "{label}: base {base} is not in this shallow clone, so the history the \
+                     case needs is missing; fetch more history (`git fetch --deepen=<n>`, or \
+                     `git fetch --unshallow`) and run again"
+                ),
+            )));
         }
     }
     Ok(Ok(commit))
 }
 
 /// A refusal for a rule today's configs do not declare.
-pub fn unknown_rule(name: &str, rule: &str) -> Refusal {
+pub fn unknown_rule(name: &CaseName, rule: &RuleName) -> Refusal {
     Refusal::new(
         RefusalKind::UnknownRule,
         format!(
@@ -201,9 +200,18 @@ pub fn unknown_rule(name: &str, rule: &str) -> Refusal {
     )
 }
 
+/// Which setting turned a rule's rationales off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RationalesOffBy {
+    /// The rule's own `rationale: false`, which wins over every run setting.
+    Rule,
+    /// The run's setting: today's config, the environment or `llmlint.args`.
+    Run,
+}
+
 /// A refusal for a rationale expectation on a rule whose rationales are off.
-pub fn rationales_off(name: &str, rule: &str, by_rule: bool) -> Refusal {
-    let why = if by_rule {
+pub fn rationales_off(name: &CaseName, rule: &RuleName, by: RationalesOffBy) -> Refusal {
+    let why = if by == RationalesOffBy::Rule {
         format!(
             "rule {rule:?} turns its own rationale off (`rationale: false`), which wins over \
              every run setting; set the rule's `rationale: true` to turn it on"

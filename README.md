@@ -1047,8 +1047,8 @@ each kept whole from the nearest-root config that set them, so they have a singl
 source.
 
 `--sources` also adds `local_files`: every local file the load read, in load
-order. Each is `{"path", "kind", "discovered"}` — `kind` is `config` or `plugin`,
-`discovered` is whether llmlint found it by its directory — and a plugin adds
+order. Each is `{"path", "kind"}` — `kind` is `config` or `plugin` — and a config
+adds `discovered` (whether llmlint found it by its directory), a plugin
 `referenced_by` (the config whose `plugins:` entry named it) and `reference` (that
 entry as written). A tool that needs the exact local files a run reads takes them
 from here rather than re-implementing discovery.

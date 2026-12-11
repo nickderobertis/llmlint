@@ -24,6 +24,12 @@
 //!   config could declare.
 //! - `lint-exit-3`: `lint` prints its report but exits 3, as a run cut short
 //!   after writing it would.
+//! - `config-garbage`: `config --sources` prints no JSON and exits 0.
+//! - `config-rules-duplicate`: `config --sources` declares its first rule
+//!   twice.
+//!
+//! An unset or unknown mode is a broken journey: the stand-in exits 99 rather
+//! than pass the real llmlint's output through as if it were the broken one.
 
 // llmlint: ignore-file[e2e_not_mocked] this stand-in runs the real built llmlint and only takes away or breaks the one output field a journey names, because no real llmlint lacks a capability llmlint-test reads or prints a malformed report; the journeys in journeys/edges.rs that use it say the same
 
@@ -32,9 +38,40 @@ use std::process::{Command, ExitCode};
 
 use serde_json::Value;
 
+/// Every mode the header lists.
+const MODES: &[&str] = &[
+    "version-fails",
+    "config-fails",
+    "local-files",
+    "fingerprint-format",
+    "oneharness-files",
+    "warnings",
+    "lint-garbage",
+    "fingerprint-fails",
+    "config-names",
+    "local-files-malformed",
+    "warnings-malformed",
+    "rules-malformed",
+    "local-files-null",
+    "rules-duplicate",
+    "fingerprint-malformed",
+    "fingerprint-relative",
+    "local-files-relative",
+    "rules-bad-name",
+    "lint-exit-3",
+    "config-garbage",
+    "config-rules-duplicate",
+];
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let lacks = std::env::var("LLMLINT_E2E_LACKS").unwrap_or_default();
+    let lacks = match std::env::var("LLMLINT_E2E_LACKS") {
+        Ok(mode) if MODES.contains(&mode.as_str()) => mode,
+        other => {
+            eprintln!("fake-llmlint: LLMLINT_E2E_LACKS is {other:?}, not one of {MODES:?}");
+            return ExitCode::from(99);
+        }
+    };
     let first = args.first().map(String::as_str).unwrap_or("");
     let fail = |code: u8, message: &str| {
         eprintln!("{message}");
@@ -51,6 +88,10 @@ fn main() -> ExitCode {
         }
         ("lint-garbage", "lint") if args.iter().any(|a| a == "--diff") => {
             return fail(2, "llmlint: the judge crashed");
+        }
+        ("config-garbage", "config") if args.iter().any(|a| a == "--sources") => {
+            println!("this is not json");
+            return ExitCode::SUCCESS;
         }
         _ => {}
     }
@@ -138,6 +179,22 @@ fn main() -> ExitCode {
             true
         });
     }
+    if lacks == "config-rules-duplicate" && first == "config" {
+        stdout = edit(&stdout, &|map| {
+            let Some(rules) = map
+                .get_mut("config")
+                .and_then(|config| config.get_mut("rules"))
+                .and_then(Value::as_array_mut)
+            else {
+                return false;
+            };
+            let Some(rule) = rules.first().cloned() else {
+                return false;
+            };
+            rules.push(rule);
+            true
+        });
+    }
     if lacks == "rules-duplicate" && first == "lint" {
         stdout = edit(&stdout, &|map| {
             let Some(rule) = first_of(map, "rules") else {
@@ -155,8 +212,15 @@ fn main() -> ExitCode {
     if lacks == "lint-exit-3" && first == "lint" {
         return ExitCode::from(3);
     }
-    match out.status.code() {
-        Some(code) => ExitCode::from(code as u8),
+    match out.status.code().map(u8::try_from) {
+        Some(Ok(code)) => ExitCode::from(code),
+        Some(Err(_)) => fail(
+            99,
+            &format!(
+                "fake-llmlint: the real llmlint exited {}, past 255",
+                out.status
+            ),
+        ),
         None => fail(
             99,
             &format!("fake-llmlint: the real llmlint was killed: {}", out.status),

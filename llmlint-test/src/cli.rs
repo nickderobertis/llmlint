@@ -4,6 +4,8 @@
 
 use std::path::PathBuf;
 
+use crate::names::CaseName;
+
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{Options, RegisterRequest, Request, SchemaRequest, SchemaTarget, SuiteRequest};
@@ -61,8 +63,8 @@ pub enum Command {
         /// The commit: any revision naming a commit in HEAD's history.
         commit: String,
         /// The case's name [default: from the commit's subject].
-        #[arg(long)]
-        name: Option<String>,
+        #[arg(long, value_parser = |name: &str| CaseName::try_from(name))]
+        name: Option<CaseName>,
         /// The case file [default: llmlint-tests/cases.yaml beside the settings].
         #[arg(long)]
         file: Option<PathBuf>,

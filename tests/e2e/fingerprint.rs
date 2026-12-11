@@ -505,6 +505,26 @@ fn recording_only_settings_leave_the_digest_alone() {
 }
 
 #[test]
+fn the_unknown_rule_ignores_default_written_out_is_the_same_judge() {
+    let p = judge_project();
+    let base = digest(&mut fingerprint(&p));
+    let cfg = fs::read_to_string(p.path().join("llmlint.yml")).unwrap();
+    let with = |mode: &str| {
+        p.write(
+            "llmlint.yml",
+            &format!("unknown_rule_ignores: {mode}\n{cfg}"),
+        );
+        digest(&mut fingerprint(&p))
+    };
+    assert_eq!(with("error"), base, "`error` is the default, written out");
+    assert_ne!(
+        with("warn"),
+        base,
+        "`warn` judges stale ignores differently"
+    );
+}
+
+#[test]
 fn fingerprint_makes_no_judge_call() {
     let p = judge_project();
     let spawns = p.path().join("spawns");

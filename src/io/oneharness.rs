@@ -754,6 +754,11 @@ fn fallback_chain_error(report: &Report, harness: &str) -> Error {
 /// ordinary setting.
 pub const DOMAIN_ENTRIES: [&str; 2] = ["domains", "domain_replacements"];
 
+/// The `config_files` entry `oneharness config` lists for its `ONEHARNESS_*`
+/// environment overrides, which are no file. The mock harness lists it from
+/// here, and the real-oneharness tier holds the released oneharness to it.
+pub const ENVIRONMENT_ENTRY: &str = "environment";
+
 /// Why `report` is not a `oneharness config` report, if it is not one: it must
 /// be an object with a `config_files` list of strings, the [`DOMAIN_ENTRIES`]
 /// (when present) a table of declarations and a list of replacements, and every

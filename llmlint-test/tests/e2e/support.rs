@@ -9,6 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use llmlint_test::settings::env_name;
 use llmlint_test::{Options, RegisterRequest, Request, SuiteRequest};
 use serde_json::Value;
 use tempfile::TempDir;
@@ -167,8 +168,8 @@ impl Sandbox {
             .env("HOME", base.join("home"))
             .env("XDG_CONFIG_HOME", base.join("home/.config"))
             .env("XDG_DATA_HOME", base.join("home/.local/share"))
-            .env("LLMLINT_TEST_LLMLINT__BIN", built("llmlint"))
-            .env("LLMLINT_TEST_JUDGE__ONEHARNESS_BIN", &mock)
+            .env(env_name("llmlint.bin"), built("llmlint"))
+            .env(env_name("judge.oneharness_bin"), &mock)
             .env("LLMLINT_ONEHARNESS_BIN", &mock)
             .env("LLMLINT_HISTORY_DIR", base.join("history"))
             .env("LLMLINT_MOCK_VERDICTS", base.join("verdicts.json"))
@@ -296,9 +297,7 @@ impl Sandbox {
     /// own rationale judge's expectation ids (`e1`, ...).
     pub fn judge_calls(&self) -> Vec<Vec<String>> {
         let dir = self.base().join("runs");
-        let mut files: Vec<PathBuf> = fs::read_dir(&dir)
-            .map(|d| d.flatten().map(|e| e.path()).collect())
-            .unwrap_or_default();
+        let mut files = listed(&dir);
         files.sort_by_key(|p| ordinal(p));
         files
             .iter()
@@ -381,8 +380,7 @@ pub fn stderr(out: &Output) -> String {
 }
 
 fn is_expectation_id(name: &str) -> bool {
-    name.strip_prefix('e')
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    llmlint_test::names::ExpectationId::try_from(name).is_ok()
 }
 
 /// The call ordinal a mock log file's name ends in (`tree-3` -> 3).
@@ -391,13 +389,23 @@ fn ordinal(path: &Path) -> u64 {
         .and_then(|n| n.to_str())
         .and_then(|n| n.rsplit('-').next())
         .and_then(|n| n.parse().ok())
-        .unwrap_or(0)
+        .unwrap_or_else(|| panic!("{} is no mock log file (`<kind>-<n>`)", path.display()))
+}
+
+/// The files in a mock log directory: none before the mock's first call
+/// creates it, and any other failure to list it is the journey's to see.
+fn listed(dir: &Path) -> Vec<PathBuf> {
+    match fs::read_dir(dir) {
+        Ok(entries) => entries
+            .map(|entry| entry.expect("list a mock log").path())
+            .collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => panic!("list {}: {e}", dir.display()),
+    }
 }
 
 fn logged(dir: &Path) -> Vec<Value> {
-    let mut files: Vec<PathBuf> = fs::read_dir(dir)
-        .map(|d| d.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
+    let mut files = listed(dir);
     files.sort_by_key(|p| ordinal(p));
     files
         .iter()
@@ -466,7 +474,8 @@ pub fn without_timings(mut value: Value) -> Value {
 
 /// The typed SDK request a `register`, `check` or `run` command line means,
 /// run in `dir`, built field by field (not through the CLI's parser, so a parser slip
-/// shows as a difference); `None` for any other command.
+/// shows as a difference); `None` for any other command, or a `--name` no
+/// [`llmlint_test::names::CaseName`] can hold.
 pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
     let (&command, rest) = args.split_first()?;
     if !["register", "check", "run"].contains(&command) {
@@ -489,7 +498,9 @@ pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
             "--set" => options.set.push(value()),
             "--config" => options.config = Some(value().into()),
             "--cwd" => options.cwd = Some(dir.join(value())),
-            "--name" => name = Some(value()),
+            // A name the type refuses has no typed twin: the CLI's parser
+            // refuses it, which the e2e rows check on their own.
+            "--name" => name = Some(llmlint_test::names::CaseName::try_from(value()).ok()?),
             "--file" => file = Some(value().into()),
             flag if flag.starts_with("--") => panic!("no SDK field for {flag}"),
             _ => positional.push(arg.to_string()),
@@ -527,11 +538,9 @@ enum Entry {
 /// Everything under `dir` by relative path, but a repository's `.git`.
 fn tree_state(dir: &Path) -> std::collections::BTreeMap<PathBuf, Entry> {
     fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Entry>) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
+        let entries = fs::read_dir(dir).unwrap_or_else(|e| panic!("list {}: {e}", dir.display()));
+        for entry in entries {
+            let path = entry.expect("list an entry").path();
             if path.file_name().is_some_and(|n| n == ".git") {
                 continue;
             }

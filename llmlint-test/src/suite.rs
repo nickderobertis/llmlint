@@ -15,9 +15,9 @@ use crate::cases::{self, Ask, Case, Loaded};
 use crate::error::{Error, Result};
 use crate::judge;
 use crate::llmlint::{LintOutcome, LintReport, Llmlint, ReportWarning, RuleResult, Today};
-use crate::names::{CaseName, CommitId, NonBlank, WarningKey};
+use crate::names::{CaseName, CommitId, ExpectationId, Glob, NonBlank, WarningKey};
 use crate::place::{self, Plan, Rules};
-use crate::repo::{slash, Repo};
+use crate::repo::Repo;
 use crate::report::{
     CaseReport, Ending, ExpectationReport, Mode, Outcome, SuiteReport, Timings, Warning,
 };
@@ -83,10 +83,13 @@ impl Context {
     }
 }
 
-/// `path` relative to `base` when inside it, `/`-separated.
+/// `path` relative to `base` when inside it, `/`-separated, for a person to
+/// read (a report's `file`): never parsed back, so shown as displayed.
 fn shown(base: &Path, path: &Path) -> String {
-    path.strip_prefix(base)
-        .map_or_else(|_| path.display().to_string(), slash)
+    path.strip_prefix(base).map_or_else(
+        |_| path.display().to_string(),
+        |relative| relative.display().to_string().replace('\\', "/"),
+    )
 }
 
 /// The cases `filters` select (each a case name or a glob over names); every
@@ -146,7 +149,7 @@ pub fn run_suite(
     let llmlint = Llmlint::probe(&ctx.settings.llmlint.bin, &repo.root)?;
     let today = llmlint.today(&repo.root)?;
     let carry = carry::resolve(&repo.root, &ctx.settings.instructions.names, &today)?;
-    prefetch_history(&repo, &loaded, ctx.settings.max_parallel.get());
+    prefetch_history(&repo, &loaded, ctx.settings.max_parallel.get())?;
     let shared = Shared {
         ctx,
         repo,
@@ -178,7 +181,7 @@ pub fn run_suite(
     }
     Ok(SuiteReport::new(
         mode,
-        shared.llmlint.version.clone(),
+        shared.llmlint.version.to_string(),
         reports,
         deny_warnings,
         setup_seconds,
@@ -188,24 +191,27 @@ pub fn run_suite(
 
 /// Read, in parallel, the changes of every first-parent commit any case
 /// follows moves through (HEAD back to its commit), so the cases share them.
-/// A case whose commit does not hold is skipped: its validation reports it.
-fn prefetch_history(repo: &Repo, loaded: &[Loaded], workers: usize) {
+/// A case whose commit is missing or outside HEAD's history walks nothing:
+/// its validation refuses it. A failed read is an error, as it would be in
+/// the case that read it.
+fn prefetch_history(repo: &Repo, loaded: &[Loaded], workers: usize) -> Result<()> {
     let mut seen = BTreeSet::new();
     let mut walk: Vec<Commit> = Vec::new();
     for case in loaded {
-        let Ok(Some(commit)) = repo.commit(&case.case.commit) else {
+        let Some(commit) = repo.commit(&case.case.commit)? else {
             continue;
         };
-        if !repo.is_ancestor(&commit.id, &repo.head.id).unwrap_or(false) {
+        if !repo.is_ancestor(&commit.id, &repo.head.id)? {
             continue;
         }
-        for step in repo.first_parents_since(&commit.id).unwrap_or_default() {
+        for step in repo.first_parents_since(&commit.id)? {
             if seen.insert(step.id.0.clone()) {
                 walk.push(step);
             }
         }
     }
     repo.prefetch_changes(&walk, workers);
+    Ok(())
 }
 
 /// The instruction settings for one case: the settings', with the case's
@@ -213,28 +219,25 @@ fn prefetch_history(repo: &Repo, loaded: &[Loaded], workers: usize) {
 fn case_rules(settings: &Settings, case: &Case) -> Result<Rules> {
     let mut map = settings.instructions.map.clone();
     map.extend(case.instructions.map.clone());
-    let globs: Vec<&String> = settings
+    let globs: Vec<&Glob> = settings
         .instructions
         .ignore
         .iter()
         .chain(&case.instructions.ignore)
         .collect();
-    let refuse = |reason: String| Error::Case {
-        path: PathBuf::from("instructions.ignore"),
-        case: case.name.to_string(),
-        reason,
-    };
     let ignore = if globs.is_empty() {
         None
     } else {
         let mut builder = globset::GlobSetBuilder::new();
         for glob in globs {
-            builder.add(globset::Glob::new(glob).map_err(|e| refuse(format!("{glob:?}: {e}")))?);
+            builder.add(glob.compiled());
         }
+        // Each glob compiled above, and a set of compiled globs always
+        // builds (globset fails only on a glob that does not parse).
         Some(
             builder
                 .build()
-                .map_err(|e| refuse(format!("the ignore globs do not compile together: {e}")))?,
+                .expect("a set of globs that each compiled builds"),
         )
     };
     Ok(Rules {
@@ -259,11 +262,12 @@ fn expectation_refusal(shared: &Shared, case: &Case) -> Option<Refusal> {
             return Some(validate::unknown_rule(&case.name, &expectation.rule));
         };
         if matches!(expectation.ask, Ask::Rationale(_)) && !own.unwrap_or(run_setting) {
-            return Some(validate::rationales_off(
-                &case.name,
-                &expectation.rule,
-                *own == Some(false),
-            ));
+            let by = if *own == Some(false) {
+                validate::RationalesOffBy::Rule
+            } else {
+                validate::RationalesOffBy::Run
+            };
+            return Some(validate::rationales_off(&case.name, &expectation.rule, by));
         }
     }
     None
@@ -303,8 +307,8 @@ fn run_case(shared: &Shared, loaded: &Loaded) -> Result<CaseReport> {
         &shared.repo,
         &case.name,
         &case.commit,
-        case.base.as_deref(),
-        case.subject.as_deref(),
+        case.base.as_ref(),
+        case.subject.as_ref(),
     )
     .map(|checked| {
         checked.and_then(|commit| expectation_refusal(shared, case).map_or(Ok(commit), Err))
@@ -479,7 +483,7 @@ fn decide(
                         expectation.rule,
                         verdict.as_str()
                     ));
-                } else if outcome == verdict.as_str() {
+                } else if result.is_some_and(|r| r.outcome == verdict.outcome()) {
                     entry.outcome = Outcome::Met;
                 } else {
                     entry.outcome = Outcome::Unmet;
@@ -519,7 +523,7 @@ fn decide(
                     Some(rationale) => items.push((
                         index,
                         judge::Item {
-                            id: format!("e{}", index + 1),
+                            id: ExpectationId::at(index),
                             rule: expectation.rule.clone(),
                             rationale,
                             expectation: text.clone(),
@@ -553,7 +557,7 @@ fn decide(
                     } else {
                         Outcome::Unmet
                     };
-                    entry.reason = Some(answer.reason.clone());
+                    entry.reason = Some(answer.reason.to_string());
                 }
             }
             Err(error) => {
@@ -605,7 +609,7 @@ fn slug(subject: &str) -> String {
 pub fn register(
     ctx: &Context,
     rev: &str,
-    name: Option<&str>,
+    name: Option<&CaseName>,
     file: Option<&Path>,
 ) -> Result<Registered> {
     let repo = Repo::open(&ctx.cwd)?;
@@ -627,14 +631,20 @@ pub fn register(
             )
         }));
     };
+    let id = |sha: &onevcs::Sha| {
+        CommitId::try_from(sha.0.as_str()).map_err(|reason| Error::Repository {
+            repo: repo.root.clone(),
+            reason,
+        })
+    };
     let commit =
-        validate::check_commit(&repo, &found.id.0, None, &label)?.map_err(Error::Refused)?;
+        validate::check_commit(&repo, &id(&found.id)?, None, &label)?.map_err(Error::Refused)?;
+    let commit_id = id(&commit.id)?;
     let existing = cases::discover(&ctx.cases_root, &ctx.settings.cases)?;
     let taken: BTreeSet<&str> = existing.iter().map(|l| &*l.case.name).collect();
     let name = match name {
         Some(name) => {
-            let name = CaseName::try_from(name)
-                .map_err(|reason| Error::Usage(format!("--name {name:?}: {reason}")))?;
+            let name = name.clone();
             if taken.contains(&*name) {
                 return Err(Error::Usage(format!(
                     "a case named {:?} already exists; pass another --name",
@@ -648,22 +658,16 @@ pub fn register(
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "case".to_string());
             let name = if taken.contains(base.as_str()) {
-                format!("{base}-{}", &commit.id.0[..12])
+                format!("{base}-{}", &commit_id[..12])
             } else {
                 base
             };
             CaseName::try_from(name).map_err(Error::Usage)?
         }
     };
-    let id = |sha: &onevcs::Sha| {
-        CommitId::try_from(sha.0.as_str()).map_err(|reason| Error::Repository {
-            repo: repo.root.clone(),
-            reason,
-        })
-    };
     let case = Case {
         name,
-        commit: id(&commit.id)?,
+        commit: commit_id,
         base: commit.parents.first().map(id).transpose()?,
         // A commit with a blank subject stores none.
         subject: NonBlank::try_from(commit.summary.clone()).ok(),
@@ -677,9 +681,10 @@ pub fn register(
     };
     cases::append(&path, &case)?;
     let selected = path.strip_prefix(&ctx.cases_root).is_ok_and(|relative| {
-        ctx.settings.cases.iter().any(|glob| {
-            globset::Glob::new(glob).is_ok_and(|g| g.compile_matcher().is_match(relative))
-        })
+        ctx.settings
+            .cases
+            .iter()
+            .any(|glob| glob.compiled().compile_matcher().is_match(relative))
     });
     Ok(Registered {
         file: shown(&ctx.cwd, &path),

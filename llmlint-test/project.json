@@ -58,12 +58,16 @@
       "//": "Produces target/debug/llmlint-test (the clone's shared target dir, .cargo/config.toml), the binary its e2e and live suites spawn."
     },
     "test": {
-      "inputs": ["default", "{workspaceRoot}/assets/llmlint.schema.json"],
+      "inputs": [
+        "default",
+        "{workspaceRoot}/assets/llmlint.schema.json",
+        "{projectRoot}/tests/live/live.rs"
+      ],
       "executor": "nx:run-commands",
       "options": {
         "command": "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test --locked"
       },
-      "//": "Reads llmlint's published config schema (assets/llmlint.schema.json): a unit test holds llmlint-test's rule-name grammar to the one llmlint owns, so an edit there re-runs it."
+      "//": "Reads llmlint's published config schema (assets/llmlint.schema.json): a unit test holds llmlint-test's rule-name grammar to the one llmlint owns, so an edit there re-runs it. It reads the live tier's live.rs too, to hold the setting variables it writes to the settings."
     },
     "doc": {
       "executor": "nx:run-commands",

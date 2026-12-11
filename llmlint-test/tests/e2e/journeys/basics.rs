@@ -75,3 +75,20 @@ fn register_then_run_judges_the_commit_and_passes_its_expectations() {
     }
     assert!(!prompt.contains("+Keep functions small"), "{prompt}");
 }
+
+/// A commit id written in upper case names the same commit, and its base the
+/// same parent, as git's lower-case spelling: the case checks ready.
+#[test]
+fn a_case_written_with_upper_case_ids_is_the_same_commit() {
+    let (s, root, second) = two_commits();
+    s.cases(&format!(
+        "  - name: upper\n    commit: {}\n    base: {}\n",
+        second.to_ascii_uppercase(),
+        root.to_ascii_uppercase()
+    ));
+    let (code, report) = s.json(&["check"]);
+    assert_eq!(code, 0, "{report:#}");
+    let case = case(&report, "upper");
+    assert_eq!(case["status"], "ready", "{case:#}");
+    assert_eq!(case["commit"], second.as_str(), "{case:#}");
+}

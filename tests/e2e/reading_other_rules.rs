@@ -181,6 +181,14 @@ fn warn_is_set_by_the_environment_and_the_config_with_the_flag_winning() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("LLMLINT_UNKNOWN_RULE_IGNORES"));
+    // So is a malformed flag value, refused before anything runs.
+    let out = p
+        .lint()
+        .args(["--unknown-rule-ignores", "loud"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--unknown-rule-ignores"));
     // Config layer, which the environment overrides.
     let config = fs::read_to_string(p.path().join("llmlint.yml")).unwrap();
     p.write(
@@ -198,6 +206,16 @@ fn warn_is_set_by_the_environment_and_the_config_with_the_flag_winning() {
                 .env("LLMLINT_UNKNOWN_RULE_IGNORES", "error")
         ),
         Some(2)
+    ); // And a malformed config value, which names the key.
+    p.write(
+        "llmlint.yml",
+        &config.replace("version: 1\n", "version: 1\nunknown_rule_ignores: loud\n"),
+    );
+    let out = p.lint().output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("unknown_rule_ignores"),
+        "{out:?}"
     );
 }
 
@@ -254,7 +272,7 @@ fn config_sources_lists_every_local_file_the_load_read() {
     assert_eq!(find("svc/llmlint.yml")["discovered"], true);
     let team = find("rules/team.yml");
     assert_eq!(team["kind"], "plugin");
-    assert_eq!(team["discovered"], false);
+    assert!(team.get("discovered").is_none(), "{team}");
     assert_eq!(team["reference"], "./rules/team.yml");
     assert_eq!(team["referenced_by"], config["path"]);
     let svc = find("rules/svc.yml");

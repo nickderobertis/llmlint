@@ -74,15 +74,24 @@ pub fn run(args: FingerprintArgs) -> Result<i32> {
 /// against its own directory. (That the list holds strings is checked where the
 /// report is read.)
 fn oneharness_files(report: &Value) -> Result<Vec<String>> {
-    let files = report
+    let malformed = |what: String| {
+        Error::HarnessConfig(format!(
+            "`oneharness config` reported {what}; upgrade oneharness"
+        ))
+    };
+    let listed = report
         .get("config_files")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|f| *f != "environment");
-    files
+        .ok_or_else(|| malformed("no `config_files` list".to_string()))?;
+    listed
+        .iter()
         .map(|file| {
+            file.as_str()
+                .ok_or_else(|| malformed(format!("the config file {file}, which is not a path")))
+        })
+        .filter(|file| !matches!(file, Ok(f) if *f == oneharness::ENVIRONMENT_ENTRY))
+        .map(|file| {
+            let file = file?;
             if Path::new(file).is_absolute() {
                 Ok(file.to_string())
             } else {
@@ -141,6 +150,7 @@ fn compute(args: crate::cli::LintArgs) -> Result<(String, Vec<String>)> {
     // versions below, and the oneharness config layers are the one ordered list
     // `lint` forwards — whether a layer came from the config, the env or a flag.
     config.rationales = Some(config.rationales_default());
+    config.unknown_rule_ignores = Some(config.unknown_rule_ignores.unwrap_or_default());
     config.plugins.clear();
     config.oneharness.config.clear();
     let layers: Vec<String> = oh_files.iter().map(|f| files::to_slash(f)).collect();

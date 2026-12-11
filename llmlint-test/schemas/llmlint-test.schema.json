@@ -12,6 +12,7 @@
       "description": "Globs selecting the case files, relative to this file's directory (or\nthe working directory when there is no settings file).",
       "type": "array",
       "items": {
+        "description": "A glob over `/`-separated paths (`*`, `**`, `?`, `[...]`, `{a,b}`), refused when it does not compile.",
         "type": "string"
       },
       "default": [
@@ -158,6 +159,7 @@
           "description": "Globs of current files (repository-relative) never carried.",
           "type": "array",
           "items": {
+            "description": "A glob over `/`-separated paths (`*`, `**`, `?`, `[...]`, `{a,b}`), refused when it does not compile.",
             "type": "string"
           },
           "default": []

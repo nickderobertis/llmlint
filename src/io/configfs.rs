@@ -60,8 +60,11 @@ pub struct Loaded {
 
 /// One local file a config load read (see [`Loaded::local_files`]). A plugin
 /// always carries the config that named it and its entry as written; a config
-/// never does.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// never does. In `llmlint config --sources` it is written with `kind` naming
+/// the variant (`config` or `plugin`) beside the variant's own fields, so
+/// `discovered` appears on a config alone.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LocalFile {
     /// An llmlint config file.
     Config {
@@ -77,53 +80,10 @@ pub enum LocalFile {
         path: String,
         /// The config whose `plugins:` entry named it.
         referenced_by: String,
-        /// The `plugins:` entry as written, resolved against the directory of
-        /// `referenced_by` when relative.
+        /// The `plugins:` entry as written; when relative, it resolves
+        /// against the directory of `referenced_by`.
         reference: String,
     },
-}
-
-/// The wire form of a [`LocalFile`] in `llmlint config --sources`: `kind`
-/// names the variant, `discovered` is always present (false for a plugin), and
-/// the plugin fields appear only on a plugin.
-#[derive(serde::Serialize)]
-struct LocalFileWire<'a> {
-    path: &'a str,
-    kind: &'static str,
-    discovered: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    referenced_by: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reference: Option<&'a str>,
-}
-
-impl serde::Serialize for LocalFile {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        let wire = match self {
-            LocalFile::Config { path, discovered } => LocalFileWire {
-                path,
-                kind: "config",
-                discovered: *discovered,
-                referenced_by: None,
-                reference: None,
-            },
-            LocalFile::Plugin {
-                path,
-                referenced_by,
-                reference,
-            } => LocalFileWire {
-                path,
-                kind: "plugin",
-                discovered: false,
-                referenced_by: Some(referenced_by),
-                reference: Some(reference),
-            },
-        };
-        wire.serialize(serializer)
-    }
 }
 
 /// Where a rule's file globs are rooted, and the fallback file filter to use when

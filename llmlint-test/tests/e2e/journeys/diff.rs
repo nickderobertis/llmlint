@@ -69,6 +69,12 @@ fn an_llmlint_arg_that_moves_the_diff_or_its_base_is_refused_by_name() {
         (r#"llmlint.args=["-vc", "other.yml"]"#, "`-vc`"),
         // An option llmlint lint does not have is never passed on.
         (r#"llmlint.args=["--confg", "x.yml"]"#, "`--confg`"),
+        // An option missing its value, and a flag given one.
+        (r#"llmlint.args=["--model"]"#, "`--model` needs a value"),
+        (
+            r#"llmlint.args=["--rationales=yes"]"#,
+            "`--rationales=yes`: `--rationales` takes no value",
+        ),
     ] {
         let out = s.cmd(&["run", "--set", args]).output().unwrap();
         assert_eq!(code(&out), 2, "{args}: {out:?}");

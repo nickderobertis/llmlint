@@ -18,7 +18,7 @@ use serde::Serialize;
 use crate::carry::{Carried, CarrySet, How, Kind};
 use crate::error::{Error, Result};
 use crate::names::{CarriedFile, FileName, NoticeKey, RepoDir, RepoFile, WarningKey};
-use crate::repo::{slash, touched, Repo};
+use crate::repo::{repo_file, slash, touched, Repo};
 
 /// Something a case's preparation noticed, under its stable key: a
 /// [`WarningKey`], which fails the case under `--deny-warnings` unless
@@ -132,16 +132,22 @@ fn follow(
 ) -> Result<BTreeMap<String, BTreeSet<String>>> {
     let started = Instant::now();
     let head_files = repo.head_files()?;
+    let file = |path: &Path| {
+        repo_file(path).map_err(|reason| Error::Repository {
+            repo: repo.root.clone(),
+            reason,
+        })
+    };
     // For each directory: its tracked files, each with how many trailing path
     // components lie below the directory (1 for a direct child).
     let mut tracked: Vec<(String, String, usize)> = Vec::new();
     for dir in dirs {
         let prefix = format!("{dir}/");
-        let children: Vec<&String> = head_files
+        let children: Vec<&RepoFile> = head_files
             .iter()
             .filter(|f| f.starts_with(&prefix) && !f[prefix.len()..].contains('/'))
             .collect();
-        let chosen: Vec<&String> = if children.is_empty() {
+        let chosen: Vec<&RepoFile> = if children.is_empty() {
             head_files
                 .iter()
                 .filter(|f| f.starts_with(&prefix))
@@ -151,7 +157,7 @@ fn follow(
         };
         for file in chosen {
             let depth = file[prefix.len()..].split('/').count();
-            tracked.push((dir.clone(), file.clone(), depth));
+            tracked.push((dir.clone(), file.to_string(), depth));
         }
     }
     // Paths as they stand in each older tree; `None` once a file was added.
@@ -162,15 +168,15 @@ fn follow(
         for step in &walk {
             plan.commits_walked += 1;
             let changes = repo.commit_changes(step)?;
-            let mut renamed: HashMap<String, String> = HashMap::new();
-            let mut added: BTreeSet<String> = BTreeSet::new();
+            let mut renamed: HashMap<RepoFile, RepoFile> = HashMap::new();
+            let mut added: BTreeSet<RepoFile> = BTreeSet::new();
             for change in changes.iter() {
                 match change {
                     Change::Renamed { from, to } => {
-                        renamed.insert(slash(to), slash(from));
+                        renamed.insert(file(to)?, file(from)?);
                     }
                     Change::Added { path } => {
-                        added.insert(slash(path));
+                        added.insert(file(path)?);
                     }
                     _ => {}
                 }
@@ -179,9 +185,9 @@ fn follow(
                 let Some(current) = path.as_ref() else {
                     continue;
                 };
-                if let Some(from) = renamed.get(current) {
-                    *path = Some(from.clone());
-                } else if added.contains(current) {
+                if let Some(from) = renamed.get(current.as_str()) {
+                    *path = Some(from.to_string());
+                } else if added.contains(current.as_str()) {
                     *path = None;
                 }
             }
@@ -198,15 +204,15 @@ fn follow(
         if reached != commit.id && paths.iter().any(Option::is_some) {
             plan.commits_walked += 1;
             let changes = repo.changes(Some(&reached), &commit.id)?;
-            let mut renamed: HashMap<String, String> = HashMap::new();
-            let mut deleted: BTreeSet<String> = BTreeSet::new();
+            let mut renamed: HashMap<RepoFile, RepoFile> = HashMap::new();
+            let mut deleted: BTreeSet<RepoFile> = BTreeSet::new();
             for change in changes.iter() {
                 match change {
                     Change::Renamed { from, to } => {
-                        renamed.insert(slash(from), slash(to));
+                        renamed.insert(file(from)?, file(to)?);
                     }
                     Change::Deleted { path } => {
-                        deleted.insert(slash(path));
+                        deleted.insert(file(path)?);
                     }
                     _ => {}
                 }
@@ -215,9 +221,9 @@ fn follow(
                 let Some(current) = path.as_ref() else {
                     continue;
                 };
-                if let Some(to) = renamed.get(current) {
-                    *path = Some(to.clone());
-                } else if deleted.contains(current) {
+                if let Some(to) = renamed.get(current.as_str()) {
+                    *path = Some(to.to_string());
+                } else if deleted.contains(current.as_str()) {
                     *path = None;
                 }
             }
@@ -265,7 +271,10 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
     }
 
     for unreachable in &carry.unreachable {
-        let path = slash(&unreachable.path);
+        let path = slash(&unreachable.path).map_err(|reason| Error::Repository {
+            repo: repo.root.clone(),
+            reason,
+        })?;
         if rules.ignored(&path) {
             continue;
         }
@@ -572,7 +581,11 @@ fn tree_files(tree: &Path) -> Result<Vec<String>> {
             if kind.is_dir() {
                 stack.push(path);
             } else if let Ok(relative) = path.strip_prefix(tree) {
-                out.push(slash(relative));
+                out.push(slash(relative).map_err(|reason| Error::Io {
+                    action: "name a file in".to_string(),
+                    path: tree.to_path_buf(),
+                    reason,
+                })?);
             }
         }
     }

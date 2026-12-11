@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::error::{Error, Result};
-use crate::names::{FileName, NonBlank, RepoDir, RepoFile, WarningKey};
+use crate::names::{FileName, Glob, NonBlank, RepoDir, RepoFile, WarningKey};
 
 /// The prefix every setting's environment variable starts with.
 pub const ENV_PREFIX: &str = "LLMLINT_TEST_";
@@ -41,7 +41,7 @@ pub struct Settings {
     /// Globs selecting the case files, relative to this file's directory (or
     /// the working directory when there is no settings file).
     #[serde(default = "default_cases")]
-    pub cases: Vec<String>,
+    pub cases: Vec<Glob>,
     /// The llmlint every case runs.
     #[serde(default)]
     pub llmlint: LlmlintSettings,
@@ -110,11 +110,11 @@ pub struct InstructionSettings {
     pub map: BTreeMap<RepoFile, RepoDir>,
     /// Globs of current files (repository-relative) never carried.
     #[serde(default)]
-    pub ignore: Vec<String>,
+    pub ignore: Vec<Glob>,
 }
 
-fn default_cases() -> Vec<String> {
-    vec!["llmlint-tests/**/*.yaml".to_string()]
+fn default_cases() -> Vec<Glob> {
+    vec![Glob::try_from("llmlint-tests/**/*.yaml").expect("a glob")]
 }
 fn default_max_parallel() -> NonZeroUsize {
     NonZeroUsize::new(4).expect("4 is not zero")
@@ -181,6 +181,10 @@ impl Default for InstructionSettings {
     }
 }
 
+/// The settings file format's version: the one value its optional
+/// `schema_version` may hold, read and stated in the schema from here.
+pub const SCHEMA_VERSION: u32 = 1;
+
 /// The settings JSON Schema, generated from [`Settings`], with the optional
 /// `schema_version: 1` a settings file may carry.
 pub fn schema() -> Value {
@@ -190,8 +194,10 @@ pub fn schema() -> Value {
         with_version.insert(
             "schema_version".to_string(),
             json!({
-                "description": "The settings format's version; only 1 exists. Optional.",
-                "const": 1
+                "description": format!(
+                    "The settings format's version; only {SCHEMA_VERSION} exists. Optional."
+                ),
+                "const": SCHEMA_VERSION
             }),
         );
         with_version.extend(std::mem::take(properties));
@@ -338,10 +344,10 @@ pub fn resolve(
             });
         };
         if let Some(version) = fields.remove("schema_version") {
-            if version != json!(1) {
+            if version != json!(SCHEMA_VERSION) {
                 return Err(Error::File {
                     path: path.to_path_buf(),
-                    reason: format!("schema_version is {version}; only 1 exists"),
+                    reason: format!("schema_version is {version}; only {SCHEMA_VERSION} exists"),
                 });
             }
         }
@@ -447,12 +453,6 @@ pub const REFUSED_FLAGS: &[(&str, &str)] = &[
 impl Settings {
     /// Hold the resolved settings to what no layer may set.
     pub fn validate(&self) -> Result<()> {
-        for glob in self.instructions.ignore.iter().chain(&self.cases) {
-            globset::Glob::new(glob).map_err(|e| Error::Setting {
-                setting: "a glob".to_string(),
-                reason: format!("{glob:?}: {e}"),
-            })?;
-        }
         refuse_args(&self.llmlint.args)
     }
 
@@ -795,5 +795,25 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(valued.args_rationales(), Some(false));
+    }
+
+    /// The scripts and the live tier set llmlint-test's settings by their
+    /// variables' names; each name they write is one a setting reads.
+    #[test]
+    fn every_setting_variable_written_elsewhere_names_a_setting() {
+        let known: Vec<String> = paths().keys().map(|path| env_name(path)).collect();
+        let pattern = regex::Regex::new(r"LLMLINT_TEST_[A-Z_]+__[A-Z_]+").unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for file in ["budgets/measure-check.sh", "tests/live/live.rs"] {
+            let text = std::fs::read_to_string(root.join(file)).expect("read");
+            let written: Vec<&str> = pattern.find_iter(&text).map(|m| m.as_str()).collect();
+            assert!(!written.is_empty(), "{file} sets no setting variable");
+            for name in written {
+                assert!(
+                    known.iter().any(|k| k == name),
+                    "{file}: {name} names no setting"
+                );
+            }
+        }
     }
 }

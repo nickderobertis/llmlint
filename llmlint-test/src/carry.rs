@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::error::{Error, Result};
 use crate::llmlint::{LocalFile, Today};
 use crate::names::{FileName, RepoFile};
-use crate::repo::slash;
+use crate::repo::repo_file;
 
 // llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] oneharness owns these names and reports no command that lists them; its `config_files` (through llmlint's fingerprint) already name every file it resolves, so this list is used only to drop a historical one from a snapshot and to carry the one at the root, and a name oneharness adds would only leave such a historical file in the judged tree, which the placement journeys would show
 /// oneharness's project config names, discovered from a directory.
@@ -88,7 +88,40 @@ pub struct Unreachable {
     /// What it is.
     pub kind: Kind,
     /// Why it cannot be carried.
-    pub reason: String,
+    pub reason: Unreachability,
+}
+
+/// Why a file today's resolution reads cannot be carried into a snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unreachability {
+    /// A config outside the repository, which llmlint finds by walking up
+    /// from the checkout and so does not find from a snapshot.
+    ConfigOutside,
+    /// A rules file a carried config names by a relative path that leaves the
+    /// repository.
+    ReferenceLeaves {
+        /// The config naming it.
+        config: RepoFile,
+        /// The path as the config writes it.
+        reference: String,
+    },
+}
+
+impl std::fmt::Display for Unreachability {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unreachability::ConfigOutside => f.write_str(
+                "it sits outside the repository, where llmlint finds it by walking up from the \
+                 checkout; a snapshot sits elsewhere, so it is not found there",
+            ),
+            Unreachability::ReferenceLeaves { config, reference } => write!(
+                f,
+                "{config} loads it by the relative path {reference:?}, which leaves the \
+                 repository, so it cannot be reached from a snapshot and {config} will not load \
+                 as today; name it by an absolute path"
+            ),
+        }
+    }
 }
 
 /// Everything today's resolution carries.
@@ -103,14 +136,26 @@ pub struct CarrySet {
     pub config_names: Vec<FileName>,
 }
 
-/// The file `path` names relative to `root` when inside it (both canonical).
-fn inside(root: &Path, path: &Path) -> Option<RepoFile> {
-    let relative = path.strip_prefix(root).ok()?;
-    RepoFile::try_from(slash(relative)).ok()
+/// The file `path` names relative to `root` when inside it (both canonical),
+/// `None` when outside. A path inside that names no repository file (not
+/// UTF-8, say) is refused, naming it, never taken for one outside.
+fn inside(root: &Path, path: &Path) -> Result<Option<RepoFile>> {
+    let Ok(relative) = path.strip_prefix(root) else {
+        return Ok(None);
+    };
+    repo_file(relative)
+        .map(Some)
+        .map_err(|reason| Error::Repository {
+            repo: root.to_path_buf(),
+            reason,
+        })
 }
 
-fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+/// `path` with every symlink resolved, as `root` is, so the two compare. A
+/// file today's resolution reads that cannot be resolved is an error naming
+/// it.
+fn canonical(path: &Path) -> Result<PathBuf> {
+    std::fs::canonicalize(path).map_err(|e| Error::io("resolve", path, e))
 }
 
 /// Every instruction file in the working tree, repository-relative: a file or
@@ -138,7 +183,7 @@ pub fn instruction_files(root: &Path, names: &[FileName]) -> Result<Vec<RepoFile
         if !names.iter().any(|name| entry.file_name() == &**name) {
             continue;
         }
-        if let Some(file) = inside(root, entry.path()) {
+        if let Some(file) = inside(root, entry.path())? {
             found.insert(file);
         }
     }
@@ -174,14 +219,14 @@ pub fn resolve(root: &Path, names: &[FileName], today: &Today) -> Result<CarrySe
     }
 
     for file in &today.local_files {
-        resolve_local(&root, file, &mut set, &mut seen);
+        resolve_local(&root, file, &mut set, &mut seen)?;
     }
 
     let mut harness: Vec<PathBuf> = today
         .oneharness_config
         .iter()
         .map(|named| {
-            let named = Path::new(named);
+            let named = Path::new(&**named);
             if named.is_absolute() {
                 named.to_path_buf()
             } else {
@@ -199,8 +244,8 @@ pub fn resolve(root: &Path, names: &[FileName], today: &Today) -> Result<CarrySe
             .filter(|path| path.is_file()),
     );
     for path in harness {
-        let path = canonical(&path);
-        let Some(current) = inside(&root, &path) else {
+        let path = canonical(&path)?;
+        let Some(current) = inside(&root, &path)? else {
             // Outside the repository: used where it is.
             continue;
         };
@@ -216,11 +261,16 @@ pub fn resolve(root: &Path, names: &[FileName], today: &Today) -> Result<CarrySe
     Ok(set)
 }
 
-fn resolve_local(root: &Path, file: &LocalFile, set: &mut CarrySet, seen: &mut BTreeSet<RepoFile>) {
+fn resolve_local(
+    root: &Path,
+    file: &LocalFile,
+    set: &mut CarrySet,
+    seen: &mut BTreeSet<RepoFile>,
+) -> Result<()> {
     match file {
         LocalFile::Config { path, .. } => {
-            let path = canonical(path);
-            match inside(root, &path) {
+            let path = canonical(path)?;
+            match inside(root, &path)? {
                 Some(current) => {
                     if seen.insert(current.clone()) {
                         set.files.push(Carried {
@@ -234,10 +284,7 @@ fn resolve_local(root: &Path, file: &LocalFile, set: &mut CarrySet, seen: &mut B
                 None => set.unreachable.push(Unreachable {
                     path,
                     kind: Kind::Config,
-                    reason: "it sits outside the repository, where llmlint finds it by walking \
-                             up from the checkout; a snapshot sits elsewhere, so it is not found \
-                             there"
-                        .to_string(),
+                    reason: Unreachability::ConfigOutside,
                 }),
             }
         }
@@ -248,15 +295,15 @@ fn resolve_local(root: &Path, file: &LocalFile, set: &mut CarrySet, seen: &mut B
         } => {
             if Path::new(&**reference).is_absolute() {
                 // Named by an absolute path: the snapshot's config reads it where it is.
-                return;
+                return Ok(());
             }
-            let path = canonical(path);
-            let by_path = canonical(referenced_by);
-            let Some(config) = inside(root, &by_path) else {
+            let path = canonical(path)?;
+            let by_path = canonical(referenced_by)?;
+            let Some(config) = inside(root, &by_path)? else {
                 // Loaded by a config outside the repository, which is not carried.
-                return;
+                return Ok(());
             };
-            match inside(root, &path) {
+            match inside(root, &path)? {
                 Some(current) => {
                     let how = How::ByReference {
                         config,
@@ -280,13 +327,13 @@ fn resolve_local(root: &Path, file: &LocalFile, set: &mut CarrySet, seen: &mut B
                 None => set.unreachable.push(Unreachable {
                     path,
                     kind: Kind::Plugin,
-                    reason: format!(
-                        "{config} loads it by the relative path {reference:?}, which leaves the \
-                         repository, so it cannot be reached from a snapshot and {config} will \
-                         not load as today; name it by an absolute path"
-                    ),
+                    reason: Unreachability::ReferenceLeaves {
+                        config,
+                        reference: reference.to_string(),
+                    },
                 }),
             }
         }
     }
+    Ok(())
 }

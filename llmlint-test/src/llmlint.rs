@@ -12,8 +12,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::error::{Error, Result};
-use crate::names::{FileName, NonBlank, RepoFile, RuleName};
+use crate::error::{Error, Program, Result};
+use crate::names::{FileName, LlmlintVersion, NonBlank, RepoFile, RuleName};
 use crate::process;
 
 /// A path llmlint reports absolute: one it reports relative is a malformed
@@ -49,9 +49,9 @@ impl std::ops::Deref for AbsPath {
 #[derive(Debug, Clone)]
 pub struct Llmlint {
     /// The binary as configured.
-    pub bin: String,
+    pub bin: NonBlank,
     /// What `llmlint --version` printed.
-    pub version: String,
+    pub version: LlmlintVersion,
 }
 
 /// One entry of `llmlint config --sources`'s `local_files`.
@@ -88,7 +88,7 @@ pub struct Today {
     /// The file names llmlint's nested discovery looks for.
     pub config_names: Vec<FileName>,
     /// The merged `oneharness.config` entries, as written.
-    pub oneharness_config: Vec<String>,
+    pub oneharness_config: Vec<NonBlank>,
     /// Every oneharness config file the judge run would read, absolute.
     pub oneharness_files: Vec<AbsPath>,
 }
@@ -192,8 +192,9 @@ struct MergedConfig {
     rules: Vec<ConfigRule>,
     #[serde(default)]
     rationales: Option<bool>,
-    #[serde(default)]
-    oneharness: Option<OneharnessSection>,
+    /// Always reported, its `config` list empty when no config names one; a
+    /// missing or `null` one is a malformed report.
+    oneharness: OneharnessSection,
 }
 
 #[derive(Debug, Deserialize)]
@@ -205,8 +206,7 @@ struct ConfigRule {
 
 #[derive(Debug, Deserialize)]
 struct OneharnessSection {
-    #[serde(default)]
-    config: Option<Vec<String>>,
+    config: Vec<NonBlank>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -214,7 +214,12 @@ struct Fingerprint {
     oneharness_config_files: Option<Vec<AbsPath>>,
 }
 
-/// An optional text, with a blank one read as absent.
+/// An optional text, with a blank one read as absent. llmlint passes its
+/// judge's rationale through verbatim, and a judge may answer with an empty
+/// one: that is no rationale, which a rationale expectation then reports as
+/// "llmlint gave no rationale" (journey
+/// `rationale_expectations_with_nothing_to_judge_or_a_failing_judge`), never
+/// a malformed report.
 fn blank_as_none<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<NonBlank>, D::Error> {
@@ -236,20 +241,26 @@ fn command_line(args: &[&str]) -> String {
 impl Llmlint {
     /// Probe the llmlint `bin` names, from `cwd`: its version, and that `lint`
     /// has `--unknown-rule-ignores`.
-    pub fn probe(bin: &str, cwd: &Path) -> Result<Llmlint> {
-        let out = process::run("llmlint", bin, &["--version"], cwd, &[])?;
-        if out.code != Some(0) {
-            return Err(Error::Llmlint {
-                command: "--version".to_string(),
-                cwd: cwd.to_path_buf(),
-                reason: out.stderr.trim().to_string(),
-            });
-        }
-        let llmlint = Llmlint {
-            bin: bin.to_string(),
-            version: out.stdout.trim().to_string(),
+    pub fn probe(bin: &NonBlank, cwd: &Path) -> Result<Llmlint> {
+        let failed = |command: &str, reason: String| Error::Llmlint {
+            command: command.to_string(),
+            cwd: cwd.to_path_buf(),
+            reason,
         };
-        let help = process::run("llmlint", bin, &["lint", "--help"], cwd, &[])?;
+        let out = process::run(Program::Llmlint, bin, &["--version"], cwd, &[])?;
+        if out.code != Some(0) {
+            return Err(failed("--version", out.stderr.trim().to_string()));
+        }
+        let version = LlmlintVersion::try_from(out.stdout.trim())
+            .map_err(|reason| failed("--version", reason))?;
+        let llmlint = Llmlint {
+            bin: bin.clone(),
+            version,
+        };
+        let help = process::run(Program::Llmlint, bin, &["lint", "--help"], cwd, &[])?;
+        if help.code != Some(0) {
+            return Err(failed("lint --help", help.stderr.trim().to_string()));
+        }
         if !help.stdout.contains("--unknown-rule-ignores") {
             return Err(llmlint.too_old(
                 "`lint --unknown-rule-ignores` and the JSON report's `warnings` array it adds",
@@ -260,14 +271,14 @@ impl Llmlint {
 
     fn too_old(&self, missing: &str) -> Error {
         Error::LlmlintTooOld {
-            version: self.version.clone(),
-            bin: self.bin.clone(),
+            version: self.version.to_string(),
+            bin: self.bin.to_string(),
             missing: missing.to_string(),
         }
     }
 
     fn json(&self, args: &[&str], cwd: &Path) -> Result<std::result::Result<Value, String>> {
-        let out = process::run("llmlint", &self.bin, args, cwd, &[])?;
+        let out = process::run(Program::Llmlint, &self.bin, args, cwd, &[])?;
         if out.code != Some(0) {
             return Ok(Err(out.stderr.trim().to_string()));
         }
@@ -303,7 +314,8 @@ impl Llmlint {
         let fingerprint = self.json(&args, root)?;
         let fingerprint = match fingerprint {
             Ok(value) => value,
-            Err(reason) if reason.contains("--format") => {
+            // clap's refusal of an option this llmlint does not have.
+            Err(reason) if reason.contains("unexpected argument '--format'") => {
                 return Err(self.too_old("`fingerprint --format json`"))
             }
             Err(reason) => {
@@ -328,11 +340,7 @@ impl Llmlint {
             rationales: config.config.rationales,
             local_files: config.local_files,
             config_names: config.config_names,
-            oneharness_config: config
-                .config
-                .oneharness
-                .and_then(|o| o.config)
-                .unwrap_or_default(),
+            oneharness_config: config.config.oneharness.config,
             oneharness_files: files,
         })
     }
@@ -365,7 +373,7 @@ impl Llmlint {
         .map(|s| s.to_string())
         .collect();
         args.extend(extra.iter().cloned());
-        let out = process::run("llmlint", &self.bin, &args, snapshot, &[])?;
+        let out = process::run(Program::Llmlint, &self.bin, &args, snapshot, &[])?;
         let exited = out
             .code
             .map_or("by a signal".to_string(), |c| format!("with {c}"));

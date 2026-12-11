@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::names::{
-    CaseName, CommitId, ExpectationText, NonBlank, RepoDir, RepoFile, RuleName, WarningKey,
+    CaseName, CommitId, ExpectationText, Glob, NonBlank, RepoDir, RepoFile, RuleName, WarningKey,
 };
 
 /// The case-file format's version.
@@ -25,7 +25,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 )]
 pub struct CaseFile {
     /// The format's version; only 1 exists.
-    #[schemars(range(min = 1, max = 1))]
+    #[schemars(extend("const" = SCHEMA_VERSION))]
     pub schema_version: u32,
     /// The cases, each with a name unique across the suite.
     #[serde(default)]
@@ -41,7 +41,10 @@ pub struct Case {
     /// The commit's full id.
     pub commit: CommitId,
     /// The commit's only parent, as registered; `null` only for a root commit.
-    /// A case whose commit's parents are not exactly this is refused.
+    /// A case whose commit's parents are not exactly this is refused. Always
+    /// written: a case missing it is refused, never read as a root commit.
+    #[serde(deserialize_with = "written")]
+    #[schemars(required, schema_with = "optional_commit")]
     pub base: Option<CommitId>,
     /// The commit's subject line, as registered. Optional; used only to name a
     /// likely counterpart when the commit has left the checkout's history.
@@ -59,6 +62,19 @@ pub struct Case {
     pub expect: Vec<Expectation>,
 }
 
+/// A value that must be written, `null` included: serde reads a missing
+/// `Option` field as `None` unless the field names its own reader.
+fn written<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<CommitId>, D::Error> {
+    Option::deserialize(deserializer)
+}
+
+/// `base`'s schema: a commit id or `null`.
+fn optional_commit(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    generator.subschema_for::<Option<CommitId>>()
+}
+
 /// A case's additions to the instruction settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -68,7 +84,7 @@ pub struct CaseInstructions {
     pub map: BTreeMap<RepoFile, RepoDir>,
     /// Globs of current files never carried, beside the settings' globs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ignore: Vec<String>,
+    pub ignore: Vec<Glob>,
 }
 
 impl CaseInstructions {
@@ -178,6 +194,14 @@ pub enum Verdict {
 }
 
 impl Verdict {
+    /// llmlint's outcome for a rule judged with this verdict.
+    pub fn outcome(self) -> crate::llmlint::LintOutcome {
+        match self {
+            Verdict::Pass => crate::llmlint::LintOutcome::Pass,
+            Verdict::Fail => crate::llmlint::LintOutcome::Fail,
+        }
+    }
+
     /// The word a report uses.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -240,37 +264,18 @@ pub fn read(path: &Path) -> Result<CaseFile> {
             ),
         });
     }
-    for case in &file.cases {
-        check_case(path, case)?;
-    }
     Ok(file)
-}
-
-fn check_case(path: &Path, case: &Case) -> Result<()> {
-    for glob in &case.instructions.ignore {
-        globset::Glob::new(glob).map_err(|e| Error::Case {
-            path: path.to_path_buf(),
-            case: case.name.to_string(),
-            reason: format!("{glob:?}: {e}"),
-        })?;
-    }
-    Ok(())
 }
 
 /// Every case file the `globs` select under `root`, sorted, each read and
 /// checked, with every case name unique across them.
-pub fn discover(root: &Path, globs: &[String]) -> Result<Vec<Loaded>> {
+pub fn discover(root: &Path, globs: &[Glob]) -> Result<Vec<Loaded>> {
     let mut builder = globset::GlobSetBuilder::new();
     for glob in globs {
-        builder.add(globset::Glob::new(glob).map_err(|e| Error::Setting {
-            setting: "cases".to_string(),
-            reason: format!("{glob:?}: {e}"),
-        })?);
+        builder.add(glob.compiled());
     }
-    let set = builder.build().map_err(|e| Error::Setting {
-        setting: "cases".to_string(),
-        reason: e.to_string(),
-    })?;
+    // Each glob compiled when read, and a set of compiled globs always builds.
+    let set = builder.build().expect("a set of compiled globs builds");
     let mut files = BTreeSet::new();
     for entry in ignore::WalkBuilder::new(root)
         .hidden(false)
@@ -299,7 +304,7 @@ pub fn discover(root: &Path, globs: &[String]) -> Result<Vec<Loaded>> {
             if let Some(first) = seen.insert(case.name.clone(), file.clone()) {
                 return Err(Error::Case {
                     path: file,
-                    case: case.name.to_string(),
+                    case: case.name.clone(),
                     reason: format!("the name is already used in {}", first.display()),
                 });
             }
@@ -335,7 +340,7 @@ pub fn append(path: &Path, case: &Case) -> Result<()> {
     if existing.cases.iter().any(|c| c.name == case.name) {
         return Err(Error::Case {
             path: path.to_path_buf(),
-            case: case.name.to_string(),
+            case: case.name.clone(),
             reason: "the name is already used in this file; pass another --name".to_string(),
         });
     }

@@ -7,7 +7,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Program, Result};
 
 /// What a finished process printed, and how it ended.
 #[derive(Debug, Clone)]
@@ -25,7 +25,7 @@ pub struct Output {
 /// `what` names the program in the error a failed spawn becomes (for instance
 /// "llmlint", so the message says which setting names the binary).
 pub fn run<S: AsRef<OsStr>>(
-    what: &str,
+    what: Program,
     program: &str,
     args: &[S],
     cwd: &Path,
@@ -42,13 +42,20 @@ pub fn run<S: AsRef<OsStr>>(
         command.env(key, value);
     }
     let output = command.output().map_err(|error| Error::Spawn {
-        what: what.to_string(),
+        what,
         program: program.to_string(),
         reason: error.to_string(),
     })?;
+    // Stdout is the report read back, so it must be the text printed; stderr
+    // is only ever quoted to a person, so a stray byte there is shown as `�`.
+    let stdout = String::from_utf8(output.stdout).map_err(|e| Error::Output {
+        what,
+        program: program.to_string(),
+        reason: e.to_string(),
+    })?;
     Ok(Output {
         code: output.status.code(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stdout,
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     })
 }

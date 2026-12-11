@@ -4,6 +4,8 @@
 
 use std::path::PathBuf;
 
+use crate::names::CaseName;
+
 /// A failure that stops a command before or outside any one case.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -29,7 +31,7 @@ pub enum Error {
         /// The case file.
         path: PathBuf,
         /// The case's name.
-        case: String,
+        case: CaseName,
         /// What is wrong with it.
         reason: String,
     },
@@ -41,11 +43,22 @@ pub enum Error {
         "cannot run {what} ({program}): {reason}; set the binary with the setting that names it"
     )]
     Spawn {
-        /// What it was meant to be ("llmlint", "oneharness").
-        what: String,
+        /// What it was meant to be.
+        what: Program,
         /// The program as configured.
         program: String,
         /// Why it could not start.
+        reason: String,
+    },
+    /// A process printed output that is not UTF-8, which no report it prints
+    /// can be.
+    #[error("{what} ({program}) printed output that is not UTF-8: {reason}")]
+    Output {
+        /// What it was meant to be.
+        what: Program,
+        /// The program as configured.
+        program: String,
+        /// Where the output stopped being UTF-8.
         reason: String,
     },
     /// The llmlint the settings name does not support what this package reads.
@@ -124,3 +137,21 @@ impl Error {
 
 /// This package's result.
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// A program llmlint-test runs: the two the settings name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Program {
+    /// `llmlint.bin`.
+    Llmlint,
+    /// `judge.oneharness_bin`.
+    Oneharness,
+}
+
+impl std::fmt::Display for Program {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Program::Llmlint => "llmlint",
+            Program::Oneharness => "oneharness",
+        })
+    }
+}
