@@ -260,4 +260,38 @@ mod tests {
         let dirs: Vec<PathBuf> = std::env::split_paths(&joined).collect();
         assert_eq!(dirs, [a.path().to_path_buf(), b.path().to_path_buf()]);
     }
+
+    /// A directory PATH cannot hold (one naming the separator) is refused,
+    /// with how to do without it.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_path_cannot_hold_is_refused() {
+        let err = path_with(None, Path::new("/opt/odd:dir"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cannot add /opt/odd:dir to PATH"), "{err}");
+        assert!(err.contains("oneharness setting"), "{err}");
+    }
+
+    /// A program found at a path that is not UTF-8 cannot be handed on as a
+    /// setting's text: the error names it and the setting to use instead.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_found_at_a_non_utf8_path_is_refused_naming_the_setting() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = tempfile::tempdir().unwrap();
+        let odd = root.path().join(OsStr::from_bytes(b"bin-\xff"));
+        std::fs::create_dir(&odd).unwrap();
+        let program = dir_with(Program::Oneharness);
+        std::fs::copy(
+            program.path().join(file_name(Program::Oneharness)),
+            odd.join(file_name(Program::Oneharness)),
+        )
+        .unwrap();
+        let err = locate_in(Program::Oneharness, None, None, Some(&odd))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("a path that is not UTF-8"), "{err}");
+        assert!(err.contains("judge.oneharness_bin"), "{err}");
+    }
 }
