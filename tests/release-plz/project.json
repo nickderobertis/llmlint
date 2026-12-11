@@ -1,0 +1,59 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "release-plz",
+  "//": "The pinned release-plz's journeys (release_plz.rs): its installer, and the binary over a scratch copy of this checkout for each package's own release configuration. Its own project, with no edges, so only what they read selects them: the two release configurations, manifests, lockfiles and changelogs, the pin in release-plz.yml and the installer. The workflow drift tests stay in ci-workflows.",
+  "projectType": "application",
+  "tags": [
+    "type:external",
+    "coverage:shell"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rust"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt -p llmlint-release-plz -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt -p llmlint-release-plz"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo clippy -p llmlint-release-plz --all-targets --locked -- -D warnings"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bash tools/coverage/shcov.sh run release-plz -- cargo nextest run -p llmlint-release-plz --locked"
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "{workspaceRoot}/release-plz.toml",
+        "{workspaceRoot}/CHANGELOG.md",
+        "{workspaceRoot}/llmlint-test/Cargo.toml",
+        "{workspaceRoot}/llmlint-test/Cargo.lock",
+        "{workspaceRoot}/llmlint-test/release-plz.toml",
+        "{workspaceRoot}/llmlint-test/CHANGELOG.md",
+        "{workspaceRoot}/.github/workflows/release-plz.yml",
+        "{workspaceRoot}/.github/scripts/install-release-plz.sh",
+        "shellCoverage"
+      ],
+      "//": "In the gate tiers, as `test`. Cached: its inputs are every file the journeys read or run (the root manifest and lockfile through `rust`); the scratch copy only needs some source to append to, so the sources are not inputs.",
+      "outputs": [
+        "{workspaceRoot}/target/shcov/release-plz.json"
+      ]
+    }
+  }
+}

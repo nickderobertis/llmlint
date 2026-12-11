@@ -70,6 +70,9 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
 - `release-targets`, `release-packaging`, `real-oneharness` (`type:external`) —
   the release declaration (offline `test`, `network`), native packaging, and the
   PyPI-installed oneharness suite.
+- `release-plz` (`type:external`, `tests/release-plz/`) — the pinned release-plz
+  run over each package's release configuration; its inputs are only the release
+  files it reads, so no source or other workflow edit runs it.
 - `live` (`type:live`) — the paid live tier, plus its offline input checks.
 - `win-color` (`type:e2e`) — the Windows console rendering check.
 - `screenshots` (`type:capture`), `bench` (`type:bench`) — informational.

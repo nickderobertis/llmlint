@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install the release-plz release-plz.yml pins (RELEASE_PLZ_VERSION; the
-# ci-workflows journeys hold VERSION below to it) under
+# release-plz project's journeys hold VERSION below to it) under
 # .dev/release-plz-<version>/, checked against its pinned SHA-256, and print
 # the binary's path. `just bootstrap` runs it so the release-plz journeys run
 # the real release-plz offline; an install at the pin is reused. A host with
