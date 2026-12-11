@@ -96,7 +96,7 @@ fn temp_file(contents: &str, suffix: &str) -> Result<tempfile::NamedTempFile> {
 /// alone.
 pub fn decide(
     settings: &JudgeSettings,
-    bin: &str,
+    bin: &NonBlank,
     cwd: &Path,
     items: &[Item],
 ) -> Result<std::result::Result<BTreeMap<ExpectationId, Answer>, String>> {
