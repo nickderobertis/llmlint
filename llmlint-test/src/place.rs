@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::carry::{Carried, CarrySet, How, Kind};
 use crate::error::{Error, Result};
-use crate::names::{CarriedFile, FileName, NoticeKey, RepoDir, RepoFile, WarningKey};
+use crate::names::{CarriedFile, FileName, NonBlank, NoticeKey, RepoDir, RepoFile, WarningKey};
 use crate::repo::{repo_file, slash, touched, Repo};
 
 /// Something a case's preparation noticed, under its stable key: a
@@ -403,26 +403,46 @@ pub fn plan(
     }
     // Files left out with the config that loads them, down the chain.
     let mut left_out: BTreeSet<RepoFile> = BTreeSet::new();
+    // References from inside a loop of rules files (llmlint loads each once),
+    // checked once both ends are placed.
+    let mut looped: Vec<(&Carried, &RepoFile, &NonBlank)> = Vec::new();
+    let waits = |file: &Carried, pending: &BTreeMap<RepoFile, Vec<&Carried>>| match &file.how {
+        How::ByReference { config, .. } => pending.contains_key(config),
+        _ => false,
+    };
     loop {
-        let ready: Vec<RepoFile> = pending
+        let mut ready: Vec<RepoFile> = pending
             .iter()
-            .filter(|(_, refs)| {
-                refs.iter().all(|file| match &file.how {
-                    How::ByReference { config, .. } => !pending.contains_key(config),
-                    _ => true,
-                })
-            })
+            .filter(|(_, refs)| refs.iter().all(|file| !waits(file, &pending)))
             .map(|(current, _)| current.clone())
             .collect();
         if ready.is_empty() {
-            break;
+            // Only loops remain, each file waiting on another. Enter one
+            // where a settled config loads it, placing it by that config's
+            // references alone; one no settled config loads is reached by
+            // nothing carried.
+            let Some(entry) = pending
+                .iter()
+                .find(|(_, refs)| refs.iter().any(|file| !waits(file, &pending)))
+                .or_else(|| pending.iter().next())
+                .map(|(current, _)| current.clone())
+            else {
+                break;
+            };
+            ready.push(entry);
         }
         for current in ready {
             let refs = pending.remove(&current).expect("ready is pending");
             let mut targets: BTreeSet<Option<RepoFile>> = BTreeSet::new();
             let mut unplaced: BTreeSet<&str> = BTreeSet::new();
+            let mut from_loop = 0usize;
             for file in &refs {
                 if let How::ByReference { config, reference } = &file.how {
+                    if pending.contains_key(config) {
+                        looped.push((file, config, reference));
+                        from_loop += 1;
+                        continue;
+                    }
                     match placed.get(config) {
                         Some(config_at) => {
                             targets.insert(resolve_reference(parent(config_at), reference));
@@ -438,7 +458,15 @@ pub fn plan(
             }
             let file = refs[0];
             if targets.is_empty() {
-                if unplaced.is_empty() {
+                if from_loop == refs.len() {
+                    not_placed(
+                        &mut plan,
+                        file,
+                        "only rules files loading one another in a loop load it, and no carried \
+                         config loads any of them"
+                            .to_string(),
+                    );
+                } else if unplaced.is_empty() {
                     left_out.insert(current);
                 } else {
                     let configs: Vec<&str> = unplaced.into_iter().collect();
@@ -491,6 +519,33 @@ pub fn plan(
                 &mut not_placed,
             );
         }
+    }
+
+    // A reference from inside a loop must lead where its file was placed, or
+    // the loop loads another file in the snapshot than it does today.
+    for (file, config, reference) in looped {
+        let (Some(config_at), Some(at)) = (placed.get(config), placed.get(&file.current)) else {
+            continue;
+        };
+        let leads = resolve_reference(parent(config_at), reference);
+        if leads.as_ref() == Some(at) {
+            continue;
+        }
+        let at = at.clone();
+        placed.remove(&file.current);
+        taken.remove(&at);
+        plan.sources.remove(&at);
+        plan.placements.retain(|p| p.current != file.current);
+        not_placed(
+            &mut plan,
+            file,
+            format!(
+                "{config}, in a loop of rules files loading one another, loads it by the \
+                 relative path \"{reference}\", which leads from where {config} was placed to {}, \
+                 not to {at}, where it was placed",
+                leads.map_or_else(|| "outside the repository".to_string(), |l| l.to_string())
+            ),
+        );
     }
 
     // What the commit changes among the judged tree's carried kinds.

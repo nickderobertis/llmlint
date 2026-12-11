@@ -1171,3 +1171,88 @@ fn custom_instruction_names_decide_discovery_cleanup_and_placement() {
     assert_eq!(tree["docs/GUIDE.md"], "Guide, as it was.\n", "{tree:#}");
     assert_eq!(tree["old/GUIDE.md"], "An old guide.\n", "{tree:#}");
 }
+
+/// Rules files that load one another in a loop (llmlint loads each once) are
+/// all carried: the loop is entered where a config loads it. A reference from
+/// inside the loop that would lead elsewhere from the historical places than
+/// where its file was placed is named in a warning, not silently followed.
+#[test]
+fn rules_files_loading_one_another_in_a_loop_are_carried() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let commit = s.commit("feat: add b");
+    s.write(
+        "llmlint.yml",
+        &ROOT_CONFIG.replace("rules:\n", "plugins:\n  - ./rules/a.yml\nrules:\n"),
+    )
+    .write(
+        "rules/a.yml",
+        "plugins:\n  - ./b.yml\nrules:\n  - { name: a_rule, description: \"A holds.\" }\n",
+    )
+    .write(
+        "rules/b.yml",
+        "plugins:\n  - ./a.yml\nrules:\n  - { name: b_rule, description: \"B holds.\" }\n",
+    );
+    s.commit("chore: rules loading each other");
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &commit,
+        "    expect:\n      - { rule: a_rule, result: pass }\n      - { rule: b_rule, result: pass }\n",
+    ));
+    s.verdicts(r#"{"r": true, "a_rule": true, "b_rule": true}"#);
+    let (case, tree) = run(&s, "add-b");
+    assert_eq!(case["status"], "passed", "{case:#}");
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
+    assert!(
+        tree["rules/a.yml"]
+            .as_str()
+            .is_some_and(|t| t.contains("A holds.")),
+        "{tree:#}"
+    );
+    assert!(
+        tree["rules/b.yml"]
+            .as_str()
+            .is_some_and(|t| t.contains("B holds.")),
+        "{tree:#}"
+    );
+
+    // Today `svc/a.yml` reaches `b.yml` by `../svc/b.yml`. Then `svc/` was
+    // `old/`: `a.yml` goes to `old/a.yml`, its reference leads to `svc/b.yml`,
+    // and from there `./a.yml` leads to `svc/a.yml`, not back to `old/a.yml`.
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("old/x.rs", "fn x() {}\n");
+    s.commit("chore: start");
+    s.write("old/x.rs", "fn x() { y(); }\n");
+    let commit = s.commit("feat: call y");
+    s.git(&["mv", "old", "svc"]);
+    s.write("svc/llmlint.yml", &NESTED.replace("./rules.yml", "./a.yml"))
+        .write(
+            "svc/a.yml",
+            "plugins:\n  - ../svc/b.yml\nrules:\n  - { name: a_rule, description: \"A holds.\" }\n",
+        )
+        .write(
+            "svc/b.yml",
+            "plugins:\n  - ./a.yml\nrules:\n  - { name: b_rule, description: \"B holds.\" }\n",
+        );
+    s.commit("refactor: rename old to svc, with looping rules");
+    s.cases(&case_yaml(&s, "call-y", &commit, ""));
+    let (_, case) = check(&s, "call-y", &[]);
+    assert_eq!(
+        placed_at(&case, "svc/llmlint.yml").as_deref(),
+        Some("old/llmlint.yml"),
+        "{case:#}"
+    );
+    assert_eq!(placed_at(&case, "svc/a.yml"), None, "{case:#}");
+    let message = warning(&case, "carried-not-placed:svc/a.yml");
+    assert!(
+        message.contains("in a loop of rules files")
+            && message.contains("\"./a.yml\"")
+            && message.contains("to svc/a.yml, not to old/a.yml"),
+        "{message}"
+    );
+}
