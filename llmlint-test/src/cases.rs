@@ -291,10 +291,12 @@ pub fn discover(root: &Path, globs: &[Glob]) -> Result<Vec<Loaded>> {
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
-        let relative = entry
-            .path()
-            .strip_prefix(root)
-            .expect("the walk yields paths under its root");
+        let Ok(relative) = entry.path().strip_prefix(root) else {
+            return Err(Error::File {
+                path: entry.path().to_path_buf(),
+                reason: format!("is not under the case root {}", root.display()),
+            });
+        };
         if set.is_match(relative) {
             files.insert(entry.path().to_path_buf());
         }

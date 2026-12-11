@@ -90,10 +90,11 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-/// The file `name` in the repository directory `dir`; `name` is a carried
-/// file's own name, so it is never empty, `.` or `..`.
-fn file_in(dir: &str, name: &str) -> RepoFile {
-    RepoFile::try_from(join(dir, name)).expect("a directory and a file's name join to a file")
+/// The file `name` in the repository directory `dir`, or why the two name no
+/// file in the repository: a name that reads as a drive at the root
+/// (`C:notes`, a valid name in a subdirectory on Unix) does not.
+fn file_in(dir: &str, name: &str) -> std::result::Result<RepoFile, String> {
+    RepoFile::try_from(join(dir, name))
 }
 
 /// The directory of a repository-relative path (`""` at the root).
@@ -333,7 +334,7 @@ pub fn plan(
 
     for file in &wanted {
         let at = if let Some(dir) = rules.map.get(&file.current) {
-            Some(file_in(dir, base_name(&file.current)))
+            placed_in(&mut plan, file, dir, &mut not_placed)
         } else {
             match &file.how {
                 How::Fixed => Some(file.current.clone()),
@@ -342,13 +343,13 @@ pub fn plan(
                     if dir.is_empty() {
                         Some(file.current.clone())
                     } else {
-                        let found = history.get(dir).cloned().unwrap_or_default();
-                        match found.len() {
-                            1 => {
-                                let historical = found.into_iter().next().expect("one");
-                                Some(file_in(&historical, base_name(&file.current)))
-                            }
-                            0 => {
+                        let found: Vec<String> = history
+                            .get(dir)
+                            .map(|dirs| dirs.iter().cloned().collect())
+                            .unwrap_or_default();
+                        match found.as_slice() {
+                            [historical] => placed_in(&mut plan, file, historical, &mut not_placed),
+                            [] => {
                                 not_placed(
                                     &mut plan,
                                     file,
@@ -432,7 +433,9 @@ pub fn plan(
             ready.push(entry);
         }
         for current in ready {
-            let refs = pending.remove(&current).expect("ready is pending");
+            let Some(refs) = pending.remove(&current) else {
+                continue;
+            };
             let mut targets: BTreeSet<Option<RepoFile>> = BTreeSet::new();
             let mut unplaced: BTreeSet<&str> = BTreeSet::new();
             let mut from_loop = 0usize;
@@ -456,7 +459,9 @@ pub fn plan(
                     }
                 }
             }
-            let file = refs[0];
+            let Some(&file) = refs.first() else {
+                continue;
+            };
             if targets.is_empty() {
                 if from_loop == refs.len() {
                     not_placed(
@@ -493,7 +498,7 @@ pub fn plan(
                 continue;
             }
             let targets: Vec<RepoFile> = targets.into_iter().flatten().collect();
-            if targets.len() > 1 {
+            let [at] = targets.as_slice() else {
                 not_placed(
                     &mut plan,
                     file,
@@ -508,14 +513,13 @@ pub fn plan(
                     ),
                 );
                 continue;
-            }
-            let at = targets.into_iter().next().expect("one target");
+            };
             place_one(
                 &mut plan,
                 &mut placed,
                 &mut taken,
                 file,
-                at,
+                at.clone(),
                 &mut not_placed,
             );
         }
@@ -601,6 +605,27 @@ pub fn plan(
     Ok(plan)
 }
 
+/// Where `file` goes in the historical directory `dir`: its own name there,
+/// or `None` with a warning when that names no file in the repository.
+fn placed_in(
+    plan: &mut Plan,
+    file: &Carried,
+    dir: &str,
+    not_placed: &mut impl FnMut(&mut Plan, &Carried, String),
+) -> Option<RepoFile> {
+    match file_in(dir, base_name(&file.current)) {
+        Ok(at) => Some(at),
+        Err(reason) => {
+            not_placed(
+                plan,
+                file,
+                format!("its place in {dir:?} names no file in the repository: {reason}"),
+            );
+            None
+        }
+    }
+}
+
 fn place_one(
     plan: &mut Plan,
     placed: &mut HashMap<RepoFile, RepoFile>,
@@ -648,9 +673,11 @@ fn tree_files(tree: &Path) -> Result<Vec<String>> {
             if kind.is_dir() {
                 stack.push(path);
             } else {
-                let relative = path
-                    .strip_prefix(tree)
-                    .expect("the walk yields paths under its tree");
+                let relative = path.strip_prefix(tree).map_err(|_| Error::Io {
+                    action: crate::error::IoAction::NameFile,
+                    path: path.clone(),
+                    reason: format!("{} is not under {}", path.display(), tree.display()),
+                })?;
                 out.push(slash(relative).map_err(|reason| Error::Io {
                     action: crate::error::IoAction::NameFile,
                     path: tree.to_path_buf(),
@@ -808,5 +835,30 @@ mod tests {
         assert_eq!(join("", "AGENTS.md"), "AGENTS.md");
         assert_eq!(parent("a/b/AGENTS.md"), "a/b");
         assert_eq!(parent("AGENTS.md"), "");
+    }
+
+    #[test]
+    fn a_place_naming_no_repository_file_is_a_warning_not_a_panic() {
+        // `C:notes` is a file name in a subdirectory on Unix, but a drive at
+        // the root: mapping it there must warn and carry nothing.
+        let file = Carried {
+            current: RepoFile::try_from("svc/C:notes").unwrap(),
+            source: PathBuf::from("svc/C:notes"),
+            kind: Kind::Instruction,
+            how: How::ByDirectory,
+        };
+        let mut plan = Plan::default();
+        let mut warned = Vec::new();
+        let mut not_placed = |_: &mut Plan, file: &Carried, why: String| {
+            warned.push((file.current.to_string(), why));
+        };
+        assert_eq!(placed_in(&mut plan, &file, "", &mut not_placed), None);
+        assert_eq!(
+            placed_in(&mut plan, &file, "api", &mut not_placed),
+            Some(RepoFile::try_from("api/C:notes").unwrap())
+        );
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert_eq!(warned[0].0, "svc/C:notes");
+        assert!(warned[0].1.contains("names no file"), "{warned:?}");
     }
 }
