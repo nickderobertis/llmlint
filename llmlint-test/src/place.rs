@@ -657,8 +657,9 @@ fn place_one(
 /// historical config or instruction file in the judged tree.
 fn tree_files(tree: &Path) -> Result<Vec<String>> {
     let mut out = Vec::new();
-    let mut stack = vec![tree.to_path_buf()];
-    while let Some(dir) = stack.pop() {
+    // Each directory with its path relative to `tree`.
+    let mut stack = vec![(tree.to_path_buf(), PathBuf::new())];
+    while let Some((dir, below)) = stack.pop() {
         let entries = std::fs::read_dir(&dir)
             .map_err(|e| Error::io(crate::error::IoAction::List, &dir, e))?;
         for entry in entries {
@@ -667,18 +668,14 @@ fn tree_files(tree: &Path) -> Result<Vec<String>> {
                 continue;
             }
             let path = entry.path();
+            let relative = below.join(entry.file_name());
             let kind = entry
                 .file_type()
                 .map_err(|e| Error::io(crate::error::IoAction::Read, &path, e))?;
             if kind.is_dir() {
-                stack.push(path);
+                stack.push((path, relative));
             } else {
-                let relative = path.strip_prefix(tree).map_err(|_| Error::Io {
-                    action: crate::error::IoAction::NameFile,
-                    path: path.clone(),
-                    reason: format!("{} is not under {}", path.display(), tree.display()),
-                })?;
-                out.push(slash(relative).map_err(|reason| Error::Io {
+                out.push(slash(&relative).map_err(|reason| Error::Io {
                     action: crate::error::IoAction::NameFile,
                     path: tree.to_path_buf(),
                     reason,

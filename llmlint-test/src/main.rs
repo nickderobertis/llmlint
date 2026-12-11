@@ -3,40 +3,33 @@
 //! refused or errored (or a warning is denied, or `register` refused the
 //! commit), 2 on a usage, settings or environment error.
 
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use clap::Parser;
 use llmlint_test::cli::{Cli, Format};
-use llmlint_test::Response;
+use llmlint_test::{Error, Response};
 
 fn main() -> ExitCode {
     let (request, format) = Cli::parse().request();
-    match request.execute() {
-        Ok(response) => {
-            let rendered = match format {
-                Format::Json => serde_json::to_string_pretty(&response).map(|json| json + "\n"),
-                Format::Human => human(&response),
-            };
-            match rendered {
-                Ok(text) => {
-                    print!("{text}");
-                    ExitCode::from(response.exit_code())
-                }
-                Err(error) => {
-                    eprintln!("llmlint-test: cannot render the result as JSON: {error}");
-                    ExitCode::from(2)
-                }
-            }
+    let outcome = request.execute();
+    // What stdout carries: the result, or under JSON a refusal's own record.
+    let rendered = match (&outcome, format) {
+        (Ok(response), Format::Json) => serde_json::to_string_pretty(response).map(|j| j + "\n"),
+        (Ok(response), Format::Human) => human(response),
+        (Err(Error::Refused(refusal)), Format::Json) => {
+            serde_json::to_string_pretty(&BTreeMap::from([("refusal", refusal)])).map(|j| j + "\n")
         }
+        (Err(_), _) => Ok(String::new()),
+    };
+    let Ok(text) = rendered.inspect_err(|e| eprintln!("llmlint-test: cannot render as JSON: {e}"))
+    else {
+        return ExitCode::from(2);
+    };
+    print!("{text}");
+    match outcome {
+        Ok(response) => ExitCode::from(response.exit_code()),
         Err(error) => {
-            if format == Format::Json {
-                if let llmlint_test::Error::Refused(refusal) = &error {
-                    match serde_json::to_string_pretty(&serde_json::json!({ "refusal": refusal })) {
-                        Ok(json) => println!("{json}"),
-                        Err(e) => eprintln!("llmlint-test: cannot render the refusal as JSON: {e}"),
-                    }
-                }
-            }
             eprintln!("llmlint-test: {error}");
             ExitCode::from(error.exit_code())
         }

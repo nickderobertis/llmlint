@@ -291,13 +291,12 @@ pub fn discover(root: &Path, globs: &[Glob]) -> Result<Vec<Loaded>> {
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
-        let Ok(relative) = entry.path().strip_prefix(root) else {
-            return Err(Error::File {
-                path: entry.path().to_path_buf(),
-                reason: format!("is not under the case root {}", root.display()),
-            });
-        };
-        if set.is_match(relative) {
+        // The globs are relative to `root`, so they select only files under it.
+        if entry
+            .path()
+            .strip_prefix(root)
+            .is_ok_and(|relative| set.is_match(relative))
+        {
             files.insert(entry.path().to_path_buf());
         }
     }
