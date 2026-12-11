@@ -1,0 +1,295 @@
+//! Journeys for the outputs a tool judging code written under other rules
+//! reads (llmlint-test does): `lint --unknown-rule-ignores warn` and its JSON
+//! report's top-level `warnings` array, `config --sources`'s `local_files`, and
+//! `fingerprint --format json`. The `warnings` array is a contract with
+//! llmlint-test, whose own e2e suite reads it from this same binary.
+
+use super::*;
+
+/// A project whose `src/old.rs` carries an inline ignore naming `gone_rule`,
+/// which no config declares (it was renamed away), above a line the declared
+/// `r` rule fails on.
+fn project_with_a_stale_ignore() -> (Project, PathBuf) {
+    let p = Project::new();
+    p.write(
+        "llmlint.yml",
+        &format!(
+            "version: 1\nfiles:\n  include: [\"src/**\"]\nrules:\n  \
+             - {{ name: r, description: \"{RULE}\" }}\n"
+        ),
+    );
+    p.write(
+        "src/old.rs",
+        "// llmlint: ignore[gone_rule, r] written under the old rule set\n\
+         fn bad() {}\n\
+         // llmlint: ignore-block[gone_rule] retired with its rule\n\
+         fn also() {}\n\
+         // llmlint: ignore-end[gone_rule]\n",
+    );
+    let verdicts = p.write_verdicts(
+        r#"{"r": {"holds": false, "violations": [
+            {"file": "src/old.rs", "line": 4, "message": "breaks r"}]}}"#,
+    );
+    (p, verdicts)
+}
+
+fn json_report(out: &std::process::Output) -> Value {
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "not a JSON report ({e}):\n{}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    })
+}
+
+#[test]
+fn warn_lists_an_ignore_naming_an_undeclared_rule_and_suppresses_nothing() {
+    let (p, verdicts) = project_with_a_stale_ignore();
+    let out = p
+        .lint()
+        .args(["--unknown-rule-ignores", "warn", "--format", "json"])
+        .env("LLMLINT_MOCK_VERDICTS", &verdicts)
+        .output()
+        .unwrap();
+    // Not a refusal (2): the run went on and `r` was judged and failed, its
+    // violation inside the `gone_rule` block still reported.
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report = json_report(&out);
+    assert_eq!(
+        report["warnings"],
+        serde_json::json!([
+            {"kind": "unknown-rule-ignore", "path": "src/old.rs", "line": 1, "rule": "gone_rule"},
+            {"kind": "unknown-rule-ignore", "path": "src/old.rs", "line": 3, "rule": "gone_rule"},
+            {"kind": "unknown-rule-ignore", "path": "src/old.rs", "line": 5, "rule": "gone_rule"},
+        ])
+    );
+    let r = &report["rules"][0];
+    assert_eq!(r["name"], "r");
+    assert_eq!(r["outcome"], "fail");
+    assert_eq!(r["violations"][0]["line"], 4, "{r}");
+
+    // The human report names each one on stderr and keeps stdout the report.
+    let out = p
+        .lint()
+        .args(["--unknown-rule-ignores", "warn"])
+        .env("LLMLINT_MOCK_VERDICTS", &verdicts)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(
+            "warning: src/old.rs:3: ignore directive names rule \"gone_rule\", which no \
+             loaded config declares; it suppresses nothing"
+        ),
+        "{err}"
+    );
+}
+
+#[test]
+fn the_default_still_refuses_an_ignore_naming_an_undeclared_rule() {
+    let (p, verdicts) = project_with_a_stale_ignore();
+    for mode in [None, Some("error")] {
+        let mut cmd = p.lint();
+        if let Some(mode) = mode {
+            cmd.args(["--unknown-rule-ignores", mode]);
+        }
+        let out = cmd
+            .env("LLMLINT_MOCK_VERDICTS", &verdicts)
+            .env("LLMLINT_MOCK_RUNLOG", p.path().join("runs"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{mode:?}: {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("src/old.rs:1: unknown rule \"gone_rule\""),
+            "{err}"
+        );
+        assert!(!p.path().join("runs").exists(), "no judge ran");
+    }
+    // A clean report still carries the array, empty.
+    p.write("src/old.rs", "fn fine() {}\n");
+    let out = p.lint().args(["--format", "json"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(json_report(&out)["warnings"], serde_json::json!([]));
+}
+
+#[test]
+fn warn_is_set_by_the_environment_and_the_config_with_the_flag_winning() {
+    let (p, verdicts) = project_with_a_stale_ignore();
+    let code = |cmd: &mut Command| cmd.output().unwrap().status.code();
+    // Environment layer.
+    assert_eq!(
+        code(
+            p.lint()
+                .env("LLMLINT_MOCK_VERDICTS", &verdicts)
+                .env("LLMLINT_UNKNOWN_RULE_IGNORES", "warn")
+        ),
+        Some(1)
+    );
+    // The flag wins over the environment.
+    assert_eq!(
+        code(
+            p.lint()
+                .args(["--unknown-rule-ignores", "error"])
+                .env("LLMLINT_MOCK_VERDICTS", &verdicts)
+                .env("LLMLINT_UNKNOWN_RULE_IGNORES", "warn")
+        ),
+        Some(2)
+    );
+    // A malformed value is a boundary error naming the variable.
+    let out = p
+        .lint()
+        .env("LLMLINT_UNKNOWN_RULE_IGNORES", "loud")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("LLMLINT_UNKNOWN_RULE_IGNORES"));
+    // Config layer, which the environment overrides.
+    let config = fs::read_to_string(p.path().join("llmlint.yml")).unwrap();
+    p.write(
+        "llmlint.yml",
+        &config.replace("version: 1\n", "version: 1\nunknown_rule_ignores: warn\n"),
+    );
+    assert_eq!(
+        code(p.lint().env("LLMLINT_MOCK_VERDICTS", &verdicts)),
+        Some(1)
+    );
+    assert_eq!(
+        code(
+            p.lint()
+                .env("LLMLINT_MOCK_VERDICTS", &verdicts)
+                .env("LLMLINT_UNKNOWN_RULE_IGNORES", "error")
+        ),
+        Some(2)
+    );
+}
+
+#[test]
+fn config_sources_lists_every_local_file_the_load_read() {
+    let p = Project::new();
+    p.write(
+        "llmlint.yml",
+        &format!(
+            "version: 1\nplugins:\n  - ./rules/team.yml\nrules:\n  \
+             - {{ name: root_rule, description: \"{RULE}\" }}\n"
+        ),
+    );
+    p.write(
+        "rules/team.yml",
+        &format!("rules:\n  - {{ name: team_rule, description: \"{RULE}\" }}\n"),
+    );
+    p.write(
+        "svc/llmlint.yml",
+        &format!(
+            "plugins:\n  - ../rules/svc.yml\nrules:\n  \
+             - {{ name: svc_rule, description: \"{RULE}\" }}\n"
+        ),
+    );
+    p.write(
+        "rules/svc.yml",
+        &format!("rules:\n  - {{ name: svc_team_rule, description: \"{RULE}\" }}\n"),
+    );
+    let out = p.bare().args(["config", "--sources"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let root = fs::canonicalize(p.path()).unwrap_or_else(|_| p.path().to_path_buf());
+    let at = |rel: &str| {
+        let abs = p.path().join(rel);
+        let canon = root.join(rel);
+        (abs.display().to_string(), canon.display().to_string())
+    };
+    let listed = report["local_files"]
+        .as_array()
+        .expect("local_files")
+        .clone();
+    let find = |rel: &str| {
+        let (abs, canon) = at(rel);
+        listed
+            .iter()
+            .find(|f| f["path"] == abs.as_str() || f["path"] == canon.as_str())
+            .unwrap_or_else(|| panic!("{rel} not listed in {listed:?}"))
+            .clone()
+    };
+    let config = find("llmlint.yml");
+    assert_eq!(config["kind"], "config");
+    assert_eq!(config["discovered"], true);
+    assert!(config.get("referenced_by").is_none(), "{config}");
+    assert_eq!(find("svc/llmlint.yml")["discovered"], true);
+    let team = find("rules/team.yml");
+    assert_eq!(team["kind"], "plugin");
+    assert_eq!(team["discovered"], false);
+    assert_eq!(team["reference"], "./rules/team.yml");
+    assert_eq!(team["referenced_by"], config["path"]);
+    let svc = find("rules/svc.yml");
+    assert_eq!(svc["reference"], "../rules/svc.yml");
+    assert_eq!(svc["referenced_by"], find("svc/llmlint.yml")["path"]);
+    assert_eq!(listed.len(), 4, "{listed:?}");
+
+    // Without `--sources` the report is unchanged.
+    let out = p.bare().arg("config").output().unwrap();
+    let plain: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(plain.get("local_files").is_none());
+}
+
+#[test]
+fn fingerprint_json_names_every_oneharness_config_file_beside_the_digest() {
+    let p = Project::new();
+    p.write(
+        "llmlint.yml",
+        &format!(
+            "version: 1\noneharness:\n  config: [harness/named.toml]\nrules:\n  \
+             - {{ name: r, description: \"{RULE}\" }}\n"
+        ),
+    );
+    p.write("harness/base.toml", "model = \"base-model\"\n");
+    p.write("harness/named.toml", "extends = \"base.toml\"\n");
+    let fingerprint = |format: Option<&str>| {
+        let mut c = p.bare();
+        c.arg("fingerprint")
+            .arg("--oneharness-bin")
+            .arg(mock_path());
+        if let Some(format) = format {
+            c.args(["--format", format]);
+        }
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let plain = fingerprint(None);
+    assert_eq!(fingerprint(Some("human")), plain);
+    let report: Value = serde_json::from_str(&fingerprint(Some("json"))).unwrap();
+    assert_eq!(report["fingerprint"], plain.trim());
+    let files: Vec<String> = report["oneharness_config_files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap().replace('\\', "/"))
+        .collect();
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert!(files[0].ends_with("harness/base.toml"), "{files:?}");
+    assert!(files[1].ends_with("harness/named.toml"), "{files:?}");
+    assert!(
+        files.iter().all(|f| Path::new(f).is_absolute()),
+        "{files:?}"
+    );
+
+    // A discovered oneharness.toml is listed too, and the `ONEHARNESS_*`
+    // environment, which is no file, is not.
+    p.write(
+        "llmlint.yml",
+        &format!("version: 1\nrules:\n  - {{ name: r, description: \"{RULE}\" }}\n"),
+    );
+    p.write("oneharness.toml", "model = \"m\"\n");
+    let mut c = p.bare();
+    c.args(["fingerprint", "--format", "json", "--oneharness-bin"])
+        .arg(mock_path())
+        .env("ONEHARNESS_MODEL", "from-env");
+    let out = c.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let files = report["oneharness_config_files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].as_str().unwrap().ends_with("oneharness.toml"));
+}

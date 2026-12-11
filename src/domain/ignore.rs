@@ -85,7 +85,58 @@ impl Kind {
 /// marker on a line is treated as a directive. Problems are returned in line
 /// order.
 pub fn validate(text: &str, known_rules: &BTreeSet<&str>) -> Vec<Problem> {
+    validate_with(text, known_rules, UnknownRules::Error).problems
+}
+
+/// How a directive naming a rule no loaded config declares is treated: `Error`
+/// (the default) makes it a [`Problem`]; `Warn` records it as an
+/// [`UnknownRuleIgnore`] instead, so it fails nothing — and, since only declared
+/// rules ever reach [`suppressions`], it suppresses nothing either.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum UnknownRules {
+    /// A directive naming an undeclared rule is a structural problem.
+    #[default]
+    Error,
+    /// A directive naming an undeclared rule is reported, never a problem.
+    Warn,
+}
+
+/// One directive naming a rule no loaded config declares, recorded under
+/// [`UnknownRules::Warn`] rather than failing the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownRuleIgnore {
+    /// 1-based line of the directive.
+    pub line: usize,
+    /// The undeclared rule it names.
+    pub rule: String,
+}
+
+/// What [`validate_with`] found: the structural problems, and (under
+/// [`UnknownRules::Warn`]) the directives naming undeclared rules.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scan {
+    /// Every structural problem, in line order.
+    pub problems: Vec<Problem>,
+    /// Directives naming an undeclared rule, in line order; always empty under
+    /// [`UnknownRules::Error`], where they are problems instead.
+    pub unknown: Vec<UnknownRuleIgnore>,
+}
+
+/// [`validate`] with an explicit [`UnknownRules`] policy.
+pub fn validate_with(text: &str, known_rules: &BTreeSet<&str>, policy: UnknownRules) -> Scan {
     let mut problems = Vec::new();
+    let mut unknown = Vec::new();
     // Rules with an open `ignore-block`, mapped to the line that opened them, so
     // an unclosed block can be reported at its origin and a re-open can name the
     // earlier one. Each rule is tracked independently.
@@ -101,9 +152,15 @@ pub fn validate(text: &str, known_rules: &BTreeSet<&str>) -> Vec<Problem> {
             continue;
         };
 
-        let (messages, rules) = check_body(body, known_rules, kind);
+        let (messages, rules, undeclared) = check_body(body, known_rules, kind, policy);
         for message in messages {
             problems.push(Problem { line, message });
+        }
+        for rule in undeclared {
+            unknown.push(UnknownRuleIgnore {
+                line,
+                rule: rule.to_string(),
+            });
         }
 
         match kind {
@@ -151,7 +208,7 @@ pub fn validate(text: &str, known_rules: &BTreeSet<&str>) -> Vec<Problem> {
     // Keep the report in source order even though unclosed blocks are appended
     // last; the stable sort preserves per-line message order.
     problems.sort_by_key(|p| p.line);
-    problems
+    Scan { problems, unknown }
 }
 
 /// The inline ignores active in one file, as line spans per rule, so a verdict's
@@ -222,7 +279,7 @@ pub fn suppressions(text: &str, known: &BTreeSet<&str>) -> Suppressions {
         let Some((kind, body)) = classify(after) else {
             continue;
         };
-        let (_problems, rules) = check_body(body, known, kind);
+        let (_problems, rules, _undeclared) = check_body(body, known, kind, UnknownRules::Error);
 
         match kind {
             Kind::Line => {
@@ -302,13 +359,17 @@ fn strip_keyword<'a>(s: &'a str, keyword: &str) -> Option<&'a str> {
 /// rule names parsed from the brackets — the latter feeds block pairing, so it
 /// excludes any rule that is itself malformed or unknown (those surface as their
 /// own problems). Collects every problem so one run surfaces all fixes at once.
+/// Under [`UnknownRules::Warn`] a well-formed but undeclared rule name is
+/// returned third instead of as a problem; it is still left out of the second.
 fn check_body<'a>(
     body: &'a str,
     known_rules: &BTreeSet<&str>,
     kind: Kind,
-) -> (Vec<String>, Vec<&'a str>) {
+    policy: UnknownRules,
+) -> (Vec<String>, Vec<&'a str>, Vec<&'a str>) {
     let mut issues = Vec::new();
     let mut valid = Vec::new();
+    let mut undeclared = Vec::new();
     let body = body.trim_start();
     let keyword = kind.keyword();
     let example = if kind.needs_reason() {
@@ -319,11 +380,11 @@ fn check_body<'a>(
 
     if !body.starts_with('[') {
         issues.push(format!("name the rule(s) in brackets, e.g. {example}"));
-        return (issues, valid);
+        return (issues, valid, undeclared);
     }
     let Some(close) = body.find(']') else {
         issues.push("unterminated rule list: add a closing `]` after the rule name(s)".into());
-        return (issues, valid);
+        return (issues, valid, undeclared);
     };
 
     let inside = &body[1..close];
@@ -341,6 +402,8 @@ fn check_body<'a>(
                 "{r:?} is not a valid rule name (letters, digits, underscore; \
                  must start with a letter)"
             ));
+        } else if !known_rules.contains(r) && policy == UnknownRules::Warn {
+            undeclared.push(*r);
         } else if !known_rules.contains(r) {
             issues.push(format!(
                 "unknown rule {r:?}; configured rules: {}",
@@ -355,7 +418,7 @@ fn check_body<'a>(
         issues
             .push("give a reason after the brackets explaining why the rule(s) are ignored".into());
     }
-    (issues, valid)
+    (issues, valid, undeclared)
 }
 
 /// The reason text following the `]`, with trailing whitespace and the common
@@ -399,6 +462,51 @@ mod tests {
             .into_iter()
             .map(|p| format!("{}:{}", p.line, p.message))
             .collect()
+    }
+
+    #[test]
+    fn warn_records_an_undeclared_rule_instead_of_failing_and_suppresses_nothing() {
+        let text = "// llmlint: ignore[gone_rule] retired with the old config\n\
+                    x\n\
+                    // llmlint: ignore-block[gone_rule, no_todo] both\n\
+                    // llmlint: ignore-end[gone_rule, no_todo]\n\
+                    // llmlint: ignore[gone_rule]\n";
+        let rules = known(&["no_todo"]);
+        let scan = validate_with(text, &rules, UnknownRules::Warn);
+        assert_eq!(
+            scan.problems,
+            vec![Problem {
+                line: 5,
+                message: "give a reason after the brackets explaining why the rule(s) are ignored"
+                    .into()
+            }],
+            "only the reason-less directive is a problem"
+        );
+        let found: Vec<(usize, &str)> = scan
+            .unknown
+            .iter()
+            .map(|u| (u.line, u.rule.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (1, "gone_rule"),
+                (3, "gone_rule"),
+                (4, "gone_rule"),
+                (5, "gone_rule")
+            ]
+        );
+        let s = suppressions(text, &rules);
+        assert!(!s.covers("gone_rule", Some(2)));
+        assert!(s.covers("no_todo", Some(3)));
+        // The default policy still refuses the same text.
+        let strict = validate_with(text, &rules, UnknownRules::Error);
+        assert!(strict.unknown.is_empty());
+        assert!(strict
+            .problems
+            .iter()
+            .any(|p| p.line == 1 && p.message.contains("unknown rule")));
+        assert_eq!(validate(text, &rules), strict.problems);
     }
 
     #[test]

@@ -20,6 +20,7 @@
 use crate::cli::LintConfigArgs;
 use crate::commands::{ignores, lint};
 use crate::domain::config::validate;
+use crate::domain::ignore::UnknownRules;
 use crate::errors::Result;
 use crate::io::{configfs, files};
 
@@ -40,7 +41,7 @@ pub fn run(args: LintConfigArgs) -> Result<i32> {
     let cli_files = files::from_cli(&cwd, &args.files);
     let targets = ignores::target_files(&cwd, &loaded.config, &loaded.scopes, &cli_files)?;
     let known = ignores::known_rules(&loaded.config);
-    ignores::check(&cwd, &targets, &known, &loaded.plugins)?;
+    ignores::check(&cwd, &targets, &known, &loaded.plugins, UnknownRules::Error)?;
 
     // Phase 2 — the LLM-as-judge config lint, through the shared engine.
     lint::run_loaded(loaded, cwd, args.into_lint_args(), "lint-config")

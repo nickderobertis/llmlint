@@ -15,7 +15,7 @@ use crate::domain::config::{validate, Config, RelevanceMode, Rule};
 use crate::domain::ignore::Suppressions;
 use crate::domain::labels::{self, Labels};
 use crate::domain::plan::{self, JudgeRun, PlanContext, SkipReason};
-use crate::domain::report::Report;
+use crate::domain::report::{Report, RunWarning};
 use crate::domain::template::{self};
 use crate::domain::verdict::{Outcome, RuleOutcome, RuleVerdict};
 use crate::domain::{applicability, attribution, diffmodel, ignore, promptsize, schema, vote};
@@ -222,8 +222,16 @@ pub(crate) fn run_loaded(
         .flat_map(|r| r.files.iter().cloned())
         .collect();
     let known = ignores::known_rules(&config);
+    let mut warnings: Vec<RunWarning> = Vec::new();
     if !args.no_ignore_check {
-        ignores::check(&cwd, &targets, &known, &plugins)?;
+        let policy = config.unknown_rule_ignores.unwrap_or_default();
+        for (path, unknown) in ignores::check(&cwd, &targets, &known, &plugins, policy)? {
+            warnings.push(RunWarning::UnknownRuleIgnore {
+                path,
+                line: unknown.line,
+                rule: unknown.rule,
+            });
+        }
     }
 
     // Parse each target file's well-formed inline ignores into line-span
@@ -521,7 +529,9 @@ pub(crate) fn run_loaded(
         ));
     }
 
-    let report = Report::new(outcomes, run_errors).with_plan(the_plan.explanation.clone());
+    let report = Report::new(outcomes, run_errors)
+        .with_plan(the_plan.explanation.clone())
+        .with_warnings(warnings);
     Ok(finish(
         &report, &args, &cwd, &sources, command, &config, &labels,
     ))
@@ -540,6 +550,11 @@ fn finish(
     config: &Config,
     labels: &Labels,
 ) -> i32 {
+    if args.format == OutputFormat::Human {
+        for warning in &report.warnings {
+            eprintln!("{}", warning.to_human());
+        }
+    }
     emit(report, args.format, args.verbose, args.color);
     let code = report.exit_code();
     log_history(report, args, cwd, sources, command, config, labels, code);
@@ -763,6 +778,9 @@ pub(crate) fn apply_cli_overrides(config: &mut Config, args: &LintArgs) -> Resul
     }
     if args.max_prompt_chars.is_some() {
         config.max_prompt_chars = args.max_prompt_chars;
+    }
+    if args.unknown_rule_ignores.is_some() {
+        config.unknown_rule_ignores = args.unknown_rule_ignores;
     }
     // `--exclude` layers onto the session-wide `files.exclude` denylist: the CLI
     // adds cwd-rooted globs to skip on top of whatever the config excludes. Like
@@ -1196,7 +1214,7 @@ fn emit(report: &Report, format: OutputFormat, verbosity: u8, color: ColorChoice
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&report.to_json()).unwrap_or_default()
+                serde_json::to_string_pretty(&report.to_output_json()).unwrap_or_default()
             )
         }
     }

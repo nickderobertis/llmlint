@@ -168,7 +168,13 @@ fn drop_file_ignored(
         .filter(|p| cwd.join(p).is_file())
         .cloned()
         .collect();
-    ignores::check(cwd, &existing, &known, plugins)?;
+    ignores::check(
+        cwd,
+        &existing,
+        &known,
+        plugins,
+        crate::domain::ignore::UnknownRules::Error,
+    )?;
     let mut exempt: BTreeMap<PathBuf, ignore::Suppressions> = BTreeMap::new();
     for path in existing {
         if let Some(text) = files::read_text(cwd, &path)? {

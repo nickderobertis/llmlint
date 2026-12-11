@@ -23,6 +23,7 @@ use tempfile::TempDir;
 mod fingerprint;
 mod judge_reply;
 mod prompt_size;
+mod reading_other_rules;
 mod rules;
 
 fn mock_path() -> PathBuf {

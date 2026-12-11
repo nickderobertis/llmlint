@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
-use crate::cli::FingerprintArgs;
+use crate::cli::{FingerprintArgs, OutputFormat};
 use crate::commands::{ignores, lint};
 use crate::domain::config::validate;
 use crate::errors::{Error, Result};
@@ -51,13 +51,42 @@ pub const RECORDING_ONLY: &[(Owner, &str)] = &[
 ];
 
 pub fn run(args: FingerprintArgs) -> Result<i32> {
-    let digest = compute(args.into_lint_args())?;
-    println!("{digest}");
+    let format = args.format;
+    let (digest, oneharness_files) = compute(args.into_lint_args())?;
+    match format {
+        OutputFormat::Human => println!("{digest}"),
+        OutputFormat::Json => println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "fingerprint": digest,
+                "oneharness_config_files": oneharness_files,
+            }))
+            .map_err(|e| Error::Io(format!("serializing the fingerprint report: {e}")))?
+        ),
+    }
     Ok(0)
 }
 
+/// The files `oneharness config` reports it read, as absolute paths: its
+/// `config_files` list less the `environment` pseudo-entry (the `ONEHARNESS_*`
+/// overrides, which are no file).
+fn oneharness_files(report: &Value) -> Vec<String> {
+    report
+        .get("config_files")
+        .and_then(Value::as_array)
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|f| *f != "environment")
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Resolve the judge a `lint` with `args` would run and digest it.
-fn compute(args: crate::cli::LintArgs) -> Result<String> {
+fn compute(args: crate::cli::LintArgs) -> Result<(String, Vec<String>)> {
     let cwd = lint::resolve_cwd(&args.cwd)?;
     let loaded = configfs::load_with_targets(&args.config, &cwd, &[])?;
     let mut scopes = loaded.scopes;
@@ -92,6 +121,7 @@ fn compute(args: crate::cli::LintArgs) -> Result<String> {
     let oh_version = client.check_min_version()?;
     oneharness::Client::check_layered_config_version(&oh_version, oh_files.len())?;
     let oh_config = client.resolved_config(&cwd, &oh_files)?;
+    let oneharness_files = oneharness_files(&oh_config);
 
     // The llmlint side: the effective config, with each default made explicit
     // (so a changed built-in default reads as a change, and a setting spelled
@@ -168,8 +198,9 @@ fn compute(args: crate::cli::LintArgs) -> Result<String> {
     relativize(&mut material, &replacements(&cwd));
     let bytes = serde_json::to_vec(&canonical(material))
         .map_err(|e| Error::Io(format!("serializing fingerprint material: {e}")))?;
-    Ok(hex(
-        ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref()
+    Ok((
+        hex(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref()),
+        oneharness_files,
     ))
 }
 

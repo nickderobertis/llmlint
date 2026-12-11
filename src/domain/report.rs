@@ -53,6 +53,43 @@ pub struct Report {
     /// history record all explain the batching from one source. `None` for reports
     /// built without a plan (e.g. unit tests).
     pub plan: Option<PlanExplanation>,
+    /// What the run noticed without failing on it: under
+    /// `--unknown-rule-ignores warn`, each inline ignore directive naming a rule
+    /// no loaded config declares. Emitted as the `lint --format json` report's
+    /// top-level `warnings` array (always present, empty when there are none).
+    pub warnings: Vec<RunWarning>,
+}
+
+/// One entry of the `lint --format json` report's top-level `warnings` array.
+/// A contract with llmlint-test, which reads it from the real binary: its
+/// shape is pinned by the e2e suite on both sides.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind")]
+pub enum RunWarning {
+    /// An inline ignore directive naming a rule no loaded config declares; it
+    /// suppressed nothing.
+    #[serde(rename = "unknown-rule-ignore")]
+    UnknownRuleIgnore {
+        /// The file holding the directive, `/`-separated, relative to the lint
+        /// directory.
+        path: String,
+        /// The directive's 1-based line.
+        line: usize,
+        /// The undeclared rule it names.
+        rule: String,
+    },
+}
+
+impl RunWarning {
+    /// The one-line form the human report prints on stderr.
+    pub fn to_human(&self) -> String {
+        match self {
+            RunWarning::UnknownRuleIgnore { path, line, rule } => format!(
+                "warning: {path}:{line}: ignore directive names rule {rule:?}, which no loaded \
+                 config declares; it suppresses nothing"
+            ),
+        }
+    }
 }
 
 impl Report {
@@ -62,7 +99,28 @@ impl Report {
             outcomes,
             run_errors,
             plan: None,
+            warnings: Vec::new(),
         }
+    }
+
+    /// Attach the run's warnings (builder style).
+    pub fn with_warnings(mut self, warnings: Vec<RunWarning>) -> Self {
+        self.warnings = warnings;
+        self
+    }
+
+    /// The `lint --format json` report: [`Report::to_json`] plus the top-level
+    /// `warnings` array. Kept apart from `to_json`, which the history record
+    /// folds in, so the record's shape is unchanged.
+    pub fn to_output_json(&self) -> Value {
+        let mut obj = self.to_json();
+        if let Value::Object(map) = &mut obj {
+            map.insert(
+                "warnings".to_string(),
+                serde_json::to_value(&self.warnings).unwrap_or_else(|_| json!([])),
+            );
+        }
+        obj
     }
 
     /// Attach the plan explanation (builder style), so the report can render and

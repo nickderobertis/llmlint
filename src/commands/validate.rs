@@ -19,6 +19,7 @@
 use crate::cli::ValidateArgs;
 use crate::commands::{ignores, lint, version_bump};
 use crate::domain::config::validate;
+use crate::domain::ignore::UnknownRules;
 use crate::errors::Result;
 use crate::io::{configfs, env};
 
@@ -52,7 +53,7 @@ pub fn run(args: ValidateArgs) -> Result<i32> {
     // `validate` is a whole-project gate).
     let targets = ignores::target_files(&cwd, &config, &scopes, &[])?;
     let known = ignores::known_rules(&config);
-    ignores::check(&cwd, &targets, &known, &plugins)?;
+    ignores::check(&cwd, &targets, &known, &plugins, UnknownRules::Error)?;
 
     // 3. Version bumps for the discovered versioned config files (an empty CLI file
     // list makes `check` default to the discovered llmlint configs; it touches git

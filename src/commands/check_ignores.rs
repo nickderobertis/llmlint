@@ -7,6 +7,7 @@
 use crate::cli::CheckIgnoresArgs;
 use crate::commands::ignores;
 use crate::domain::config::validate;
+use crate::domain::ignore::UnknownRules;
 use crate::errors::{Error, Result};
 use crate::io::{configfs, files};
 
@@ -36,7 +37,7 @@ pub fn run(args: CheckIgnoresArgs) -> Result<i32> {
     // A malformed directive is a hard exit-2 error (`Error::IgnoreDirective`),
     // exactly as it is for a lint run; a clean scan is quiet but for one line so
     // the command is usable in a noisy pre-commit loop.
-    ignores::check(&cwd, &targets, &known, &plugins)?;
+    ignores::check(&cwd, &targets, &known, &plugins, UnknownRules::Error)?;
     println!(
         "llmlint: ignore directives OK ({} file(s) scanned)",
         targets.len()

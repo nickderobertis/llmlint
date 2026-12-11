@@ -39,6 +39,17 @@ resolves the oneharness the test put on PATH.
 
 ## Journeys covered
 
+- **Judging code written under other rules** (`reading_other_rules.rs`; the
+  outputs llmlint-test reads from this binary, so their shape is a contract):
+  under `--unknown-rule-ignores warn` an ignore naming an undeclared rule
+  suppresses nothing, fails nothing, and is listed in the JSON report's top-level
+  `warnings` array with its path, line and rule (and on stderr for the human
+  report); the default, and `error`, still refuse it with exit 2 and no judge
+  call; a clean report carries an empty array; the environment and config layers
+  set it, the flag winning. `config --sources` lists `local_files` (discovered
+  configs, and local plugins with the config and entry naming them);
+  `fingerprint --format json` adds the oneharness config files beside the same
+  digest.
 - All rules hold -> exit 0 (default output is just the `N rules: …` summary);
   a violation -> exit 1.
 - A failing rule reports **every** violation the judge returned, across files —

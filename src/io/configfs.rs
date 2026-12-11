@@ -50,6 +50,41 @@ pub struct Loaded {
     /// discovery a rule from `a/b/llmlint.yml` is rooted at `a/b`, so its `*.txt`
     /// means `a/b/*.txt`. For explicit `--config` every rule is rooted at `cwd`.
     pub scopes: BTreeMap<String, RuleScope>,
+    /// Every local file the load read, in load order: each config file (found
+    /// by discovery or named by `--config`) and each local `plugins:` file with
+    /// the config that named it and the spec as written. `llmlint config
+    /// --sources` reports it, so a tool can resolve exactly the files a run
+    /// reads without re-implementing discovery (llmlint-test does).
+    pub local_files: Vec<LocalFile>,
+}
+
+/// One local file a config load read (see [`Loaded::local_files`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LocalFile {
+    /// The file's absolute, lexically normalized path.
+    pub path: String,
+    /// `config` for a config file, `plugin` for a file a `plugins:` entry names.
+    pub kind: LocalKind,
+    /// Whether llmlint found it by its directory (nested discovery), rather
+    /// than a `--config` flag or a `plugins:` entry naming it.
+    pub discovered: bool,
+    /// For a plugin: the config whose `plugins:` entry named it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub referenced_by: Option<String>,
+    /// For a plugin: the `plugins:` entry as written, resolved against the
+    /// directory of `referenced_by` when relative.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+}
+
+/// What a [`LocalFile`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalKind {
+    /// An llmlint config file.
+    Config,
+    /// A local file a `plugins:` entry loads.
+    Plugin,
 }
 
 /// Where a rule's file globs are rooted, and the fallback file filter to use when
@@ -273,6 +308,7 @@ pub fn load_config_lint(cwd: &Path) -> Result<Loaded> {
         provenance: prov.finish(),
         plugins: vec![resolution],
         scopes,
+        local_files: Vec::new(),
     })
 }
 
@@ -297,15 +333,25 @@ fn load_explicit(entries: &[PathBuf], cwd: &Path) -> Result<Loaded> {
     let mut prov = ProvenanceBuilder::default();
     let mut acc: Option<Config> = None;
 
+    let mut locals: Vec<LocalFile> = Vec::new();
     for path in entries {
+        let node = Node::File(absolutize(path, cwd));
+        locals.push(LocalFile {
+            path: node.key(),
+            kind: LocalKind::Config,
+            discovered: false,
+            referenced_by: None,
+            reference: None,
+        });
         load_node(
-            Node::File(absolutize(path, cwd)),
+            node,
             0,
             &opts,
             &mut visited,
             &mut sources,
             &mut resolutions,
             &mut prov,
+            &mut locals,
             true, // explicit entries are session settings sources
             &mut acc,
         )?;
@@ -332,6 +378,7 @@ fn load_explicit(entries: &[PathBuf], cwd: &Path) -> Result<Loaded> {
         provenance: prov.finish(),
         plugins: resolutions,
         scopes,
+        local_files: locals,
     })
 }
 
@@ -432,16 +479,26 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
     // the footgun check after the merge.
     let mut agent_origin: BTreeMap<String, (PathBuf, bool, PathBuf)> = BTreeMap::new();
 
+    let mut locals: Vec<LocalFile> = Vec::new();
     for unit in &units {
         let mut acc: Option<Config> = None;
+        let node = Node::File(unit.path.clone());
+        locals.push(LocalFile {
+            path: node.key(),
+            kind: LocalKind::Config,
+            discovered: true,
+            referenced_by: None,
+            reference: None,
+        });
         load_node(
-            Node::File(unit.path.clone()),
+            node,
             0,
             &opts,
             &mut visited,
             &mut sources,
             &mut resolutions,
             &mut prov,
+            &mut locals,
             !unit.is_descendant,
             &mut acc,
         )?;
@@ -540,6 +597,7 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
         provenance: prov.finish(),
         plugins: resolutions,
         scopes,
+        local_files: locals,
     })
 }
 
@@ -562,6 +620,7 @@ fn fold_session_settings(session: &mut Config, unit: &Config) {
     session.rationales = session.rationales.or(unit.rationales);
     session.diff_base = session.diff_base.take().or_else(|| unit.diff_base.clone());
     session.max_prompt_chars = session.max_prompt_chars.or(unit.max_prompt_chars);
+    session.unknown_rule_ignores = session.unknown_rule_ignores.or(unit.unknown_rule_ignores);
     session.history.merge_under(unit.history.clone());
 }
 
@@ -654,6 +713,10 @@ fn load_node(
     // What each URL plugin resolved to, in load order (for diagnostics).
     resolutions: &mut Vec<PluginResolution>,
     prov: &mut ProvenanceBuilder,
+    // Every local file read, and each local plugin reference (see
+    // `Loaded::local_files`); a reference is recorded even when its file was
+    // already loaded, so every config naming a file is listed.
+    locals: &mut Vec<LocalFile>,
     // Whether this node's top-level settings count as a setting's source. True for
     // entry files and `cwd`-and-up discovered configs; false for a cascaded subtree
     // config, whose settings never retune the session (only its items count).
@@ -698,6 +761,15 @@ fn load_node(
 
     for spec in child_specs {
         let child = Node::resolve(&spec, base_dir.as_deref())?;
+        if let Node::File(_) = &child {
+            locals.push(LocalFile {
+                path: child.key(),
+                kind: LocalKind::Plugin,
+                discovered: false,
+                referenced_by: Some(origin.clone()),
+                reference: Some(spec.clone()),
+            });
+        }
         // A subtree config's plugins are part of that subtree, so they inherit its
         // settings-exclusion too.
         load_node(
@@ -708,6 +780,7 @@ fn load_node(
             sources,
             resolutions,
             prov,
+            locals,
             record_settings,
             acc,
         )?;

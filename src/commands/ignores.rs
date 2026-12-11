@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::domain::config::{Config, FileFilter, RelevanceMode, Rule};
-use crate::domain::ignore;
+use crate::domain::ignore::{self, UnknownRuleIgnore, UnknownRules};
 use crate::errors::{Error, Result};
 use crate::io::configfs::{self, RuleScope};
 use crate::io::files;
@@ -208,18 +208,24 @@ fn scope_cli_files(cwd: &Path, dir: &Path, cli_files: &[PathBuf]) -> Vec<PathBuf
 /// names a rule nothing declares, they are named in the message (see
 /// `unknown_rule_trailer`), because a plugin's cached copy being older than its
 /// pin promises is what makes a correct suppression read as a typo.
+///
+/// Under [`UnknownRules::Warn`] a directive naming an undeclared rule is not a
+/// problem: it is returned, with its file's slash path, for the caller to report.
 pub fn check(
     cwd: &Path,
     targets: &BTreeSet<PathBuf>,
     known: &BTreeSet<&str>,
     plugins: &[PluginResolution],
-) -> Result<()> {
+    policy: UnknownRules,
+) -> Result<Vec<(String, UnknownRuleIgnore)>> {
     let mut problems: Vec<String> = Vec::new();
+    let mut unknown: Vec<(String, UnknownRuleIgnore)> = Vec::new();
     for rel in targets {
         let Some(text) = files::read_text(cwd, rel)? else {
             continue;
         };
-        for p in ignore::validate(&text, known) {
+        let scan = ignore::validate_with(&text, known, policy);
+        for p in scan.problems {
             problems.push(format!(
                 "  {}:{}: {}",
                 files::to_slash(rel),
@@ -227,10 +233,13 @@ pub fn check(
                 p.message
             ));
         }
+        for u in scan.unknown {
+            unknown.push((files::to_slash(rel), u));
+        }
     }
 
     if problems.is_empty() {
-        Ok(())
+        Ok(unknown)
     } else {
         Err(Error::IgnoreDirective {
             plugins: unknown_rule_trailer(&problems, plugins),

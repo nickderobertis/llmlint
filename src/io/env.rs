@@ -23,6 +23,7 @@
 //! Structured settings (`version`, `files`) are deliberately config-only.
 
 use crate::domain::config::{Config, Provenance};
+use crate::domain::ignore::UnknownRules;
 use crate::errors::{io_err, Error, Result};
 
 /// The top-level settings that accept an `LLMLINT_` env override, each paired
@@ -47,6 +48,7 @@ pub const ENV_SETTINGS: &[(&str, &str)] = &[
     ("rationales", "LLMLINT_RATIONALES"),
     ("diff_base", "LLMLINT_DIFF_BASE"),
     ("max_prompt_chars", "LLMLINT_MAX_PROMPT_CHARS"),
+    ("unknown_rule_ignores", "LLMLINT_UNKNOWN_RULE_IGNORES"),
     ("history.enabled", "LLMLINT_HISTORY_ENABLED"),
     ("history.max_runs", "LLMLINT_HISTORY_MAX_RUNS"),
     ("history.dir", "LLMLINT_HISTORY_DIR"),
@@ -165,6 +167,19 @@ fn apply_from(
         config.max_prompt_chars =
             std::num::NonZeroU64::new(parse_int("LLMLINT_MAX_PROMPT_CHARS", &v, 1)?);
         note(prov, "max_prompt_chars", "LLMLINT_MAX_PROMPT_CHARS");
+    }
+    if let Some(v) = get("LLMLINT_UNKNOWN_RULE_IGNORES") {
+        config.unknown_rule_ignores = Some(match v.trim() {
+            "error" => UnknownRules::Error,
+            "warn" => UnknownRules::Warn,
+            other => {
+                return Err(Error::Env {
+                    var: "LLMLINT_UNKNOWN_RULE_IGNORES".to_string(),
+                    message: format!("expected `error` or `warn`, got {other:?}"),
+                })
+            }
+        });
+        note(prov, "unknown_rule_ignores", "LLMLINT_UNKNOWN_RULE_IGNORES");
     }
     if let Some(v) = get("LLMLINT_HISTORY_ENABLED") {
         config.history.enabled = Some(parse_bool("LLMLINT_HISTORY_ENABLED", &v)?);
