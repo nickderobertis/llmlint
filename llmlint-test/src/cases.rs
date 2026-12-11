@@ -268,7 +268,9 @@ pub fn read(path: &Path) -> Result<CaseFile> {
 }
 
 /// Every case file the `globs` select under `root`, sorted, each read and
-/// checked, with every case name unique across them.
+/// checked, with every case name unique across them. The walk sees the tree
+/// as git does: a file `.gitignore` excludes is no case file, as it would be
+/// in no clone CI runs, and a symlinked case file is read through its link.
 pub fn discover(root: &Path, globs: &[Glob]) -> Result<Vec<Loaded>> {
     let mut builder = globset::GlobSetBuilder::new();
     for glob in globs {
@@ -279,6 +281,7 @@ pub fn discover(root: &Path, globs: &[Glob]) -> Result<Vec<Loaded>> {
     let mut files = BTreeSet::new();
     for entry in ignore::WalkBuilder::new(root)
         .hidden(false)
+        .follow_links(true)
         .filter_entry(|entry| entry.file_name() != ".git")
         .build()
     {
@@ -290,9 +293,10 @@ pub fn discover(root: &Path, globs: &[Glob]) -> Result<Vec<Loaded>> {
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
-        let Ok(relative) = entry.path().strip_prefix(root) else {
-            continue;
-        };
+        let relative = entry
+            .path()
+            .strip_prefix(root)
+            .expect("the walk yields paths under its root");
         if set.is_match(relative) {
             files.insert(entry.path().to_path_buf());
         }
@@ -321,7 +325,7 @@ pub fn discover(root: &Path, globs: &[Glob]) -> Result<Vec<Loaded>> {
 /// file keeps its text, comments included: the case is appended to its
 /// `cases` list when that is the file's last key, and the file is rewritten
 /// otherwise. A name another case in the file uses is refused.
-pub fn append(path: &Path, case: &Case) -> Result<()> {
+pub fn add_case(path: &Path, case: &Case) -> Result<()> {
     let single = CaseFile {
         schema_version: SCHEMA_VERSION,
         cases: vec![case.clone()],
@@ -332,9 +336,11 @@ pub fn append(path: &Path, case: &Case) -> Result<()> {
     })?;
     if !path.exists() {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| Error::io("create", parent, e))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| Error::io(crate::error::IoAction::Create, parent, e))?;
         }
-        return std::fs::write(path, rendered).map_err(|e| Error::io("write", path, e));
+        return std::fs::write(path, rendered)
+            .map_err(|e| Error::io(crate::error::IoAction::Write, path, e));
     }
     let mut existing = read(path)?;
     if existing.cases.iter().any(|c| c.name == case.name) {
@@ -344,7 +350,8 @@ pub fn append(path: &Path, case: &Case) -> Result<()> {
             reason: "the name is already used in this file; pass another --name".to_string(),
         });
     }
-    let text = std::fs::read_to_string(path).map_err(|e| Error::io("read", path, e))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Error::io(crate::error::IoAction::Read, path, e))?;
     // The rendered list items, as they would sit under `cases:`.
     let items = rendered
         .split_once("cases:\n")
@@ -369,7 +376,7 @@ pub fn append(path: &Path, case: &Case) -> Result<()> {
             reason: e.to_string(),
         })?
     };
-    std::fs::write(path, text).map_err(|e| Error::io("write", path, e))
+    std::fs::write(path, text).map_err(|e| Error::io(crate::error::IoAction::Write, path, e))
 }
 
 #[cfg(test)]
@@ -389,13 +396,13 @@ mod tests {
     }
 
     #[test]
-    fn append_keeps_an_existing_file_and_its_comments() {
+    fn add_case_keeps_an_existing_file_and_its_comments() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cases.yaml");
-        append(&path, &case("one")).unwrap();
+        add_case(&path, &case("one")).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, format!("# kept\n{text}")).unwrap();
-        append(&path, &case("two")).unwrap();
+        add_case(&path, &case("two")).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("# kept\n"), "{text}");
         let names: Vec<String> = read(&path)
@@ -405,7 +412,7 @@ mod tests {
             .map(|c| c.name.to_string())
             .collect();
         assert_eq!(names, ["one", "two"]);
-        let err = append(&path, &case("two")).unwrap_err().to_string();
+        let err = add_case(&path, &case("two")).unwrap_err().to_string();
         assert!(err.contains("already used"), "{err}");
     }
 
@@ -424,7 +431,7 @@ mod tests {
                 ask,
             });
         }
-        append(&path, &written).unwrap();
+        add_case(&path, &written).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         for line in [
             "result: fail",
@@ -437,11 +444,11 @@ mod tests {
     }
 
     #[test]
-    fn append_rewrites_a_file_whose_list_is_not_last() {
+    fn add_case_rewrites_a_file_whose_list_is_not_last() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cases.yaml");
         std::fs::write(&path, "cases: []\nschema_version: 1\n").unwrap();
-        append(&path, &case("one")).unwrap();
+        add_case(&path, &case("one")).unwrap();
         assert_eq!(read(&path).unwrap().cases, vec![case("one")]);
     }
 

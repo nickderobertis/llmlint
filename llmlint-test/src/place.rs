@@ -44,7 +44,7 @@ pub struct Placement {
 
 /// The instruction settings one case resolves to.
 #[derive(Debug, Clone, Default)]
-pub struct Rules {
+pub struct ResolvedInstructions {
     /// The instruction file names.
     pub names: Vec<FileName>,
     /// Current file -> historical directory.
@@ -53,7 +53,7 @@ pub struct Rules {
     pub ignore: Option<globset::GlobSet>,
 }
 
-impl Rules {
+impl ResolvedInstructions {
     fn ignored(&self, path: &str) -> bool {
         self.ignore.as_ref().is_some_and(|set| set.is_match(path))
     }
@@ -259,7 +259,12 @@ fn needs_note(kind: Kind) -> &'static str {
 
 /// Lay out a case: where each carried file goes, what is left out of the
 /// judged tree, and every warning and notice. Reads history; writes nothing.
-pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Result<Plan> {
+pub fn plan(
+    repo: &Repo,
+    commit: &Commit,
+    carry: &CarrySet,
+    rules: &ResolvedInstructions,
+) -> Result<Plan> {
     let mut plan = Plan::default();
     let base = commit.parents.first();
     for change in repo.changes(base, &commit.id)?.iter() {
@@ -570,19 +575,25 @@ fn tree_files(tree: &Path) -> Result<Vec<String>> {
     let mut out = Vec::new();
     let mut stack = vec![tree.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let entries = std::fs::read_dir(&dir).map_err(|e| Error::io("list", &dir, e))?;
+        let entries = std::fs::read_dir(&dir)
+            .map_err(|e| Error::io(crate::error::IoAction::List, &dir, e))?;
         for entry in entries {
-            let entry = entry.map_err(|e| Error::io("list", &dir, e))?;
+            let entry = entry.map_err(|e| Error::io(crate::error::IoAction::List, &dir, e))?;
             if entry.file_name() == ".git" {
                 continue;
             }
             let path = entry.path();
-            let kind = entry.file_type().map_err(|e| Error::io("read", &path, e))?;
+            let kind = entry
+                .file_type()
+                .map_err(|e| Error::io(crate::error::IoAction::Read, &path, e))?;
             if kind.is_dir() {
                 stack.push(path);
-            } else if let Ok(relative) = path.strip_prefix(tree) {
+            } else {
+                let relative = path
+                    .strip_prefix(tree)
+                    .expect("the walk yields paths under its tree");
                 out.push(slash(relative).map_err(|reason| Error::Io {
-                    action: "name a file in".to_string(),
+                    action: crate::error::IoAction::NameFile,
                     path: tree.to_path_buf(),
                     reason,
                 })?);
@@ -605,7 +616,7 @@ fn copy_one(tree: &Path, source: &Path, at: &str) -> Result<()> {
         match std::fs::symlink_metadata(&dir) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err(Error::Io {
-                    action: "place a carried file under the commit's directory".to_string(),
+                    action: crate::error::IoAction::PlaceCarriedFile,
                     path: relative,
                     reason: format!(
                         "{at} would be written through this symlinked directory of the \
@@ -616,21 +627,25 @@ fn copy_one(tree: &Path, source: &Path, at: &str) -> Result<()> {
             }
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(Error::io("read", &dir, e)),
+            Err(e) => return Err(Error::io(crate::error::IoAction::Read, &dir, e)),
         }
     }
     if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| Error::io("create", dir, e))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|e| Error::io(crate::error::IoAction::Create, dir, e))?;
     }
     if std::fs::symlink_metadata(&target).is_ok() {
-        std::fs::remove_file(&target).map_err(|e| Error::io("replace", &target, e))?;
+        std::fs::remove_file(&target)
+            .map_err(|e| Error::io(crate::error::IoAction::Replace, &target, e))?;
     }
-    let meta = std::fs::symlink_metadata(source).map_err(|e| Error::io("read", source, e))?;
+    let meta = std::fs::symlink_metadata(source)
+        .map_err(|e| Error::io(crate::error::IoAction::Read, source, e))?;
     if meta.file_type().is_symlink() {
-        let link = std::fs::read_link(source).map_err(|e| Error::io("read", source, e))?;
+        let link = std::fs::read_link(source)
+            .map_err(|e| Error::io(crate::error::IoAction::Read, source, e))?;
         #[cfg(unix)]
         return std::os::unix::fs::symlink(&link, &target)
-            .map_err(|e| Error::io("link", &target, e));
+            .map_err(|e| Error::io(crate::error::IoAction::Link, &target, e));
         // Windows creates a symlink only with Developer Mode or the privilege;
         // without them the file's contents stand in for the link. Testing that
         // needs a Windows host lacking the privilege, which no CI runner is
@@ -646,7 +661,7 @@ fn copy_one(tree: &Path, source: &Path, at: &str) -> Result<()> {
     }
     std::fs::copy(source, &target)
         .map(|_| ())
-        .map_err(|e| Error::io("copy", &target, e))
+        .map_err(|e| Error::io(crate::error::IoAction::Copy, &target, e))
 }
 
 /// Seconds the steps of [`apply`] took.
@@ -665,7 +680,7 @@ pub fn apply(
     snapshot: &mut Snapshot,
     commit: &Commit,
     plan: &Plan,
-    rules: &Rules,
+    rules: &ResolvedInstructions,
 ) -> Result<Applied> {
     let started = Instant::now();
     let tree = snapshot.path().to_path_buf();
@@ -677,7 +692,8 @@ pub fn apply(
         let keep = instruction && plan.changed.contains(path.as_str());
         if (config_kind || instruction) && !keep {
             let full = tree.join(&path);
-            std::fs::remove_file(&full).map_err(|e| Error::io("remove", &full, e))?;
+            std::fs::remove_file(&full)
+                .map_err(|e| Error::io(crate::error::IoAction::Remove, &full, e))?;
         }
     }
     for placement in &plan.placements {

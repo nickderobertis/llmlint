@@ -189,6 +189,20 @@ fn bad_settings_from_any_layer_are_named() {
         stderr(&out).contains("LLMLINT_TEST_MAX_PARALLEL"),
         "{out:?}"
     );
+    // A misspelled variable under the settings' prefix (one `_` where the
+    // path's `.` is two) is refused, naming it and the real ones, never
+    // ignored as a variable nothing reads would be.
+    let out = s
+        .cmd(&["check"])
+        .env("LLMLINT_TEST_JUDGE_MODEL", "m")
+        .output()
+        .unwrap();
+    assert_eq!(code(&out), 2, "{out:?}");
+    assert!(
+        stderr(&out).contains("LLMLINT_TEST_JUDGE_MODEL: no such setting")
+            && stderr(&out).contains("LLMLINT_TEST_JUDGE__MODEL"),
+        "{out:?}"
+    );
     // A setting's variable that is not UTF-8 is refused, never read as unset.
     #[cfg(unix)]
     {

@@ -38,13 +38,14 @@ pub mod settings;
 pub mod suite;
 pub mod validate;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use error::{Error, Result};
+pub use error::{Error, IoAction, Program, Result};
 use names::CaseName;
 pub use report::SuiteReport;
 pub use suite::Registered;
@@ -82,13 +83,32 @@ impl Options {
     fn context(&self) -> Result<suite::Context> {
         let cwd = match &self.cwd {
             Some(cwd) => cwd.clone(),
-            None => std::env::current_dir().map_err(|e| Error::io("read", ".", e))?,
+            None => std::env::current_dir()
+                .map_err(|e| Error::io(crate::error::IoAction::Read, ".", e))?,
         };
-        // A setting's variable that is set but not UTF-8 is refused, naming
-        // it, never read as unset.
-        for path in settings::paths().keys() {
-            let name = settings::env_name(path);
-            if let Err(std::env::VarError::NotUnicode(_)) = std::env::var(&name) {
+        // The prefix is the settings' alone: a variable under it naming no
+        // setting is a misspelling, refused as `--set` refuses one, never
+        // ignored. A setting's variable that is set but not UTF-8 is refused,
+        // naming it, never read as unset.
+        let known = settings::paths();
+        let names: BTreeMap<String, &String> = known
+            .keys()
+            .map(|path| (settings::env_name(path), path))
+            .collect();
+        for (name, _) in std::env::vars_os() {
+            let name = name.to_string_lossy();
+            if name.starts_with(settings::ENV_PREFIX) && !names.contains_key(name.as_ref()) {
+                return Err(Error::Setting {
+                    setting: name.into_owned(),
+                    reason: format!(
+                        "no such setting; the variables are {}",
+                        names.keys().cloned().collect::<Vec<_>>().join(", ")
+                    ),
+                });
+            }
+        }
+        for (name, path) in &names {
+            if let Err(std::env::VarError::NotUnicode(_)) = std::env::var(name) {
                 return Err(Error::Setting {
                     setting: format!("{name} ({path})"),
                     reason: "its value is not UTF-8".to_string(),
@@ -260,7 +280,7 @@ mod tests {
     }
 
     /// The committed schemas are what the types generate; regenerate with
-    /// `LLMLINT_TEST_UPDATE_SCHEMA=1`.
+    /// `LLMLINT_UPDATE_SCHEMA=1`.
     #[test]
     fn committed_schemas_match_the_types() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas");
@@ -273,14 +293,14 @@ mod tests {
                 "{}\n",
                 serde_json::to_string_pretty(&schema(target)).expect("JSON")
             );
-            if std::env::var_os("LLMLINT_TEST_UPDATE_SCHEMA").is_some() {
+            if std::env::var_os("LLMLINT_UPDATE_SCHEMA").is_some() {
                 std::fs::create_dir_all(&dir).expect("create schemas/");
                 std::fs::write(&path, &generated).expect("write schema");
             }
             let committed = std::fs::read_to_string(&path).unwrap_or_default();
             assert!(
                 committed == generated,
-                "{} is stale: run `LLMLINT_TEST_UPDATE_SCHEMA=1 cargo test -p llmlint-test \
+                "{} is stale: run `LLMLINT_UPDATE_SCHEMA=1 cargo test -p llmlint-test \
                  --lib committed_schemas` and commit it",
                 path.display()
             );

@@ -99,8 +99,8 @@ pub enum Error {
     /// A filesystem operation failed.
     #[error("{action} {}: {reason}", path.display())]
     Io {
-        /// What was being done ("write", "read", ...).
-        action: String,
+        /// What was being done.
+        action: IoAction,
         /// The path.
         path: PathBuf,
         /// The OS error.
@@ -110,9 +110,9 @@ pub enum Error {
 
 impl Error {
     /// A filesystem error at `path`.
-    pub fn io(action: &str, path: impl Into<PathBuf>, error: std::io::Error) -> Self {
+    pub fn io(action: IoAction, path: impl Into<PathBuf>, error: std::io::Error) -> Self {
         Error::Io {
-            action: action.to_string(),
+            action,
             path: path.into(),
             reason: error.to_string(),
         }
@@ -137,6 +137,54 @@ impl Error {
 
 /// This package's result.
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// What a failed filesystem operation was doing, as its error says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IoAction {
+    /// Copy a file.
+    Copy,
+    /// Create a file or directory.
+    Create,
+    /// Make a symlink.
+    Link,
+    /// List a directory.
+    List,
+    /// Read a file, directory entry or variable.
+    Read,
+    /// Remove a file or directory.
+    Remove,
+    /// Replace a file by renaming another over it.
+    Replace,
+    /// Resolve a path to its canonical form.
+    Resolve,
+    /// Write a file.
+    Write,
+    /// Walk the repository for its instruction files.
+    FindInstructionFiles,
+    /// Name a file found in a tree by its repository path.
+    NameFile,
+    /// Place a carried file under a commit's directory.
+    PlaceCarriedFile,
+}
+
+impl std::fmt::Display for IoAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            IoAction::Copy => "copy",
+            IoAction::Create => "create",
+            IoAction::Link => "link",
+            IoAction::List => "list",
+            IoAction::Read => "read",
+            IoAction::Remove => "remove",
+            IoAction::Replace => "replace",
+            IoAction::Resolve => "resolve",
+            IoAction::Write => "write",
+            IoAction::FindInstructionFiles => "find the instruction files in",
+            IoAction::NameFile => "name a file in",
+            IoAction::PlaceCarriedFile => "place a carried file under the commit's directory",
+        })
+    }
+}
 
 /// A program llmlint-test runs: the two the settings name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -27,7 +27,7 @@ directory).
   test holds every CLI option to a `Request` field by name. `--format` alone is
   CLI-only (rendering). Add an option to both or neither.
 - **Committed schemas** (`schemas/`) are generated from `Settings` and
-  `CaseFile`; regenerate with `LLMLINT_TEST_UPDATE_SCHEMA=1 cargo test
+  `CaseFile`; regenerate with `LLMLINT_UPDATE_SCHEMA=1 cargo test
   --manifest-path llmlint-test/Cargo.toml -p llmlint-test --lib
   committed_schemas`. A case-file change that old files cannot read bumps
   `schema_version`.
@@ -59,7 +59,7 @@ what it left in the sandbox, then run the binary and assert the same exit
 code, JSON (timings aside) and repository changes. Use them, not `cmd`, for
 any of those three commands with a JSON result. The coverage target builds llmlint-test in
 its own target dir and finds llmlint and the mock in `target/debug` through
-`LLMLINT_TEST_E2E_BIN_DIR`.
+`LLMLINT_E2E_BIN_DIR`.
 
 ## Budget (`budgets.yaml`)
 

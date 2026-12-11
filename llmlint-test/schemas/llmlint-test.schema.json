@@ -9,7 +9,7 @@
       "const": 1
     },
     "cases": {
-      "description": "Globs selecting the case files, relative to this file's directory (or\nthe working directory when there is no settings file).",
+      "description": "Globs selecting the case files, relative to this file's directory (or\nthe working directory when there is no settings file). A file\n`.gitignore` excludes is not selected; a symlinked one is read through\nits link.",
       "type": "array",
       "items": {
         "description": "A glob over `/`-separated paths (`*`, `**`, `?`, `[...]`, `{a,b}`), refused when it does not compile.",

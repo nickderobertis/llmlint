@@ -201,7 +201,9 @@ Each setting resolves in this order, first match wins:
 3. The settings file.
 4. The default.
 
-A value is JSON, except that a string setting takes bare text.
+A value is JSON, except that a string setting takes bare text. The `cases`
+globs see the tree as git does: a case file `.gitignore` excludes is not read,
+and a symlinked one is read through its link.
 `llmlint-test schema config` prints the schema.
 
 ## Rust SDK

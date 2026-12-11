@@ -14,10 +14,13 @@
 //! Its journeys are the budget itself: the `llmlint-test` project's `budgets`
 //! target runs this through `measure-check.sh` on every change that selects
 //! it, over the real check suite, so a broken happy path fails there. Its
-//! refusals (no JSON, a failed run, an unprepared case) are each a message and
-//! exit 2 on input that check produces only on a broken clone or build;
-//! staging each for a journey costs a scratch repository and a release build
-//! per run, more than the three branches here that only name what went wrong.
+//! refusals are each a message and exit 2: no arguments, a program that cannot
+//! be spawned, no JSON report, a report that is not `check`'s, a suite that
+//! selected no case, a failed run or an unprepared case, a detail that cannot
+//! render, and onebudgetspec refusing the report. Each arises only on a broken
+//! clone, build or invocation of `measure-check.sh`; staging each for a
+//! journey costs a scratch repository and a release build per run, more than
+//! these branches, which only name what went wrong.
 
 use std::process::{Command, ExitCode};
 use std::time::Instant;

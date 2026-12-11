@@ -84,10 +84,10 @@ fn temp_file(contents: &str, suffix: &str) -> Result<tempfile::NamedTempFile> {
         .prefix("llmlint-test-judge-")
         .suffix(suffix)
         .tempfile()
-        .map_err(|e| Error::io("create", std::env::temp_dir(), e))?;
+        .map_err(|e| Error::io(crate::error::IoAction::Create, std::env::temp_dir(), e))?;
     file.write_all(contents.as_bytes())
         .and_then(|_| file.flush())
-        .map_err(|e| Error::io("write", file.path(), e))?;
+        .map_err(|e| Error::io(crate::error::IoAction::Write, file.path(), e))?;
     Ok(file)
 }
 
@@ -403,10 +403,10 @@ mod real_oneharness {
 
     use super::*;
 
-    /// The pinned release: a path in `LLMLINT_TEST_REAL_ONEHARNESS`, else the
+    /// The pinned release: a path in `LLMLINT_REAL_JUDGE_ONEHARNESS`, else the
     /// install `just bootstrap` makes under `.dev/`.
     fn real_bin() -> String {
-        if let Ok(bin) = std::env::var("LLMLINT_TEST_REAL_ONEHARNESS") {
+        if let Ok(bin) = std::env::var("LLMLINT_REAL_JUDGE_ONEHARNESS") {
             return bin;
         }
         let version = include_str!("../oneharness-version").trim();
@@ -420,7 +420,7 @@ mod real_oneharness {
             panic!(
                 "the released oneharness {version} is not installed at {}: run `just bootstrap` \
                  (or `bash tests/real-oneharness/install-oneharness.sh \
-                 llmlint-test-oneharness-version`), or point LLMLINT_TEST_REAL_ONEHARNESS at it",
+                 llmlint-test-oneharness-version`), or point LLMLINT_REAL_JUDGE_ONEHARNESS at it",
                 venv.display()
             );
         };

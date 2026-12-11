@@ -3,6 +3,8 @@
 //! precedence across layers, `schema`, an llmlint too old, and the warnings
 //! llmlint raises for ignores naming rules today's configs do not declare.
 
+use std::process::Command;
+
 use serde_json::Value;
 
 use super::basics::two_commits;
@@ -149,6 +151,55 @@ fn filters_select_cases_by_name_or_glob() {
 }
 
 #[test]
+fn case_files_are_found_as_git_sees_the_tree() {
+    let (s, _, second) = two_commits();
+    s.cases(&case_yaml(&s, "tracked", &second, ""));
+    let names = |report: &Value| -> Vec<String> {
+        report["cases"]
+            .as_array()
+            .expect("cases")
+            .iter()
+            .map(|c| c["name"].as_str().expect("name").to_string())
+            .collect()
+    };
+    // A case file `.gitignore` excludes is no case file, as in any clone.
+    s.write(
+        "llmlint-tests/scratch.yaml",
+        &format!(
+            "schema_version: 1\ncases:\n{}",
+            case_yaml(&s, "scratch", &second, "")
+        ),
+    );
+    s.write(".gitignore", "llmlint-tests/scratch.yaml\n");
+    let (code, report) = s.json(&["check"]);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(names(&report), ["tracked"]);
+    s.remove(".gitignore");
+    let (_, report) = s.json(&["check"]);
+    assert_eq!(names(&report), ["tracked", "scratch"], "the control");
+    s.remove("llmlint-tests/scratch.yaml");
+    // A symlinked case file is read through its link.
+    #[cfg(unix)]
+    {
+        s.write(
+            "shared/linked.yaml",
+            &format!(
+                "schema_version: 1\ncases:\n{}",
+                case_yaml(&s, "linked", &second, "")
+            ),
+        );
+        std::os::unix::fs::symlink(
+            "../shared/linked.yaml",
+            s.root().join("llmlint-tests/linked.yaml"),
+        )
+        .expect("link a case file");
+        let (code, report) = s.json(&["check"]);
+        assert_eq!(code, 0, "{report}");
+        assert_eq!(names(&report), ["tracked", "linked"]);
+    }
+}
+
+#[test]
 fn a_parallel_run_reports_what_a_serial_run_does() {
     let s = four_cases();
     let (code, serial) = s.json(&["run", "--set", "max_parallel=1"]);
@@ -206,6 +257,30 @@ fn settings_resolve_cli_over_environment_over_file_over_default() {
         stderr(&out).contains("(from-the-file)"),
         "the file wins: {out:?}"
     );
+    // A whole block set from the environment or `--set` merges key by key:
+    // the `llmlint` block, naming only `args`, keeps the file's `bin`.
+    let block = |cmd: &mut Command| {
+        cmd.env_remove("LLMLINT_TEST_LLMLINT__BIN")
+            .env("PATH", &git_only)
+            .output()
+            .unwrap()
+    };
+    let out = block(
+        s.cmd(&["check"])
+            .env("LLMLINT_TEST_LLMLINT", r#"{"args": ["--verbose"]}"#),
+    );
+    assert!(
+        stderr(&out).contains("(from-the-file)"),
+        "an environment block keeps the file's keys: {out:?}"
+    );
+    let out = block(&mut s.cmd(&["check", "--set", r#"llmlint={"args": ["--verbose"]}"#]));
+    assert!(
+        stderr(&out).contains("(from-the-file)"),
+        "a --set block keeps the file's keys: {out:?}"
+    );
+    let assignment = format!(r#"llmlint={{"bin": "{}"}}"#, real.replace('\\', "\\\\"));
+    let out = block(&mut s.cmd(&["check", "--set", &assignment]));
+    assert_eq!(code(&out), 0, "a block's own key wins: {out:?}");
     s.remove("llmlint-test.yaml");
     let out = run(None, None);
     assert!(stderr(&out).contains("(llmlint)"), "the default: {out:?}");

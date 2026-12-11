@@ -17,11 +17,11 @@ use tempfile::TempDir;
 /// The variable naming where the binaries llmlint-test drives (llmlint, the
 /// mock harness) were built, when not beside this test: the coverage target
 /// builds llmlint-test into a target directory of its own.
-pub const DRIVEN_BIN_DIR: &str = "LLMLINT_TEST_E2E_BIN_DIR";
+pub const DRIVEN_BIN_DIR: &str = "LLMLINT_E2E_BIN_DIR";
 
 /// A binary in the target directory this test was built into
 /// (`<target>/debug/deps/<test>` -> `<target>/debug/<name>`), or, for a binary
-/// llmlint-test drives, in `LLMLINT_TEST_E2E_BIN_DIR` when that is set.
+/// llmlint-test drives, in `LLMLINT_E2E_BIN_DIR` when that is set.
 pub fn built(name: &str) -> PathBuf {
     let exe = std::env::current_exe().expect("the test binary knows its own path");
     let dir = match std::env::var_os(DRIVEN_BIN_DIR) {

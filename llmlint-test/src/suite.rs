@@ -16,10 +16,10 @@ use crate::error::{Error, Result};
 use crate::judge;
 use crate::llmlint::{LintOutcome, LintReport, Llmlint, ReportWarning, RuleResult, Today};
 use crate::names::{CaseName, CommitId, ExpectationId, Glob, NonBlank, WarningKey};
-use crate::place::{self, Plan, Rules};
+use crate::place::{self, Plan, ResolvedInstructions};
 use crate::repo::Repo;
 use crate::report::{
-    CaseReport, Ending, ExpectationReport, Mode, Outcome, SuiteReport, Timings, Warning,
+    CaseReport, Ending, ExpectationReport, Mode, Outcome, ShownPath, SuiteReport, Timings, Warning,
 };
 use crate::settings::{self, Settings, DEFAULT_FILE};
 use crate::validate::{self, Refusal, RefusalKind};
@@ -50,7 +50,8 @@ impl Context {
         env: &dyn Fn(&str) -> Option<String>,
         set: &[String],
     ) -> Result<Context> {
-        let cwd = std::path::absolute(cwd).map_err(|e| Error::io("resolve", cwd, e))?;
+        let cwd = std::path::absolute(cwd)
+            .map_err(|e| Error::io(crate::error::IoAction::Resolve, cwd, e))?;
         if !cwd.is_dir() {
             return Err(Error::Usage(format!(
                 "the working directory {} is not a directory",
@@ -81,15 +82,6 @@ impl Context {
             cases_root,
         })
     }
-}
-
-/// `path` relative to `base` when inside it, `/`-separated, for a person to
-/// read (a report's `file`): never parsed back, so shown as displayed.
-fn shown(base: &Path, path: &Path) -> String {
-    path.strip_prefix(base).map_or_else(
-        |_| path.display().to_string(),
-        |relative| relative.display().to_string().replace('\\', "/"),
-    )
 }
 
 /// The cases `filters` select (each a case name or a glob over names); every
@@ -216,7 +208,7 @@ fn prefetch_history(repo: &Repo, loaded: &[Loaded], workers: usize) -> Result<()
 
 /// The instruction settings for one case: the settings', with the case's
 /// map entries over them and its ignore globs beside them.
-fn case_rules(settings: &Settings, case: &Case) -> Result<Rules> {
+fn case_instructions(settings: &Settings, case: &Case) -> Result<ResolvedInstructions> {
     let mut map = settings.instructions.map.clone();
     map.extend(case.instructions.map.clone());
     let globs: Vec<&Glob> = settings
@@ -240,7 +232,7 @@ fn case_rules(settings: &Settings, case: &Case) -> Result<Rules> {
                 .expect("a set of globs that each compiled builds"),
         )
     };
-    Ok(Rules {
+    Ok(ResolvedInstructions {
         names: settings.instructions.names.clone(),
         map,
         ignore,
@@ -278,7 +270,7 @@ fn run_case(shared: &Shared, loaded: &Loaded) -> Result<CaseReport> {
     let case = &loaded.case;
     let mut report = CaseReport {
         name: case.name.clone(),
-        file: shown(&shared.ctx.cwd, &loaded.file),
+        file: ShownPath::of(&shared.ctx.cwd, &loaded.file),
         commit: case.commit.clone(),
         ending: match shared.mode {
             Mode::Check => Ending::Ready,
@@ -360,7 +352,7 @@ fn prepare_and_run(
     commit: &Commit,
     report: &mut CaseReport,
 ) -> Result<()> {
-    let rules = case_rules(&shared.ctx.settings, case)?;
+    let rules = case_instructions(&shared.ctx.settings, case)?;
     let plan = place::plan(&shared.repo, commit, &shared.carry, &rules)?;
     report.timings.follow = plan.follow_secs;
     report.commits_walked = plan.commits_walked;
@@ -405,7 +397,7 @@ fn in_snapshot(
     case: &Case,
     commit: &Commit,
     plan: &Plan,
-    rules: &Rules,
+    rules: &ResolvedInstructions,
     snapshot: &mut Snapshot,
     report: &mut CaseReport,
 ) -> Result<Vec<(WarningKey, String)>> {
@@ -581,7 +573,7 @@ fn decide(
 pub struct Registered {
     /// The case file it was added to, relative to the working directory when
     /// inside it.
-    pub file: String,
+    pub file: ShownPath,
     /// Whether the settings' `cases` globs select that file.
     pub selected: bool,
     /// The case, with no expectations yet.
@@ -679,7 +671,7 @@ pub fn register(
         Some(file) => ctx.cwd.join(file),
         None => ctx.cases_root.join(DEFAULT_CASE_FILE),
     };
-    cases::append(&path, &case)?;
+    cases::add_case(&path, &case)?;
     let selected = path.strip_prefix(&ctx.cases_root).is_ok_and(|relative| {
         ctx.settings
             .cases
@@ -687,7 +679,7 @@ pub fn register(
             .any(|glob| glob.compiled().compile_matcher().is_match(relative))
     });
     Ok(Registered {
-        file: shown(&ctx.cwd, &path),
+        file: ShownPath::of(&ctx.cwd, &path),
         selected,
         case,
     })

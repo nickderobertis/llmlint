@@ -108,13 +108,36 @@ pub struct Timings {
     pub total: f64,
 }
 
+/// A file as a report shows it: relative to the working directory, with `/`
+/// separators, when inside it, else as the system displays it. For a person
+/// to read, never parsed back as a path; made by [`ShownPath::of`] alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct ShownPath(String);
+
+impl ShownPath {
+    /// `path` as shown from `base`.
+    pub fn of(base: &std::path::Path, path: &std::path::Path) -> Self {
+        ShownPath(path.strip_prefix(base).map_or_else(
+            |_| path.display().to_string(),
+            |relative| relative.display().to_string().replace('\\', "/"),
+        ))
+    }
+}
+
+impl std::fmt::Display for ShownPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// One case's report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CaseReport {
     /// The case's name.
     pub name: CaseName,
     /// The case file, relative to the working directory when inside it.
-    pub file: String,
+    pub file: ShownPath,
     /// The registered commit.
     pub commit: CommitId,
     /// How it ended.

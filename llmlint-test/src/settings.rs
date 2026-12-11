@@ -39,7 +39,9 @@ pub const DEFAULT_FILE: &str = "llmlint-test.yaml";
 )]
 pub struct Settings {
     /// Globs selecting the case files, relative to this file's directory (or
-    /// the working directory when there is no settings file).
+    /// the working directory when there is no settings file). A file
+    /// `.gitignore` excludes is not selected; a symlinked one is read through
+    /// its link.
     #[serde(default = "default_cases")]
     pub cases: Vec<Glob>,
     /// The llmlint every case runs.
@@ -795,6 +797,25 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(valued.args_rationales(), Some(false));
+    }
+
+    /// The README's settings block states every default, and states the ones
+    /// `Settings::default()` holds.
+    #[test]
+    fn the_readme_states_the_default_settings() {
+        let readme = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"),
+        )
+        .expect("read the README");
+        let block = readme
+            .split_once("## Settings (`llmlint-test.yaml`)")
+            .and_then(|(_, rest)| rest.split_once("```yaml\n"))
+            .and_then(|(_, rest)| rest.split_once("```"))
+            .map(|(block, _)| block)
+            .expect("the README has a settings block");
+        let stated: Value = serde_saphyr::from_str(block).expect("the settings block is YAML");
+        let defaults = serde_json::to_value(Settings::default()).expect("settings serialize");
+        assert_eq!(stated, defaults, "the README's settings block drifted");
     }
 
     /// The scripts and the live tier set llmlint-test's settings by their

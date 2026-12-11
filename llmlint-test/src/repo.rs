@@ -33,7 +33,8 @@ fn read_error(repo: &Path) -> impl Fn(onevcs::Error) -> Error + '_ {
 /// The working tree root holding `start`: the nearest directory, `start` or
 /// above, with a `.git` entry (a directory, or a worktree's file).
 pub fn find_root(start: &Path) -> Result<PathBuf> {
-    let start = std::path::absolute(start).map_err(|e| Error::io("resolve", start, e))?;
+    let start = std::path::absolute(start)
+        .map_err(|e| Error::io(crate::error::IoAction::Resolve, start, e))?;
     start
         .ancestors()
         .find(|dir| dir.join(".git").exists())

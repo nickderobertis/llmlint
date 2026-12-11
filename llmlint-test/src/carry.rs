@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 use crate::llmlint::{LocalFile, Today};
-use crate::names::{FileName, RepoFile};
+use crate::names::{FileName, NonBlank, RepoFile};
 use crate::repo::repo_file;
 
 // llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] oneharness owns these names and reports no command that lists them; its `config_files` (through llmlint's fingerprint) already name every file it resolves, so this list is used only to drop a historical one from a snapshot and to carry the one at the root, and a name oneharness adds would only leave such a historical file in the judged tree, which the placement journeys would show
@@ -58,7 +58,7 @@ pub enum How {
         /// The naming config's current path.
         config: RepoFile,
         /// The path as the config writes it.
-        reference: String,
+        reference: NonBlank,
     },
     /// Resolved from the run's directory (the repository root): placed at its
     /// current path.
@@ -103,7 +103,7 @@ pub enum Unreachability {
         /// The config naming it.
         config: RepoFile,
         /// The path as the config writes it.
-        reference: String,
+        reference: NonBlank,
     },
 }
 
@@ -116,7 +116,7 @@ impl std::fmt::Display for Unreachability {
             ),
             Unreachability::ReferenceLeaves { config, reference } => write!(
                 f,
-                "{config} loads it by the relative path {reference:?}, which leaves the \
+                "{config} loads it by the relative path \"{reference}\", which leaves the \
                  repository, so it cannot be reached from a snapshot and {config} will not load \
                  as today; name it by an absolute path"
             ),
@@ -155,7 +155,7 @@ fn inside(root: &Path, path: &Path) -> Result<Option<RepoFile>> {
 /// file today's resolution reads that cannot be resolved is an error naming
 /// it.
 fn canonical(path: &Path) -> Result<PathBuf> {
-    std::fs::canonicalize(path).map_err(|e| Error::io("resolve", path, e))
+    std::fs::canonicalize(path).map_err(|e| Error::io(crate::error::IoAction::Resolve, path, e))
 }
 
 /// Every instruction file in the working tree, repository-relative: a file or
@@ -173,7 +173,7 @@ pub fn instruction_files(root: &Path, names: &[FileName]) -> Result<Vec<RepoFile
         // An unreadable directory could hide an instruction file every case
         // would then judge without.
         let entry = entry.map_err(|e| Error::Io {
-            action: "find the instruction files in".to_string(),
+            action: crate::error::IoAction::FindInstructionFiles,
             path: root.to_path_buf(),
             reason: e.to_string(),
         })?;
@@ -192,7 +192,8 @@ pub fn instruction_files(root: &Path, names: &[FileName]) -> Result<Vec<RepoFile
 
 /// Resolve today's carried files in the checkout at `root`.
 pub fn resolve(root: &Path, names: &[FileName], today: &Today) -> Result<CarrySet> {
-    let root = std::fs::canonicalize(root).map_err(|e| Error::io("resolve", root, e))?;
+    let root = std::fs::canonicalize(root)
+        .map_err(|e| Error::io(crate::error::IoAction::Resolve, root, e))?;
     let mut set = CarrySet {
         config_names: today
             .config_names
@@ -307,7 +308,7 @@ fn resolve_local(
                 Some(current) => {
                     let how = How::ByReference {
                         config,
-                        reference: reference.to_string(),
+                        reference: reference.clone(),
                     };
                     // Loaded the same way twice (two configs' merged
                     // `plugins:`), it is carried once.
@@ -329,7 +330,7 @@ fn resolve_local(
                     kind: Kind::Plugin,
                     reason: Unreachability::ReferenceLeaves {
                         config,
-                        reference: reference.to_string(),
+                        reference: reference.clone(),
                     },
                 }),
             }
