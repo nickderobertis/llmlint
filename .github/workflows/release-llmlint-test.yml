@@ -166,41 +166,42 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
-  # scripts/install.sh's exact verifier commands against a just-published
-  # archive and its bundle, so a flag or identity drift reddens the release
-  # instead of dropping installs to the checksum root.
+  # scripts/install.sh itself, installing the just-published release with each
+  # verifier it prefers installed alone, so a drift between what this workflow
+  # signs and what the installer checks (flags, issuer, predicate, identity)
+  # reddens the release instead of dropping installs to the checksum root. The
+  # verifier commands live only in install.sh.
   verify-attestation:
     needs: [upload, upload-darwin]
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        verifier: [cosign, sigstore]
     steps:
-      - uses: sigstore/cosign-installer@v3
+      - uses: actions/checkout@v4
+      - if: matrix.verifier == 'cosign'
+        uses: sigstore/cosign-installer@v3
         with:
           cosign-release: v2.4.1
-      - uses: actions/setup-python@v5
+      - if: matrix.verifier == 'sigstore'
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install sigstore==4.3.0
-      - name: Verify a release archive against its Sigstore bundle
+      - if: matrix.verifier == 'sigstore'
+        run: pip install sigstore==4.3.0
+      - name: Install the release through scripts/install.sh
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERIFIER: ${{ matrix.verifier }}
         run: |
-          base="${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu"
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir . \
-            --pattern "${base}.tar.gz" --pattern "${base}.sigstore.json"
-          cosign verify-blob-attestation \
-            --new-bundle-format \
-            --bundle "${base}.sigstore.json" \
-            --type "https://slsa.dev/provenance/v1" \
-            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/release-llmlint-test\.yml@" \
-            "${base}.tar.gz"
-          sigstore verify github \
-            --bundle "${base}.sigstore.json" \
-            --offline \
-            --repository "$GITHUB_REPOSITORY" \
-            "${base}.tar.gz"
-          echo "cosign and sigstore-python verified ${base}.tar.gz."
+          to="$RUNNER_TEMP/bin"
+          said="$(sh scripts/install.sh --package llmlint-test --version "$GITHUB_REF_NAME" --to "$to" 2>&1)" \
+            || { printf '%s\n' "$said"; exit 1; }
+          printf '%s\n' "$said"
+          grep -qF "release workflow (${VERIFIER})." <<<"$said" \
+            || { echo "::error::install.sh installed $GITHUB_REF_NAME without $VERIFIER vouching for it"; exit 1; }
+          "$to/llmlint-test" --version
 
   # crates.io: active when CARGO_REGISTRY_TOKEN is set (`guard`). Waits for the
   # Mac job, never for `upload`, as release.yml's does. The step publishes
