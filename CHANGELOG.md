@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.15](https://github.com/nickderobertis/llmlint/compare/v0.4.14...v0.4.15) - 2026-12-11
+
+### Added
+
+- *(llmlint-test)* test llmlint rules against registered commits ([#283](https://github.com/nickderobertis/llmlint/pull/283))
+
 ## [0.4.14](https://github.com/nickderobertis/llmlint/compare/v0.4.13...v0.4.14) - 2026-12-09
 
 ### Fixed
