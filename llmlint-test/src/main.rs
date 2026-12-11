@@ -13,23 +13,28 @@ fn main() -> ExitCode {
     let (request, format) = Cli::parse().request();
     match request.execute() {
         Ok(response) => {
-            match format {
-                Format::Json => println!(
-                    "{}",
-                    serde_json::to_string_pretty(&response).expect("a response is JSON")
-                ),
-                Format::Human => print!("{}", human(&response)),
+            let rendered = match format {
+                Format::Json => serde_json::to_string_pretty(&response).map(|json| json + "\n"),
+                Format::Human => human(&response),
+            };
+            match rendered {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::from(response.exit_code())
+                }
+                Err(error) => {
+                    eprintln!("llmlint-test: cannot render the result as JSON: {error}");
+                    ExitCode::from(2)
+                }
             }
-            ExitCode::from(response.exit_code())
         }
         Err(error) => {
             if format == Format::Json {
                 if let llmlint_test::Error::Refused(refusal) = &error {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&serde_json::json!({ "refusal": refusal }))
-                            .expect("JSON")
-                    );
+                    match serde_json::to_string_pretty(&serde_json::json!({ "refusal": refusal })) {
+                        Ok(json) => println!("{json}"),
+                        Err(e) => eprintln!("llmlint-test: cannot render the refusal as JSON: {e}"),
+                    }
                 }
             }
             eprintln!("llmlint-test: {error}");
@@ -38,8 +43,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn human(response: &Response) -> String {
-    match response {
+fn human(response: &Response) -> serde_json::Result<String> {
+    Ok(match response {
         Response::Report(report) => report.to_human(),
         Response::Registered(registered) => {
             let mut out = format!(
@@ -55,9 +60,6 @@ fn human(response: &Response) -> String {
             out.push_str("add its expectations under `expect:`\n");
             out
         }
-        Response::Schema(schema) => format!(
-            "{}\n",
-            serde_json::to_string_pretty(schema).expect("a schema is JSON")
-        ),
-    }
+        Response::Schema(schema) => format!("{}\n", serde_json::to_string_pretty(schema)?),
+    })
 }
