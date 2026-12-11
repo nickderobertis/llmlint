@@ -15,10 +15,11 @@
 # a launch that fails leaves no lock. The lock is a hard link to a file that
 # already holds the job's pid, so it is never seen empty, and the job holds it
 # only if it is then the same file (`-ef`), whatever `ln` reported. A lock whose
-# holder is gone is renamed aside before it is judged, so a job can never delete
-# a lock another job has just taken: it puts that one back. Neither `flock` (not
-# shipped with macOS) nor `mkdir` (uutils' reports success when it loses the
-# race) is used. Its log is .dev/setup.log.
+# holder is gone stays in place until one job, the one that links a claim named
+# for that pid, renames its own file over it: no job can take the lock while it
+# is replaced, and none replaces a lock it has not seen name the dead pid since
+# claiming it. Neither `flock` (not shipped with macOS) nor `mkdir` (uutils'
+# reports success when it loses the race) is used. Its log is .dev/setup.log.
 #
 # Escape hatches:
 #   CI / GITHUB_ACTIONS      — do nothing (the runner provisions its own tools).
@@ -43,7 +44,7 @@ _load_tool_env
 readonly LOCK=.dev/provision.lock
 readonly LOG=.dev/setup.log
 readonly MINE=".dev/provision.$$.pid"
-readonly STALE=".dev/provision.$$.stale"
+CLAIM=
 # The job exits 3 when it stops after taking the lock (its log says why), so the
 # hook can tell that from a job that never started.
 FAILED=1
@@ -53,33 +54,34 @@ fail() {
   exit "$FAILED"
 }
 
-# Set HOLDER to the pid in $LOCK, or to nothing when there is no lock. A read
-# that fails while the lock exists is retried: a job may have linked it between
+# Set PID_IN to the pid file $1 holds, or to nothing when there is no $1. A read
+# that fails while the file exists is retried: a job may have linked it between
 # the read and the check.
-read_holder() {
+read_pid() {
   local out
-  HOLDER=
+  PID_IN=
   for _ in 1 2 3; do
-    if out="$(cat -- "$LOCK" 2>&1)"; then
+    if out="$(cat -- "$1" 2>&1)"; then
       case "$out" in
-        '' | *[!0-9]* | 0*) fail "$LOCK holds '$out', not a process id; delete it, then start a new session" ;;
+        '' | *[!0-9]* | 0*) fail "$1 holds '$out', not a process id; delete it, then start a new session" ;;
       esac
-      HOLDER="$out"
+      PID_IN="$out"
       return 0
     fi
-    [ -e "$LOCK" ] || return 0
+    [ -e "$1" ] || return 0
   done
-  fail "cannot read $LOCK ($out); delete it, then start a new session"
+  fail "cannot read $1 ($out); delete it, then start a new session"
 }
 
 held_by_a_live_process() {
-  read_holder
-  [ -n "$HOLDER" ] && kill -0 "$HOLDER" 2>/dev/null
+  read_pid "$LOCK"
+  [ -n "$PID_IN" ] && kill -0 "$PID_IN" 2>/dev/null
 }
 
-# Take $LOCK for this job, or exit 0 when a live process holds it.
+# Take $LOCK for this job, or exit 0 when a live process holds it or is
+# replacing it.
 take_lock() {
-  local why stale moved
+  local why dead
   echo "$$" >"$MINE" || fail "cannot write $MINE; make $ROOT/.dev writable, then run: just setup"
   for _ in 1 2 3; do
     # ln's status is not trusted: the lock is this job's only if it is $MINE.
@@ -87,30 +89,45 @@ take_lock() {
     if [ "$LOCK" -ef "$MINE" ]; then
       return 0
     fi
-    read_holder
-    [ -n "$HOLDER" ] || continue
-    if kill -0 "$HOLDER" 2>/dev/null; then
+    read_pid "$LOCK"
+    [ -n "$PID_IN" ] || continue
+    if kill -0 "$PID_IN" 2>/dev/null; then
       exit 0
     fi
-    stale="$HOLDER"
-    # Only one job can rename the lock away; another that read the same dead
-    # pid finds it gone, or finds the lock a live job took since.
-    why="$(mv -- "$LOCK" "$STALE" 2>&1)" || continue
-    moved="$(cat -- "$STALE")"
-    if [ "$moved" != "$stale" ]; then
-      mv -- "$STALE" "$LOCK"
-      exit 0
+    dead="$PID_IN"
+    CLAIM=".dev/provision.reclaim.$dead"
+    why="$(ln -- "$MINE" "$CLAIM" 2>&1)" || :
+    if [ ! "$CLAIM" -ef "$MINE" ]; then
+      CLAIM=
+      read_pid ".dev/provision.reclaim.$dead"
+      # No claim now: the job that made it has replaced the lock; look again.
+      [ -n "$PID_IN" ] || continue
+      if kill -0 "$PID_IN" 2>/dev/null; then
+        exit 0
+      fi
+      fail ".dev/provision.reclaim.$dead was left by a job that died replacing $LOCK; delete both, then start a new session"
     fi
-    rm -- "$STALE"
+    # The dead holder may have released the lock, and another job taken it,
+    # after it was read. If it still names that pid, nothing but this claim
+    # can change it now.
+    read_pid "$LOCK"
+    if [ "$PID_IN" = "$dead" ]; then
+      mv -- "$MINE" "$LOCK"
+      rm -- "$CLAIM"
+      CLAIM=
+      return 0
+    fi
+    rm -- "$CLAIM"
+    CLAIM=
   done
   fail "cannot take $LOCK ($why); delete it, then run: just setup"
 }
 
 # The detached job.
 provision() {
-  trap 'rm -f -- "$MINE" "$STALE"' EXIT
+  trap 'rm -f -- "$MINE" ${CLAIM:+"$CLAIM"}' EXIT
   take_lock
-  trap 'rm -f -- "$MINE" "$STALE" "$LOCK"' EXIT
+  trap 'rm -f -- "$MINE" "$LOCK"' EXIT
   FAILED=3
   exec >"$LOG" 2>&1 || fail "cannot write $LOG; make $ROOT/.dev writable, then run: just setup"
   if ! _check_ready; then
@@ -159,8 +176,8 @@ if ! held_by_a_live_process; then
   # Return once this job holds the lock or has exited, so no job of this hook
   # is still deciding whether to provision.
   while kill -0 "$job" 2>/dev/null; do
-    read_holder
-    [ "$HOLDER" != "$job" ] || break
+    read_pid "$LOCK"
+    [ "$PID_IN" != "$job" ] || break
     sleep 0.1
   done
   if ! kill -0 "$job" 2>/dev/null; then

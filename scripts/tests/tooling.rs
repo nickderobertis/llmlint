@@ -2342,17 +2342,16 @@ impl SetupHost {
         fs::read_to_string(self.p.path().join(".dev/setup.log")).unwrap_or_default()
     }
 
-    /// Wait for the detached provisioning job to finish. The hook returns only
-    /// once a job holds the lock or its own job has exited, so after it returns
-    /// a missing lock means provisioning is over. The bound only guards against
-    /// a job that hangs.
+    /// Wait for every provisioning job to finish: each removes its own pid file,
+    /// and its holder the lock, as it exits. The bound only guards against a
+    /// job that hangs.
     fn wait_for_provisioning(&self) {
-        let lock = self.p.path().join(".dev/provision.lock");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while lock.exists() {
+        while !self.lock_files().is_empty() {
             assert!(
                 std::time::Instant::now() < deadline,
-                "the provisioning job never finished; calls: {:?}; log: {}",
+                "the provisioning job never finished; files: {:?}; calls: {:?}; log: {}",
+                self.lock_files(),
                 self.calls(),
                 self.log()
             );
@@ -2377,8 +2376,10 @@ impl SetupHost {
 
     /// The files the lock leaves in `.dev/` besides the log and stamp.
     fn lock_files(&self) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(self.p.path().join(".dev"))
-            .unwrap()
+        let Ok(dir) = fs::read_dir(self.p.path().join(".dev")) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = dir
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .filter(|n| n.starts_with("provision"))
             .collect();
@@ -2880,45 +2881,83 @@ fn the_session_hook_replaces_a_lock_its_holder_died_holding() {
 }
 #[cfg(unix)]
 #[test]
-fn two_session_hooks_replacing_one_stale_lock_provision_once() {
+fn a_job_arriving_while_a_stale_lock_is_replaced_cannot_take_it() {
     let host = SetupHost::new();
     let dead = dead_pid();
     fs::create_dir_all(host.p.path().join(".dev")).unwrap();
     fs::write(host.p.path().join(".dev/provision.lock"), dead.to_string()).unwrap();
-    // Both jobs read the dead pid and set out to move the lock aside. The first
-    // to arrive waits for the second, which then waits a second, so it moves
-    // the lock the first has already replaced: it must put that one back.
+    // Two jobs read the dead pid and set out to reclaim the lock. The first to
+    // get there waits for the second, which then waits until the first has a
+    // live lock in place, so it acts on a pid that is no longer the holder.
+    // Whichever job then writes `.dev/provision.lock` over another file stops
+    // there until a third session has started and its hook has returned.
+    let gates = format!(
+        "lock=\"$root/.dev/provision.lock\"\n\
+         claim() {{\n\
+         n=1; until (set -C; : >\"$root/claim-$n\") 2>/dev/null; do n=$((n + 1)); done\n\
+         if [ $n = 1 ]; then\n\
+         for ((k = 0; k < 50; k++)); do [ -e \"$root/claim-2\" ] && break; sleep 0.1; done\n\
+         elif [ $n = 2 ]; then\n\
+         for ((k = 0; k < 100; k++)); do\n\
+         h=\"$(cat \"$lock\" 2>/dev/null)\" && [ -n \"$h\" ] && [ \"$h\" != {dead} ] && break\n\
+         sleep 0.1; done\n\
+         fi\n}}\n\
+         replace() {{\n\
+         : >\"$root/replacing\"\n\
+         for ((k = 0; k < 100; k++)); do [ -e \"$root/third-done\" ] && break; sleep 0.1; done\n}}\n"
+    );
+    host.wrap(
+        "ln",
+        &format!("{gates}case \"$*\" in *provision.reclaim.*) claim ;; esac"),
+    );
     host.wrap(
         "mv",
-        "case \"$*\" in *\"provision.lock \"*)\n\
-         n=1; until (set -C; : >\"$root/move-$n\") 2>/dev/null; do n=$((n + 1)); done\n\
-         if [ $n = 1 ]; then\n\
-         for ((k = 0; k < 50; k++)); do [ -e \"$root/move-2\" ] && break; sleep 0.1; done\n\
-         elif [ $n = 2 ]; then sleep 1; fi ;;\nesac",
+        &format!(
+            "{gates}case \"$*\" in\n\"-- .dev/provision.lock \"*) claim ;;\n\
+             *\" .dev/provision.lock\") replace ;;\nesac"
+        ),
     );
-    let hooks: Vec<_> = (0..2)
-        .map(|_| {
-            host.command("scripts/session-setup.sh", &[])
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap()
-        })
-        .collect();
+    let spawn = || {
+        host.command("scripts/session-setup.sh", &[])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let hooks = [spawn(), spawn()];
+    let replacing = host.p.path().join("replacing");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !replacing.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no job replaced the stale lock; calls: {:?}; log: {}",
+            host.calls(),
+            host.log()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // A third session while the lock is being replaced: it reports the
+    // provisioning under way, and its job must not take the lock.
+    let third = spawn().wait_with_output().unwrap();
+    host.mark("third-done");
+    assert!(third.status.success(), "{third:?}");
+    assert!(
+        String::from_utf8_lossy(&third.stdout).contains("provisioning in the background"),
+        "{third:?}"
+    );
     for hook in hooks {
         let out = hook.wait_with_output().unwrap();
         assert!(out.status.success(), "{out:?}");
     }
     host.wait_for_provisioning();
     assert!(
-        host.p.path().join("move-2").exists(),
-        "both jobs moved a lock"
+        host.p.path().join("claim-2").exists(),
+        "both jobs reclaimed"
     );
     let calls = host.calls();
     let count = |call: &str| calls.iter().filter(|c| c.as_str() == call).count();
     assert_eq!(count("just bootstrap"), 1, "{calls:?}; log: {}", host.log());
     assert_eq!(count("just setup-llmlint"), 1, "{calls:?}");
-    assert!(host.lock_files().is_empty(), "{:?}", host.lock_files());
 }
 #[cfg(unix)]
 #[test]
@@ -3095,16 +3134,56 @@ fn a_job_that_cannot_take_the_lock_names_the_cause_and_leaves_it() {
     );
     assert!(host.lock_files().is_empty(), "{:?}", host.lock_files());
 
-    // A stale lock that cannot be moved aside stays, named with mv's cause.
+    // A stale lock that cannot be replaced stays, named with mv's cause, and
+    // the claim on it is released.
     let host = SetupHost::new();
     host.wrap("mv", "echo \"mv: $*: Operation not permitted\" >&2\nexit 1");
     let out = run_against(&host, &[], |lock| fs::write(lock, &dead).unwrap());
-    assert_did_not_start(&host, &out, "cannot take .dev/provision.lock (mv: ");
+    assert_did_not_start(&host, &out, "Operation not permitted");
     assert_eq!(
         fs::read_to_string(host.p.path().join(".dev/provision.lock")).unwrap(),
         dead
     );
     assert_eq!(host.lock_files(), ["provision.lock"]);
+
+    // A claim on the stale lock left by a job that died is named, never
+    // waited on for ever.
+    let host = SetupHost::new();
+    let dev = host.p.path().join(".dev");
+    let claim = format!("provision.reclaim.{dead}");
+    let out = run_against(&host, &[], |lock| {
+        fs::write(lock, &dead).unwrap();
+        fs::write(dev.join(&claim), &dead).unwrap();
+    });
+    assert_did_not_start(
+        &host,
+        &out,
+        &format!(
+            ".dev/{claim} was left by a job that died replacing .dev/provision.lock; delete both"
+        ),
+    );
+    assert_eq!(host.lock_files(), ["provision.lock", claim.as_str()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_job_leaves_a_stale_lock_to_the_live_job_that_claimed_it() {
+    let host = SetupHost::new();
+    let dead = dead_pid().to_string();
+    let live = std::process::id().to_string();
+    let dev = host.p.path().join(".dev");
+    let claim = dev.join(format!("provision.reclaim.{dead}"));
+    let out = run_against(&host, &["--provision"], |lock| {
+        fs::write(lock, &dead).unwrap();
+        fs::write(&claim, &live).unwrap();
+    });
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(dev.join("provision.lock")).unwrap(),
+        dead
+    );
+    assert_eq!(fs::read_to_string(&claim).unwrap(), live);
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
 }
 #[cfg(unix)]
 #[test]
