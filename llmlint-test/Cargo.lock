@@ -985,6 +985,7 @@ dependencies = [
  "serde",
  "serde-saphyr 3.0.0",
  "serde_json",
+ "serde_path_to_error",
  "tempfile",
  "thiserror",
 ]

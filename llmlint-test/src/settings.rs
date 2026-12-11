@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::error::{Error, Result};
-use crate::names::{RepoDir, RepoFile};
+use crate::names::{FileName, NonBlank, RepoDir, RepoFile, WarningKey};
 
 /// The prefix every setting's environment variable starts with.
 pub const ENV_PREFIX: &str = "LLMLINT_TEST_";
@@ -59,7 +59,7 @@ pub struct Settings {
     /// `instruction-not-placed:docs/AGENTS.md`): an acknowledged warning is
     /// reported as such and fails nothing, even under `--deny-warnings`.
     #[serde(default)]
-    pub acknowledge: Vec<String>,
+    pub acknowledge: Vec<WarningKey>,
 }
 
 /// The llmlint each case runs.
@@ -68,7 +68,7 @@ pub struct Settings {
 pub struct LlmlintSettings {
     /// The llmlint binary: a path, or a name looked up on PATH.
     #[serde(default = "default_llmlint_bin")]
-    pub bin: String,
+    pub bin: NonBlank,
     /// Extra `llmlint lint` arguments, such as `--rationales`. One that would
     /// change the judged diff (`--diff`, `--diff-base`, FILES), the config
     /// discovery (`--config`, `--cwd`) or the report (`--format`,
@@ -83,13 +83,13 @@ pub struct LlmlintSettings {
 pub struct JudgeSettings {
     /// The oneharness binary: a path, or a name looked up on PATH.
     #[serde(default = "default_oneharness_bin")]
-    pub oneharness_bin: String,
+    pub oneharness_bin: NonBlank,
     /// The harness oneharness runs the judge on; `null` lets oneharness choose.
     #[serde(default = "default_harness")]
-    pub harness: Option<String>,
+    pub harness: Option<NonBlank>,
     /// The judge's model; `null` lets the harness choose.
     #[serde(default)]
-    pub model: Option<String>,
+    pub model: Option<NonBlank>,
     /// Seconds one judge call may take (at least 1).
     #[serde(default = "default_timeout")]
     pub timeout_secs: NonZeroU64,
@@ -102,7 +102,7 @@ pub struct InstructionSettings {
     /// The file names that are instruction files, found in every directory of
     /// the working tree that git does not ignore.
     #[serde(default = "default_names")]
-    pub names: Vec<String>,
+    pub names: Vec<FileName>,
     /// A current file (repository-relative, `/`-separated) mapped to the
     /// historical directory it is placed in (`""` or `.` for the root),
     /// overriding where moves would place it.
@@ -119,20 +119,23 @@ fn default_cases() -> Vec<String> {
 fn default_max_parallel() -> NonZeroUsize {
     NonZeroUsize::new(4).expect("4 is not zero")
 }
-fn default_llmlint_bin() -> String {
-    "llmlint".to_string()
+fn default_llmlint_bin() -> NonBlank {
+    NonBlank::try_from("llmlint").expect("not blank")
 }
-fn default_oneharness_bin() -> String {
-    "oneharness".to_string()
+fn default_oneharness_bin() -> NonBlank {
+    NonBlank::try_from("oneharness").expect("not blank")
 }
-fn default_harness() -> Option<String> {
-    Some("claude-code".to_string())
+fn default_harness() -> Option<NonBlank> {
+    Some(NonBlank::try_from("claude-code").expect("not blank"))
 }
 fn default_timeout() -> NonZeroU64 {
     NonZeroU64::new(300).expect("300 is not zero")
 }
-fn default_names() -> Vec<String> {
-    vec!["AGENTS.md".to_string(), "CLAUDE.md".to_string()]
+fn default_names() -> Vec<FileName> {
+    ["AGENTS.md", "CLAUDE.md"]
+        .into_iter()
+        .map(|name| FileName::try_from(name).expect("a file name"))
+        .collect()
 }
 
 impl Default for Settings {
@@ -288,8 +291,18 @@ fn nested(path: &str, value: Value) -> Value {
         .fold(value, |value, key| json!({ key: value }))
 }
 
-fn typed(value: &Value) -> std::result::Result<Settings, String> {
-    serde_json::from_value(value.clone()).map_err(|e| e.to_string())
+/// The settings `value` holds, or why not, naming the setting at fault
+/// (`instructions.names[0]: ...`) unless it is `assigned`, the setting the
+/// layer just set, which the error already names.
+fn typed(value: &Value, assigned: Option<&str>) -> std::result::Result<Settings, String> {
+    serde_path_to_error::deserialize(value.clone()).map_err(|e| {
+        let path = e.path().to_string();
+        if path == "." || Some(path.as_str()) == assigned {
+            e.inner().to_string()
+        } else {
+            format!("{path}: {}", e.inner())
+        }
+    })
 }
 
 /// Resolve the settings from their layers: the default, `file`, the
@@ -333,7 +346,7 @@ pub fn resolve(
             }
         }
         merge(&mut value, layer);
-        typed(&value).map_err(|reason| Error::File {
+        typed(&value, None).map_err(|reason| Error::File {
             path: path.to_path_buf(),
             reason,
         })?;
@@ -349,7 +362,7 @@ pub fn resolve(
             reason,
         })?;
         merge(&mut value, nested(path, parsed));
-        typed(&value).map_err(|reason| Error::Setting {
+        typed(&value, Some(path)).map_err(|reason| Error::Setting {
             setting: format!("{name} ({path})"),
             reason,
         })?;
@@ -372,13 +385,13 @@ pub fn resolve(
             reason,
         })?;
         merge(&mut value, nested(path, parsed));
-        typed(&value).map_err(|reason| Error::Setting {
+        typed(&value, Some(path)).map_err(|reason| Error::Setting {
             setting: path.to_string(),
             reason,
         })?;
     }
 
-    let settings = typed(&value).map_err(|reason| Error::Setting {
+    let settings = typed(&value, None).map_err(|reason| Error::Setting {
         setting: "settings".to_string(),
         reason,
     })?;
@@ -387,9 +400,9 @@ pub fn resolve(
 }
 
 /// `llmlint lint` options that take a value, so the token after one is its
-/// value, not a FILES argument. The e2e suite holds this and
-/// [`REFUSED_FLAGS`] to the built llmlint's `lint --help`: every option there
-/// that takes a value is in one of them, and every entry is an option there.
+/// value, not a FILES argument. The e2e suite holds this, [`FLAG_OPTIONS`] and
+/// [`REFUSED_FLAGS`] to the built llmlint's `lint --help`: together they are
+/// exactly its options, and each entry here takes a value there.
 pub const VALUE_FLAGS: &[&str] = &[
     "--exclude",
     "--oneharness-config",
@@ -407,6 +420,16 @@ pub const VALUE_FLAGS: &[&str] = &[
     "--label",
 ];
 
+/// `llmlint lint` options that take no value and that `llmlint.args` may pass.
+pub const FLAG_OPTIONS: &[&str] = &[
+    "--rationales",
+    "--no-rationales",
+    "--verbose",
+    "-v",
+    "--no-history",
+    "--no-ignore-check",
+];
+
 /// `llmlint lint` options llmlint-test sets itself, and what each would change.
 pub const REFUSED_FLAGS: &[(&str, &str)] = &[
     ("--diff", "the judged diff"),
@@ -417,6 +440,8 @@ pub const REFUSED_FLAGS: &[(&str, &str)] = &[
     ("--format", "the report format"),
     ("--unknown-rule-ignores", "the report's warnings"),
     ("--plan-only", "the report"),
+    ("--help", "the report"),
+    ("-h", "the report"),
 ];
 
 impl Settings {
@@ -428,64 +453,95 @@ impl Settings {
                 reason: format!("{glob:?}: {e}"),
             })?;
         }
-        for name in &self.instructions.names {
-            if name.trim().is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
-                return Err(Error::Setting {
-                    setting: "instructions.names".to_string(),
-                    reason: format!(
-                        "{name:?} is not a file name; each entry names an instruction file \
-                         found in a directory, such as `AGENTS.md`"
-                    ),
-                });
-            }
-        }
         refuse_args(&self.llmlint.args)
     }
 
     /// Whether `llmlint.args` turn rationales on (`Some(true)`) or off
     /// (`Some(false)`) for the run; the last of `--rationales` and
     /// `--no-rationales` wins, as in llmlint.
+    /// An option's value (`--model --rationales`) is never read as one.
     pub fn args_rationales(&self) -> Option<bool> {
-        self.llmlint
-            .args
-            .iter()
-            .rev()
-            .find_map(|arg| match arg.as_str() {
-                "--rationales" => Some(true),
-                "--no-rationales" => Some(false),
-                _ => None,
-            })
+        let mut found = None;
+        let mut tokens = self.llmlint.args.iter();
+        while let Some(token) = tokens.next() {
+            match token.as_str() {
+                "--rationales" => found = Some(true),
+                "--no-rationales" => found = Some(false),
+                valued if VALUE_FLAGS.contains(&valued) => {
+                    tokens.next();
+                }
+                _ => {}
+            }
+        }
+        found
     }
 }
 
 /// Refuse an `llmlint.args` entry that would change the judged diff, its base,
-/// the config discovery or the report, naming it.
+/// the config discovery or the report, naming it, and any entry that is not a
+/// `lint` option llmlint-test knows. Each argument is read as clap reads it:
+/// `--name value` or `--name=value` for a long option, and a cluster of short
+/// options (`-vv`, `-vcx.yml`, `-c=x.yml`) one letter at a time, so no
+/// spelling of a refused option gets through.
 pub fn refuse_args(args: &[String]) -> Result<()> {
+    let refuse = |reason: String| Error::Setting {
+        setting: "llmlint.args".to_string(),
+        reason,
+    };
+    let refused = |token: &str, name: &str| {
+        REFUSED_FLAGS
+            .iter()
+            .find(|(flag, _)| *flag == name)
+            .map(|(_, changes)| {
+                refuse(format!(
+                    "`{token}` would change {changes}, which llmlint-test sets itself; remove it"
+                ))
+            })
+    };
     let mut tokens = args.iter();
     while let Some(token) = tokens.next() {
-        let flag = token
-            .split_once('=')
-            .map_or(token.as_str(), |(flag, _)| flag);
-        if let Some((_, changes)) = REFUSED_FLAGS.iter().find(|(name, _)| *name == flag) {
-            return Err(Error::Setting {
-                setting: "llmlint.args".to_string(),
-                reason: format!(
-                    "`{token}` would change {changes}, which llmlint-test sets itself; remove it"
-                ),
-            });
+        if token == "--" || !token.starts_with('-') || token == "-" {
+            return Err(refuse(format!(
+                "`{token}` names FILES, which would change the judged diff; llmlint-test \
+                 judges exactly the commit's change, so remove it"
+            )));
         }
-        if VALUE_FLAGS.contains(&flag) {
-            if !token.contains('=') {
-                tokens.next();
+        if let Some(long) = token.strip_prefix("--") {
+            let (name, attached) = match long.split_once('=') {
+                Some((name, _)) => (format!("--{name}"), true),
+                None => (token.clone(), false),
+            };
+            if let Some(err) = refused(token, &name) {
+                return Err(err);
             }
-        } else if token == "--" || !token.starts_with('-') {
-            return Err(Error::Setting {
-                setting: "llmlint.args".to_string(),
-                reason: format!(
-                    "`{token}` names FILES, which would change the judged diff; llmlint-test \
-                     judges exactly the commit's change, so remove it"
-                ),
-            });
+            if VALUE_FLAGS.contains(&name.as_str()) {
+                if !attached && tokens.next().is_none() {
+                    return Err(refuse(format!("`{token}` needs a value")));
+                }
+            } else if FLAG_OPTIONS.contains(&name.as_str()) {
+                if attached {
+                    return Err(refuse(format!("`{token}`: `{name}` takes no value")));
+                }
+            } else {
+                return Err(refuse(format!(
+                    "`{token}` is not an `llmlint lint` option llmlint-test passes on"
+                )));
+            }
+            continue;
+        }
+        // A cluster of short options, read a letter at a time as clap reads it.
+        // The only short option taking a value, `-c`, is refused, so every
+        // letter before it is a flag and the cluster stops there.
+        for letter in token[1..].chars() {
+            let name = format!("-{letter}");
+            if let Some(err) = refused(token, &name) {
+                return Err(err);
+            }
+            if !FLAG_OPTIONS.contains(&name.as_str()) {
+                return Err(refuse(format!(
+                    "`{token}`: `{name}` is not an `llmlint lint` option llmlint-test passes on"
+                )));
+            }
         }
     }
     Ok(())
@@ -532,7 +588,11 @@ mod tests {
                 json!({"x/AGENTS.md": "c"}),
             ],
             "instructions.ignore" => [json!(["a/**"]), json!(["b/**"]), json!(["c/**"])],
-            "acknowledge" => [json!(["k:a"]), json!(["k:b"]), json!(["k:c"])],
+            "acknowledge" => [
+                json!(["config-changed:a"]),
+                json!(["config-changed:b"]),
+                json!(["config-changed:c"]),
+            ],
             other => panic!("no test values for the setting `{other}`: add them here"),
         }
     }
@@ -619,7 +679,7 @@ mod tests {
         let settings = resolve(None, &env, &["judge.timeout_secs=9".to_string()]).unwrap();
         assert_eq!(settings.judge.model.as_deref(), Some("m"));
         assert_eq!(settings.judge.timeout_secs.get(), 9);
-        assert_eq!(settings.judge.oneharness_bin, "oneharness");
+        assert_eq!(&*settings.judge.oneharness_bin, "oneharness");
     }
 
     #[test]
@@ -681,6 +741,18 @@ mod tests {
             ("`--cwd`", vec!["--cwd", "x"]),
             ("`--format`", vec!["--format", "human"]),
             ("`src/a.rs`", vec!["--rationales", "src/a.rs"]),
+            ("`-cother.yml`", vec!["-cother.yml"]),
+            ("`-c=other.yml`", vec!["-c=other.yml"]),
+            ("`-vc`", vec!["-vc", "other.yml"]),
+            ("`-vvcother.yml`", vec!["-vvcother.yml"]),
+            ("`-h`", vec!["-h"]),
+            ("`--config=x.yml`", vec!["--config=x.yml"]),
+            ("`--diff=git`", vec!["--diff=git"]),
+            ("`--confi`", vec!["--confi", "x.yml"]),
+            ("`-x`", vec!["-x"]),
+            ("`--rationales=yes`", vec!["--rationales=yes"]),
+            ("`--model`", vec!["--model"]),
+            ("`-`", vec!["-"]),
         ]);
         for (named, args) in refused {
             let args: Vec<String> = args.into_iter().map(String::from).collect();
@@ -694,8 +766,10 @@ mod tests {
             "opus",
             "--rule=r",
             "-v",
+            "-vv",
             "--exclude",
             "x/**",
+            "--no-ignore-check",
         ]
         .into_iter()
         .map(String::from)
@@ -703,11 +777,23 @@ mod tests {
         refuse_args(&ok).unwrap();
         let settings = Settings {
             llmlint: LlmlintSettings {
-                bin: "llmlint".into(),
+                bin: NonBlank::try_from("llmlint").unwrap(),
                 args: ok,
             },
             ..Settings::default()
         };
         assert_eq!(settings.args_rationales(), Some(true));
+        let valued = Settings {
+            llmlint: LlmlintSettings {
+                bin: NonBlank::try_from("llmlint").unwrap(),
+                args: vec![
+                    "--no-rationales".into(),
+                    "--model".into(),
+                    "--rationales".into(),
+                ],
+            },
+            ..Settings::default()
+        };
+        assert_eq!(valued.args_rationales(), Some(false));
     }
 }

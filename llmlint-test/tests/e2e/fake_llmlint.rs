@@ -18,6 +18,10 @@
 //! - `fingerprint-malformed`: `oneharness_config_files` is a string.
 //! - `fingerprint-relative`: it names a oneharness config file by a relative
 //!   path.
+//! - `local-files-relative`: `config --sources` names its first local file by
+//!   a relative path.
+//! - `rules-bad-name`: the lint report's first rule has a name no llmlint
+//!   config could declare.
 //! - `lint-exit-3`: `lint` prints its report but exits 3, as a run cut short
 //!   after writing it would.
 
@@ -79,6 +83,26 @@ fn main() -> ExitCode {
             map.remove(key);
             if let Some(value) = replacement {
                 map.insert(key.to_string(), value);
+            }
+            stdout = serde_json::to_vec(&Value::Object(map)).expect("JSON");
+        }
+    }
+    if lacks == "local-files-relative" && first == "config" {
+        if let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&stdout) {
+            if let Some(Value::Array(files)) = map.get_mut("local_files") {
+                if let Some(Value::Object(file)) = files.first_mut() {
+                    file.insert("path".into(), Value::String("llmlint.yml".into()));
+                }
+            }
+            stdout = serde_json::to_vec(&Value::Object(map)).expect("JSON");
+        }
+    }
+    if lacks == "rules-bad-name" && first == "lint" {
+        if let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&stdout) {
+            if let Some(Value::Array(rules)) = map.get_mut("rules") {
+                if let Some(Value::Object(rule)) = rules.first_mut() {
+                    rule.insert("name".into(), Value::String("not a rule".into()));
+                }
             }
             stdout = serde_json::to_vec(&Value::Object(map)).expect("JSON");
         }

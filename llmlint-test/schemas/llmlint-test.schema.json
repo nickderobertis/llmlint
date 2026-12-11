@@ -59,7 +59,8 @@
       "description": "Warning keys accepted for every case (such as\n`instruction-not-placed:docs/AGENTS.md`): an acknowledged warning is\nreported as such and fails nothing, even under `--deny-warnings`.",
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "string",
+        "pattern": "^(instruction-not-placed|carried-not-placed|config-changed|unknown-rule-ignore):.*\\S"
       },
       "default": []
     }
@@ -73,6 +74,8 @@
         "bin": {
           "description": "The llmlint binary: a path, or a name looked up on PATH.",
           "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
           "default": "llmlint"
         },
         "args": {
@@ -93,6 +96,8 @@
         "oneharness_bin": {
           "description": "The oneharness binary: a path, or a name looked up on PATH.",
           "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
           "default": "oneharness"
         },
         "harness": {
@@ -101,6 +106,8 @@
             "string",
             "null"
           ],
+          "minLength": 1,
+          "pattern": "\\S",
           "default": "claude-code"
         },
         "model": {
@@ -109,6 +116,8 @@
             "string",
             "null"
           ],
+          "minLength": 1,
+          "pattern": "\\S",
           "default": null
         },
         "timeout_secs": {
@@ -129,7 +138,9 @@
           "description": "The file names that are instruction files, found in every directory of\nthe working tree that git does not ignore.",
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!\\.{1,2}$)[^/\\\\]*\\S[^/\\\\]*$"
           },
           "default": [
             "AGENTS.md",

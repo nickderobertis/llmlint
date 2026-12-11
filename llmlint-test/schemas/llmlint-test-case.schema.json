@@ -53,7 +53,9 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "minLength": 1,
+          "pattern": "\\S"
         },
         "instructions": {
           "description": "Additions to the settings' `instructions.map` and `instructions.ignore`\nfor this case alone.",
@@ -63,7 +65,8 @@
           "description": "Warning keys accepted for this case alone.",
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^(instruction-not-placed|carried-not-placed|config-changed|unknown-rule-ignore):.*\\S"
           }
         },
         "expect": {
@@ -108,7 +111,8 @@
       "properties": {
         "rule": {
           "description": "The rule, as today's configs name it.",
-          "type": "string"
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
         },
         "result": {
           "description": "The rule was judged and passed or failed. A rule that was not judged\nfails this expectation.",

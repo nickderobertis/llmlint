@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::carry::{Carried, CarrySet, How, Kind};
 use crate::error::{Error, Result};
-use crate::names::{RepoDir, RepoFile};
+use crate::names::{FileName, RepoDir, RepoFile, WarningKind};
 use crate::repo::{slash, touched, Repo};
 
 /// Something a case's preparation noticed. A warning fails the case under
@@ -33,10 +33,10 @@ pub struct Note {
 /// Where one carried file was placed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct Placement {
-    /// Its current path, repository-relative.
-    pub current: String,
-    /// Where it sits in the judged tree, repository-relative.
-    pub at: String,
+    /// Its current path.
+    pub current: RepoFile,
+    /// Where it sits in the judged tree.
+    pub at: RepoFile,
     /// What it is.
     pub kind: Kind,
 }
@@ -45,7 +45,7 @@ pub struct Placement {
 #[derive(Debug, Clone, Default)]
 pub struct Rules {
     /// The instruction file names.
-    pub names: Vec<String>,
+    pub names: Vec<FileName>,
     /// Current file -> historical directory.
     pub map: BTreeMap<RepoFile, RepoDir>,
     /// Current files never carried.
@@ -68,16 +68,16 @@ pub struct Plan {
     /// Notices.
     pub notices: Vec<Note>,
     /// Paths the commit changes whose change is left out of the judged tree.
-    pub exclude: BTreeSet<String>,
+    pub exclude: BTreeSet<RepoFile>,
     /// Every path the commit changes.
-    pub changed: BTreeSet<String>,
+    pub changed: BTreeSet<RepoFile>,
     /// Commits walked following moves.
     pub commits_walked: usize,
     /// Seconds spent following moves.
     pub follow_secs: f64,
-    sources: HashMap<String, PathBuf>,
+    sources: HashMap<RepoFile, PathBuf>,
     /// The config file names whose historical files the judged tree drops.
-    config_names: BTreeSet<String>,
+    config_names: BTreeSet<FileName>,
 }
 
 /// `dir/name`, or `name` at the root.
@@ -89,6 +89,12 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
+/// The file `name` in the repository directory `dir`; `name` is a carried
+/// file's own name, so it is never empty, `.` or `..`.
+fn file_in(dir: &str, name: &str) -> RepoFile {
+    RepoFile::try_from(join(dir, name)).expect("a directory and a file's name join to a file")
+}
+
 /// The directory of a repository-relative path (`""` at the root).
 fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(dir, _)| dir)
@@ -98,8 +104,9 @@ fn base_name(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
-/// `dir/reference` collapsed lexically, or `None` when it leaves the root.
-fn resolve_reference(dir: &str, reference: &str) -> Option<String> {
+/// `dir/reference` collapsed lexically, or `None` when it leaves the root or
+/// names no file.
+fn resolve_reference(dir: &str, reference: &str) -> Option<RepoFile> {
     let reference = reference.replace('\\', "/");
     let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
     for part in reference.split('/') {
@@ -111,7 +118,7 @@ fn resolve_reference(dir: &str, reference: &str) -> Option<String> {
             other => parts.push(other),
         }
     }
-    Some(parts.join("/"))
+    RepoFile::try_from(parts.join("/")).ok()
 }
 
 /// The historical directories (in the commit's tree) the tracked files of
@@ -229,10 +236,10 @@ fn follow(
     Ok(out)
 }
 
-fn warning_key(kind: Kind) -> &'static str {
+fn not_placed_kind(kind: Kind) -> WarningKind {
     match kind {
-        Kind::Instruction => "instruction-not-placed",
-        _ => "carried-not-placed",
+        Kind::Instruction => WarningKind::InstructionNotPlaced,
+        _ => WarningKind::CarriedNotPlaced,
     }
 }
 
@@ -249,19 +256,24 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
     let mut plan = Plan::default();
     let base = commit.parents.first();
     for change in repo.changes(base, &commit.id)?.iter() {
-        plan.changed.extend(touched(change));
+        let files = touched(change).map_err(|reason| Error::Repository {
+            repo: repo.root.clone(),
+            reason,
+        })?;
+        plan.changed.extend(files);
     }
 
     for unreachable in &carry.unreachable {
-        if rules.ignored(&unreachable.path) {
+        let path = slash(&unreachable.path);
+        if rules.ignored(&path) {
             continue;
         }
         plan.warnings.push(Note {
-            key: format!("carried-not-placed:{}", unreachable.path),
+            key: WarningKind::CarriedNotPlaced.key(&path).to_string(),
             message: format!(
                 "{} {} is not carried: {}",
                 unreachable.kind.noun(),
-                unreachable.path,
+                path,
                 unreachable.reason
             ),
         });
@@ -274,20 +286,18 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
         .collect();
     let dirs: BTreeSet<String> = wanted
         .iter()
-        .filter(|file| {
-            file.how == How::ByDirectory && !rules.map.contains_key(file.current.as_str())
-        })
+        .filter(|file| file.how == How::ByDirectory && !rules.map.contains_key(&file.current))
         .map(|file| parent(&file.current).to_string())
         .filter(|dir| !dir.is_empty())
         .collect();
     let history = follow(repo, commit, &dirs, &mut plan)?;
 
     // Current path -> where it went, for configs a reference resolves from.
-    let mut placed: HashMap<String, String> = HashMap::new();
-    let mut taken: HashMap<String, String> = HashMap::new();
+    let mut placed: HashMap<RepoFile, RepoFile> = HashMap::new();
+    let mut taken: HashMap<RepoFile, RepoFile> = HashMap::new();
     let mut not_placed = |plan: &mut Plan, file: &Carried, why: String| {
         plan.warnings.push(Note {
-            key: format!("{}:{}", warning_key(file.kind), file.current),
+            key: not_placed_kind(file.kind).key(&file.current).to_string(),
             message: format!(
                 "{} {} is not carried: {why}.{} Map it to a historical directory with \
                  instructions.map, or leave it out with instructions.ignore.",
@@ -299,8 +309,8 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
     };
 
     for file in &wanted {
-        let at = if let Some(dir) = rules.map.get(file.current.as_str()) {
-            Some(join(dir, base_name(&file.current)))
+        let at = if let Some(dir) = rules.map.get(&file.current) {
+            Some(file_in(dir, base_name(&file.current)))
         } else {
             match &file.how {
                 How::Fixed => Some(file.current.clone()),
@@ -313,7 +323,7 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
                         match found.len() {
                             1 => {
                                 let historical = found.into_iter().next().expect("one");
-                                Some(join(&historical, base_name(&file.current)))
+                                Some(file_in(&historical, base_name(&file.current)))
                             }
                             0 => {
                                 not_placed(
@@ -362,16 +372,14 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
     // A file configs name by relative paths goes where those paths lead from
     // the configs' places, once each naming config is settled (a rules file a
     // rules file loads waits for its loader); it must lead to one place.
-    let mut pending: BTreeMap<String, Vec<&Carried>> = BTreeMap::new();
+    let mut pending: BTreeMap<RepoFile, Vec<&Carried>> = BTreeMap::new();
     for file in &wanted {
-        if matches!(file.how, How::ByReference { .. })
-            && !rules.map.contains_key(file.current.as_str())
-        {
+        if matches!(file.how, How::ByReference { .. }) && !rules.map.contains_key(&file.current) {
             pending.entry(file.current.clone()).or_default().push(file);
         }
     }
     loop {
-        let ready: Vec<String> = pending
+        let ready: Vec<RepoFile> = pending
             .iter()
             .filter(|(_, refs)| {
                 refs.iter().all(|file| match &file.how {
@@ -386,7 +394,7 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
         }
         for current in ready {
             let refs = pending.remove(&current).expect("ready is pending");
-            let mut targets: BTreeSet<Option<String>> = BTreeSet::new();
+            let mut targets: BTreeSet<Option<RepoFile>> = BTreeSet::new();
             let mut unplaced: BTreeSet<&str> = BTreeSet::new();
             for file in &refs {
                 if let How::ByReference { config, reference } = &file.how {
@@ -428,7 +436,7 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
                 );
                 continue;
             }
-            let targets: Vec<String> = targets.into_iter().flatten().collect();
+            let targets: Vec<RepoFile> = targets.into_iter().flatten().collect();
             if targets.len() > 1 {
                 not_placed(
                     &mut plan,
@@ -436,7 +444,11 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
                     format!(
                         "the configs naming it were placed apart, so it would belong at \
                          several places ({})",
-                        targets.join(", ")
+                        targets
+                            .iter()
+                            .map(|t| t.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     ),
                 );
                 continue;
@@ -454,21 +466,18 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
     }
 
     // What the commit changes among the judged tree's carried kinds.
-    let instruction_names: BTreeSet<&str> = rules.names.iter().map(String::as_str).collect();
+    let instruction_names: BTreeSet<&str> = rules.names.iter().map(|name| &**name).collect();
     plan.config_names = carry.config_names.iter().cloned().collect();
     let config_names = plan.config_names.clone();
-    let placed_at: BTreeMap<String, Kind> = plan
-        .placements
-        .iter()
-        .map(|p| (p.at.clone(), p.kind))
-        .collect();
+    let placed_at: BTreeMap<&str, Kind> =
+        plan.placements.iter().map(|p| (&*p.at, p.kind)).collect();
     for path in plan.changed.clone() {
         let name = base_name(&path);
-        if let Some(kind) = placed_at.get(&path) {
+        if let Some(kind) = placed_at.get(&*path) {
             if *kind != Kind::Instruction {
                 plan.exclude.insert(path.clone());
                 plan.warnings.push(Note {
-                    key: format!("config-changed:{path}"),
+                    key: WarningKind::ConfigChanged.key(&path).to_string(),
                     message: format!(
                         "commit {} changes {path}, where today's {} is placed; the rules under \
                          test are today's, so it stays at today's version and the commit's \
@@ -481,7 +490,7 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
         } else if config_names.contains(name) {
             plan.exclude.insert(path.clone());
             plan.warnings.push(Note {
-                key: format!("config-changed:{path}"),
+                key: WarningKind::ConfigChanged.key(&path).to_string(),
                 message: format!(
                     "commit {} changes {path}, a config today's checkout does not carry there; \
                      the rules under test are today's, so it is left out of the judged tree and \
@@ -505,16 +514,16 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
     // An instruction file the commit changes keeps the commit's version.
     let changed = plan.changed.clone();
     plan.placements
-        .retain(|p| !(p.kind == Kind::Instruction && changed.contains(&p.at)));
+        .retain(|p| !(p.kind == Kind::Instruction && changed.contains(&*p.at)));
     Ok(plan)
 }
 
 fn place_one(
     plan: &mut Plan,
-    placed: &mut HashMap<String, String>,
-    taken: &mut HashMap<String, String>,
+    placed: &mut HashMap<RepoFile, RepoFile>,
+    taken: &mut HashMap<RepoFile, RepoFile>,
     file: &Carried,
-    at: String,
+    at: RepoFile,
     not_placed: &mut impl FnMut(&mut Plan, &Carried, String),
 ) {
     if let Some(other) = taken.get(&at) {
@@ -637,12 +646,12 @@ pub fn apply(
 ) -> Result<Applied> {
     let started = Instant::now();
     let tree = snapshot.path().to_path_buf();
-    let instruction_names: BTreeSet<&str> = rules.names.iter().map(String::as_str).collect();
+    let instruction_names: BTreeSet<&str> = rules.names.iter().map(|name| &**name).collect();
     for path in tree_files(&tree)? {
         let name = base_name(&path);
         let config_kind = plan.config_names.contains(name);
         let instruction = instruction_names.contains(name);
-        let keep = instruction && plan.changed.contains(&path);
+        let keep = instruction && plan.changed.contains(path.as_str());
         if (config_kind || instruction) && !keep {
             let full = tree.join(&path);
             std::fs::remove_file(&full).map_err(|e| Error::io("remove", &full, e))?;
@@ -662,7 +671,7 @@ pub fn apply(
         .changed
         .iter()
         .filter(|path| !plan.exclude.contains(*path))
-        .map(PathBuf::from)
+        .map(|path| PathBuf::from(&**path))
         .collect();
     if !restore.is_empty() {
         snapshot.restore_paths(&commit.id, &restore).map_err(lift)?;
@@ -679,16 +688,15 @@ mod tests {
 
     #[test]
     fn a_reference_resolves_from_its_config_and_never_leaves_the_root() {
+        let file = |path: &str| Some(RepoFile::try_from(path).unwrap());
         assert_eq!(
             resolve_reference("svc", "../rules/a.yml"),
-            Some("rules/a.yml".into())
+            file("rules/a.yml")
         );
-        assert_eq!(resolve_reference("", "./a.yml"), Some("a.yml".into()));
-        assert_eq!(
-            resolve_reference("a/b", "c/./d.yml"),
-            Some("a/b/c/d.yml".into())
-        );
+        assert_eq!(resolve_reference("", "./a.yml"), file("a.yml"));
+        assert_eq!(resolve_reference("a/b", "c/./d.yml"), file("a/b/c/d.yml"));
         assert_eq!(resolve_reference("", "../a.yml"), None);
+        assert_eq!(resolve_reference("svc", ".."), None);
     }
 
     #[test]

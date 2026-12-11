@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cases::Ask;
 use crate::llmlint::LintOutcome;
-use crate::names::{CaseName, CommitId};
+use crate::names::{CaseName, CommitId, RuleName};
 use crate::place::{Note, Placement};
 use crate::validate::Refusal;
 
@@ -72,7 +72,7 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ExpectationReport {
     /// The rule.
-    pub rule: String,
+    pub rule: RuleName,
     /// What was expected, as the case file writes it (`{"result": "fail"}`).
     pub expected: Ask,
     /// Whether it held.

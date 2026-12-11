@@ -8,7 +8,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::names::{CaseName, CommitId, ExpectationText, RepoDir, RepoFile};
+use crate::names::{
+    CaseName, CommitId, ExpectationText, NonBlank, RepoDir, RepoFile, RuleName, WarningKey,
+};
 
 /// The case-file format's version.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -44,14 +46,14 @@ pub struct Case {
     /// The commit's subject line, as registered. Optional; used only to name a
     /// likely counterpart when the commit has left the checkout's history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subject: Option<String>,
+    pub subject: Option<NonBlank>,
     /// Additions to the settings' `instructions.map` and `instructions.ignore`
     /// for this case alone.
     #[serde(default, skip_serializing_if = "CaseInstructions::is_empty")]
     pub instructions: CaseInstructions,
     /// Warning keys accepted for this case alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub acknowledge: Vec<String>,
+    pub acknowledge: Vec<WarningKey>,
     /// What each rule should say about the commit's change.
     #[serde(default)]
     pub expect: Vec<Expectation>,
@@ -80,7 +82,7 @@ impl CaseInstructions {
 #[serde(try_from = "RawExpectation", into = "RawExpectation")]
 pub struct Expectation {
     /// The rule, as today's configs name it.
-    pub rule: String,
+    pub rule: RuleName,
     /// What it asks.
     pub ask: Ask,
 }
@@ -97,7 +99,7 @@ pub struct Expectation {
 #[schemars(rename = "Expectation")]
 struct RawExpectation {
     /// The rule, as today's configs name it.
-    rule: String,
+    rule: RuleName,
     /// The rule was judged and passed or failed. A rule that was not judged
     /// fails this expectation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -368,7 +370,7 @@ mod tests {
             name: CaseName::try_from(name).unwrap(),
             commit: CommitId::try_from("a".repeat(40)).unwrap(),
             base: Some(CommitId::try_from("b".repeat(40)).unwrap()),
-            subject: Some("feat: x".to_string()),
+            subject: Some(NonBlank::try_from("feat: x").unwrap()),
             instructions: CaseInstructions::default(),
             acknowledge: Vec::new(),
             expect: Vec::new(),
@@ -407,7 +409,7 @@ mod tests {
             Ask::Rationale(ExpectationText::try_from("names the query").unwrap()),
         ] {
             written.expect.push(Expectation {
-                rule: "r".to_string(),
+                rule: RuleName::try_from("r").unwrap(),
                 ask,
             });
         }
@@ -445,6 +447,10 @@ mod tests {
             ),
             ("expect: [{rule: r, rationale: ' '}]", "empty"),
             ("expect: [{rule: r, result: maybe}]", "maybe"),
+            (
+                "expect: [{rule: no-raw-sql, result: pass}]",
+                "not a rule name",
+            ),
         ];
         for (line, says) in bad {
             let mut fields = format!("    commit: {}\n    base: null\n", "a".repeat(40));

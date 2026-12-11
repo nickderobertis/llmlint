@@ -2,6 +2,8 @@
 //! config or the environment names, for an added file, a root commit, and
 //! never a carried file.
 
+use serde_json::json;
+
 use super::basics::two_commits;
 use crate::support::*;
 
@@ -62,6 +64,11 @@ fn an_llmlint_arg_that_moves_the_diff_or_its_base_is_refused_by_name() {
         (r#"llmlint.args=["--config", "x.yml"]"#, "`--config`"),
         (r#"llmlint.args=["--format", "human"]"#, "`--format`"),
         (r#"llmlint.args=["src/lib.rs"]"#, "src/lib.rs"),
+        // clap's attached and clustered short spellings of `--config`.
+        (r#"llmlint.args=["-cother.yml"]"#, "`-cother.yml`"),
+        (r#"llmlint.args=["-vc", "other.yml"]"#, "`-vc`"),
+        // An option llmlint lint does not have is never passed on.
+        (r#"llmlint.args=["--confg", "x.yml"]"#, "`--confg`"),
     ] {
         let out = s.cmd(&["run", "--set", args]).output().unwrap();
         assert_eq!(code(&out), 2, "{args}: {out:?}");
@@ -156,4 +163,70 @@ fn carried_files_today_differ_from_history_yet_never_enter_the_diff() {
         tree["AGENTS.md"], "Keep functions tiny, today.\n",
         "{tree:#}"
     );
+}
+
+/// A commit that deletes one file, renames another and turns a third into a
+/// symlink is judged as exactly that change: the judge's tree is the commit's
+/// after-state, and the diff it reads carries the deletion, the rename and the
+/// type change, none of them a later commit's.
+#[cfg(unix)]
+#[test]
+fn a_commit_that_deletes_renames_and_retypes_files_is_judged_as_that_change() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("AGENTS.md", "Keep functions small.\n")
+        .write("src/lib.rs", "fn a() {}\n")
+        .write("src/gone.rs", "fn gone() {}\n")
+        .write(
+            "src/old.rs",
+            "fn kept_one() {}\nfn kept_two() {}\nfn kept_three() {}\n",
+        )
+        .write("src/link.rs", "fn was_a_file() {}\n");
+    s.commit("chore: start");
+    s.git(&["rm", "-q", "src/gone.rs"]);
+    s.git(&["mv", "src/old.rs", "src/moved.rs"]);
+    s.remove("src/link.rs").symlink("src/link.rs", "lib.rs");
+    let commit = s.commit("refactor: drop gone, move old, link lib");
+    s.write("src/later.rs", "fn later() {}\n");
+    s.commit("feat: a later change");
+    s.cases(&case_yaml(
+        &s,
+        "reshape",
+        &commit,
+        "    expect:\n      - { rule: r, result: pass }\n",
+    ));
+    s.verdicts(r#"{"r": true}"#);
+    let (code, report) = s.json(&["run"]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(case(&report, "reshape")["status"], "passed", "{report:#}");
+
+    let tree = &s.trees()[0]["files"];
+    assert!(tree.get("src/gone.rs").is_none(), "deleted: {tree:#}");
+    assert!(tree.get("src/old.rs").is_none(), "moved away: {tree:#}");
+    assert_eq!(
+        tree["src/moved.rs"], "fn kept_one() {}\nfn kept_two() {}\nfn kept_three() {}\n",
+        "{tree:#}"
+    );
+    assert_eq!(
+        tree["src/link.rs"],
+        json!({"symlink": "lib.rs"}),
+        "{tree:#}"
+    );
+    assert!(
+        tree.get("src/later.rs").is_none(),
+        "a later commit's: {tree:#}"
+    );
+
+    // llmlint reviews the files the change leaves (a deleted file and a
+    // symlink are not target files), so the rename is what its diff shows:
+    // a rename, not an addition, because the commit's change was applied as
+    // its own diff over its parent.
+    let prompt = &system_prompts(&s)[0];
+    assert!(
+        prompt.contains("rename from src/old.rs\nrename to src/moved.rs"),
+        "the rename: {prompt}"
+    );
+    assert!(!prompt.contains("+fn kept_one() {}"), "{prompt}");
+    assert!(!prompt.contains("fn later()"), "{prompt}");
+    assert!(!prompt.contains("+Keep functions small."), "{prompt}");
 }

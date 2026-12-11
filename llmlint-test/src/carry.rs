@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::error::{Error, Result};
 use crate::llmlint::{LocalFile, Today};
+use crate::names::{FileName, RepoFile};
 use crate::repo::slash;
 
 // llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] oneharness owns these names and reports no command that lists them; its `config_files` (through llmlint's fingerprint) already name every file it resolves, so this list is used only to drop a historical one from a snapshot and to carry the one at the root, and a name oneharness adds would only leave such a historical file in the judged tree, which the placement journeys would show
@@ -54,8 +55,8 @@ pub enum How {
     /// Named by a config's relative path: placed at that path from where the
     /// config was placed.
     ByReference {
-        /// The naming config's current, repository-relative path.
-        config: String,
+        /// The naming config's current path.
+        config: RepoFile,
         /// The path as the config writes it.
         reference: String,
     },
@@ -67,8 +68,8 @@ pub enum How {
 /// One file every case carries.
 #[derive(Debug, Clone)]
 pub struct Carried {
-    /// Its current path, repository-relative and `/`-separated.
-    pub current: String,
+    /// Its current path.
+    pub current: RepoFile,
     /// Where it is read from, in the user's working tree.
     pub source: PathBuf,
     /// What it is.
@@ -81,8 +82,9 @@ pub struct Carried {
 /// in every case (unless ignored or acknowledged).
 #[derive(Debug, Clone)]
 pub struct Unreachable {
-    /// How it is named: repository-relative inside it, else absolute.
-    pub path: String,
+    /// Where it is: outside the repository, or reached from outside it, so
+    /// always absolute.
+    pub path: PathBuf,
     /// What it is.
     pub kind: Kind,
     /// Why it cannot be carried.
@@ -98,12 +100,13 @@ pub struct CarrySet {
     pub unreachable: Vec<Unreachable>,
     /// Every config file name: llmlint's (as `config --sources` reports
     /// them) and oneharness's. A snapshot drops its historical files of these.
-    pub config_names: Vec<String>,
+    pub config_names: Vec<FileName>,
 }
 
-/// `path` relative to `root` when inside it (both canonical).
-fn inside(root: &Path, path: &Path) -> Option<String> {
-    path.strip_prefix(root).ok().map(slash)
+/// The file `path` names relative to `root` when inside it (both canonical).
+fn inside(root: &Path, path: &Path) -> Option<RepoFile> {
+    let relative = path.strip_prefix(root).ok()?;
+    RepoFile::try_from(slash(relative)).ok()
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -114,7 +117,7 @@ fn canonical(path: &Path) -> PathBuf {
 /// a symlink named one of `names` that git does not ignore, tracked or not. A
 /// gitignored one (a local note, one in `target/` or an installed dependency)
 /// is not discovered.
-pub fn instruction_files(root: &Path, names: &[String]) -> Result<Vec<String>> {
+pub fn instruction_files(root: &Path, names: &[FileName]) -> Result<Vec<RepoFile>> {
     let mut found = BTreeSet::new();
     for entry in ignore::WalkBuilder::new(root)
         .hidden(false)
@@ -132,34 +135,38 @@ pub fn instruction_files(root: &Path, names: &[String]) -> Result<Vec<String>> {
         if entry.file_type().is_none_or(|kind| kind.is_dir()) {
             continue;
         }
-        if !names.iter().any(|name| entry.file_name() == name.as_str()) {
+        if !names.iter().any(|name| entry.file_name() == &**name) {
             continue;
         }
-        if let Ok(relative) = entry.path().strip_prefix(root) {
-            found.insert(slash(relative));
+        if let Some(file) = inside(root, entry.path()) {
+            found.insert(file);
         }
     }
     Ok(found.into_iter().collect())
 }
 
 /// Resolve today's carried files in the checkout at `root`.
-pub fn resolve(root: &Path, names: &[String], today: &Today) -> Result<CarrySet> {
+pub fn resolve(root: &Path, names: &[FileName], today: &Today) -> Result<CarrySet> {
     let root = std::fs::canonicalize(root).map_err(|e| Error::io("resolve", root, e))?;
     let mut set = CarrySet {
         config_names: today
             .config_names
             .iter()
             .cloned()
-            .chain(HARNESS_NAMES.iter().map(|name| name.to_string()))
+            .chain(
+                HARNESS_NAMES
+                    .iter()
+                    .map(|name| FileName::try_from(*name).expect("a file name")),
+            )
             .collect(),
         ..CarrySet::default()
     };
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen: BTreeSet<RepoFile> = BTreeSet::new();
 
     for current in instruction_files(&root, names)? {
         seen.insert(current.clone());
         set.files.push(Carried {
-            source: root.join(&current),
+            source: root.join(&*current),
             current,
             kind: Kind::Instruction,
             how: How::ByDirectory,
@@ -182,7 +189,7 @@ pub fn resolve(root: &Path, names: &[String], today: &Today) -> Result<CarrySet>
             }
         })
         .collect();
-    harness.extend(today.oneharness_files.iter().cloned());
+    harness.extend(today.oneharness_files.iter().map(|file| file.to_path_buf()));
     // The one oneharness discovers from the run's directory, carried whether
     // or not a config's named files take its place today.
     harness.extend(
@@ -209,10 +216,10 @@ pub fn resolve(root: &Path, names: &[String], today: &Today) -> Result<CarrySet>
     Ok(set)
 }
 
-fn resolve_local(root: &Path, file: &LocalFile, set: &mut CarrySet, seen: &mut BTreeSet<String>) {
+fn resolve_local(root: &Path, file: &LocalFile, set: &mut CarrySet, seen: &mut BTreeSet<RepoFile>) {
     match file {
         LocalFile::Config { path, .. } => {
-            let path = canonical(Path::new(path));
+            let path = canonical(path);
             match inside(root, &path) {
                 Some(current) => {
                     if seen.insert(current.clone()) {
@@ -225,7 +232,7 @@ fn resolve_local(root: &Path, file: &LocalFile, set: &mut CarrySet, seen: &mut B
                     }
                 }
                 None => set.unreachable.push(Unreachable {
-                    path: slash(&path),
+                    path,
                     kind: Kind::Config,
                     reason: "it sits outside the repository, where llmlint finds it by walking \
                              up from the checkout; a snapshot sits elsewhere, so it is not found \
@@ -239,12 +246,12 @@ fn resolve_local(root: &Path, file: &LocalFile, set: &mut CarrySet, seen: &mut B
             referenced_by,
             reference,
         } => {
-            if Path::new(reference).is_absolute() {
+            if Path::new(&**reference).is_absolute() {
                 // Named by an absolute path: the snapshot's config reads it where it is.
                 return;
             }
-            let path = canonical(Path::new(path));
-            let by_path = canonical(Path::new(referenced_by));
+            let path = canonical(path);
+            let by_path = canonical(referenced_by);
             let Some(config) = inside(root, &by_path) else {
                 // Loaded by a config outside the repository, which is not carried.
                 return;
@@ -253,9 +260,15 @@ fn resolve_local(root: &Path, file: &LocalFile, set: &mut CarrySet, seen: &mut B
                 Some(current) => {
                     let how = How::ByReference {
                         config,
-                        reference: reference.clone(),
+                        reference: reference.to_string(),
                     };
-                    if seen.insert(format!("{current}\u{0}{how:?}")) {
+                    // Loaded the same way twice (two configs' merged
+                    // `plugins:`), it is carried once.
+                    let known = set
+                        .files
+                        .iter()
+                        .any(|file| file.current == current && file.how == how);
+                    if !known {
                         set.files.push(Carried {
                             source: path,
                             current,
@@ -265,7 +278,7 @@ fn resolve_local(root: &Path, file: &LocalFile, set: &mut CarrySet, seen: &mut B
                     }
                 }
                 None => set.unreachable.push(Unreachable {
-                    path: slash(&path),
+                    path,
                     kind: Kind::Plugin,
                     reason: format!(
                         "{config} loads it by the relative path {reference:?}, which leaves the \

@@ -47,5 +47,6 @@ schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = "3"
 serde_json = { version = "1", features = ["preserve_order"] }
+serde_path_to_error = "0.1"
 tempfile = "3"
 thiserror = "2"

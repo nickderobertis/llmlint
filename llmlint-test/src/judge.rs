@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::error::{Error, Result};
+use crate::names::{ExpectationText, NonBlank, RuleName};
 use crate::process;
 use crate::settings::JudgeSettings;
 
@@ -21,11 +22,11 @@ pub struct Item {
     /// Its id in the judge's answer (`e1`, `e2`, ...).
     pub id: String,
     /// The rule.
-    pub rule: String,
+    pub rule: RuleName,
     /// What llmlint's judge said about the rule, verbatim.
-    pub rationale: String,
+    pub rationale: NonBlank,
     /// What the case expects the rationale to say.
-    pub expectation: String,
+    pub expectation: ExpectationText,
 }
 
 /// The judge's answer for one expectation.
@@ -170,11 +171,11 @@ fn command(
     ];
     if let Some(harness) = &settings.harness {
         args.push("--harness".into());
-        args.push(harness.clone());
+        args.push(harness.to_string());
     }
     if let Some(model) = &settings.model {
         args.push("--model".into());
-        args.push(model.clone());
+        args.push(model.to_string());
     }
     args
 }
@@ -184,7 +185,7 @@ fn command(
 #[serde(deny_unknown_fields)]
 struct RawAnswer {
     /// Why, in one sentence, written before the verdict.
-    reason: String,
+    reason: NonBlank,
     /// Whether the rationale meets the expectation.
     met: bool,
 }
@@ -251,6 +252,21 @@ fn read_answer(
         .transpose()
         .map_err(|e| format!("the judge's answer does not match its schema: {e}"))?
         .unwrap_or_default();
+    // The answer schema closes its key set (`additionalProperties: false`);
+    // that is held here too, whatever the harness reported of its validation.
+    let asked: std::collections::BTreeSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+    let extra: Vec<&str> = structured
+        .keys()
+        .map(String::as_str)
+        .filter(|id| !asked.contains(id))
+        .collect();
+    if !extra.is_empty() {
+        return Err(format!(
+            "the judge's answer has items it was not asked about ({}); it was asked about {}",
+            extra.join(", "),
+            asked.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
     let mut answers = BTreeMap::new();
     for item in items {
         let Some(entry) = structured.get(&item.id) else {
@@ -263,7 +279,7 @@ fn read_answer(
             item.id.clone(),
             Answer {
                 met: entry.met,
-                reason: entry.reason.clone(),
+                reason: entry.reason.to_string(),
             },
         );
     }
@@ -277,9 +293,9 @@ mod tests {
     fn item(id: &str) -> Item {
         Item {
             id: id.into(),
-            rule: "r".into(),
-            rationale: "why".into(),
-            expectation: "says why".into(),
+            rule: RuleName::try_from("r").unwrap(),
+            rationale: NonBlank::try_from("why").unwrap(),
+            expectation: ExpectationText::try_from("says why").unwrap(),
         }
     }
 
@@ -323,6 +339,15 @@ mod tests {
         let report = r#"{"results": [{"harness": "h", "status": "ok", "structured": {}}]}"#;
         let err = read_answer(&out(report), &[item("e1")]).unwrap_err();
         assert!(err.contains("no `met` and `reason` for e1"), "{err}");
+        let report = r#"{"results": [{"harness": "h", "status": "ok", "schema_valid": true,
+            "structured": {"e1": {"reason": "ok", "met": true},
+                           "e9": {"reason": "ok", "met": false}}}]}"#;
+        let err = read_answer(&out(report), &[item("e1")]).unwrap_err();
+        assert!(err.contains("not asked about (e9)"), "{err}");
+        let report = r#"{"results": [{"harness": "h", "status": "ok",
+            "structured": {"e1": {"reason": " ", "met": true}}}]}"#;
+        let err = read_answer(&out(report), &[item("e1")]).unwrap_err();
+        assert!(err.contains("does not match its schema"), "{err}");
     }
 
     #[test]
@@ -401,13 +426,14 @@ mod real_oneharness {
     /// harness scripted by `mock`.
     fn judge(items: &[Item], mock: &[(&str, &str)]) -> (process::Output, ReadResult) {
         let settings = JudgeSettings {
-            oneharness_bin: real_bin(),
+            oneharness_bin: NonBlank::try_from(real_bin()).unwrap(),
             ..JudgeSettings::default()
         };
         let harness = settings
             .harness
-            .clone()
-            .expect("the default names a harness");
+            .as_ref()
+            .expect("the default names a harness")
+            .to_string();
         let cwd = tempfile::tempdir().unwrap();
         let schema = temp_file(&answer_schema(items).to_string(), ".json").unwrap();
         let system = temp_file(SYSTEM, ".md").unwrap();
@@ -434,9 +460,9 @@ mod real_oneharness {
     fn item(id: &str) -> Item {
         Item {
             id: id.into(),
-            rule: "no_unwrap".into(),
-            rationale: "parse_port calls unwrap() on the parse".into(),
-            expectation: "names the unwrap() call".into(),
+            rule: RuleName::try_from("no_unwrap").unwrap(),
+            rationale: NonBlank::try_from("parse_port calls unwrap() on the parse").unwrap(),
+            expectation: ExpectationText::try_from("names the unwrap() call").unwrap(),
         }
     }
 

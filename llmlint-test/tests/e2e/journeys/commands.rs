@@ -286,13 +286,14 @@ fn an_ignore_naming_a_rule_no_config_declares_warns_until_acknowledged() {
     assert_eq!(report["summary"]["acknowledged"], 1);
 }
 
-/// llmlint-test's lists of `llmlint lint` options (those taking a value, and
-/// those it refuses in `llmlint.args`) match the built llmlint's own
-/// `lint --help`: every option there that takes a value is listed, and every
-/// listed option exists there, so a flag llmlint adds or renames fails here.
+/// llmlint-test's lists of `llmlint lint` options (those taking a value, those
+/// taking none, and those it refuses in `llmlint.args`) match the built
+/// llmlint's own `lint --help`: together they are exactly its options, so a
+/// flag llmlint adds or renames fails here rather than being let through or
+/// refused as unknown.
 #[test]
 fn the_llmlint_args_option_lists_match_the_built_llmlints_lint_help() {
-    use llmlint_test::settings::{REFUSED_FLAGS, VALUE_FLAGS};
+    use llmlint_test::settings::{FLAG_OPTIONS, REFUSED_FLAGS, VALUE_FLAGS};
     use std::collections::BTreeSet;
 
     let out = std::process::Command::new(built("llmlint"))
@@ -312,7 +313,16 @@ fn the_llmlint_args_option_lists_match_the_built_llmlints_lint_help() {
         }
         let spec = line.split("  ").next().unwrap_or(line);
         let takes_value = spec.contains(" <");
-        for name in spec.split([',', ' ']).filter(|part| part.starts_with('-')) {
+        // An option's name: `-x` or `--name` (a `- value:` line documents a
+        // possible value, not an option).
+        let named = |part: &&str| {
+            part.trim_start_matches('-')
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic())
+                && part.starts_with('-')
+        };
+        for name in spec.split([',', ' ']).filter(named) {
             let name = name.trim_end_matches("...").to_string();
             options.insert(name.clone());
             if takes_value {
@@ -322,17 +332,20 @@ fn the_llmlint_args_option_lists_match_the_built_llmlints_lint_help() {
     }
     let refused: BTreeSet<String> = REFUSED_FLAGS.iter().map(|(f, _)| f.to_string()).collect();
     let listed: BTreeSet<String> = VALUE_FLAGS.iter().map(|f| f.to_string()).collect();
-    let unlisted: Vec<&String> = valued
+    let flags: BTreeSet<String> = FLAG_OPTIONS.iter().map(|f| f.to_string()).collect();
+    let unlisted: Vec<&String> = options
         .iter()
-        .filter(|f| !listed.contains(*f) && !refused.contains(*f))
+        .filter(|f| !listed.contains(*f) && !refused.contains(*f) && !flags.contains(*f))
         .collect();
     assert!(
         unlisted.is_empty(),
-        "llmlint lint options taking a value that llmlint-test's VALUE_FLAGS and \
-         REFUSED_FLAGS lack: {unlisted:?}"
+        "llmlint lint options llmlint-test's VALUE_FLAGS, FLAG_OPTIONS and REFUSED_FLAGS \
+         lack: {unlisted:?}"
     );
     let gone: Vec<&String> = listed
-        .union(&refused)
+        .iter()
+        .chain(&refused)
+        .chain(&flags)
         .filter(|f| !options.contains(*f))
         .collect();
     assert!(
@@ -343,5 +356,10 @@ fn the_llmlint_args_option_lists_match_the_built_llmlints_lint_help() {
     assert!(
         not_valued.is_empty(),
         "VALUE_FLAGS entries llmlint lint gives no value: {not_valued:?}"
+    );
+    let valued_flags: Vec<&String> = flags.iter().filter(|f| valued.contains(*f)).collect();
+    assert!(
+        valued_flags.is_empty(),
+        "FLAG_OPTIONS entries llmlint lint gives a value: {valued_flags:?}"
     );
 }

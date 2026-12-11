@@ -9,6 +9,7 @@ use onevcs::history::{self, Change, Commit};
 use onevcs::Sha;
 
 use crate::error::{Error, Result};
+use crate::names::RepoFile;
 
 /// The user's checkout, and what one command has read of its history.
 #[derive(Debug)]
@@ -192,13 +193,15 @@ impl Repo {
     }
 }
 
-/// The paths a change touches: both sides of a rename.
-pub fn touched(change: &Change) -> Vec<String> {
-    match change {
+/// The files a change touches: both sides of a rename. A path git reports
+/// that names no file in the repository is refused, naming it.
+pub fn touched(change: &Change) -> std::result::Result<Vec<RepoFile>, String> {
+    let paths = match change {
         Change::Added { path }
         | Change::Deleted { path }
         | Change::Modified { path }
         | Change::TypeChanged { path } => vec![slash(path)],
         Change::Renamed { from, to } => vec![slash(from), slash(to)],
-    }
+    };
+    paths.into_iter().map(RepoFile::try_from).collect()
 }

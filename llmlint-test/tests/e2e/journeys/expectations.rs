@@ -174,3 +174,76 @@ fn an_expectation_on_a_rule_no_config_declares_is_refused() {
         .contains("rule \"nope\""));
     assert!(s.judge_calls().is_empty());
 }
+
+/// A rule llmlint skips (no file it covers changed) or ignores (every file it
+/// covers carries an `ignore-file` directive for it) was not judged: a
+/// `relevant: false` on it is met, and a `result` on it fails, naming what
+/// llmlint said.
+#[test]
+fn skipped_and_ignored_rules_are_not_relevant_and_fail_a_result() {
+    // Assembled, so no scan of this source reads it as a directive.
+    let directive = format!("// llmlint{} ignore-file[ign] generated code\n", ":");
+    let config = format!(
+        "{ROOT_CONFIG}  - {{ name: docs_only, description: \"Docs are short.\", files: {{ include: [\"docs/**\"] }} }}\n  \
+         - {{ name: ign, description: \"No generated code.\", files: {{ include: [\"src/**\"] }} }}\n"
+    );
+    let s = Sandbox::new();
+    s.write("llmlint.yml", &config)
+        .write("src/lib.rs", &format!("{directive}fn a() {{}}\n"));
+    s.commit("chore: start");
+    s.write(
+        "src/lib.rs",
+        &format!("{directive}fn a() {{}}\nfn b() {{}}\n"),
+    );
+    let commit = s.commit("feat: add b");
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &commit,
+        "    expect:\n      \
+         - { rule: docs_only, relevant: false }\n      \
+         - { rule: ign, relevant: false }\n      \
+         - { rule: docs_only, result: pass }\n      \
+         - { rule: ign, result: fail }\n      \
+         - { rule: ign, relevant: true }\n",
+    ));
+    s.verdicts(r#"{"r": true, "scoped": {"relevant": false, "holds": true}}"#);
+    let (code, report) = s.json(&["run"]);
+    assert_eq!(code, 1, "{report:#}");
+    let e = case(&report, "add-b")["expectations"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        e[0],
+        json!({"rule": "docs_only", "expected": {"relevant": false}, "outcome": "met", "actual": "skipped"})
+    );
+    assert_eq!(
+        e[1],
+        json!({"rule": "ign", "expected": {"relevant": false}, "outcome": "met", "actual": "ignored"})
+    );
+    assert_eq!(e[2]["outcome"], "unmet");
+    assert_eq!(
+        e[2]["reason"],
+        "rule \"docs_only\" was not relevant to the commit's change (llmlint: skipped), so it \
+         did not pass"
+    );
+    assert_eq!(e[3]["outcome"], "unmet");
+    assert_eq!(
+        e[3]["reason"],
+        "rule \"ign\" was not relevant to the commit's change (llmlint: ignored), so it did \
+         not fail"
+    );
+    assert_eq!(
+        e[4]["reason"],
+        "expected rule \"ign\" to be relevant to the commit's change, but llmlint did not \
+         judge it (ignored)"
+    );
+    // Neither was sent to llmlint's judge.
+    for call in s.judge_calls() {
+        assert!(
+            !call.iter().any(|rule| rule == "docs_only" || rule == "ign"),
+            "{call:?}"
+        );
+    }
+}

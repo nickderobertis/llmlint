@@ -15,7 +15,7 @@ use crate::cases::{self, Ask, Case, Loaded};
 use crate::error::{Error, Result};
 use crate::judge;
 use crate::llmlint::{LintOutcome, LintReport, Llmlint, ReportWarning, RuleResult, Today};
-use crate::names::{CaseName, CommitId};
+use crate::names::{CaseName, CommitId, NonBlank, WarningKey, WarningKind};
 use crate::place::{self, Plan, Rules};
 use crate::repo::{slash, Repo};
 use crate::report::{
@@ -255,7 +255,7 @@ fn expectation_refusal(shared: &Shared, case: &Case) -> Option<Refusal> {
         .or(shared.today.rationales)
         .unwrap_or(true);
     for expectation in &case.expect {
-        let Some(own) = shared.today.rules.get(&expectation.rule) else {
+        let Some(own) = shared.today.rules.get(&*expectation.rule) else {
             return Some(validate::unknown_rule(&case.name, &expectation.rule));
         };
         if matches!(expectation.ask, Ask::Rationale(_)) && !own.unwrap_or(run_setting) {
@@ -337,7 +337,7 @@ fn errored(mut report: CaseReport, error: Error, started: Instant) -> CaseReport
     report
 }
 
-fn acknowledged(shared: &Shared, case: &Case) -> BTreeSet<String> {
+fn acknowledged(shared: &Shared, case: &Case) -> BTreeSet<WarningKey> {
     shared
         .ctx
         .settings
@@ -386,7 +386,7 @@ fn prepare_and_run(
     report.warnings = warnings
         .into_iter()
         .map(|(key, message)| Warning {
-            acknowledged: accepted.contains(&key),
+            acknowledged: accepted.contains(key.as_str()),
             key,
             message,
         })
@@ -428,7 +428,9 @@ fn in_snapshot(
         .iter()
         .map(|warning| match warning {
             ReportWarning::UnknownRuleIgnore { path, line, rule } => (
-                format!("unknown-rule-ignore:{path}:{rule}"),
+                WarningKind::UnknownRuleIgnore
+                    .key(&format!("{path}:{rule}"))
+                    .to_string(),
                 format!(
                     "{path}:{line} ignores rule {rule:?}, which no config llmlint loads at this \
                      commit declares; the ignore suppresses nothing"
@@ -448,16 +450,6 @@ fn in_snapshot(
     Ok(warnings)
 }
 
-/// The rule's rationale, or `None` when llmlint gave none. llmlint's vote
-/// already takes any judge's rationale for this field when one gave one.
-fn rationale_of(result: &RuleResult) -> Option<String> {
-    result
-        .rationale
-        .as_ref()
-        .filter(|t| !t.trim().is_empty())
-        .cloned()
-}
-
 /// Decide every expectation from the lint report, the rationale ones in one
 /// judge call.
 fn decide(
@@ -467,12 +459,11 @@ fn decide(
     tree: &Path,
     report: &mut CaseReport,
 ) -> Result<()> {
-    let by_rule: BTreeMap<&str, &RuleResult> =
-        lint.rules.iter().map(|r| (r.name.as_str(), r)).collect();
+    let by_rule: BTreeMap<&str, &RuleResult> = lint.rules.iter().map(|r| (&*r.name, r)).collect();
     let mut items: Vec<(usize, judge::Item)> = Vec::new();
     for (index, expectation) in case.expect.iter().enumerate() {
         let entry = &mut report.expectations[index];
-        let result = by_rule.get(expectation.rule.as_str());
+        let result = by_rule.get(&*expectation.rule);
         let outcome = result.map_or(LintOutcome::NotRelevant, |r| r.outcome);
         entry.actual = Some(outcome);
         let judged = result.is_some_and(|r| r.judged());
@@ -497,7 +488,7 @@ fn decide(
                         verdict.as_str(),
                         outcome,
                         result
-                            .and_then(|r| rationale_of(r))
+                            .and_then(|r| r.rationale.clone())
                             .map_or(String::new(), |why| format!(": {why}"))
                     ));
                 }
@@ -522,29 +513,31 @@ fn decide(
                     });
                 }
             }
-            Ask::Rationale(text) => match result.filter(|_| judged).and_then(|r| rationale_of(r)) {
-                Some(rationale) => items.push((
-                    index,
-                    judge::Item {
-                        id: format!("e{}", index + 1),
-                        rule: expectation.rule.clone(),
-                        rationale,
-                        expectation: text.into(),
-                    },
-                )),
-                None => {
-                    entry.outcome = Outcome::Unmet;
-                    entry.reason = Some(if judged {
-                        format!("llmlint gave no rationale for rule {:?}", expectation.rule)
-                    } else {
-                        format!(
-                            "rule {:?} was not relevant to the commit's change (llmlint: \
+            Ask::Rationale(text) => {
+                match result.filter(|_| judged).and_then(|r| r.rationale.clone()) {
+                    Some(rationale) => items.push((
+                        index,
+                        judge::Item {
+                            id: format!("e{}", index + 1),
+                            rule: expectation.rule.clone(),
+                            rationale,
+                            expectation: text.clone(),
+                        },
+                    )),
+                    None => {
+                        entry.outcome = Outcome::Unmet;
+                        entry.reason = Some(if judged {
+                            format!("llmlint gave no rationale for rule {:?}", expectation.rule)
+                        } else {
+                            format!(
+                                "rule {:?} was not relevant to the commit's change (llmlint: \
                              {outcome}), so it has no rationale",
-                            expectation.rule
-                        )
-                    });
+                                expectation.rule
+                            )
+                        });
+                    }
                 }
-            },
+            }
         }
     }
     if !items.is_empty() {
@@ -671,7 +664,8 @@ pub fn register(
         name,
         commit: id(&commit.id)?,
         base: commit.parents.first().map(id).transpose()?,
-        subject: Some(commit.summary.clone()).filter(|s| !s.is_empty()),
+        // A commit with a blank subject stores none.
+        subject: NonBlank::try_from(commit.summary.clone()).ok(),
         instructions: Default::default(),
         acknowledge: Vec::new(),
         expect: Vec::new(),

@@ -65,7 +65,11 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
         ),
         (
             "fingerprint-relative",
-            "it names the oneharness config file oneharness.toml by a relative path",
+            "it names oneharness.toml by a relative path; llmlint reports its files absolute",
+        ),
+        (
+            "local-files-relative",
+            "it names llmlint.yml by a relative path; llmlint reports its files absolute",
         ),
     ] {
         let out = with_fake(&s, lacks, &["run"]);
@@ -89,6 +93,7 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
             "rules-duplicate",
             "it gives rule \"r\" more than one result",
         ),
+        ("rules-bad-name", "\"not a rule\" is not a rule name"),
     ] {
         let out = with_fake(&s, lacks, &["run", "--format", "json"]);
         assert_eq!(code(&out), 1, "{lacks}: {out:?}");
@@ -131,13 +136,19 @@ fn bad_settings_from_any_layer_are_named() {
         ("nope: 1\n", "unknown field `nope`"),
         (
             "judge:\n  timeout_secs: 0\n",
-            "llmlint-test.yaml: invalid value: integer `0`, expected a nonzero",
+            "llmlint-test.yaml: judge.timeout_secs: invalid value: integer `0`, expected a \
+             nonzero",
         ),
         ("instructions:\n  ignore: [\"a[\"]\n", "\"a[\""),
         (
             "instructions:\n  names: [docs/AGENTS.md]\n",
-            "instructions.names: \"docs/AGENTS.md\" is not a file name",
+            "instructions.names[0]: \"docs/AGENTS.md\" is not a file name",
         ),
+        (
+            "acknowledge: [made-up]\n",
+            "acknowledge[0]: \"made-up\" is not a warning key",
+        ),
+        ("llmlint:\n  bin: \" \"\n", "llmlint.bin: it is blank"),
     ] {
         s.write("llmlint-test.yaml", file);
         let out = s.cmd(&["check"]).output().unwrap();

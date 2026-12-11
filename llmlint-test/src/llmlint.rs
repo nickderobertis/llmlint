@@ -13,7 +13,37 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
+use crate::names::{FileName, NonBlank, RepoFile, RuleName};
 use crate::process;
+
+/// A path llmlint reports absolute: one it reports relative is a malformed
+/// report, never resolved against llmlint-test's own directory.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "PathBuf")]
+pub struct AbsPath(PathBuf);
+
+impl TryFrom<PathBuf> for AbsPath {
+    type Error = String;
+
+    fn try_from(path: PathBuf) -> std::result::Result<Self, String> {
+        if path.is_absolute() {
+            Ok(AbsPath(path))
+        } else {
+            Err(format!(
+                "it names {} by a relative path; llmlint reports its files absolute",
+                path.display()
+            ))
+        }
+    }
+}
+
+impl std::ops::Deref for AbsPath {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
 
 /// The llmlint the settings name, probed for what llmlint-test reads.
 #[derive(Debug, Clone)]
@@ -31,18 +61,18 @@ pub enum LocalFile {
     /// An llmlint config file.
     Config {
         /// Absolute path.
-        path: String,
+        path: AbsPath,
         /// Found by its directory, rather than named by `--config`.
         discovered: bool,
     },
     /// A local file a config's `plugins:` entry loads.
     Plugin {
         /// Absolute path.
-        path: String,
+        path: AbsPath,
         /// The config whose `plugins:` entry names it, absolute.
-        referenced_by: String,
+        referenced_by: AbsPath,
         /// The `plugins:` entry as written.
-        reference: String,
+        reference: NonBlank,
     },
 }
 
@@ -50,17 +80,17 @@ pub enum LocalFile {
 #[derive(Debug, Clone, Default)]
 pub struct Today {
     /// Every rule today's configs declare, with its own `rationale` setting.
-    pub rules: BTreeMap<String, Option<bool>>,
+    pub rules: BTreeMap<RuleName, Option<bool>>,
     /// The run's `rationales` setting after the config and environment layers.
     pub rationales: Option<bool>,
     /// Every local file the config load read.
     pub local_files: Vec<LocalFile>,
     /// The file names llmlint's nested discovery looks for.
-    pub config_names: Vec<String>,
+    pub config_names: Vec<FileName>,
     /// The merged `oneharness.config` entries, as written.
     pub oneharness_config: Vec<String>,
     /// Every oneharness config file the judge run would read, absolute.
-    pub oneharness_files: Vec<PathBuf>,
+    pub oneharness_files: Vec<AbsPath>,
 }
 
 /// A rule's outcome in llmlint's JSON report.
@@ -96,13 +126,13 @@ impl LintOutcome {
 #[derive(Debug, Clone, Deserialize)]
 pub struct RuleResult {
     /// The rule.
-    pub name: String,
+    pub name: RuleName,
     /// What llmlint decided.
     pub outcome: LintOutcome,
     /// The representative rationale: for a multi-judge rule, llmlint's vote
-    /// takes one from a judge that gave one.
-    #[serde(default)]
-    pub rationale: Option<String>,
+    /// takes one from a judge that gave one. A blank one is none.
+    #[serde(default, deserialize_with = "blank_as_none")]
+    pub rationale: Option<NonBlank>,
 }
 
 /// One entry of the report's `warnings` array.
@@ -113,11 +143,11 @@ pub enum ReportWarning {
     #[serde(rename = "unknown-rule-ignore")]
     UnknownRuleIgnore {
         /// The file, relative to the snapshot.
-        path: String,
-        /// The directive's line.
-        line: u64,
-        /// The undeclared rule.
-        rule: String,
+        path: RepoFile,
+        /// The directive's line, counted from 1.
+        line: std::num::NonZeroU64,
+        /// The undeclared rule, as the directive writes it.
+        rule: NonBlank,
     },
 }
 
@@ -152,7 +182,7 @@ impl LintReport {
 #[derive(Debug, Deserialize)]
 struct ConfigSources {
     local_files: Vec<LocalFile>,
-    config_names: Vec<String>,
+    config_names: Vec<FileName>,
     config: MergedConfig,
 }
 
@@ -167,7 +197,7 @@ struct MergedConfig {
 
 #[derive(Debug, Deserialize)]
 struct ConfigRule {
-    name: String,
+    name: RuleName,
     #[serde(default)]
     rationale: Option<bool>,
 }
@@ -180,7 +210,15 @@ struct OneharnessSection {
 
 #[derive(Debug, Deserialize)]
 struct Fingerprint {
-    oneharness_config_files: Option<Vec<PathBuf>>,
+    oneharness_config_files: Option<Vec<AbsPath>>,
+}
+
+/// An optional text, with a blank one read as absent.
+fn blank_as_none<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<NonBlank>, D::Error> {
+    let text: Option<String> = Option::deserialize(deserializer)?;
+    Ok(text.and_then(|text| NonBlank::try_from(text).ok()))
 }
 
 impl RuleResult {
@@ -284,17 +322,6 @@ impl Llmlint {
         let Some(files) = fingerprint.oneharness_config_files else {
             return Err(self.too_old("`fingerprint --format json`'s `oneharness_config_files`"));
         };
-        if let Some(relative) = files.iter().find(|f| !f.is_absolute()) {
-            return Err(Error::Llmlint {
-                command: command_line(&args),
-                cwd: root.to_path_buf(),
-                reason: format!(
-                    "it names the oneharness config file {} by a relative path; llmlint \
-                     reports them absolute",
-                    relative.display()
-                ),
-            });
-        }
         Ok(Today {
             rules,
             rationales: config.config.rationales,
@@ -361,7 +388,7 @@ impl Llmlint {
             reason: format!("llmlint's report is malformed: {e}"),
         })?;
         let mut seen = std::collections::BTreeSet::new();
-        if let Some(twice) = report.rules.iter().find(|r| !seen.insert(r.name.as_str())) {
+        if let Some(twice) = report.rules.iter().find(|r| !seen.insert(&*r.name)) {
             return Err(Error::Llmlint {
                 command: "lint".to_string(),
                 cwd: snapshot.to_path_buf(),
