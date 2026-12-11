@@ -59,6 +59,10 @@ fn files(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
     }
 }
 
+/// A command, the mock's verdicts, extra environment, the exit code and the
+/// case's status.
+type Ending<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], i32, &'a str);
+
 #[test]
 fn check_and_run_leave_the_checkout_untouched_and_temp_storage_empty() {
     let (s, _, second) = two_commits();
@@ -82,7 +86,7 @@ fn check_and_run_leave_the_checkout_untouched_and_temp_storage_empty() {
     let before = state(&s);
     // A check, then runs that pass, fail (llmlint says the rule fails) and
     // error (llmlint's judge answers garbage).
-    let endings: [(&str, &str, &[(&str, &str)], i32, &str); 4] = [
+    let endings: [Ending; 4] = [
         ("check", r#"{"r": true}"#, &[], 0, "ready"),
         ("run", r#"{"r": true}"#, &[], 0, "passed"),
         ("run", r#"{"r": false}"#, &[], 1, "failed"),
