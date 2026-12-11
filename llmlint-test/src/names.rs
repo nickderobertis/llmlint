@@ -343,6 +343,22 @@ impl Glob {
     }
 }
 
+/// The set matching any of `globs`. Each glob parsed when it was read, but
+/// its matcher is only built here, and a set can still fail to build (one
+/// glob, or several together, past the matcher's size limit): that failure is
+/// returned, for the caller to name the setting it came from.
+pub fn glob_set<'a>(globs: impl IntoIterator<Item = &'a Glob>) -> Result<globset::GlobSet, String> {
+    let mut builder = globset::GlobSetBuilder::new();
+    let mut count = 0usize;
+    for glob in globs {
+        builder.add(glob.compiled());
+        count += 1;
+    }
+    builder
+        .build()
+        .map_err(|e| format!("its {count} globs cannot be matched together: {e}"))
+}
+
 impl fmt::Debug for Glob {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&self.0, f)
@@ -355,12 +371,26 @@ impl fmt::Display for Glob {
     }
 }
 
+/// A glob as an error message quotes it: a long one by its start and length.
+fn shown(glob: &str) -> String {
+    const SHOWN: usize = 60;
+    match glob.char_indices().nth(SHOWN) {
+        None => format!("{glob:?}"),
+        Some((end, _)) => format!("{:?}… ({} characters)", &glob[..end], glob.chars().count()),
+    }
+}
+
 impl TryFrom<String> for Glob {
     type Error = String;
 
     fn try_from(glob: String) -> Result<Self, String> {
         match globset::Glob::new(&glob) {
-            Ok(_) => Ok(Glob(glob)),
+            // Parsing builds no matcher: build this glob's alone, so one past
+            // the matcher's size limit is refused where it is written.
+            Ok(parsed) => match globset::GlobSetBuilder::new().add(parsed).build() {
+                Ok(_) => Ok(Glob(glob)),
+                Err(e) => Err(format!("{} cannot be matched: {e}", shown(&glob))),
+            },
             Err(e) => Err(format!("{glob:?} is not a glob: {e}")),
         }
     }

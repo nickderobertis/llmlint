@@ -272,12 +272,10 @@ pub fn read(path: &Path) -> Result<CaseFile> {
 /// as git does: a file `.gitignore` excludes is no case file, as it would be
 /// in no clone CI runs, and a symlinked case file is read through its link.
 pub fn discover(root: &Path, globs: &[Glob]) -> Result<Vec<Loaded>> {
-    let mut builder = globset::GlobSetBuilder::new();
-    for glob in globs {
-        builder.add(glob.compiled());
-    }
-    // Each glob compiled when read, and a set of compiled globs always builds.
-    let set = builder.build().expect("a set of compiled globs builds");
+    let set = crate::names::glob_set(globs).map_err(|reason| Error::Setting {
+        setting: "cases".to_string(),
+        reason,
+    })?;
     let mut files = BTreeSet::new();
     for entry in ignore::WalkBuilder::new(root)
         .hidden(false)

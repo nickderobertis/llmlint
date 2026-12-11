@@ -233,6 +233,75 @@ fn bad_settings_from_any_layer_are_named() {
     }
 }
 
+/// Globs that each parse but whose matcher cannot be built (past globset's
+/// size limit) are refused as settings, never a panic: one glob alone where
+/// it is written, and a set only built together (the case globs, or the
+/// settings' ignore globs with a case's) where it is built.
+#[test]
+fn globs_too_large_to_match_are_refused_where_they_are_built() {
+    let (s, _, second) = two_commits();
+    // Each of these builds alone; two together pass the size limit.
+    let half = |start: char| format!("{start}{}", "?".repeat(100_000));
+    let whole = "?".repeat(300_000);
+
+    s.cases(&case_yaml(&s, "add-b", &second, ""));
+    s.write(
+        "llmlint-test.yaml",
+        &format!("instructions:\n  ignore: [\"{whole}\"]\n"),
+    );
+    let out = s.cmd(&["check"]).output().unwrap();
+    assert_eq!(code(&out), 2, "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("instructions.ignore[0]")
+            && stderr(&out).contains("cannot be matched")
+            && stderr(&out).contains("(300000 characters)")
+            && !stderr(&out).contains("panicked"),
+        "{}",
+        stderr(&out)
+    );
+
+    s.write(
+        "llmlint-test.yaml",
+        &format!("cases: [\"{}\", \"{}\"]\n", half('a'), half('b')),
+    );
+    let out = s.cmd(&["check"]).output().unwrap();
+    assert_eq!(code(&out), 2, "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("setting cases: its 2 globs cannot be matched together")
+            && !stderr(&out).contains("panicked"),
+        "{}",
+        stderr(&out)
+    );
+
+    s.write(
+        "llmlint-test.yaml",
+        &format!("instructions:\n  ignore: [\"{}\"]\n", half('a')),
+    );
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &second,
+        &format!("    instructions: {{ignore: [\"{}\"]}}\n", half('b')),
+    ));
+    let out = s.cmd(&["check", "--format", "json"]).output().unwrap();
+    assert_eq!(code(&out), 1, "{}", stderr(&out));
+    let report = parse(&out);
+    let errored = case(&report, "add-b");
+    assert_eq!(errored["status"], "errored", "{errored:#}");
+    let error = errored["error"].as_str().unwrap();
+    assert!(
+        error.starts_with(
+            "setting instructions.ignore: with case add-b's instructions.ignore, its 2 globs \
+             cannot be matched together"
+        ),
+        "{error}"
+    );
+    // Without the case's glob, the settings' alone builds and the case passes.
+    s.cases(&case_yaml(&s, "add-b", &second, ""));
+    let out = s.cmd(&["check"]).output().unwrap();
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+}
+
 #[test]
 fn bad_case_files_and_places_are_named() {
     let (s, _, second) = two_commits();

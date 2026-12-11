@@ -220,16 +220,13 @@ fn case_instructions(settings: &Settings, case: &Case) -> Result<ResolvedInstruc
     let ignore = if globs.is_empty() {
         None
     } else {
-        let mut builder = globset::GlobSetBuilder::new();
-        for glob in globs {
-            builder.add(glob.compiled());
-        }
-        // Each glob compiled above, and a set of compiled globs always
-        // builds (globset fails only on a glob that does not parse).
+        // The settings' globs and the case's are built into one matcher here,
+        // which can fail though each built alone.
         Some(
-            builder
-                .build()
-                .expect("a set of globs that each compiled builds"),
+            crate::names::glob_set(globs).map_err(|reason| Error::Setting {
+                setting: "instructions.ignore".to_string(),
+                reason: format!("with case {}'s instructions.ignore, {reason}", case.name),
+            })?,
         )
     };
     Ok(ResolvedInstructions {
