@@ -43,20 +43,19 @@
         "default",
         "^default"
       ],
-      "//": "Offline: compiles the live journeys and runs only the credential input checks; the paid journeys are #[ignore]d.",
-      "//suppression": "llmlint: ignore-block[names_match_behavior] `live` is the target name fixed for llmlint-test-live, which no gate tier reaches; its paid journeys arrive with llmlint-test-package, which removes this"
+      "//": "Offline: compiles the live journeys and runs only the credential input checks; the paid journeys are #[ignore]d."
     },
     "live": {
       "executor": "nx:run-commands",
       "cache": false,
       "dependsOn": [
-        "llmlint-test:build"
+        "llmlint-test:build",
+        "llmlint:build"
       ],
       "options": {
-        "command": "cargo test --manifest-path llmlint-test/Cargo.toml -p llmlint-test-live --locked -- --ignored"
+        "command": "cargo test --manifest-path llmlint-test/Cargo.toml -p llmlint-test-live --locked -- --ignored --nocapture"
       },
-      "//": "The paid journeys, outside every gate tier; a missing credential fails them by name.",
-      "//suppression-end": "llmlint: ignore-end[names_match_behavior]"
+      "//": "The paid journeys, outside every gate tier: a planted violation judged by the real llmlint (the workspace build) through the real oneharness, with llmlint-test's own judge deciding a rationale expectation; the report is printed for the record. A missing credential fails them by name."
     }
   }
 }
