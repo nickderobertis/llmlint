@@ -282,7 +282,17 @@ fn settings_resolve_cli_over_environment_over_file_over_default() {
     let out = block(&mut s.cmd(&["check", "--set", &assignment]));
     assert_eq!(code(&out), 0, "a block's own key wins: {out:?}");
     s.remove("llmlint-test.yaml");
-    let out = run(None, None);
+    // Windows looks a bare program name up in the running executable's own
+    // directory before PATH, and the built llmlint-test sits beside the built
+    // llmlint: the default layer runs a copy of llmlint-test kept apart from it.
+    let lone = s.base().join("lone");
+    std::fs::create_dir_all(&lone).unwrap();
+    let copy = lone.join(format!("llmlint-test{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(built("llmlint-test"), &copy).unwrap();
+    let mut cmd = Command::new(&copy);
+    cmd.arg("check").current_dir(s.root());
+    s.wire(&mut cmd);
+    let out = block(&mut cmd);
     assert!(stderr(&out).contains("(llmlint)"), "the default: {out:?}");
 }
 
