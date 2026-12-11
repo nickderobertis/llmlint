@@ -5,10 +5,10 @@ cases:
   base: 7c4a7f2aef209215ab0778e1b43eb2f3b12357d0
   subject: "fix(harness): accept the confidentiality-domain entries in oneharness's config report (#273)"
   expect: []
-- name: fix-deps-update-rustls-past-rustsec-2026-0346-and-0347-247
-  commit: 64187546172273cbc1d10264d81155ea18b55b5b
-  base: df0a32dc55cf92facdbb05ddb78e04cfc542db3f
-  subject: "fix(deps): update rustls past RUSTSEC-2026-0346 and -0347 (#247)"
+- name: chore-repo-update-dependencies-pin-release-toolchains-and-ma
+  commit: 0798b033c0a9aba1057568131b3d45b15dcc7197
+  base: 8ec1cc2763dd02f9510d11ab1f6dc4383e6e5c72
+  subject: "chore(repo): update dependencies, pin release toolchains, and make publishing and setup scripts safe to re-run (#281)"
   expect: []
 - name: fix-hooks-remove-ci-duplicated-pre-push-checks-241
   commit: d7e3b621e5987382eea2ef815237903d8fddaf81

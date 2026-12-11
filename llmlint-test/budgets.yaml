@@ -1,8 +1,11 @@
-# llmlint-test's budget. Basis: a measurement. `check` over the ten-case
-# check suite (llmlint's own commits, from its first fix to within the last 20,
-# three after the tests/AGENTS.md move) took 8.1 s in a debug build with a
-# coverage build running beside it; 15 s holds a release build on a slower
-# runner with room to spare.
+# llmlint-test's budget. Basis: an estimate. The git work a case needs, measured
+# with the git CLI on 2026-12-10: a shared clone plus detached checkout of this
+# repository took 0.13 s and a rename-detecting walk of 100 of its commits
+# 0.10 s, so ten cases come to about 3 to 5 s with process start and placement;
+# 15 s leaves room for a cold cache and a slower runner while still catching a
+# per-case cost growing past linear in history. The suite: ten non-merge commits
+# of llmlint's own history, from its first week to main's tip, on both sides of
+# the tests/AGENTS.md move (fcc5737).
 schema_version: 1
 budgets:
   - id: llmlint-test-check-seconds
