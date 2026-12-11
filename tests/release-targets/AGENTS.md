@@ -29,7 +29,9 @@ that `schema_version = 1` is still in the range it reads).
 `scripts/install.sh` builds each asset name itself, since it runs on a user's
 machine. For every released target, the archive, `.sha256` and Sigstore bundle the
 real installer fetches must equal what `release.yml` (and the Darwin scripts it
-runs) publishes.
+runs) publishes. `llmlint-test/install.sh` is held to `release-llmlint-test.yml`
+and `llmlint-test/release/package.sh` the same way, and its restated tag prefix
+and signing workflow to `llmlint-test/release-plz.toml` and that workflow.
 
 ## Running
 

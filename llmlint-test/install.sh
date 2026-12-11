@@ -239,7 +239,7 @@ verify_sigstore() {
     VERIFIED_BY="its Sigstore provenance (gh)"
     return 0
   fi
-  say "note: no verifier could vouch for the attestation; verifying by checksum instead. The verifiers said:"
+  say "note: no verifier could vouch for the attestation; verifying by checksum instead."
   while IFS= read -r _line; do say "  $_line"; done <"$_log"
   return 1
 }
