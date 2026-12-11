@@ -200,9 +200,40 @@ mod tests {
         fields
     }
 
+    /// The CLI's commands, from clap.
+    fn cli_commands() -> BTreeSet<String> {
+        Cli::command()
+            .get_subcommands()
+            .map(|c| c.get_name().to_string())
+            .filter(|name| name != "help")
+            .collect()
+    }
+
+    /// The SDK's operations: the `Request` variants, from its JSON Schema.
+    fn sdk_operations() -> BTreeSet<String> {
+        let schema = serde_json::to_value(schemars::schema_for!(Request)).expect("JSON");
+        schema["oneOf"]
+            .as_array()
+            .expect("variants")
+            .iter()
+            .map(|v| {
+                v["properties"]["command"]["const"]
+                    .as_str()
+                    .expect("a tagged variant")
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_cli_command_is_an_sdk_operation_and_every_operation_a_command() {
+        assert_eq!(cli_commands(), sdk_operations());
+    }
+
     #[test]
     fn every_cli_option_is_an_sdk_field_and_every_sdk_field_a_cli_option() {
-        for name in ["register", "check", "run", "schema"] {
+        for name in &cli_commands() {
+            let name = name.as_str();
             let cli = cli_fields(name);
             let mut sdk = sdk_fields(name);
             if name == "schema" {
