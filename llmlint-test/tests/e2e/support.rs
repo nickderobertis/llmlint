@@ -173,6 +173,16 @@ impl Sandbox {
         (code(&out), parse(&out))
     }
 
+    /// [`Sandbox::json`] with `env` set over the wiring.
+    pub fn json_env(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, Value) {
+        let mut all = args.to_vec();
+        all.extend(["--format", "json"]);
+        let mut cmd = self.cmd(&all);
+        cmd.envs(env.iter().copied());
+        let out = cmd.output().expect("llmlint-test runs");
+        (code(&out), parse(&out))
+    }
+
     /// Every tree the mock's `run` calls saw, in call order.
     pub fn trees(&self) -> Vec<Value> {
         logged(&self.base().join("trees"))

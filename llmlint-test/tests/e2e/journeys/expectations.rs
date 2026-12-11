@@ -1,0 +1,176 @@
+//! `result`, `relevant` and `rationale` expectations: met, unmet with a
+//! message naming what llmlint said, and the refusals decided before any
+//! model turn.
+
+use serde_json::json;
+
+use super::basics::two_commits;
+use crate::support::*;
+
+fn with_cases(expect: &str) -> Sandbox {
+    let (s, _, second) = two_commits();
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &second,
+        &format!("    expect:\n{expect}"),
+    ));
+    s
+}
+
+#[test]
+fn result_and_relevant_expectations_pass_and_fail_with_what_llmlint_said() {
+    let s = with_cases(
+        "      - { rule: r, result: pass }\n      - { rule: r, relevant: true }\n      \
+         - { rule: scoped, relevant: false }\n      - { rule: scoped, result: pass }\n      \
+         - { rule: r, result: fail }\n      - { rule: scoped, relevant: true }\n",
+    );
+    s.verdicts(
+        r#"{"r": {"holds": true, "rationale": "b is one line"},
+            "scoped": {"relevant": false, "holds": true, "rationale": "no docs"}}"#,
+    );
+    let (code, report) = s.json(&["run"]);
+    assert_eq!(code, 1, "a failed expectation fails the run: {report:#}");
+    let case = case(&report, "add-b");
+    assert_eq!(case["status"], "failed");
+    let e = case["expectations"].as_array().unwrap();
+    assert_eq!(
+        e[0],
+        json!({"rule": "r", "expected": "result: pass", "outcome": "met", "actual": "pass"})
+    );
+    assert_eq!(e[1]["outcome"], "met");
+    assert_eq!(
+        e[2],
+        json!({"rule": "scoped", "expected": "relevant: false", "outcome": "met", "actual": "not_relevant"})
+    );
+    // A `result` on a rule llmlint did not judge fails, saying so.
+    assert_eq!(e[3]["outcome"], "unmet");
+    assert_eq!(
+        e[3]["reason"],
+        "rule \"scoped\" was not relevant to the commit's change (llmlint: not_relevant), so it \
+         did not pass"
+    );
+    assert_eq!(e[4]["outcome"], "unmet");
+    assert_eq!(
+        e[4]["reason"],
+        "expected rule \"r\" to fail, but it passed: b is one line"
+    );
+    assert_eq!(
+        e[5]["reason"],
+        "expected rule \"scoped\" to be relevant to the commit's change, but llmlint did not \
+         judge it (not_relevant)"
+    );
+
+    // The human report names each unmet expectation and why.
+    let out = s.cmd(&["run"]).output().unwrap();
+    assert_eq!(code_of(&out), 1);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("FAIL add-b"), "{text}");
+    assert!(text.contains("FAILED r: result: fail (llmlint: pass)\n      expected rule \"r\" to fail, but it passed: b is one line"), "{text}");
+    assert!(text.contains("1 case(s): 0 passed, 1 failed"), "{text}");
+}
+
+fn code_of(out: &std::process::Output) -> i32 {
+    out.status.code().unwrap_or(-1)
+}
+
+#[test]
+fn every_rationale_expectation_of_a_case_is_decided_in_one_judge_call() {
+    let s = with_cases(
+        "      - { rule: r, rationale: \"says b is too long\" }\n      \
+         - { rule: scoped, rationale: \"mentions the docs\" }\n",
+    );
+    s.verdicts(
+        r#"{"r": {"holds": false, "rationale": "b is far too long", "violations": []},
+            "scoped": {"relevant": true, "holds": true, "rationale": "the docs are short"},
+            "e1": {"reason": "it says b is too long", "met": true},
+            "e2": {"reason": "it talks about length, not docs", "met": false}}"#,
+    );
+    let (code, report) = s.json(&["run"]);
+    assert_eq!(code, 1, "{report:#}");
+    assert_eq!(s.rationale_judge_calls(), 1, "{:?}", s.judge_calls());
+    let e = &case(&report, "add-b")["expectations"];
+    assert_eq!(e[0]["outcome"], "met");
+    assert_eq!(e[0]["reason"], "it says b is too long");
+    assert_eq!(e[1]["outcome"], "unmet");
+    assert_eq!(e[1]["reason"], "it talks about length, not docs");
+    // The judge was asked about llmlint's own rationale for each rule.
+    let prompt = s.prompts().last().unwrap()["prompt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        prompt.contains(
+            "## e1\nRule: r\nRationale:\nb is far too long\nExpectation:\nsays b is too long"
+        ),
+        "{prompt}"
+    );
+    assert!(prompt.contains("## e2\nRule: scoped"), "{prompt}");
+}
+
+#[test]
+fn a_rationale_expectation_with_rationales_off_is_refused_before_any_model_turn() {
+    let s = with_cases("      - { rule: r, rationale: \"says b is too long\" }\n");
+    s.write(
+        "llmlint.yml",
+        &ROOT_CONFIG.replace("version: 1\n", "version: 1\nrationales: false\n"),
+    );
+    let (code, report) = s.json(&["run"]);
+    assert_eq!(code, 1, "{report:#}");
+    let refused = case(&report, "add-b");
+    assert_eq!(refused["status"], "refused");
+    assert_eq!(refused["refusal"]["kind"], "rationales-off");
+    let message = refused["refusal"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("`llmlint.args: [--rationales]`"),
+        "{message}"
+    );
+    assert!(
+        s.judge_calls().is_empty(),
+        "no model turn: {:?}",
+        s.judge_calls()
+    );
+
+    // The setting it names turns them on, and the case runs.
+    s.verdicts(
+        r#"{"r": {"holds": true, "rationale": "b is too long"},
+            "e1": {"reason": "it does", "met": true}}"#,
+    );
+    let (code, report) = s.json(&["run", "--set", r#"llmlint.args=["--rationales"]"#]);
+    assert_eq!(code, 0, "{report:#}");
+
+    // A rule's own `rationale: false` wins over the run's setting.
+    s.write(
+        "llmlint.yml",
+        &ROOT_CONFIG.replace(
+            "description: \"Functions are small.\"",
+            "description: \"Functions are small.\", rationale: false",
+        ),
+    );
+    s.clear_logs();
+    let (code, report) = s.json(&["run", "--set", r#"llmlint.args=["--rationales"]"#]);
+    assert_eq!(code, 1, "{report:#}");
+    let message = case(&report, "add-b")["refusal"]["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        message.contains("turns its own rationale off (`rationale: false`)"),
+        "{message}"
+    );
+    assert!(s.judge_calls().is_empty());
+}
+
+#[test]
+fn an_expectation_on_a_rule_no_config_declares_is_refused() {
+    let s = with_cases("      - { rule: nope, result: pass }\n");
+    let (code, report) = s.json(&["run"]);
+    assert_eq!(code, 1, "{report:#}");
+    let case = case(&report, "add-b");
+    assert_eq!(case["refusal"]["kind"], "unknown-rule");
+    assert!(case["refusal"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("rule \"nope\""));
+    assert!(s.judge_calls().is_empty());
+}
