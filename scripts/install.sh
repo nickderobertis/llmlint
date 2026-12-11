@@ -232,31 +232,38 @@ EOF
 
 # The newest release of a package whose releases are not the repository's
 # latest: the highest ${TAG_PREFIX}X.Y.Z "tag_name" in the release list (one
-# key per line, as the GitHub API prints it). Every other package's tags, and
+# key per line, as the GitHub API prints it), read page by page until a page
+# holds fewer than the 100 a page can. Every other package's tags, and
 # prereleases, are passed over.
 newest_tag() {
-  _body="$(api_get "$API_URL/releases?per_page=100")" \
-    || err "could not query the release list (set GITHUB_TOKEN if rate-limited)"
-  _tags="$(
-    sed -n -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/p' <<EOF
+  _best="" _page=1 _n=100
+  while [ "$_n" -eq 100 ]; do
+    _body="$(api_get "$API_URL/releases?per_page=100&page=$_page")" \
+      || err "could not query the release list (set GITHUB_TOKEN if rate-limited)"
+    _tags="$(
+      sed -n -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/p' <<EOF
 $_body
 EOF
-  )" || err "could not read the release tags from the GitHub API's answer; pass the release with --version <tag>"
-  _best=""
-  while IFS= read -r _tag; do
-    _v="${_tag#"$TAG_PREFIX"}"
-    [ "$_v" != "$_tag" ] || continue
-    expr "$_v" : '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' >/dev/null || continue
-    _x="${_v%%.*}" _z="${_v##*.}"
-    _y="${_v#*.}" && _y="${_y%.*}"
-    if [ -z "$_best" ] || [ "$_x" -gt "$_bx" ] \
-      || { [ "$_x" -eq "$_bx" ] && { [ "$_y" -gt "$_by" ] \
-        || { [ "$_y" -eq "$_by" ] && [ "$_z" -gt "$_bz" ]; }; }; }; then
-      _best="$_tag" _bx="$_x" _by="$_y" _bz="$_z"
-    fi
-  done <<EOF
+    )" || err "could not read the release tags from the GitHub API's answer; pass the release with --version <tag>"
+    _n=0
+    while IFS= read -r _tag; do
+      [ -n "$_tag" ] || continue
+      _n=$((_n + 1))
+      _v="${_tag#"$TAG_PREFIX"}"
+      [ "$_v" != "$_tag" ] || continue
+      expr "$_v" : '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' >/dev/null || continue
+      _x="${_v%%.*}" _z="${_v##*.}"
+      _y="${_v#*.}" && _y="${_y%.*}"
+      if [ -z "$_best" ] || [ "$_x" -gt "$_bx" ] \
+        || { [ "$_x" -eq "$_bx" ] && { [ "$_y" -gt "$_by" ] \
+          || { [ "$_y" -eq "$_by" ] && [ "$_z" -gt "$_bz" ]; }; }; }; then
+        _best="$_tag" _bx="$_x" _by="$_y" _bz="$_z"
+      fi
+    done <<EOF
 $_tags
 EOF
+    _page=$((_page + 1))
+  done
   [ -n "$_best" ] || err "the release list names no ${TAG_PREFIX}X.Y.Z release; pass the release with --version <tag>"
   printf '%s\n' "$_best"
 }

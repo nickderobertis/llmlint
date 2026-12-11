@@ -2,9 +2,10 @@
 //! run for real (as `curl … | sh` runs it) against a release list and release
 //! assets served over HTTP from this process: the archive
 //! release-llmlint-test.yml publishes for this host, packed around the freshly
-//! built llmlint-test. The list holds newer llmlint releases and an older
-//! llmlint-test one, listed first, so only a script that picks the newest
-//! llmlint-test release itself installs it. No Sigstore verifier is on PATH,
+//! built llmlint-test. The list holds a full first page of newer llmlint
+//! releases, then older llmlint-test ones, listed first, so only a script that
+//! reads every page and picks the newest llmlint-test release itself installs
+//! it. No Sigstore verifier is on PATH,
 //! so the checksum root decides.
 #![cfg(unix)]
 
@@ -124,8 +125,10 @@ fn release_list(tags: &[&str]) -> Vec<u8> {
     format!("[\n{}\n]\n", entries.join(",\n")).into_bytes()
 }
 
-/// The path the installer reads the release list from, under its API URL.
-const LIST: &str = "/api/releases?per_page=100";
+/// The paths the installer reads the release list's pages from, under its API
+/// URL.
+const LIST: &str = "/api/releases?per_page=100&page=1";
+const PAGE_2: &str = "/api/releases?per_page=100&page=2";
 
 /// One forge serving the newest llmlint-test release for this host: the
 /// archive under `/mirror` on one origin, its checksum under `/sums` on
@@ -186,11 +189,14 @@ impl Forge {
         let files: Files = Arc::default();
         {
             let mut served = files.lock().unwrap();
-            // Newer llmlint releases, and older llmlint-test ones, listed
-            // before the newest llmlint-test release; a prerelease is passed
-            // over.
+            // A full page of newer llmlint releases, then more of them and
+            // older llmlint-test ones listed before the newest llmlint-test
+            // release; a prerelease is passed over.
+            let newer: Vec<String> = (0..100).map(|n| format!("v11.0.{n}")).collect();
+            let newer: Vec<&str> = newer.iter().map(String::as_str).collect();
+            served.insert(LIST.into(), release_list(&newer));
             served.insert(
-                LIST.into(),
+                PAGE_2.into(),
                 release_list(&[
                     "v9.9.9",
                     "llmlint-test-v0.0.1",
