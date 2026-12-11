@@ -5,6 +5,7 @@ mod commands;
 mod diff;
 mod edges;
 mod expectations;
+mod install;
 mod placement;
 mod rebase;
 mod sdk;
