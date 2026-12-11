@@ -200,8 +200,10 @@ jobs:
           else
             NX_BASE="$BASE" just check-portable
           fi
-      # release.yml's darwin job, natively on this Apple Silicon runner, with
-      # publication off and only the forge doubled (tests/release-packaging).
+      # The affected packaging journeys, natively on this Apple Silicon runner:
+      # release.yml's darwin job with publication off and only the forge doubled
+      # (tests/release-packaging), and llmlint-test's packages
+      # (llmlint-test/tests/packaging).
       - uses: actions/setup-python@v5
         if: needs.policy.outputs.packaging == 'true'
         with:
@@ -218,7 +220,15 @@ jobs:
           PY
       - name: Native release packaging (Darwin)
         if: needs.policy.outputs.packaging == 'true'
-        run: just test-packaging
+        env:
+          TIER: ${{ steps.tier.outputs.tier }}
+          BASE: ${{ steps.tier.outputs.base }}
+        run: |
+          if [ "$TIER" = all ]; then
+            just test-packaging --all
+          else
+            NX_BASE="$BASE" just test-packaging
+          fi
 
       # Stock stable, as in the install jobs: this step stands in for a user's Mac.
       - uses: dtolnay/rust-toolchain@stable

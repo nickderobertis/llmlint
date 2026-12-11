@@ -64,3 +64,7 @@ release = false
 [[package]]
 name = "llmlint-test-budgets"
 release = false
+
+[[package]]
+name = "llmlint-test-packaging"
+release = false

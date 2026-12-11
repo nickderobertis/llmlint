@@ -19,7 +19,7 @@ const repo = fileURLToPath(root);
 const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 const contexts = [...readFileSync(new URL('./workflows.rs', import.meta.url), 'utf8').match(/const PR_CONTEXTS:[\s\S]*?= &\[([\s\S]*?)\];/)[1].matchAll(/"([^"\n]+)"/g)].map((m) => m[1]);
 const GATE_STEP = 'Gate (fmt + shfmt, clippy + shellcheck + boundaries, workflow lint, build, tests + Rust and shell coverage, docs)';
-const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-live'];
+const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-live', 'llmlint-test-packaging'];
 
 // Jobs that run on a pull request whatever the change selects, each with why. A
 // job missing here that runs when the change selects no project fails the test:
@@ -180,7 +180,7 @@ function assertReportsEveryContext({ rows, scenario }) {
 
 const neverLive = (tasks) => assert.ok(!tasks.includes('llmlint-test-live:live') && !tasks.some((t) => t.endsWith(':live')), `a paid live target is reached: ${tasks}`);
 
-test('an llmlint-test-only change runs its suites, its cross builds and its audit, and nothing of llmlint', () => {
+test('an llmlint-test-only change runs its suites, its cross builds, its packaging journey and its audit, and nothing of llmlint', () => {
   const paths = change('only-llmlint-test', () => append('llmlint-test/src/lib.rs', '\n// routing probe\n'));
   const s = scenarioFor('only-llmlint-test', paths);
   assertReportsEveryContext(s);
@@ -202,9 +202,14 @@ test('an llmlint-test-only change runs its suites, its cross builds and its audi
     assert.ok(portable.tasks.every((t) => TEST_PROJECTS.includes(t.split(':')[0]) || t.endsWith(':build')), `${id}: no llmlint cross work: ${portable.tasks}`);
     neverLive(portable.tasks);
   }
-  // The Mac lane runs only the portable gate: no packaging, install or live proof.
+  // The Mac lane runs the portable gate and llmlint-test's packaging journey,
+  // never llmlint's: no llmlint packaging, install or live proof.
   const mac = s.job('macos');
-  for (const name of ['Native release packaging (Darwin)', 'Install (recommended end-user method)', 'Live e2e against the real claude-code harness']) assert.equal(stepRuns(mac, name), false, `macos skips ${name}`);
+  assert.ok(stepRuns(mac, 'Native release packaging (Darwin)'), 'macos runs the packaging step');
+  const packaging = nxTasks(mac, 'Native release packaging (Darwin)');
+  assert.ok(packaging.calls.every((c) => c[0] === 'affected'), JSON.stringify(packaging.calls));
+  assert.deepEqual(packaging.tasks, ['llmlint-test-packaging:packaging']);
+  for (const name of ['Install (recommended end-user method)', 'Live e2e against the real claude-code harness']) assert.equal(stepRuns(mac, name), false, `macos skips ${name}`);
   for (const id of ['install-ubuntu', 'install-windows']) assert.equal(s.job(id).result, 'skipped', `${id} skipped`);
 
   assert.ok(s.ran('deny'));
@@ -273,6 +278,9 @@ test('a src change still runs llmlint cross and install, and the llmlint-test-e2
   const cross = nxTasks(s.job('cross-windows'), 'Portable gate (format, clippy + boundaries, tests uninstrumented)');
   assert.ok(cross.tasks.includes('llmlint:test'), 'llmlint cross runs');
   for (const name of ['Install (recommended end-user method)', 'Native release packaging (Darwin)', 'Live e2e against the real claude-code harness']) assert.ok(stepRuns(s.job('macos'), name), `macos runs ${name}`);
+  // llmlint's packaging journeys, not llmlint-test's: its llmlint wheel only
+  // stands in for the released llmlint-cli.
+  assert.deepEqual(nxTasks(s.job('macos'), 'Native release packaging (Darwin)').tasks, ['release-packaging:packaging']);
   assert.equal(s.job('install-ubuntu').steps.find((st) => st.name === 'Install (recommended end-user method)').run, 'cargo install --path . --locked');
 });
 

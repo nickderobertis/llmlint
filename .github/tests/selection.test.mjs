@@ -12,9 +12,9 @@ import { root } from '../workflow-graph.mjs';
 const repo = fileURLToPath(root);
 const nx = (...args) => execFileSync('bash', ['scripts/nx', ...args], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
 const selects = (file) => JSON.parse(nx('show', 'projects', '--affected', `--files=${file}`, '--json')).sort();
-const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-live'];
+const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-live', 'llmlint-test-packaging'];
 
-test('a change only under llmlint-test/ selects exactly its three projects', () => {
+test('a change only under llmlint-test/ selects exactly its own projects', () => {
   for (const file of ['llmlint-test/src/lib.rs', 'llmlint-test/src/main.rs']) {
     assert.deepEqual(selects(file), TEST_PROJECTS, file);
   }

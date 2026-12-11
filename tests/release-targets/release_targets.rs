@@ -1939,8 +1939,9 @@ fn darwin_release_is_arm64_only_and_proved_natively_on_the_macos_lane() {
         BTreeSet::from([format!("llmlint-{tag}-aarch64-apple-darwin.sigstore.json")])
     );
 
-    // The one macOS CI lane, and no other job, runs the native packaging journeys,
-    // whenever the route selects the release-packaging project.
+    // The one macOS CI lane, and no other job, runs the native packaging journeys
+    // (`just test-packaging` over its tier), whenever the route selects a project
+    // with a `packaging` target.
     let ci: serde_json::Value =
         serde_saphyr::from_str(&read(&root.join(".github/workflows/ci.yml"))).unwrap();
     let packaging: Vec<&str> = ci["jobs"]
@@ -1950,7 +1951,9 @@ fn darwin_release_is_arm64_only_and_proved_natively_on_the_macos_lane() {
         .filter(|(_, job)| {
             job["steps"].as_array().is_some_and(|steps| {
                 steps.iter().any(|s| {
-                    s["run"].as_str() == Some("just test-packaging")
+                    s["run"]
+                        .as_str()
+                        .is_some_and(|r| r.contains("just test-packaging"))
                         && s["if"].as_str() == Some("needs.policy.outputs.packaging == 'true'")
                 })
             })

@@ -1,10 +1,23 @@
-# llmlint-test/AGENTS.md — the llmlint-test, llmlint-test-e2e and llmlint-test-live projects
+# llmlint-test/AGENTS.md — the llmlint-test, llmlint-test-e2e, llmlint-test-live and llmlint-test-packaging projects
 
 The rule-testing package (lib `llmlint_test`, bin `llmlint-test`). It is its
 **own Cargo workspace** with its own `Cargo.lock`, excluded from the root one, so
 nothing it depends on can reach the published llmlint crate or wheel
-(release-targets proves that from llmlint's side, without reading this
-directory).
+(release-targets proves that from llmlint's side, reading only this
+directory's release manifests).
+
+## Releasing
+
+Released on its own: `release-plz.toml` here (its own tag `llmlint-test-v*`,
+changelog, release-PR prefix `llmlint-test-release-` and title, never the
+repository's latest), `.github/workflows/release-llmlint-test.yml` (archives,
+crate, wheel; `release.yml` skips its tags), `release/package.sh` (the native
+archive + wheel), `install.sh` (newest `llmlint-test-v*` archive) and
+`pyproject.toml` (`llmlint-test-cli`, depending on `llmlint-cli>=` the floor
+`llmlint.rs`'s `MIN_LLMLINT` states; a unit test holds them equal, so raise
+both together, to a released llmlint where possible). The release paths are
+held by `.github/tests/release.rs`; a new workspace member needs `publish =
+false` and a `release = false` entry here.
 
 - Every cargo command here names the manifest (`--manifest-path
   llmlint-test/Cargo.toml`): run from the repository root, cargo otherwise
@@ -14,6 +27,15 @@ directory).
   llmlint and mock harness, whose builds its `test` depends on); `tests/live` is
   the paid tier: its `live` target is reached by no gate tier, and fails, naming
   the variable, without a credential. Its `test` stays offline.
+- `tests/packaging` is the native packaging journey (`packaging` target, `just
+  test-packaging`, CI's macOS lane when affected): package.sh's archive and
+  wheel installed into clean environments and run on one registered case
+  through the real llmlint and oneharness; only `claude` (its `claude` script,
+  a schema-instance answerer) is stood in. It builds this tree's llmlint wheel
+  as the llmlint-cli it installs (relabelled the floor while the tree is below
+  it) and downloads oneharness-cli, so it needs maturin and the network. Its
+  scratch must not sit under a directory holding an `llmlint.yml` (llmlint
+  discovers configs upward).
 - Coverage: `llmlint-test-e2e:coverage` holds `llmlint-test/src` to 95% lines
   from the unit tests and the journeys, apart from the root union (its profiles
   live in `target/llmlint-test-cov`); `LLMLINT_COVERAGE=off` skips it.
