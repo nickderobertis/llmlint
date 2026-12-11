@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::llmlint::{LocalFile, Today};
+use crate::llmlint::{LocalFile, Referrer, Today};
 use crate::names::{FileName, NonBlank, RepoFile};
 use crate::repo::repo_file;
 
@@ -298,6 +298,11 @@ fn resolve_local(
                 // Named by an absolute path: the snapshot's config reads it where it is.
                 return Ok(());
             }
+            let Referrer::Local(referenced_by) = referenced_by else {
+                // A remote plugin names a local file only by its absolute
+                // path, handled above; nothing else of it is carried.
+                return Ok(());
+            };
             let path = canonical(path)?;
             let by_path = canonical(referenced_by)?;
             let Some(config) = inside(root, &by_path)? else {

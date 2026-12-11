@@ -45,6 +45,31 @@ impl std::ops::Deref for AbsPath {
     }
 }
 
+/// What names a plugin in its `plugins:` list, as llmlint reports it: a
+/// local config's or plugin's absolute path, or a remote plugin's `url[@req]`
+/// key (which can only name a local file by its absolute path).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum Referrer {
+    /// A local file.
+    Local(AbsPath),
+    /// A remote plugin, by its key.
+    Remote(NonBlank),
+}
+
+impl TryFrom<String> for Referrer {
+    type Error = String;
+
+    fn try_from(text: String) -> std::result::Result<Self, String> {
+        const SCHEMES: [&str; 3] = ["http://", "https://", "file://"];
+        if SCHEMES.iter().any(|scheme| text.starts_with(scheme)) {
+            NonBlank::try_from(text).map(Referrer::Remote)
+        } else {
+            AbsPath::try_from(PathBuf::from(text)).map(Referrer::Local)
+        }
+    }
+}
+
 /// The llmlint the settings name, probed for what llmlint-test reads.
 #[derive(Debug, Clone)]
 pub struct Llmlint {
@@ -69,8 +94,8 @@ pub enum LocalFile {
     Plugin {
         /// Absolute path.
         path: AbsPath,
-        /// The config whose `plugins:` entry names it, absolute.
-        referenced_by: AbsPath,
+        /// What names it in its `plugins:` list.
+        referenced_by: Referrer,
         /// The `plugins:` entry as written.
         reference: NonBlank,
     },

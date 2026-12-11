@@ -618,6 +618,28 @@ fn a_rules_file_outside_the_repository_is_used_where_it_is() {
     let (case, _) = run(&s, "add-b");
     assert_eq!(case["status"], "passed", "{case:#}");
     assert!(warning_keys(&case).is_empty(), "{case:#}");
+
+    // A remote plugin may load a local file by its absolute path: llmlint
+    // reports that file as named by the remote plugin's URL, not a config's
+    // path, and it too is used where it is.
+    let remote = s.base().join("remote.yml");
+    std::fs::write(
+        &remote,
+        format!("version: 1\nplugins:\n  - {}\n", shared.display()),
+    )
+    .unwrap();
+    let url = remote.display().to_string().replace('\\', "/");
+    let url = format!(
+        "file://{}{url}",
+        if url.starts_with('/') { "" } else { "/" }
+    );
+    s.write(
+        "llmlint.yml",
+        &ROOT_CONFIG.replace("rules:\n", &format!("plugins:\n  - \"{url}@1\"\nrules:\n")),
+    );
+    let (case, _) = run(&s, "add-b");
+    assert_eq!(case["status"], "passed", "{case:#}");
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
 }
 
 #[test]
