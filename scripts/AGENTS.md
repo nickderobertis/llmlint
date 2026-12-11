@@ -34,6 +34,7 @@ treats actionlint's answer, the `actionlint` binary.
   every pin, so bumping one invalidates `.dev/setup.stamp`.
 - The SessionStart hook (`session-setup.sh`) must never block the session, and
   must never install llmlint before the toolchain: the released llmlint comes
-  only from `just setup-llmlint`. Its lock may use only what bash itself
-  guarantees, since neither `flock` (absent on macOS) nor coreutils `mkdir`
-  (non-exclusive in uutils) is a lock on every host the hook runs on.
+  only from `just setup-llmlint`. Its lock must hold on every host the hook
+  runs on, so it rests only on link(2) and rename(2): `flock` is absent on
+  macOS, and uutils `mkdir` (Ubuntu 26.04) reports success when it loses the
+  race, so two hooks would both provision.
