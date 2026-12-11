@@ -100,6 +100,10 @@ pub fn locate_in(
         .into_iter()
         .flat_map(std::env::split_paths)
         .filter(|dir| !dir.as_os_str().is_empty())
+        // A relative entry is resolved against this process's directory now,
+        // so the program run later, from a repository or snapshot directory,
+        // is the one checked here.
+        .filter_map(|dir| std::path::absolute(dir).ok())
         .map(|dir| dir.join(&name))
         .find(|candidate| is_executable(candidate));
     let found = on_path
@@ -216,6 +220,28 @@ mod tests {
         assert_eq!(
             Path::new(&*got.program),
             first.path().join(file_name(Program::Llmlint))
+        );
+    }
+
+    /// A relative PATH entry is found as the absolute path it names from
+    /// this process's directory, so a child run from another directory runs
+    /// the same binary.
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_path_entry_is_found_as_an_absolute_path() {
+        let dir = dir_with(Program::Llmlint);
+        let cwd = std::env::current_dir().unwrap();
+        let up = cwd.components().count() - 1;
+        let relative: PathBuf = std::iter::repeat_n(Path::new(".."), up)
+            .collect::<PathBuf>()
+            .join(dir.path().strip_prefix("/").unwrap());
+        let got = locate_in(Program::Llmlint, None, Some(relative.as_os_str()), None).unwrap();
+        assert_eq!(got.source, Source::Path);
+        let found = Path::new(&*got.program);
+        assert!(found.is_absolute(), "{found:?}");
+        assert_eq!(
+            found.canonicalize().unwrap(),
+            dir.path().join("llmlint").canonicalize().unwrap()
         );
     }
 
