@@ -319,6 +319,7 @@ fn skipped_and_ignored_rules_are_not_relevant_and_fail_a_result() {
     }
 }
 
+// llmlint: ignore-block[e2e_not_mocked] the oneharness placed beside llmlint-test is the repository's mock-oneharness fixture, the double AGENTS.md makes the one thing the e2e suites stand in (the paid model boundary); what this journey proves is where the real built llmlint-test and llmlint look for it, which holds for any binary of that name, and the llmlint-test-packaging journey runs the real oneharness a wheel install brings
 #[test]
 fn a_oneharness_found_only_beside_llmlint_test_is_the_one_llmlint_runs() {
     let s = with_cases("      - { rule: r, rationale: \"says b is too long\" }\n");
@@ -377,3 +378,4 @@ fn a_oneharness_found_only_beside_llmlint_test_is_the_one_llmlint_runs() {
     );
     assert_eq!(s.rationale_judge_calls(), 1, "{calls:?}");
 }
+// llmlint: ignore-end[e2e_not_mocked]

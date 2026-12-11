@@ -84,17 +84,10 @@ retrigger release.yml); the workflow no-ops until the secret exists.
   `skip-existing`, so a re-run skips the wheels PyPI already holds. Version and
   metadata stay single-sourced from `Cargo.toml`; release-plz is the only version
   driver.
-- **llmlint-test** releases beside llmlint, apart from it: release-plz.yml
-  runs release-plz a second time for its workspace (`llmlint-test/`, its own
-  config, baseline tag and release PR, auto-merged by its own prefix);
-  `release-llmlint-test.yml` runs on its `llmlint-test-v*` tags only, and
-  release.yml's two root jobs skip them, so every release.yml job is skipped
-  for one. Its crate self-activates on the same `CARGO_REGISTRY_TOKEN`, its
-  wheels on the `LLMLINT_TEST_PYPI_PUBLISH` variable (Trusted Publishing from
-  that workflow file, no environment). It has no sweep verdict: its release PR
-  runs the affected tier. `tests/release.rs` holds all of this, running the
-  pinned release-plz (`scripts/install-release-plz.sh`, which `just
-  bootstrap` runs) over a scratch copy of the checkout.
+- **llmlint-test** releases apart from llmlint, from the same repository: its
+  own release-plz run, tags and workflow, never touching llmlint's. It has no
+  sweep verdict: its release PR runs the affected tier, as nothing of
+  llmlint's ships with it.
 - **Signing**: each archive's Sigstore bundle ships as a release asset, not only
   through GitHub's attestation API, because that is what lets `install.sh` verify
   a mirror's archive offline against a root the mirror does not control.
