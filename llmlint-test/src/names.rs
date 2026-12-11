@@ -97,6 +97,20 @@ validated!(
 );
 
 validated!(
+    /// What a `rationale` expectation asks the rule's rationale to say: never
+    /// blank, since a judge cannot decide an empty expectation.
+    ExpectationText,
+    |text| {
+        if text.trim().is_empty() {
+            Err("its `rationale` is empty".to_string())
+        } else {
+            Ok(text)
+        }
+    },
+    {"type": "string", "minLength": 1, "pattern": "\\S"}
+);
+
+validated!(
     /// A commit's full id: 40 (SHA-1) or 64 (SHA-256) hexadecimal digits.
     CommitId,
     |id| {
@@ -140,11 +154,16 @@ fn relative(path: String) -> Result<String, String> {
             "{path:?} {why}; it must be relative to the repository"
         ))
     };
-    if path.starts_with('/') || path.contains('\\') || path.as_bytes().get(1) == Some(&b':') {
+    // Checked as it will be used: trimmed, so padding cannot hide an absolute path.
+    let trimmed = path.trim();
+    if trimmed.starts_with('/')
+        || trimmed.contains('\\')
+        || trimmed.as_bytes().get(1) == Some(&b':')
+    {
         return refuse("is absolute or not `/`-separated");
     }
     let mut parts = Vec::new();
-    for part in path.trim().split('/') {
+    for part in trimmed.split('/') {
         match part {
             "" | "." => {}
             ".." => return refuse("leaves the repository through `..`"),
@@ -169,7 +188,15 @@ mod tests {
         ] {
             assert_eq!(&*RepoDir::try_from(written).unwrap(), dir, "{written}");
         }
-        for bad in ["/etc", "../up", "a/../../b", "C:/x", "a\\b"] {
+        for bad in [
+            "/etc",
+            "../up",
+            "a/../../b",
+            "C:/x",
+            "a\\b",
+            " C:/x",
+            " /etc",
+        ] {
             assert!(RepoDir::try_from(bad).is_err(), "{bad}");
         }
         assert_eq!(
@@ -182,6 +209,8 @@ mod tests {
     #[test]
     fn a_name_is_never_blank_and_a_commit_id_is_full() {
         assert!(CaseName::try_from(" ").is_err());
+        assert!(ExpectationText::try_from(" \n").is_err());
+        assert_eq!(&*ExpectationText::try_from("says why").unwrap(), "says why");
         assert_eq!(&*CaseName::try_from("ok").unwrap(), "ok");
         assert!(CommitId::try_from("abc").is_err());
         assert!(CommitId::try_from("g".repeat(40)).is_err());

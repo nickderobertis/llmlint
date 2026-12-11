@@ -99,18 +99,8 @@ pub struct RuleResult {
     pub name: String,
     /// What llmlint decided.
     pub outcome: LintOutcome,
-    /// The representative rationale.
-    #[serde(default)]
-    pub rationale: Option<String>,
-    /// Each judge's opinion, for a multi-judge rule.
-    #[serde(default)]
-    pub judges: Vec<JudgeOpinion>,
-}
-
-/// One judge's opinion of a multi-judge rule.
-#[derive(Debug, Clone, Deserialize)]
-pub struct JudgeOpinion {
-    /// Its rationale.
+    /// The representative rationale: for a multi-judge rule, llmlint's vote
+    /// takes one from a judge that gave one.
     #[serde(default)]
     pub rationale: Option<String>,
 }
@@ -156,11 +146,13 @@ impl LintReport {
     }
 }
 
-/// The parts of `config --sources` llmlint-test reads.
+/// The parts of `config --sources` llmlint-test reads. Both lists are
+/// required arrays: a missing key is an older llmlint (checked before this is
+/// read), and a `null` is a malformed report, never an empty list.
 #[derive(Debug, Deserialize)]
 struct ConfigSources {
-    local_files: Option<Vec<LocalFile>>,
-    config_names: Option<Vec<String>>,
+    local_files: Vec<LocalFile>,
+    config_names: Vec<String>,
     config: MergedConfig,
 }
 
@@ -306,8 +298,8 @@ impl Llmlint {
         Ok(Today {
             rules,
             rationales: config.config.rationales,
-            local_files: config.local_files.unwrap_or_default(),
-            config_names: config.config_names.unwrap_or_default(),
+            local_files: config.local_files,
+            config_names: config.config_names,
             oneharness_config: config
                 .config
                 .oneharness
@@ -368,6 +360,17 @@ impl Llmlint {
             cwd: snapshot.to_path_buf(),
             reason: format!("llmlint's report is malformed: {e}"),
         })?;
+        let mut seen = std::collections::BTreeSet::new();
+        if let Some(twice) = report.rules.iter().find(|r| !seen.insert(r.name.as_str())) {
+            return Err(Error::Llmlint {
+                command: "lint".to_string(),
+                cwd: snapshot.to_path_buf(),
+                reason: format!(
+                    "llmlint's report is malformed: it gives rule {:?} more than one result",
+                    twice.name
+                ),
+            });
+        }
         // A report counts only as the run's own result: one llmlint exits
         // with, never one a failed or killed run left half-written.
         let expected = report.exit_code();

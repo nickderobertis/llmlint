@@ -55,6 +55,18 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
             "config-names",
             "it lacks `config --sources`'s `config_names`",
         ),
+        (
+            "local-files-null",
+            "its output is malformed: invalid type: null",
+        ),
+        (
+            "fingerprint-malformed",
+            "its output is malformed: invalid type: string",
+        ),
+        (
+            "fingerprint-relative",
+            "it names the oneharness config file oneharness.toml by a relative path",
+        ),
     ] {
         let out = with_fake(&s, lacks, &["run"]);
         assert_eq!(code(&out), 2, "{lacks}: {out:?}");
@@ -70,9 +82,13 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
         errored["error"],
         "llmlint lint exited with 2 and printed no JSON report: llmlint: the judge crashed"
     );
-    for (lacks, field) in [
-        ("warnings-malformed", "warnings"),
-        ("rules-malformed", "rules"),
+    for (lacks, says) in [
+        ("warnings-malformed", "invalid type: string"),
+        ("rules-malformed", "invalid type: string"),
+        (
+            "rules-duplicate",
+            "it gives rule \"r\" more than one result",
+        ),
     ] {
         let out = with_fake(&s, lacks, &["run", "--format", "json"]);
         assert_eq!(code(&out), 1, "{lacks}: {out:?}");
@@ -81,8 +97,8 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
             error
                 .as_str()
                 .unwrap()
-                .contains("llmlint's report is malformed: invalid type: string"),
-            "{lacks} ({field}): {error}"
+                .contains(&format!("llmlint's report is malformed: {says}")),
+            "{lacks}: {error}"
         );
     }
     // A report whose run exited otherwise than that report calls for is no
@@ -118,6 +134,10 @@ fn bad_settings_from_any_layer_are_named() {
             "llmlint-test.yaml: invalid value: integer `0`, expected a nonzero",
         ),
         ("instructions:\n  ignore: [\"a[\"]\n", "\"a[\""),
+        (
+            "instructions:\n  names: [docs/AGENTS.md]\n",
+            "instructions.names: \"docs/AGENTS.md\" is not a file name",
+        ),
     ] {
         s.write("llmlint-test.yaml", file);
         let out = s.cmd(&["check"]).output().unwrap();

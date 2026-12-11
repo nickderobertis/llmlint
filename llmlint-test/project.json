@@ -78,7 +78,7 @@
       "options": {
         "command": "[ ! -f llmlint-test/budgets.yaml ] || onebudgetspec check llmlint-test/budgets.yaml --exclude-label host"
       },
-      "//": "This package's budgets (llmlint-test/budgets.yaml). Runs alone (parallelism false): llmlint-test-check-seconds is wall-clock time, and beside the e2e coverage run the gate schedules with it the same check read 28.0 s where it reads 13.9 s alone (load 116 and 114 on the same host). tools/tests/exclusive-targets.test.mjs holds the setting."
+      "//": "This package's budgets (llmlint-test/budgets.yaml). Runs alone (parallelism false): llmlint-test-check-seconds is wall-clock time, which any target scheduled beside it would inflate. tools/tests/exclusive-targets.test.mjs holds the setting."
     },
     "supply-chain": {
       "inputs": ["default", "{workspaceRoot}/deny.toml"],

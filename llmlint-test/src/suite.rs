@@ -448,17 +448,14 @@ fn in_snapshot(
     Ok(warnings)
 }
 
+/// The rule's rationale, or `None` when llmlint gave none. llmlint's vote
+/// already takes any judge's rationale for this field when one gave one.
 fn rationale_of(result: &RuleResult) -> Option<String> {
-    if let Some(text) = result.rationale.as_ref().filter(|t| !t.trim().is_empty()) {
-        return Some(text.clone());
-    }
-    let opinions: Vec<&str> = result
-        .judges
-        .iter()
-        .filter_map(|j| j.rationale.as_deref())
+    result
+        .rationale
+        .as_ref()
         .filter(|t| !t.trim().is_empty())
-        .collect();
-    (!opinions.is_empty()).then(|| opinions.join("\n\n"))
+        .cloned()
 }
 
 /// Decide every expectation from the lint report, the rationale ones in one
@@ -532,7 +529,7 @@ fn decide(
                         id: format!("e{}", index + 1),
                         rule: expectation.rule.clone(),
                         rationale,
-                        expectation: text,
+                        expectation: text.into(),
                     },
                 )),
                 None => {

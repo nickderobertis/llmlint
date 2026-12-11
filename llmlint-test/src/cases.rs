@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::names::{CaseName, CommitId, RepoDir, RepoFile};
+use crate::names::{CaseName, CommitId, ExpectationText, RepoDir, RepoFile};
 
 /// The case-file format's version.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -128,8 +128,7 @@ impl TryFrom<RawExpectation> for Expectation {
         let ask = match (raw.result, raw.relevant, raw.rationale) {
             (Some(result), None, None) => Ask::Result(result),
             (None, Some(relevant), None) => Ask::Relevant(relevant),
-            (None, None, Some(text)) if !text.trim().is_empty() => Ask::Rationale(text),
-            (None, None, Some(_)) => return Err("its `rationale` is empty".to_string()),
+            (None, None, Some(text)) => Ask::Rationale(ExpectationText::try_from(text)?),
             _ => {
                 return Err(format!(
                     "an expectation about rule {:?} gives exactly one of `result`, `relevant` \
@@ -156,7 +155,7 @@ impl From<Expectation> for RawExpectation {
         match expectation.ask {
             Ask::Result(verdict) => raw.result = Some(verdict),
             Ask::Relevant(relevant) => raw.relevant = Some(relevant),
-            Ask::Rationale(text) => raw.rationale = Some(text),
+            Ask::Rationale(text) => raw.rationale = Some(text.into()),
         }
         raw
     }
@@ -192,7 +191,7 @@ pub enum Ask {
     /// `relevant:`.
     Relevant(bool),
     /// `rationale:`.
-    Rationale(String),
+    Rationale(ExpectationText),
 }
 
 impl std::fmt::Display for Ask {
@@ -405,7 +404,7 @@ mod tests {
         for ask in [
             Ask::Result(Verdict::Fail),
             Ask::Relevant(false),
-            Ask::Rationale("names the query".to_string()),
+            Ask::Rationale(ExpectationText::try_from("names the query").unwrap()),
         ] {
             written.expect.push(Expectation {
                 rule: "r".to_string(),

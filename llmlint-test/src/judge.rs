@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::Path;
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -45,20 +46,17 @@ Answer every item with a one-sentence `reason` first, then `met` (true or false)
 
 /// The JSON Schema of the judge's structured answer for `items`.
 pub fn answer_schema(items: &[Item]) -> Value {
+    // Each item's schema is generated from `RawAnswer`, the type its answer
+    // is read into, so what the judge is asked for and what is read agree.
+    let mut answer = serde_json::to_value(schemars::schema_for!(RawAnswer))
+        .expect("a generated schema serializes");
+    if let Value::Object(fields) = &mut answer {
+        fields.remove("$schema");
+        fields.remove("title");
+    }
     let mut properties = Map::new();
     for item in items {
-        properties.insert(
-            item.id.clone(),
-            json!({
-                "type": "object",
-                "properties": {
-                    "reason": {"type": "string"},
-                    "met": {"type": "boolean"}
-                },
-                "required": ["reason", "met"],
-                "additionalProperties": false
-            }),
-        );
+        properties.insert(item.id.clone(), answer.clone());
     }
     json!({
         "type": "object",
@@ -132,6 +130,7 @@ pub fn decide(
     Ok(read_answer(&out, items))
 }
 
+// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] oneharness is the one external boundary and publishes no schema or types for its run report to derive these from; the real producer's report reaches this reader only in the llmlint-test-live tier, and a model-free reconciliation against the released binary is a recorded follow-up
 /// oneharness's `--format json` report, as far as the judge reads it.
 #[derive(Debug, Deserialize)]
 struct HarnessReport {
@@ -166,12 +165,15 @@ enum RunStatus {
     #[serde(untagged)]
     Other(String),
 }
+// llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
 
-/// One item's answer as the schema asks for it.
-#[derive(Debug, Deserialize)]
+/// One item's answer: the judge's schema for it is generated from this type.
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RawAnswer {
+    /// Why, in one sentence, written before the verdict.
     reason: String,
+    /// Whether the rationale meets the expectation.
     met: bool,
 }
 
@@ -337,6 +339,11 @@ mod tests {
         let items = [item("e1"), item("e2")];
         let schema = answer_schema(&items);
         assert_eq!(schema["required"], json!(["e1", "e2"]));
+        let answer = &schema["properties"]["e2"];
+        assert_eq!(answer["required"], json!(["reason", "met"]));
+        assert_eq!(answer["additionalProperties"], json!(false));
+        assert_eq!(answer["properties"]["reason"]["type"], "string");
+        assert_eq!(answer["properties"]["met"]["type"], "boolean");
         let text = prompt(&items);
         assert!(text.contains("## e2\nRule: r\nRationale:\nwhy\nExpectation:\nsays why"));
     }

@@ -428,6 +428,17 @@ impl Settings {
                 reason: format!("{glob:?}: {e}"),
             })?;
         }
+        for name in &self.instructions.names {
+            if name.trim().is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
+                return Err(Error::Setting {
+                    setting: "instructions.names".to_string(),
+                    reason: format!(
+                        "{name:?} is not a file name; each entry names an instruction file \
+                         found in a directory, such as `AGENTS.md`"
+                    ),
+                });
+            }
+        }
         refuse_args(&self.llmlint.args)
     }
 
@@ -631,6 +642,15 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(err.contains("relative to the repository"), "{map}: {err}");
+        }
+        for names in [r#"[""]"#, r#"["docs/AGENTS.md"]"#, r#"[".."]"#] {
+            let err = resolve(None, &no_env, &[format!("instructions.names={names}")])
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("instructions.names") && err.contains("not a file name"),
+                "{names}: {err}"
+            );
         }
         let err = resolve(None, &no_env, &["nope=1".into()])
             .unwrap_err()

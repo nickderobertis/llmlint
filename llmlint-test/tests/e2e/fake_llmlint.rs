@@ -13,11 +13,15 @@
 //! - `config-names`: `config --sources` without `config_names`.
 //! - `local-files-malformed`, `warnings-malformed`, `rules-malformed`: that
 //!   field of `config --sources` or the lint report is a string, not a list.
+//! - `local-files-null`: `config --sources`'s `local_files` is `null`.
+//! - `rules-duplicate`: the lint report gives its first rule twice.
 //! - `fingerprint-malformed`: `oneharness_config_files` is a string.
 //! - `fingerprint-relative`: it names a oneharness config file by a relative
 //!   path.
 //! - `lint-exit-3`: `lint` prints its report but exits 3, as a run cut short
 //!   after writing it would.
+
+// llmlint: ignore-file[e2e_not_mocked] this stand-in runs the real built llmlint and only takes away or breaks the one output field a journey names, because no real llmlint lacks a capability llmlint-test reads or prints a malformed report; the journeys in journeys/edges.rs that use it say the same
 
 use std::io::Write;
 use std::process::{Command, ExitCode};
@@ -57,6 +61,7 @@ fn main() -> ExitCode {
         ("local-files", "config") => Some(("local_files", None)),
         ("config-names", "config") => Some(("config_names", None)),
         ("local-files-malformed", "config") => Some(("local_files", malformed())),
+        ("local-files-null", "config") => Some(("local_files", Some(Value::Null))),
         ("oneharness-files", "fingerprint") => Some(("oneharness_config_files", None)),
         ("fingerprint-malformed", "fingerprint") => Some(("oneharness_config_files", malformed())),
         ("fingerprint-relative", "fingerprint") => Some((
@@ -74,6 +79,16 @@ fn main() -> ExitCode {
             map.remove(key);
             if let Some(value) = replacement {
                 map.insert(key.to_string(), value);
+            }
+            stdout = serde_json::to_vec(&Value::Object(map)).expect("JSON");
+        }
+    }
+    if lacks == "rules-duplicate" && first == "lint" {
+        if let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&stdout) {
+            if let Some(Value::Array(rules)) = map.get_mut("rules") {
+                if let Some(rule) = rules.first().cloned() {
+                    rules.push(rule);
+                }
             }
             stdout = serde_json::to_vec(&Value::Object(map)).expect("JSON");
         }

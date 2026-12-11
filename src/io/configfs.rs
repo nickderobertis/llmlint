@@ -58,33 +58,72 @@ pub struct Loaded {
     pub local_files: Vec<LocalFile>,
 }
 
-/// One local file a config load read (see [`Loaded::local_files`]).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct LocalFile {
-    /// The file's absolute, lexically normalized path.
-    pub path: String,
-    /// `config` for a config file, `plugin` for a file a `plugins:` entry names.
-    pub kind: LocalKind,
-    /// Whether llmlint found it by its directory (nested discovery), rather
-    /// than a `--config` flag or a `plugins:` entry naming it.
-    pub discovered: bool,
-    /// For a plugin: the config whose `plugins:` entry named it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub referenced_by: Option<String>,
-    /// For a plugin: the `plugins:` entry as written, resolved against the
-    /// directory of `referenced_by` when relative.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reference: Option<String>,
+/// One local file a config load read (see [`Loaded::local_files`]). A plugin
+/// always carries the config that named it and its entry as written; a config
+/// never does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalFile {
+    /// An llmlint config file.
+    Config {
+        /// The file's absolute, lexically normalized path.
+        path: String,
+        /// Whether llmlint found it by its directory (nested discovery),
+        /// rather than a `--config` flag naming it.
+        discovered: bool,
+    },
+    /// A local file a `plugins:` entry loads.
+    Plugin {
+        /// The file's absolute, lexically normalized path.
+        path: String,
+        /// The config whose `plugins:` entry named it.
+        referenced_by: String,
+        /// The `plugins:` entry as written, resolved against the directory of
+        /// `referenced_by` when relative.
+        reference: String,
+    },
 }
 
-/// What a [`LocalFile`] is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LocalKind {
-    /// An llmlint config file.
-    Config,
-    /// A local file a `plugins:` entry loads.
-    Plugin,
+/// The wire form of a [`LocalFile`] in `llmlint config --sources`: `kind`
+/// names the variant, `discovered` is always present (false for a plugin), and
+/// the plugin fields appear only on a plugin.
+#[derive(serde::Serialize)]
+struct LocalFileWire<'a> {
+    path: &'a str,
+    kind: &'static str,
+    discovered: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    referenced_by: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference: Option<&'a str>,
+}
+
+impl serde::Serialize for LocalFile {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        let wire = match self {
+            LocalFile::Config { path, discovered } => LocalFileWire {
+                path,
+                kind: "config",
+                discovered: *discovered,
+                referenced_by: None,
+                reference: None,
+            },
+            LocalFile::Plugin {
+                path,
+                referenced_by,
+                reference,
+            } => LocalFileWire {
+                path,
+                kind: "plugin",
+                discovered: false,
+                referenced_by: Some(referenced_by),
+                reference: Some(reference),
+            },
+        };
+        wire.serialize(serializer)
+    }
 }
 
 /// Where a rule's file globs are rooted, and the fallback file filter to use when
@@ -336,12 +375,9 @@ fn load_explicit(entries: &[PathBuf], cwd: &Path) -> Result<Loaded> {
     let mut locals: Vec<LocalFile> = Vec::new();
     for path in entries {
         let node = Node::File(absolutize(path, cwd));
-        locals.push(LocalFile {
+        locals.push(LocalFile::Config {
             path: node.key(),
-            kind: LocalKind::Config,
             discovered: false,
-            referenced_by: None,
-            reference: None,
         });
         load_node(
             node,
@@ -483,12 +519,9 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
     for unit in &units {
         let mut acc: Option<Config> = None;
         let node = Node::File(unit.path.clone());
-        locals.push(LocalFile {
+        locals.push(LocalFile::Config {
             path: node.key(),
-            kind: LocalKind::Config,
             discovered: true,
-            referenced_by: None,
-            reference: None,
         });
         load_node(
             node,
@@ -762,12 +795,10 @@ fn load_node(
     for spec in child_specs {
         let child = Node::resolve(&spec, base_dir.as_deref())?;
         if let Node::File(_) = &child {
-            locals.push(LocalFile {
+            locals.push(LocalFile::Plugin {
                 path: child.key(),
-                kind: LocalKind::Plugin,
-                discovered: false,
-                referenced_by: Some(origin.clone()),
-                reference: Some(spec.clone()),
+                referenced_by: origin.clone(),
+                reference: spec.clone(),
             });
         }
         // A subtree config's plugins are part of that subtree, so they inherit its
