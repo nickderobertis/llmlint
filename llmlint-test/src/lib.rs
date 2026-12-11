@@ -1,5 +1,51 @@
-//! llmlint-test: rule tests for llmlint configs, checked against registered
-//! commits. A placeholder until the package lands.
+//! llmlint-test: tests for llmlint rules, checked against registered commits.
+//!
+//! Each case names a commit and what today's rules should say about its own
+//! change. A case runs on a temporary snapshot of the commit's parent with
+//! today's instruction files and llmlint configs laid over it at their
+//! historical places, then the commit's change applied, so llmlint judges
+//! exactly that change under today's rules. The user's checkout is never
+//! touched.
+//!
+//! The SDK is the CLI: every command is a [`Request`] (the CLI parses its
+//! arguments into one) and every option means the same in both. Settings
+//! resolve CLI/SDK (`set`) over the environment (`LLMLINT_TEST_*`) over the
+//! settings file over the default.
+//!
+//! ```no_run
+//! use llmlint_test::{Options, SuiteRequest};
+//! let report = llmlint_test::run(&SuiteRequest {
+//!     options: Options::default(),
+//!     cases: vec![],
+//!     deny_warnings: true,
+//! })?;
+//! assert!(report.ok);
+//! # Ok::<(), llmlint_test::Error>(())
+//! ```
+
+pub mod carry;
+pub mod cases;
+pub mod cli;
+mod error;
+pub mod judge;
+pub mod llmlint;
+pub mod place;
+mod process;
+pub mod repo;
+pub mod report;
+pub mod settings;
+pub mod suite;
+pub mod validate;
+
+use std::path::PathBuf;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub use error::{Error, Result};
+pub use report::SuiteReport;
+pub use suite::Registered;
 
 /// The package name the binary reports.
 pub const NAME: &str = env!("CARGO_PKG_NAME");
@@ -12,6 +58,185 @@ pub fn version_line() -> String {
     format!("{NAME} {VERSION}")
 }
 
+/// What every command takes: where it runs and the settings layers above the
+/// environment.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Options {
+    /// The working directory (default: the process's), inside the repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// The settings file (default: `llmlint-test.yaml` in the working
+    /// directory, when present).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<PathBuf>,
+    /// Setting assignments, `path=value`, applied in order over every other
+    /// layer (the CLI's `--set`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set: Vec<String>,
+}
+
+impl Options {
+    fn context(&self) -> Result<suite::Context> {
+        let cwd = match &self.cwd {
+            Some(cwd) => cwd.clone(),
+            None => std::env::current_dir().map_err(|e| Error::io("read", ".", e))?,
+        };
+        suite::Context::load(
+            &cwd,
+            self.config.as_deref(),
+            &|name| std::env::var(name).ok(),
+            &self.set,
+        )
+    }
+}
+
+/// `register <commit>`: add a case for a commit, refused as a case on it
+/// would be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RegisterRequest {
+    /// Where it runs, and the settings.
+    #[serde(flatten)]
+    pub options: Options,
+    /// The commit: any revision naming a commit in HEAD's history.
+    pub commit: String,
+    /// The case's name (default: from the commit's subject).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The case file to add it to (default: `llmlint-tests/cases.yaml` beside
+    /// the settings file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
+}
+
+/// `check` or `run` over a suite.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SuiteRequest {
+    /// Where it runs, and the settings.
+    #[serde(flatten)]
+    pub options: Options,
+    /// Case filters: names, or globs over names. Each must select a case;
+    /// none selects every case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cases: Vec<String>,
+    /// Fail on an unacknowledged warning.
+    #[serde(default)]
+    pub deny_warnings: bool,
+}
+
+/// Which JSON Schema `schema` prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SchemaTarget {
+    /// The settings file, `llmlint-test.yaml`.
+    Config,
+    /// A case file.
+    Case,
+}
+
+/// `schema <target>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SchemaRequest {
+    /// The schema.
+    pub target: SchemaTarget,
+}
+
+/// Every command, as the CLI parses it and the SDK takes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "command", rename_all = "lowercase")]
+pub enum Request {
+    /// Add a case for a commit.
+    Register(RegisterRequest),
+    /// Validate and prepare every selected case, with no model turn.
+    Check(SuiteRequest),
+    /// Run every selected case.
+    Run(SuiteRequest),
+    /// Print a JSON Schema.
+    Schema(SchemaRequest),
+}
+
+/// What a command returns.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Response {
+    /// `register`'s case.
+    Registered(Registered),
+    /// `check`'s or `run`'s report.
+    Report(SuiteReport),
+    /// `schema`'s schema.
+    Schema(Value),
+}
+
+impl Response {
+    /// The exit code: a report's (1 on a failed, refused or errored case, or a
+    /// denied warning), else 0.
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            Response::Report(report) => report.exit_code(),
+            _ => 0,
+        }
+    }
+}
+
+impl Request {
+    /// Run the command.
+    pub fn execute(&self) -> Result<Response> {
+        Ok(match self {
+            Request::Register(request) => Response::Registered(register(request)?),
+            Request::Check(request) => Response::Report(check(request)?),
+            Request::Run(request) => Response::Report(run(request)?),
+            Request::Schema(request) => Response::Schema(schema(request.target)),
+        })
+    }
+}
+
+/// `register`.
+pub fn register(request: &RegisterRequest) -> Result<Registered> {
+    let ctx = request.options.context()?;
+    suite::register(
+        &ctx,
+        &request.commit,
+        request.name.as_deref(),
+        request.file.as_deref(),
+    )
+}
+
+/// `check`: validate and prepare every selected case, with no model turn.
+pub fn check(request: &SuiteRequest) -> Result<SuiteReport> {
+    let ctx = request.options.context()?;
+    suite::run_suite(
+        &ctx,
+        report::Mode::Check,
+        &request.cases,
+        request.deny_warnings,
+    )
+}
+
+/// `run`: every selected case through llmlint and, for rationale
+/// expectations, the judge.
+pub fn run(request: &SuiteRequest) -> Result<SuiteReport> {
+    let ctx = request.options.context()?;
+    suite::run_suite(
+        &ctx,
+        report::Mode::Run,
+        &request.cases,
+        request.deny_warnings,
+    )
+}
+
+/// The JSON Schema of the settings file or a case file.
+pub fn schema(target: SchemaTarget) -> Value {
+    match target {
+        SchemaTarget::Config => settings::schema(),
+        SchemaTarget::Case => {
+            serde_json::to_value(schemars::schema_for!(cases::CaseFile)).expect("schema is JSON")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -19,5 +244,33 @@ mod tests {
     #[test]
     fn version_line_names_the_package_and_its_version() {
         assert_eq!(version_line(), format!("llmlint-test {VERSION}"));
+    }
+
+    /// The committed schemas are what the types generate; regenerate with
+    /// `LLMLINT_TEST_UPDATE_SCHEMA=1`.
+    #[test]
+    fn committed_schemas_match_the_types() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas");
+        for (target, file) in [
+            (SchemaTarget::Config, "llmlint-test.schema.json"),
+            (SchemaTarget::Case, "llmlint-test-case.schema.json"),
+        ] {
+            let path = dir.join(file);
+            let generated = format!(
+                "{}\n",
+                serde_json::to_string_pretty(&schema(target)).expect("JSON")
+            );
+            if std::env::var_os("LLMLINT_TEST_UPDATE_SCHEMA").is_some() {
+                std::fs::create_dir_all(&dir).expect("create schemas/");
+                std::fs::write(&path, &generated).expect("write schema");
+            }
+            let committed = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                committed == generated,
+                "{} is stale: run `LLMLINT_TEST_UPDATE_SCHEMA=1 cargo test -p llmlint-test \
+                 --lib committed_schemas` and commit it",
+                path.display()
+            );
+        }
     }
 }

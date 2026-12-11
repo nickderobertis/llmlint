@@ -37,3 +37,15 @@ resolver = "2"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+globset = "0.4"
+ignore = "0.4"
+onevcs = "=0.73.2"
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = "3"
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
+thiserror = "2"

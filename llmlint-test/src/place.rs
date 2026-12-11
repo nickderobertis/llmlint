@@ -1,0 +1,667 @@
+//! Steps 3 and 4 of a case: lay today's carried files over the snapshot at
+//! their historical places, record that, then apply the commit's own change.
+//!
+//! A file discovered by its directory goes to that directory's historical
+//! location, found by following the directory's tracked files back from HEAD
+//! to the commit through each first-parent commit's renames; a file a config
+//! names by a relative path goes to that path from where the config went; a
+//! oneharness config resolved from the run's directory keeps its path. A file
+//! whose place is not exactly one location is not carried, with a warning.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use onevcs::history::{Change, Commit, Snapshot};
+use serde::Serialize;
+
+use crate::carry::{Carried, CarrySet, How, Kind, CONFIG_NAMES, HARNESS_NAMES};
+use crate::error::{Error, Result};
+use crate::repo::{slash, touched, Repo};
+
+/// Something a case's preparation noticed. A warning fails the case under
+/// `--deny-warnings` unless acknowledged; a notice never does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Note {
+    /// The stable key `acknowledge` accepts (`instruction-not-placed:<path>`).
+    pub key: String,
+    /// What happened and why.
+    pub message: String,
+}
+
+/// Where one carried file was placed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Placement {
+    /// Its current path, repository-relative.
+    pub current: String,
+    /// Where it sits in the judged tree, repository-relative.
+    pub at: String,
+    /// What it is.
+    pub kind: Kind,
+}
+
+/// The instruction settings one case resolves to.
+#[derive(Debug, Clone, Default)]
+pub struct Rules {
+    /// The instruction file names.
+    pub names: Vec<String>,
+    /// Current file -> historical directory.
+    pub map: BTreeMap<String, String>,
+    /// Current files never carried.
+    pub ignore: Option<globset::GlobSet>,
+}
+
+impl Rules {
+    fn ignored(&self, path: &str) -> bool {
+        self.ignore.as_ref().is_some_and(|set| set.is_match(path))
+    }
+}
+
+/// A case's preparation, laid out.
+#[derive(Debug, Default)]
+pub struct Plan {
+    /// Every carried file placed, in carry order.
+    pub placements: Vec<Placement>,
+    /// Warnings, unacknowledged and acknowledged alike.
+    pub warnings: Vec<Note>,
+    /// Notices.
+    pub notices: Vec<Note>,
+    /// Paths the commit changes whose change is left out of the judged tree.
+    pub exclude: BTreeSet<String>,
+    /// Every path the commit changes.
+    pub changed: BTreeSet<String>,
+    /// Commits walked following moves.
+    pub commits_walked: usize,
+    /// Seconds spent following moves.
+    pub follow_secs: f64,
+    sources: HashMap<String, PathBuf>,
+}
+
+/// `dir/name`, or `name` at the root.
+fn join(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_string()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+/// The directory of a repository-relative path (`""` at the root).
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+fn base_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
+
+/// A mapped directory as the settings write it, normalized: no `./`, no
+/// trailing `/`, `""` for the root.
+fn mapped_dir(dir: &str) -> String {
+    let dir = dir.trim().trim_end_matches('/');
+    let dir = dir.strip_prefix("./").unwrap_or(dir);
+    if dir == "." {
+        String::new()
+    } else {
+        dir.to_string()
+    }
+}
+
+/// `dir/reference` collapsed lexically, or `None` when it leaves the root.
+fn resolve_reference(dir: &str, reference: &str) -> Option<String> {
+    let reference = reference.replace('\\', "/");
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for part in reference.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The historical directories (in the commit's tree) the tracked files of
+/// each directory in `dirs` came from, following moves back from HEAD.
+fn follow(
+    repo: &Repo,
+    commit: &Commit,
+    dirs: &BTreeSet<String>,
+    plan: &mut Plan,
+) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    let started = Instant::now();
+    let head_files = repo.head_files()?;
+    // For each directory: its tracked files, each with how many trailing path
+    // components lie below the directory (1 for a direct child).
+    let mut tracked: Vec<(String, String, usize)> = Vec::new();
+    for dir in dirs {
+        let prefix = format!("{dir}/");
+        let children: Vec<&String> = head_files
+            .iter()
+            .filter(|f| f.starts_with(&prefix) && !f[prefix.len()..].contains('/'))
+            .collect();
+        let chosen: Vec<&String> = if children.is_empty() {
+            head_files
+                .iter()
+                .filter(|f| f.starts_with(&prefix))
+                .collect()
+        } else {
+            children
+        };
+        for file in chosen {
+            let depth = file[prefix.len()..].split('/').count();
+            tracked.push((dir.clone(), file.clone(), depth));
+        }
+    }
+    // Paths as they stand in each older tree; `None` once a file was added.
+    let mut paths: Vec<Option<String>> = tracked.iter().map(|(_, f, _)| Some(f.clone())).collect();
+    if !tracked.is_empty() && repo.head.id != commit.id {
+        let walk = repo.first_parents_since(&commit.id)?;
+        let mut reached = repo.head.id.clone();
+        for step in &walk {
+            plan.commits_walked += 1;
+            let changes = repo.commit_changes(step)?;
+            let mut renamed: HashMap<String, String> = HashMap::new();
+            let mut added: BTreeSet<String> = BTreeSet::new();
+            for change in changes.iter() {
+                match change {
+                    Change::Renamed { from, to } => {
+                        renamed.insert(slash(to), slash(from));
+                    }
+                    Change::Added { path } => {
+                        added.insert(slash(path));
+                    }
+                    _ => {}
+                }
+            }
+            for path in paths.iter_mut() {
+                let Some(current) = path.as_ref() else {
+                    continue;
+                };
+                if let Some(from) = renamed.get(current) {
+                    *path = Some(from.clone());
+                } else if added.contains(current) {
+                    *path = None;
+                }
+            }
+            match step.parents.first() {
+                Some(older) => reached = older.clone(),
+                None => {
+                    paths.iter_mut().for_each(|p| *p = None);
+                    break;
+                }
+            }
+        }
+        // A commit merged in from a side branch: the walk stops at a commit in
+        // its history, from which the paths move forward to the commit itself.
+        if reached != commit.id && paths.iter().any(Option::is_some) {
+            plan.commits_walked += 1;
+            let changes = repo.changes(Some(&reached), &commit.id)?;
+            let mut renamed: HashMap<String, String> = HashMap::new();
+            let mut deleted: BTreeSet<String> = BTreeSet::new();
+            for change in changes.iter() {
+                match change {
+                    Change::Renamed { from, to } => {
+                        renamed.insert(slash(from), slash(to));
+                    }
+                    Change::Deleted { path } => {
+                        deleted.insert(slash(path));
+                    }
+                    _ => {}
+                }
+            }
+            for path in paths.iter_mut() {
+                let Some(current) = path.as_ref() else {
+                    continue;
+                };
+                if let Some(to) = renamed.get(current) {
+                    *path = Some(to.clone());
+                } else if deleted.contains(current) {
+                    *path = None;
+                }
+            }
+        }
+    }
+    let mut out: BTreeMap<String, BTreeSet<String>> =
+        dirs.iter().map(|d| (d.clone(), BTreeSet::new())).collect();
+    for ((dir, _, depth), path) in tracked.iter().zip(paths) {
+        let Some(path) = path else { continue };
+        let parts: Vec<&str> = path.split('/').collect();
+        if parts.len() > *depth {
+            let historical = parts[..parts.len() - depth].join("/");
+            out.entry(dir.clone()).or_default().insert(historical);
+        }
+    }
+    plan.follow_secs += started.elapsed().as_secs_f64();
+    Ok(out)
+}
+
+fn warning_key(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Instruction => "instruction-not-placed",
+        _ => "carried-not-placed",
+    }
+}
+
+fn needs_note(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Plugin => " A carried config loads it, so that config will not load as today.",
+        _ => "",
+    }
+}
+
+/// Lay out a case: where each carried file goes, what is left out of the
+/// judged tree, and every warning and notice. Reads history; writes nothing.
+pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Result<Plan> {
+    let mut plan = Plan::default();
+    let base = commit.parents.first();
+    for change in repo.changes(base, &commit.id)?.iter() {
+        plan.changed.extend(touched(change));
+    }
+
+    for unreachable in &carry.unreachable {
+        if rules.ignored(&unreachable.path) {
+            continue;
+        }
+        plan.warnings.push(Note {
+            key: format!("carried-not-placed:{}", unreachable.path),
+            message: format!(
+                "{} {} is not carried: {}",
+                unreachable.kind.noun(),
+                unreachable.path,
+                unreachable.reason
+            ),
+        });
+    }
+
+    let wanted: Vec<&Carried> = carry
+        .files
+        .iter()
+        .filter(|file| !rules.ignored(&file.current))
+        .collect();
+    let dirs: BTreeSet<String> = wanted
+        .iter()
+        .filter(|file| file.how == How::ByDirectory && !rules.map.contains_key(&file.current))
+        .map(|file| parent(&file.current).to_string())
+        .filter(|dir| !dir.is_empty())
+        .collect();
+    let history = follow(repo, commit, &dirs, &mut plan)?;
+
+    // Current path -> where it went, for configs a reference resolves from.
+    let mut placed: HashMap<String, String> = HashMap::new();
+    let mut taken: HashMap<String, String> = HashMap::new();
+    let mut not_placed = |plan: &mut Plan, file: &Carried, why: String| {
+        plan.warnings.push(Note {
+            key: format!("{}:{}", warning_key(file.kind), file.current),
+            message: format!(
+                "{} {} is not carried: {why}.{} Map it to a historical directory with \
+                 instructions.map, or leave it out with instructions.ignore.",
+                file.kind.noun(),
+                file.current,
+                needs_note(file.kind)
+            ),
+        });
+    };
+
+    for file in &wanted {
+        let at = if let Some(dir) = rules.map.get(&file.current) {
+            Some(join(&mapped_dir(dir), base_name(&file.current)))
+        } else {
+            match &file.how {
+                How::Fixed => Some(file.current.clone()),
+                How::ByDirectory => {
+                    let dir = parent(&file.current);
+                    if dir.is_empty() {
+                        Some(file.current.clone())
+                    } else {
+                        let found = history.get(dir).cloned().unwrap_or_default();
+                        match found.len() {
+                            1 => {
+                                let historical = found.into_iter().next().expect("one");
+                                Some(join(&historical, base_name(&file.current)))
+                            }
+                            0 => {
+                                not_placed(
+                                    &mut plan,
+                                    file,
+                                    format!(
+                                        "its directory {dir}/ has no historical counterpart \
+                                         at commit {}",
+                                        commit.id.0
+                                    ),
+                                );
+                                None
+                            }
+                            _ => {
+                                let listed: Vec<String> =
+                                    found.iter().map(|d| format!("{d}/")).collect();
+                                not_placed(
+                                    &mut plan,
+                                    file,
+                                    format!(
+                                        "its directory {dir}/ was split across several \
+                                         historical directories ({})",
+                                        listed.join(", ")
+                                    ),
+                                );
+                                None
+                            }
+                        }
+                    }
+                }
+                // Placed below, once the configs naming it are.
+                How::ByReference { .. } => continue,
+            }
+        };
+        let Some(at) = at else { continue };
+        place_one(
+            &mut plan,
+            &mut placed,
+            &mut taken,
+            file,
+            at,
+            &mut not_placed,
+        );
+    }
+
+    // A file configs name by relative paths goes where those paths lead from
+    // the configs' places, once each naming config is settled (a rules file a
+    // rules file loads waits for its loader); it must lead to one place.
+    let mut pending: BTreeMap<String, Vec<&Carried>> = BTreeMap::new();
+    for file in &wanted {
+        if matches!(file.how, How::ByReference { .. }) && !rules.map.contains_key(&file.current) {
+            pending.entry(file.current.clone()).or_default().push(file);
+        }
+    }
+    loop {
+        let ready: Vec<String> = pending
+            .iter()
+            .filter(|(_, refs)| {
+                refs.iter().all(|file| match &file.how {
+                    How::ByReference { config, .. } => !pending.contains_key(config),
+                    _ => true,
+                })
+            })
+            .map(|(current, _)| current.clone())
+            .collect();
+        if ready.is_empty() {
+            break;
+        }
+        for current in ready {
+            let refs = pending.remove(&current).expect("ready is pending");
+            let mut targets: BTreeSet<Option<String>> = BTreeSet::new();
+            for file in &refs {
+                if let How::ByReference { config, reference } = &file.how {
+                    // A naming config that was not carried has its own warning.
+                    if let Some(config_at) = placed.get(config) {
+                        targets.insert(resolve_reference(parent(config_at), reference));
+                    }
+                }
+            }
+            let file = refs[0];
+            if targets.is_empty() {
+                continue;
+            }
+            if targets.contains(&None) {
+                not_placed(
+                    &mut plan,
+                    file,
+                    "a config names it by a relative path that leaves the repository from \
+                     where the config was placed"
+                        .to_string(),
+                );
+                continue;
+            }
+            let targets: Vec<String> = targets.into_iter().flatten().collect();
+            if targets.len() > 1 {
+                not_placed(
+                    &mut plan,
+                    file,
+                    format!(
+                        "the configs naming it were placed apart, so it would belong at \
+                         several places ({})",
+                        targets.join(", ")
+                    ),
+                );
+                continue;
+            }
+            let at = targets.into_iter().next().expect("one target");
+            place_one(
+                &mut plan,
+                &mut placed,
+                &mut taken,
+                file,
+                at,
+                &mut not_placed,
+            );
+        }
+    }
+
+    // What the commit changes among the judged tree's carried kinds.
+    let instruction_names: BTreeSet<&str> = rules.names.iter().map(String::as_str).collect();
+    let config_names: BTreeSet<&str> = CONFIG_NAMES.iter().chain(HARNESS_NAMES).copied().collect();
+    let placed_at: BTreeMap<String, Kind> = plan
+        .placements
+        .iter()
+        .map(|p| (p.at.clone(), p.kind))
+        .collect();
+    for path in plan.changed.clone() {
+        let name = base_name(&path);
+        if let Some(kind) = placed_at.get(&path) {
+            if *kind != Kind::Instruction {
+                plan.exclude.insert(path.clone());
+                plan.warnings.push(Note {
+                    key: format!("config-changed:{path}"),
+                    message: format!(
+                        "commit {} changes {path}, where today's {} is placed; the rules under \
+                         test are today's, so it stays at today's version and the commit's \
+                         change to it is left out of the judged diff",
+                        commit.id.0,
+                        kind.noun()
+                    ),
+                });
+            }
+        } else if config_names.contains(name) {
+            plan.exclude.insert(path.clone());
+            plan.warnings.push(Note {
+                key: format!("config-changed:{path}"),
+                message: format!(
+                    "commit {} changes {path}, a config today's checkout does not carry there; \
+                     the rules under test are today's, so it is left out of the judged tree and \
+                     diff",
+                    commit.id.0
+                ),
+            });
+        }
+        if instruction_names.contains(name) {
+            plan.notices.push(Note {
+                key: format!("instruction-changed:{path}"),
+                message: format!(
+                    "commit {} changes the instruction file {path}; the judged tree keeps the \
+                     commit's version, so a rule about that change is judged on the change \
+                     itself",
+                    commit.id.0
+                ),
+            });
+        }
+    }
+    // An instruction file the commit changes keeps the commit's version.
+    let changed = plan.changed.clone();
+    plan.placements
+        .retain(|p| !(p.kind == Kind::Instruction && changed.contains(&p.at)));
+    Ok(plan)
+}
+
+fn place_one(
+    plan: &mut Plan,
+    placed: &mut HashMap<String, String>,
+    taken: &mut HashMap<String, String>,
+    file: &Carried,
+    at: String,
+    not_placed: &mut impl FnMut(&mut Plan, &Carried, String),
+) {
+    if let Some(other) = taken.get(&at) {
+        not_placed(
+            plan,
+            file,
+            format!("{other} is already placed at {at}, where it would go"),
+        );
+        return;
+    }
+    taken.insert(at.clone(), file.current.clone());
+    placed.insert(file.current.clone(), at.clone());
+    plan.sources.insert(at.clone(), file.source.clone());
+    plan.placements.push(Placement {
+        current: file.current.clone(),
+        at,
+        kind: file.kind,
+    });
+}
+
+/// Every file in `tree` (`.git` aside), repository-relative.
+fn tree_files(tree: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![tree.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => stack.push(path),
+                Ok(_) => {
+                    if let Ok(relative) = path.strip_prefix(tree) {
+                        out.push(slash(relative));
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    out
+}
+
+/// Copy `source` to `target`, a symlink as a symlink.
+fn copy_one(source: &Path, target: &Path) -> Result<()> {
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| Error::io("create", dir, e))?;
+    }
+    if std::fs::symlink_metadata(target).is_ok() {
+        std::fs::remove_file(target).map_err(|e| Error::io("replace", target, e))?;
+    }
+    let meta = std::fs::symlink_metadata(source).map_err(|e| Error::io("read", source, e))?;
+    if meta.file_type().is_symlink() {
+        let link = std::fs::read_link(source).map_err(|e| Error::io("read", source, e))?;
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(&link, target).map_err(|e| Error::io("link", target, e));
+        #[cfg(windows)]
+        {
+            if std::os::windows::fs::symlink_file(&link, target).is_ok() {
+                return Ok(());
+            }
+        }
+    }
+    std::fs::copy(source, target)
+        .map(|_| ())
+        .map_err(|e| Error::io("copy", target, e))
+}
+
+/// Seconds the steps of [`apply`] took.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Applied {
+    /// Removing historical carried kinds and placing today's files.
+    pub place_secs: f64,
+    /// Recording that as the snapshot's HEAD, then applying the commit's change.
+    pub apply_secs: f64,
+}
+
+/// Steps 3 and 4 on an open snapshot: drop the historical files of the
+/// carried kinds (except a path the commit changes), place today's files,
+/// record that, then stage the commit's change over it.
+pub fn apply(
+    snapshot: &mut Snapshot,
+    commit: &Commit,
+    plan: &Plan,
+    rules: &Rules,
+) -> Result<Applied> {
+    let started = Instant::now();
+    let tree = snapshot.path().to_path_buf();
+    let instruction_names: BTreeSet<&str> = rules.names.iter().map(String::as_str).collect();
+    for path in tree_files(&tree) {
+        let name = base_name(&path);
+        let config_kind = CONFIG_NAMES.contains(&name) || HARNESS_NAMES.contains(&name);
+        let instruction = instruction_names.contains(name);
+        let keep = instruction && plan.changed.contains(&path);
+        if (config_kind || instruction) && !keep {
+            let full = tree.join(&path);
+            std::fs::remove_file(&full).map_err(|e| Error::io("remove", &full, e))?;
+        }
+    }
+    for placement in &plan.placements {
+        let source = &plan.sources[&placement.at];
+        copy_one(source, &tree.join(&placement.at))?;
+    }
+    let place_secs = started.elapsed().as_secs_f64();
+    let started = Instant::now();
+    let lift = |e: onevcs::Error| Error::Repository {
+        repo: tree.clone(),
+        reason: e.to_string(),
+    };
+    snapshot
+        .record("llmlint-test: the commit's parent, with today's instructions and configs")
+        .map_err(lift)?;
+    let restore: Vec<PathBuf> = plan
+        .changed
+        .iter()
+        .filter(|path| !plan.exclude.contains(*path))
+        .map(PathBuf::from)
+        .collect();
+    if !restore.is_empty() {
+        snapshot.restore_paths(&commit.id, &restore).map_err(lift)?;
+    }
+    Ok(Applied {
+        place_secs,
+        apply_secs: started.elapsed().as_secs_f64(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reference_resolves_from_its_config_and_never_leaves_the_root() {
+        assert_eq!(
+            resolve_reference("svc", "../rules/a.yml"),
+            Some("rules/a.yml".into())
+        );
+        assert_eq!(resolve_reference("", "./a.yml"), Some("a.yml".into()));
+        assert_eq!(
+            resolve_reference("a/b", "c/./d.yml"),
+            Some("a/b/c/d.yml".into())
+        );
+        assert_eq!(resolve_reference("", "../a.yml"), None);
+    }
+
+    #[test]
+    fn a_mapped_directory_is_normalized() {
+        for (written, dir) in [
+            ("api/", "api"),
+            ("./api", "api"),
+            (".", ""),
+            ("", ""),
+            ("/", ""),
+        ] {
+            assert_eq!(mapped_dir(written), dir, "{written}");
+        }
+        assert_eq!(join("", "AGENTS.md"), "AGENTS.md");
+        assert_eq!(parent("a/b/AGENTS.md"), "a/b");
+        assert_eq!(parent("AGENTS.md"), "");
+    }
+}

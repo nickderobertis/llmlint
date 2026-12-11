@@ -1,0 +1,52 @@
+//! Register a commit, then run it: the case passes or fails on what llmlint
+//! says about exactly that commit's change.
+
+use serde_json::json;
+
+use crate::support::*;
+
+/// A repository with a root config and two commits: the root adds `a`, the
+/// second (`feat: add b`) adds `b`.
+pub fn two_commits() -> (Sandbox, String, String) {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("AGENTS.md", "Keep functions small.\n")
+        .write("src/lib.rs", "fn a() {}\n");
+    let root = s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let second = s.commit("feat: add b");
+    (s, root, second)
+}
+
+#[test]
+fn register_then_run_judges_the_commit_and_passes_its_expectations() {
+    let (s, root, second) = two_commits();
+    let (code, registered) = s.json(&["register", "HEAD"]);
+    assert_eq!(code, 0, "{registered:#}");
+    assert_eq!(registered["file"], "llmlint-tests/cases.yaml");
+    assert_eq!(registered["selected"], true);
+    assert_eq!(registered["case"]["name"], "feat-add-b");
+    assert_eq!(registered["case"]["commit"], second.as_str());
+    assert_eq!(registered["case"]["base"], root.as_str());
+    assert_eq!(registered["case"]["subject"], "feat: add b");
+
+    // The user writes the expectations under the registered case.
+    let path = s.root().join("llmlint-tests/cases.yaml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = text.replace("expect: []", "expect:\n  - rule: r\n    result: fail");
+    assert!(text.contains("result: fail"), "{text}");
+    std::fs::write(&path, text).unwrap();
+    s.verdicts(r#"{"r": {"holds": false, "rationale": "b is new", "violations": []}}"#);
+
+    let (code, report) = s.json(&["run"]);
+    assert_eq!(code, 0, "{report:#}");
+    let case = case(&report, "feat-add-b");
+    assert_eq!(case["status"], "passed", "{case:#}");
+    assert_eq!(
+        case["expectations"],
+        json!([{"rule": "r", "expected": "result: fail", "outcome": "met", "actual": "fail"}])
+    );
+    // llmlint judged exactly the commit's change: `src/lib.rs`, with `b` added.
+    let prompt = &s.prompts()[0]["system"];
+    assert!(prompt.as_str().unwrap().contains("+fn b() {}"), "{prompt}");
+}

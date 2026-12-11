@@ -1,0 +1,694 @@
+//! The settings (`llmlint-test.yaml`) and how they resolve.
+//!
+//! Every setting resolves with the precedence llmlint uses and skilltest
+//! documents: a CLI flag or SDK option (`--set path=value`), then the
+//! environment (`LLMLINT_TEST_<PATH>`, the dotted path upper-cased with each
+//! `.` written `__`, as skilltest joins nested keys), then the settings file,
+//! then the default. A layer sets any setting by its dotted path, a whole block
+//! (`judge`) included; objects merge key by key across layers, and a list or a
+//! scalar replaces. A value is JSON, except that a string setting takes its
+//! text bare (`LLMLINT_TEST_JUDGE__MODEL=opus`).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use crate::error::{Error, Result};
+
+/// The prefix every setting's environment variable starts with.
+pub const ENV_PREFIX: &str = "LLMLINT_TEST_";
+
+/// The settings file found in the working directory when none is named.
+pub const DEFAULT_FILE: &str = "llmlint-test.yaml";
+
+/// The settings: which cases to run, the llmlint they run, the judge that
+/// decides rationale expectations, and how instruction files are carried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(
+    title = "llmlint-test settings",
+    description = "Settings for llmlint-test (llmlint-test.yaml). Every key is also settable \
+                   by `--set path=value` (CLI) or the SDK's `set`, and by the environment \
+                   (LLMLINT_TEST_<PATH>, `.` written `__`), with the precedence CLI/SDK, \
+                   environment, this file, default."
+)]
+pub struct Settings {
+    /// Globs selecting the case files, relative to this file's directory (or
+    /// the working directory when there is no settings file).
+    #[serde(default = "default_cases")]
+    pub cases: Vec<String>,
+    /// The llmlint every case runs.
+    #[serde(default)]
+    pub llmlint: LlmlintSettings,
+    /// The judge that decides `rationale` expectations, through oneharness.
+    #[serde(default)]
+    pub judge: JudgeSettings,
+    /// How many cases run at once (at least 1).
+    #[serde(default = "default_max_parallel")]
+    #[schemars(range(min = 1))]
+    pub max_parallel: usize,
+    /// How today's instruction files and configs are carried onto each case's
+    /// historical tree.
+    #[serde(default)]
+    pub instructions: InstructionSettings,
+    /// Warning keys accepted for every case (such as
+    /// `instruction-not-placed:docs/AGENTS.md`): an acknowledged warning is
+    /// reported as such and fails nothing, even under `--deny-warnings`.
+    #[serde(default)]
+    pub acknowledge: Vec<String>,
+}
+
+/// The llmlint each case runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LlmlintSettings {
+    /// The llmlint binary: a path, or a name looked up on PATH.
+    #[serde(default = "default_llmlint_bin")]
+    pub bin: String,
+    /// Extra `llmlint lint` arguments, such as `--rationales`. One that would
+    /// change the judged diff (`--diff`, `--diff-base`, FILES), the config
+    /// discovery (`--config`, `--cwd`) or the report (`--format`,
+    /// `--unknown-rule-ignores`, `--plan-only`) is refused.
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+/// The judge for `rationale` expectations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JudgeSettings {
+    /// The oneharness binary: a path, or a name looked up on PATH.
+    #[serde(default = "default_oneharness_bin")]
+    pub oneharness_bin: String,
+    /// The harness oneharness runs the judge on; `null` lets oneharness choose.
+    #[serde(default = "default_harness")]
+    pub harness: Option<String>,
+    /// The judge's model; `null` lets the harness choose.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Seconds one judge call may take (at least 1).
+    #[serde(default = "default_timeout")]
+    #[schemars(range(min = 1))]
+    pub timeout_secs: u64,
+}
+
+/// How instruction files are found and carried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstructionSettings {
+    /// The file names that are instruction files, found in every directory of
+    /// the working tree that git does not ignore.
+    #[serde(default = "default_names")]
+    pub names: Vec<String>,
+    /// A current file (repository-relative, `/`-separated) mapped to the
+    /// historical directory it is placed in (`""` or `.` for the root),
+    /// overriding where moves would place it.
+    #[serde(default)]
+    pub map: BTreeMap<String, String>,
+    /// Globs of current files (repository-relative) never carried.
+    #[serde(default)]
+    pub ignore: Vec<String>,
+}
+
+fn default_cases() -> Vec<String> {
+    vec!["llmlint-tests/**/*.yaml".to_string()]
+}
+fn default_max_parallel() -> usize {
+    4
+}
+fn default_llmlint_bin() -> String {
+    "llmlint".to_string()
+}
+fn default_oneharness_bin() -> String {
+    "oneharness".to_string()
+}
+fn default_harness() -> Option<String> {
+    Some("claude-code".to_string())
+}
+fn default_timeout() -> u64 {
+    300
+}
+fn default_names() -> Vec<String> {
+    vec!["AGENTS.md".to_string(), "CLAUDE.md".to_string()]
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            cases: default_cases(),
+            llmlint: LlmlintSettings::default(),
+            judge: JudgeSettings::default(),
+            max_parallel: default_max_parallel(),
+            instructions: InstructionSettings::default(),
+            acknowledge: Vec::new(),
+        }
+    }
+}
+
+impl Default for LlmlintSettings {
+    fn default() -> Self {
+        LlmlintSettings {
+            bin: default_llmlint_bin(),
+            args: Vec::new(),
+        }
+    }
+}
+
+impl Default for JudgeSettings {
+    fn default() -> Self {
+        JudgeSettings {
+            oneharness_bin: default_oneharness_bin(),
+            harness: default_harness(),
+            model: None,
+            timeout_secs: default_timeout(),
+        }
+    }
+}
+
+impl Default for InstructionSettings {
+    fn default() -> Self {
+        InstructionSettings {
+            names: default_names(),
+            map: BTreeMap::new(),
+            ignore: Vec::new(),
+        }
+    }
+}
+
+/// The settings JSON Schema, generated from [`Settings`], with the optional
+/// `schema_version: 1` a settings file may carry.
+pub fn schema() -> Value {
+    let mut schema = serde_json::to_value(schemars::schema_for!(Settings)).expect("schema is JSON");
+    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        let mut with_version = Map::new();
+        with_version.insert(
+            "schema_version".to_string(),
+            json!({
+                "description": "The settings format's version; only 1 exists. Optional.",
+                "const": 1
+            }),
+        );
+        with_version.extend(std::mem::take(properties));
+        *properties = with_version;
+    }
+    schema
+}
+
+fn dereference<'a>(node: &'a Value, root: &'a Value) -> &'a Value {
+    node.get("$ref")
+        .and_then(Value::as_str)
+        .and_then(|reference| reference.strip_prefix('#'))
+        .and_then(|pointer| root.pointer(pointer))
+        .unwrap_or(node)
+}
+
+fn collect(node: &Value, root: &Value, prefix: &str, out: &mut BTreeMap<String, Value>) {
+    let node = dereference(node, root);
+    if !prefix.is_empty() {
+        out.insert(prefix.to_string(), node.clone());
+    }
+    if let Some(properties) = node.get("properties").and_then(Value::as_object) {
+        for (name, property) in properties {
+            let path = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}.{name}")
+            };
+            collect(property, root, &path, out);
+        }
+    }
+}
+
+/// Every settable path (`judge`, `judge.model`, ...), with its schema node.
+pub fn paths() -> BTreeMap<String, Value> {
+    let root = serde_json::to_value(schemars::schema_for!(Settings)).expect("schema is JSON");
+    let mut out = BTreeMap::new();
+    collect(&root, &root, "", &mut out);
+    out
+}
+
+/// Every leaf setting: a path no other path extends.
+pub fn leaves() -> Vec<String> {
+    let all = paths();
+    all.keys()
+        .filter(|path| {
+            !all.keys()
+                .any(|other| other.starts_with(&format!("{path}.")))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The environment variable a setting path is read from.
+pub fn env_name(path: &str) -> String {
+    format!("{ENV_PREFIX}{}", path.replace('.', "__").to_uppercase())
+}
+
+fn takes_string(node: &Value) -> bool {
+    match node.get("type") {
+        Some(Value::String(kind)) => kind == "string",
+        Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "string"),
+        _ => false,
+    }
+}
+
+/// Parse a layer's text for `path`: JSON, or bare text for a string setting.
+fn parse_value(raw: &str, node: &Value) -> std::result::Result<Value, String> {
+    let bare = takes_string(node) && raw != "null" && !raw.starts_with('"');
+    if bare {
+        return Ok(Value::String(raw.to_string()));
+    }
+    serde_json::from_str(raw).map_err(|_| format!("needs a JSON value; got `{raw}`"))
+}
+
+fn merge(target: &mut Value, patch: Value) {
+    match (target.as_object_mut(), patch) {
+        (Some(target), Value::Object(patch)) => {
+            for (key, value) in patch {
+                match target.get_mut(&key) {
+                    Some(existing) if existing.is_object() && value.is_object() => {
+                        merge(existing, value)
+                    }
+                    _ => {
+                        target.insert(key, value);
+                    }
+                }
+            }
+        }
+        (_, patch) => *target = patch,
+    }
+}
+
+fn nested(path: &str, value: Value) -> Value {
+    path.split('.')
+        .rev()
+        .fold(value, |value, key| json!({ key: value }))
+}
+
+fn typed(value: &Value) -> std::result::Result<Settings, String> {
+    serde_json::from_value(value.clone()).map_err(|e| e.to_string())
+}
+
+/// Resolve the settings from their layers: the default, `file`, the
+/// environment `env` reads, then the `set` assignments in order.
+pub fn resolve(
+    file: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+    set: &[String],
+) -> Result<Settings> {
+    let known = paths();
+    let mut value = serde_json::to_value(Settings::default()).expect("settings serialize");
+
+    if let Some(path) = file {
+        let text = std::fs::read_to_string(path).map_err(|e| Error::File {
+            path: path.to_path_buf(),
+            reason: e.to_string(),
+        })?;
+        let mut layer: Value = if text.trim().is_empty() {
+            json!({})
+        } else {
+            serde_saphyr::from_str(&text).map_err(|e| Error::File {
+                path: path.to_path_buf(),
+                reason: e.to_string(),
+            })?
+        };
+        if layer.is_null() {
+            layer = json!({});
+        }
+        let Some(fields) = layer.as_object_mut() else {
+            return Err(Error::File {
+                path: path.to_path_buf(),
+                reason: "a settings file is a mapping of settings".to_string(),
+            });
+        };
+        if let Some(version) = fields.remove("schema_version") {
+            if version != json!(1) {
+                return Err(Error::File {
+                    path: path.to_path_buf(),
+                    reason: format!("schema_version is {version}; only 1 exists"),
+                });
+            }
+        }
+        merge(&mut value, layer);
+        typed(&value).map_err(|reason| Error::File {
+            path: path.to_path_buf(),
+            reason,
+        })?;
+    }
+
+    // The environment, parents before children, so a block and one of its
+    // keys set together resolve the same whatever the variables' order.
+    for (path, node) in &known {
+        let name = env_name(path);
+        let Some(raw) = env(&name) else { continue };
+        let parsed = parse_value(&raw, node).map_err(|reason| Error::Setting {
+            setting: format!("{name} ({path})"),
+            reason,
+        })?;
+        merge(&mut value, nested(path, parsed));
+        typed(&value).map_err(|reason| Error::Setting {
+            setting: format!("{name} ({path})"),
+            reason,
+        })?;
+    }
+
+    for assignment in set {
+        let (path, raw) = assignment.split_once('=').ok_or_else(|| Error::Setting {
+            setting: assignment.clone(),
+            reason: "a --set assignment is `path=value`".to_string(),
+        })?;
+        let node = known.get(path).ok_or_else(|| Error::Setting {
+            setting: path.to_string(),
+            reason: format!(
+                "no such setting; settings are {}",
+                known.keys().cloned().collect::<Vec<_>>().join(", ")
+            ),
+        })?;
+        let parsed = parse_value(raw, node).map_err(|reason| Error::Setting {
+            setting: path.to_string(),
+            reason,
+        })?;
+        merge(&mut value, nested(path, parsed));
+        typed(&value).map_err(|reason| Error::Setting {
+            setting: path.to_string(),
+            reason,
+        })?;
+    }
+
+    let settings = typed(&value).map_err(|reason| Error::Setting {
+        setting: "settings".to_string(),
+        reason,
+    })?;
+    settings.validate()?;
+    Ok(settings)
+}
+
+/// `llmlint lint` options that take a value, so the token after one is its
+/// value, not a FILES argument.
+const VALUE_FLAGS: &[&str] = &[
+    "--exclude",
+    "--oneharness-config",
+    "--oneharness-bin",
+    "--prompt-template",
+    "--model",
+    "--schema-max-retries",
+    "--max-prompt-chars",
+    "--agent",
+    "--rule",
+    "--color",
+    "--progress",
+    "--max-parallel",
+    "--timeout",
+    "--label",
+];
+
+/// `llmlint lint` options llmlint-test sets itself, and what each would change.
+const REFUSED_FLAGS: &[(&str, &str)] = &[
+    ("--diff", "the judged diff"),
+    ("--diff-base", "the judged diff's base"),
+    ("--config", "the config discovery"),
+    ("-c", "the config discovery"),
+    ("--cwd", "the config discovery"),
+    ("--format", "the report format"),
+    ("--unknown-rule-ignores", "the report's warnings"),
+    ("--plan-only", "the report"),
+];
+
+impl Settings {
+    /// Hold the resolved settings to what no layer may set.
+    pub fn validate(&self) -> Result<()> {
+        if self.max_parallel == 0 {
+            return Err(Error::Setting {
+                setting: "max_parallel".to_string(),
+                reason: "must be at least 1".to_string(),
+            });
+        }
+        if self.judge.timeout_secs == 0 {
+            return Err(Error::Setting {
+                setting: "judge.timeout_secs".to_string(),
+                reason: "must be at least 1".to_string(),
+            });
+        }
+        for glob in self.instructions.ignore.iter().chain(&self.cases) {
+            globset::Glob::new(glob).map_err(|e| Error::Setting {
+                setting: "a glob".to_string(),
+                reason: format!("{glob:?}: {e}"),
+            })?;
+        }
+        refuse_args(&self.llmlint.args)
+    }
+
+    /// Whether `llmlint.args` turn rationales on (`Some(true)`) or off
+    /// (`Some(false)`) for the run; the last of `--rationales` and
+    /// `--no-rationales` wins, as in llmlint.
+    pub fn args_rationales(&self) -> Option<bool> {
+        self.llmlint
+            .args
+            .iter()
+            .rev()
+            .find_map(|arg| match arg.as_str() {
+                "--rationales" => Some(true),
+                "--no-rationales" => Some(false),
+                _ => None,
+            })
+    }
+}
+
+/// Refuse an `llmlint.args` entry that would change the judged diff, its base,
+/// the config discovery or the report, naming it.
+pub fn refuse_args(args: &[String]) -> Result<()> {
+    let mut tokens = args.iter();
+    while let Some(token) = tokens.next() {
+        let flag = token
+            .split_once('=')
+            .map_or(token.as_str(), |(flag, _)| flag);
+        if let Some((_, changes)) = REFUSED_FLAGS.iter().find(|(name, _)| *name == flag) {
+            return Err(Error::Setting {
+                setting: "llmlint.args".to_string(),
+                reason: format!(
+                    "`{token}` would change {changes}, which llmlint-test sets itself; remove it"
+                ),
+            });
+        }
+        if VALUE_FLAGS.contains(&flag) {
+            if !token.contains('=') {
+                tokens.next();
+            }
+        } else if token == "--" || !token.starts_with('-') {
+            return Err(Error::Setting {
+                setting: "llmlint.args".to_string(),
+                reason: format!(
+                    "`{token}` names FILES, which would change the judged diff; llmlint-test \
+                     judges exactly the commit's change, so remove it"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
+
+    /// Three distinct values for a leaf setting, one per layer above the
+    /// default (file, environment, CLI/SDK), each valid and unlike the default,
+    /// written as each layer writes it.
+    fn values_for(path: &str) -> [Value; 3] {
+        match path {
+            "cases" => [
+                json!(["a/*.yaml"]),
+                json!(["b/*.yaml"]),
+                json!(["c/*.yaml"]),
+            ],
+            "llmlint.bin" => [
+                json!("file-llmlint"),
+                json!("env-llmlint"),
+                json!("cli-llmlint"),
+            ],
+            "llmlint.args" => [
+                json!(["-v"]),
+                json!(["--rationales"]),
+                json!(["--no-rationales"]),
+            ],
+            "judge.oneharness_bin" => [json!("file-oh"), json!("env-oh"), json!("cli-oh")],
+            "judge.harness" => [json!("codex"), json!("gemini"), json!(null)],
+            "judge.model" => [json!("file-model"), json!("env-model"), json!("cli-model")],
+            "judge.timeout_secs" => [json!(10), json!(20), json!(30)],
+            "max_parallel" => [json!(2), json!(3), json!(5)],
+            "instructions.names" => [json!(["A.md"]), json!(["B.md"]), json!(["C.md"])],
+            "instructions.map" => [
+                json!({"x/AGENTS.md": "a/"}),
+                json!({"x/AGENTS.md": "b/"}),
+                json!({"x/AGENTS.md": "c/"}),
+            ],
+            "instructions.ignore" => [json!(["a/**"]), json!(["b/**"]), json!(["c/**"])],
+            "acknowledge" => [json!(["k:a"]), json!(["k:b"]), json!(["k:c"])],
+            other => panic!("no test values for the setting `{other}`: add them here"),
+        }
+    }
+
+    fn raw(value: &Value) -> String {
+        match value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        }
+    }
+
+    fn read(settings: &Settings, path: &str) -> Value {
+        let mut value = serde_json::to_value(settings).unwrap();
+        for key in path.split('.') {
+            value = value[key].clone();
+        }
+        value
+    }
+
+    fn write_file(dir: &Path, path: &str, value: &Value) -> std::path::PathBuf {
+        let file = dir.join("llmlint-test.yaml");
+        let mut document = nested(path, value.clone());
+        document["schema_version"] = json!(1);
+        // JSON is YAML.
+        std::fs::write(&file, document.to_string()).unwrap();
+        file
+    }
+
+    #[test]
+    fn every_setting_resolves_cli_over_environment_over_file_over_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let leaves = leaves();
+        assert!(leaves.len() >= 12, "{leaves:?}");
+        for path in &leaves {
+            let [file_value, env_value, cli_value] = values_for(path);
+            let default = read(&Settings::default(), path);
+            for value in [&file_value, &env_value, &cli_value] {
+                assert_ne!(*value, default, "{path}: a test value equals the default");
+            }
+            let file = write_file(dir.path(), path, &file_value);
+            let name = env_name(path);
+            let env_text = raw(&env_value);
+            let env = |key: &str| (key == name).then(|| env_text.clone());
+            let set = vec![format!("{path}={}", raw(&cli_value))];
+
+            let only_default = resolve(None, &no_env, &[]).unwrap();
+            assert_eq!(read(&only_default, path), default, "{path}: default");
+            let with_file = resolve(Some(&file), &no_env, &[]).unwrap();
+            assert_eq!(
+                read(&with_file, path),
+                file_value,
+                "{path}: file over default"
+            );
+            let with_env = resolve(Some(&file), &env, &[]).unwrap();
+            assert_eq!(
+                read(&with_env, path),
+                env_value,
+                "{path}: environment over file"
+            );
+            let with_cli = resolve(Some(&file), &env, &set).unwrap();
+            assert_eq!(
+                read(&with_cli, path),
+                cli_value,
+                "{path}: CLI/SDK over environment"
+            );
+            let env_only = resolve(None, &env, &[]).unwrap();
+            assert_eq!(
+                read(&env_only, path),
+                env_value,
+                "{path}: environment over default"
+            );
+            let cli_only = resolve(None, &no_env, &set).unwrap();
+            assert_eq!(
+                read(&cli_only, path),
+                cli_value,
+                "{path}: CLI/SDK over default"
+            );
+        }
+    }
+
+    #[test]
+    fn a_whole_block_is_settable_and_its_keys_merge_with_the_lower_layers() {
+        let env = |key: &str| (key == "LLMLINT_TEST_JUDGE").then(|| r#"{"model":"m"}"#.into());
+        let settings = resolve(None, &env, &["judge.timeout_secs=9".to_string()]).unwrap();
+        assert_eq!(settings.judge.model.as_deref(), Some("m"));
+        assert_eq!(settings.judge.timeout_secs, 9);
+        assert_eq!(settings.judge.oneharness_bin, "oneharness");
+    }
+
+    #[test]
+    fn a_bad_value_is_refused_naming_its_setting_and_layer() {
+        let env = |key: &str| (key == "LLMLINT_TEST_MAX_PARALLEL").then(|| "many".into());
+        let err = resolve(None, &env, &[]).unwrap_err().to_string();
+        assert!(
+            err.contains("LLMLINT_TEST_MAX_PARALLEL (max_parallel)"),
+            "{err}"
+        );
+        let err = resolve(None, &no_env, &["max_parallel=0".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("max_parallel: must be at least 1"), "{err}");
+        let err = resolve(None, &no_env, &["nope=1".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("setting nope: no such setting"), "{err}");
+        let err = resolve(None, &no_env, &["judge".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("path=value"), "{err}");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("llmlint-test.yaml");
+        std::fs::write(&file, "judge: {modle: x}\n").unwrap();
+        let err = resolve(Some(&file), &no_env, &[]).unwrap_err().to_string();
+        assert!(err.contains("modle"), "{err}");
+        std::fs::write(&file, "schema_version: 2\n").unwrap();
+        let err = resolve(Some(&file), &no_env, &[]).unwrap_err().to_string();
+        assert!(err.contains("only 1 exists"), "{err}");
+    }
+
+    #[test]
+    fn llmlint_args_that_change_the_diff_discovery_or_report_are_refused_by_name() {
+        let refused: BTreeMap<&str, Vec<&str>> = BTreeMap::from([
+            ("`--diff-base`", vec!["--diff-base", "main"]),
+            ("`--diff-base=main`", vec!["--diff-base=main"]),
+            ("`--diff`", vec!["--diff"]),
+            ("`--config`", vec!["--config", "x.yml"]),
+            ("`-c`", vec!["-c", "x.yml"]),
+            ("`--cwd`", vec!["--cwd", "x"]),
+            ("`--format`", vec!["--format", "human"]),
+            ("`src/a.rs`", vec!["--rationales", "src/a.rs"]),
+        ]);
+        for (named, args) in refused {
+            let args: Vec<String> = args.into_iter().map(String::from).collect();
+            let err = refuse_args(&args).unwrap_err().to_string();
+            assert!(err.contains(named), "{named}: {err}");
+            assert!(err.contains("llmlint.args"), "{err}");
+        }
+        let ok: Vec<String> = [
+            "--rationales",
+            "--model",
+            "opus",
+            "--rule=r",
+            "-v",
+            "--exclude",
+            "x/**",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        refuse_args(&ok).unwrap();
+        let settings = Settings {
+            llmlint: LlmlintSettings {
+                bin: "llmlint".into(),
+                args: ok,
+            },
+            ..Settings::default()
+        };
+        assert_eq!(settings.args_rationales(), Some(true));
+    }
+}
