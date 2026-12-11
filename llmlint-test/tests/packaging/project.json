@@ -40,7 +40,11 @@
       "options": {
         "command": "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test-packaging --locked"
       },
-      "//": "Outside the gate tiers: two release builds (llmlint-test's packages and an llmlint wheel), pip installs from PyPI's oneharness-cli, and the packages run. Run with `just test-packaging`; CI's macos lane runs it when affected."
+      "//": "Outside the gate tiers: two release builds (llmlint-test's packages and an llmlint wheel), pip installs from PyPI's oneharness-cli, and the packages run. Run with `just test-packaging`; CI's macos lane runs it when affected.",
+      "inputs": [
+        "default",
+        "^default"
+      ]
     }
   }
 }
