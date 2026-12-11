@@ -5,7 +5,9 @@
 # against it. The argument names the justfile pin: `oneharness-cli-version` (the
 # default; `real_oneharness.rs` beside this script holds it to llmlint's
 # multi-file floor) or `oneharness-cli-report-version` (the release whose config
-# report the mock reproduces). Idempotent: an existing install at the pin is
+# report the mock reproduces) — or `llmlint-test-oneharness-version`, read from
+# `llmlint-test/oneharness-version` (the release llmlint-test's judge reader is
+# reconciled with; `just bootstrap` installs it). Idempotent: an existing install at the pin is
 # reused. Needs network (PyPI) the first time.
 set -euo pipefail
 
@@ -24,19 +26,28 @@ cd "$ROOT" || {
 # silently.
 pin="${1:-oneharness-cli-version}"
 case "$pin" in
-  oneharness-cli-version | oneharness-cli-report-version) ;;
+  oneharness-cli-version | oneharness-cli-report-version)
+    version="$(grep -E "^$pin :=" justfile 2>/dev/null | head -n1 | cut -d'"' -f2 || true)"
+    if [ -z "$version" ]; then
+      echo "install-oneharness: no $pin pin in $ROOT/justfile" >&2
+      echo "                    Restore the line: $pin := \"<version>\"" >&2
+      exit 1
+    fi
+    ;;
+  llmlint-test-oneharness-version)
+    version="$(head -n1 llmlint-test/oneharness-version 2>/dev/null | tr -d '[:space:]' || true)"
+    if [ -z "$version" ]; then
+      echo "install-oneharness: no version in $ROOT/llmlint-test/oneharness-version" >&2
+      echo "                    Restore the file with one line, a release such as 0.37.0" >&2
+      exit 1
+    fi
+    ;;
   *)
     echo "install-oneharness: '$pin' is not a pin this script installs" >&2
-    echo "                    Name oneharness-cli-version or oneharness-cli-report-version." >&2
+    echo "                    Name oneharness-cli-version, oneharness-cli-report-version or llmlint-test-oneharness-version." >&2
     exit 1
     ;;
 esac
-version="$(grep -E "^$pin :=" justfile 2>/dev/null | head -n1 | cut -d'"' -f2 || true)"
-if [ -z "$version" ]; then
-  echo "install-oneharness: no $pin pin in $ROOT/justfile" >&2
-  echo "                    Restore the line: $pin := \"<version>\"" >&2
-  exit 1
-fi
 # The pin names a directory this script deletes and rebuilds, so it must be a
 # plain release version: digits and dots, never a path.
 if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then

@@ -32,6 +32,10 @@ the domain entries; raise it when the mock follows a newer report. The tests are
 `the_tier_pins_the_multi_file_floor`, holds the pin to the constant in every run.
 <!-- llmlint: ignore-end[agents_md_durable_and_terse] -->
 
+`install-oneharness.sh` also installs a third pin, `llmlint-test-oneharness-version`
+(read from `llmlint-test/oneharness-version`), which `just bootstrap` installs for
+llmlint-test's judge-report reconciliation (`llmlint-test/AGENTS.md`).
+
 ## Running
 
 `just test-oneharness` runs this project's `network` target (`network.sh`).

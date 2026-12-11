@@ -518,8 +518,8 @@ fn the_installer_refuses_a_pin_that_is_not_a_release_version() {
     }
 }
 
-/// The installer's argument names which justfile pin to install, and only the
-/// tier's two pins are installable — any other name is refused before anything
+/// The installer's argument names which pin to install, and only the tier's
+/// two justfile pins and llmlint-test's `oneharness-version` are installable — any other name is refused before anything
 /// is read, created or fetched. Offline, like the pin check above.
 #[cfg(unix)]
 #[test]
@@ -557,6 +557,18 @@ fn the_installer_refuses_a_pin_name_it_does_not_install() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
         err.contains("no oneharness-cli-report-version pin"),
+        "{err}"
+    );
+    // llmlint-test's pin is read from its own file, and a missing one is named.
+    let out = std::process::Command::new("bash")
+        .arg(dir.join("install-oneharness.sh"))
+        .arg("llmlint-test-oneharness-version")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        err.contains("no version in") && err.contains("llmlint-test/oneharness-version"),
         "{err}"
     );
     assert!(!root.path().join(".dev").exists(), "nothing created");

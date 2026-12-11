@@ -35,6 +35,13 @@ directory).
   (`llmlint.rs`): a workspace-built llmlint passes before its release. What
   llmlint reports is read into closed types and refused when malformed; a
   lint report counts only when llmlint's exit code is the one it calls for.
+- **oneharness's report is reconciled with the real binary**: `judge.rs`'s
+  `real_oneharness` tests run the released oneharness pinned in
+  `oneharness-version` (installed under `.dev/` by `just bootstrap`; no
+  network in the test) with the judge's own arguments, its provider replaced
+  by oneharness's model-free `--mock-harness`, for a structured answer and an
+  error response. Bump the pin to move the contract; a missing install fails
+  the test, naming `just bootstrap`.
 - **llmlint's surface is read, not restated**: config file names come from
   `config --sources`'s `config_names`; `settings.rs`'s `VALUE_FLAGS` and
   `REFUSED_FLAGS` are held to the built llmlint's `lint --help` by a journey,

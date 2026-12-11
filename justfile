@@ -72,7 +72,9 @@ setup-check:
 
 # CI calls this directly after installing the toolchain + tools its own way.
 # Fetch deps, add toolchain components, install the pinned bun + the locked Nx,
-# the pinned shfmt + shellcheck, and the locked bashcov (Ruby is a prerequisite).
+# the pinned shfmt + shellcheck, the locked bashcov (Ruby is a prerequisite), and
+# the released oneharness llmlint-test's judge reader is reconciled with (pinned
+# in llmlint-test/oneharness-version; Python 3 is a prerequisite).
 bootstrap:
     rustup show active-toolchain
     rustup component add rustfmt clippy llvm-tools
@@ -82,6 +84,7 @@ bootstrap:
     bash tools/shell/install-shell-tools.sh
     bash tools/coverage/shcov.sh install
     bash pool-maintenance/install-pruner.sh
+    bash tests/real-oneharness/install-oneharness.sh llmlint-test-oneharness-version >/dev/null
 
 # Remove superseded cargo builds older than 2 days from every target dir, keeping
 # each unit's newest build and every build from the last 2 days: the pass
