@@ -153,9 +153,10 @@ fn inside(root: &Path, path: &Path) -> Result<Option<RepoFile>> {
 
 /// `path` with every symlink resolved, as `root` is, so the two compare. A
 /// file today's resolution reads that cannot be resolved is an error naming
-/// it.
+/// it. On Windows it is spelled `C:\...`, never the verbatim `\\?\C:\...`
+/// `std::fs::canonicalize` gives, so a warning names it as a user writes it.
 fn canonical(path: &Path) -> Result<PathBuf> {
-    std::fs::canonicalize(path).map_err(|e| Error::io(crate::error::IoAction::Resolve, path, e))
+    dunce::canonicalize(path).map_err(|e| Error::io(crate::error::IoAction::Resolve, path, e))
 }
 
 /// `path` with its directory's symlinks resolved, as `root` is, and its own
@@ -241,7 +242,7 @@ pub fn instruction_files(root: &Path, names: &[FileName]) -> Result<Vec<RepoFile
 
 /// Resolve today's carried files in the checkout at `root`.
 pub fn resolve(root: &Path, names: &[FileName], today: &Today) -> Result<CarrySet> {
-    let root = std::fs::canonicalize(root)
+    let root = dunce::canonicalize(root)
         .map_err(|e| Error::io(crate::error::IoAction::Resolve, root, e))?;
     let mut set = CarrySet {
         config_names: today

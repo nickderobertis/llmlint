@@ -871,22 +871,19 @@ fn files_out_of_reach_or_colliding_are_not_carried_with_a_warning() {
     );
     let (_, case) = check(&s, "add-b", &[]);
     let keys = warning_keys(&case);
-    let above = format!(
-        "carried-not-placed:{}",
-        s.base()
-            .join("llmlint.yml")
-            .canonicalize()
-            .unwrap()
-            .display()
-    );
-    let shared = format!(
-        "carried-not-placed:{}",
-        s.base()
-            .join("shared.yml")
-            .canonicalize()
-            .unwrap()
-            .display()
-    );
+    // A file outside the repository is named by its resolved path as a user
+    // writes it: `/`-separated, and on Windows `C:/...`, never `//?/C:/...`.
+    let outside = |name: &str| {
+        let path = dunce::canonicalize(s.base().join(name)).unwrap();
+        let path = path.to_str().unwrap();
+        let path = if cfg!(windows) {
+            path.replace('\\', "/")
+        } else {
+            path.to_string()
+        };
+        format!("carried-not-placed:{path}")
+    };
+    let (above, shared) = (outside("llmlint.yml"), outside("shared.yml"));
     assert!(keys.contains(&above), "{keys:?}");
     assert!(keys.contains(&shared), "{keys:?}");
     assert!(

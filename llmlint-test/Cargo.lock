@@ -1005,6 +1005,7 @@ dependencies = [
 name = "llmlint-test-e2e"
 version = "0.0.0"
 dependencies = [
+ "dunce",
  "llmlint-test",
  "serde_json",
  "tempfile",
