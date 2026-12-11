@@ -186,8 +186,9 @@ with judgment attached:
 ## Shell
 
 - **Target shell: bash** on Linux and macOS: `#!/usr/bin/env bash` with `set -euo
-  pipefail`, except the setup scripts noted at their heads and
-  `scripts/install.sh`, the public `curl | sh` installer, which stays POSIX `sh`.
+  pipefail`, except the setup scripts noted at their heads and the public `curl
+  | sh` installers (`scripts/install.sh`, `llmlint-test/install.sh`), which stay
+  POSIX `sh` and run no pipelines.
 - **Toolchain, pinned once**: shfmt and shellcheck in the justfile (run through
   `tools/shell/shell.sh` in every shell project's `format`/`lint`), bashcov in
   `Gemfile.lock`, Ruby in `.tool-versions`. Style lives in `.editorconfig`. Fix a
