@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as scratch:
     binary = pathlib.Path(metadata['target_directory']) / target / 'release' / 'llmlint-test'
     wheels = list((scratch / 'wheel').glob('*.whl'))
     if len(wheels) != 1:
-        fail(f'maturin left {len(wheels)} wheels, not one')
+        fail(f'maturin left {len(wheels)} wheels, not one; check llmlint-test/pyproject.toml builds one binary wheel ([tool.maturin] bindings = "bin") and rerun')
     wheel = wheels[0]
     compiled = binary.read_bytes()
 
@@ -79,22 +79,22 @@ with tempfile.TemporaryDirectory() as scratch:
     with zipfile.ZipFile(wheel) as z:
         scripts = [p for p in z.namelist() if p.endswith('.data/scripts/llmlint-test')]
         if len(scripts) != 1:
-            fail(f'the wheel must install exactly one llmlint-test executable, found {scripts}')
+            fail(f'the wheel must install exactly one llmlint-test executable, found {scripts}; check pyproject.toml\'s [tool.maturin] bindings = "bin" and the [[bin]] name in llmlint-test/Cargo.toml')
         payload = z.read(scripts[0])
         meta_paths = [p for p in z.namelist() if p.endswith('.dist-info/METADATA')]
         if len(meta_paths) != 1:
-            fail(f'the wheel must hold one METADATA, found {meta_paths}')
+            fail(f'the wheel must hold one METADATA, found {meta_paths}; install a maturin within the build-system pin in llmlint-test/pyproject.toml and rerun')
         meta = email.message_from_bytes(z.read(meta_paths[0]))
     if meta['Name'] != project['name']:
-        fail(f'the wheel is {meta["Name"]}, not {project["name"]}')
+        fail(f'the wheel is {meta["Name"]}, not {project["name"]}; make [project] name in llmlint-test/pyproject.toml the published name')
     if normalize(wheel.name.split('-')[0]) != normalize(project['name']):
-        fail(f'the wheel file {wheel.name} does not name {project["name"]}')
+        fail(f'the wheel file {wheel.name} does not name {project["name"]}; make [project] name in llmlint-test/pyproject.toml the published name')
     strip = lambda r: r.replace(' ', '').replace('(', '').replace(')', '')
     if sorted(map(strip, meta.get_all('Requires-Dist', []))) != sorted(map(strip, project['dependencies'])):
-        fail(f'the wheel requires {meta.get_all("Requires-Dist", [])}, not pyproject.toml\'s {project["dependencies"]}')
+        fail(f'the wheel requires {meta.get_all("Requires-Dist", [])}, not pyproject.toml\'s {project["dependencies"]}; rebuild from a clean OUT and target directory, so the wheel is built from this pyproject.toml')
     with tarfile.open(archive) as packed:
         archived = packed.extractfile('llmlint-test').read()
     if not (compiled == payload == archived):
-        fail('the archive and the wheel do not carry the one compiled binary')
+        fail('the archive and the wheel do not carry the one compiled binary; remove target/<target>/release/llmlint-test and rerun, so maturin and the archive read one build')
     shutil.copy(wheel, out / wheel.name)
 PY
