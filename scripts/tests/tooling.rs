@@ -2844,16 +2844,20 @@ fn a_ready_session_hands_only_the_llmlint_install_to_its_recipe() {
     assert!(!host.calls.exists(), "{:?}", host.calls());
 }
 
+/// The pid of a process that has exited.
+#[cfg(unix)]
+fn dead_pid() -> u32 {
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let dead = gone.id();
+    gone.wait().unwrap();
+    dead
+}
+
 #[cfg(unix)]
 #[test]
 fn the_session_hook_replaces_a_lock_its_holder_died_holding() {
     let host = SetupHost::new();
-    let mut gone = std::process::Command::new(host.bin.join("bash"))
-        .args(["-c", "exit 0"])
-        .spawn()
-        .unwrap();
-    let dead = gone.id();
-    gone.wait().unwrap();
+    let dead = dead_pid();
     fs::create_dir_all(host.p.path().join(".dev")).unwrap();
     fs::write(host.p.path().join(".dev/provision.lock"), dead.to_string()).unwrap();
     let out = host.run("scripts/session-setup.sh", &[]);
@@ -2865,6 +2869,96 @@ fn the_session_hook_replaces_a_lock_its_holder_died_holding() {
         host.calls(),
         host.log()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn two_session_hooks_replacing_one_stale_lock_provision_once() {
+    let host = SetupHost::new();
+    let dead = dead_pid();
+    fs::create_dir_all(host.p.path().join(".dev")).unwrap();
+    fs::write(host.p.path().join(".dev/provision.lock"), dead.to_string()).unwrap();
+    // Both hooks read the dead pid before either acts on it: the first read of
+    // the lock waits for a second, and the second returns a second late, so
+    // that hook acts on the dead pid after the first has replaced the lock. It
+    // must not remove the replacement.
+    let real_cat = on_path("cat").unwrap();
+    fs::remove_file(host.bin.join("cat")).unwrap();
+    write_exe(
+        &host.bin.join("cat"),
+        &format!(
+            "#!/bin/bash\nread=\"$('{cat}' \"$@\")\" || exit\n\
+             case \"$*\" in *provision.lock)\n\
+             n=1; until (set -C; : > '{root}/read-'$n) 2>/dev/null; do n=$((n + 1)); done\n\
+             if [ $n = 1 ]; then\n\
+             for ((k = 0; k < 50; k++)); do [ -e '{root}/read-2' ] && break; sleep 0.1; done\n\
+             elif [ $n = 2 ]; then sleep 1; fi ;;\nesac\n\
+             printf '%s' \"$read\"\n",
+            cat = real_cat.display(),
+            root = host.p.path().display()
+        ),
+    );
+    let hooks: Vec<_> = (0..2)
+        .map(|_| {
+            host.command("scripts/session-setup.sh", &[])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for hook in hooks {
+        let out = hook.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    host.wait_for_provisioning();
+    let calls = host.calls();
+    let count = |call: &str| calls.iter().filter(|c| c.as_str() == call).count();
+    assert_eq!(count("just bootstrap"), 1, "{calls:?}; log: {}", host.log());
+    assert_eq!(count("just setup-llmlint"), 1, "{calls:?}");
+    assert!(!host.p.path().join(".dev/provision.lock.reclaim").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_launch_that_fails_releases_the_lock_so_the_next_session_provisions() {
+    let host = SetupHost::new();
+    host.stamp();
+    let launchers: Vec<_> = ["setsid", "nohup"]
+        .into_iter()
+        .filter(|l| host.bin.join(l).exists())
+        .collect();
+    for launcher in &launchers {
+        let real = host.p.path().join(format!("real-{launcher}"));
+        fs::rename(host.bin.join(launcher), &real).unwrap();
+        write_exe(
+            &host.bin.join(launcher),
+            &format!("#!/bin/sh\necho '{launcher}: cannot run bash' >&2\nexit 126\n"),
+        );
+    }
+    let out = host.run("scripts/session-setup.sh", &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("The background setup did not start"),
+        "{out:?}"
+    );
+    assert!(host.log().contains("cannot run bash"), "{}", host.log());
+    assert!(!host.p.path().join(".dev/provision.lock").exists());
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
+
+    for launcher in &launchers {
+        fs::remove_file(host.bin.join(launcher)).unwrap();
+        fs::rename(
+            host.p.path().join(format!("real-{launcher}")),
+            host.bin.join(launcher),
+        )
+        .unwrap();
+    }
+    let out = host.run("scripts/session-setup.sh", &[]);
+    assert!(out.status.success(), "{out:?}");
+    host.wait_for_provisioning();
+    assert_eq!(host.calls(), ["just setup-llmlint"]);
 }
 
 /// `script` (the hook, with `args`) run in the foreground against a lock
@@ -2909,16 +3003,21 @@ fn the_session_hook_leaves_a_held_lock_and_names_one_it_cannot_judge() {
     );
     assert!(host.calls().is_empty(), "{:?}", host.calls());
 
-    // A pid of 0 would make `kill -0` ask after the hook's own process group.
-    let host = SetupHost::new();
-    let out = run_against(&host, &[], |lock| {
-        fs::write(lock, "0").unwrap();
-    });
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("holds '0', not a process id"),
-        "{out:?}"
-    );
+    // A pid of 0, however spelled, would make `kill -0` ask after the hook's
+    // own process group.
+    for zero in ["0", "00"] {
+        let host = SetupHost::new();
+        let out = run_against(&host, &[], |lock| {
+            fs::write(lock, zero).unwrap();
+        });
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains(&format!("holds '{zero}', not a process id")),
+            "{out:?}"
+        );
+        assert!(host.calls().is_empty(), "{:?}", host.calls());
+    }
 
     // An unreadable pid is named, with its cause.
     let host = SetupHost::new();
@@ -2935,12 +3034,10 @@ fn the_session_hook_leaves_a_held_lock_and_names_one_it_cannot_judge() {
     );
 
     // A stale lock in a directory the hook cannot change, and no lock where one
-    // cannot be made: each named with the shell's or rm's own cause. The log is
+    // cannot be made: each named with the shell's own cause. The log is
     // writable, so the hook gets as far as the lock.
     let host = SetupHost::new();
-    let mut gone = std::process::Command::new("true").spawn().unwrap();
-    let dead = gone.id();
-    gone.wait().unwrap();
+    let dead = dead_pid();
     let dev = host.p.path().join(".dev");
     let out = run_against(&host, &[], |lock| {
         fs::write(lock, dead.to_string()).unwrap();
@@ -2948,9 +3045,54 @@ fn the_session_hook_leaves_a_held_lock_and_names_one_it_cannot_judge() {
         mode(&dev, 0o555);
     });
     mode(&dev, 0o755);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("cannot remove the stale lock"),
+        stderr.contains("cannot create .dev/provision.lock.reclaim (")
+            && stderr.contains("Permission denied"),
+        "{stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(dev.join("provision.lock")).unwrap(),
+        dead.to_string()
+    );
+
+    // rm refusing the stale lock is named, and releases the reclaim it took.
+    let host = SetupHost::new();
+    let real_rm = on_path("rm").unwrap();
+    fs::remove_file(host.bin.join("rm")).unwrap();
+    write_exe(
+        &host.bin.join("rm"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *provision.lock) \
+             echo \"rm: $*: Operation not permitted\" >&2; exit 1 ;; esac\n\
+             exec '{}' \"$@\"\n",
+            real_rm.display()
+        ),
+    );
+    let dev = host.p.path().join(".dev");
+    let out = run_against(&host, &[], |lock| {
+        fs::write(lock, dead.to_string()).unwrap();
+    });
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("cannot remove the stale lock .dev/provision.lock;"),
+        "{out:?}"
+    );
+    assert!(!dev.join("provision.lock.reclaim").exists());
+
+    // A reclaim left by a hook that died is named, never waited on for ever.
+    let host = SetupHost::new();
+    let dev = host.p.path().join(".dev");
+    let out = run_against(&host, &[], |lock| {
+        fs::write(lock, dead.to_string()).unwrap();
+        fs::write(dev.join("provision.lock.reclaim"), dead.to_string()).unwrap();
+    });
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains(".dev/provision.lock.reclaim was left by a hook that died"),
         "{out:?}"
     );
 

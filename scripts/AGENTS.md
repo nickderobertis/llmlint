@@ -30,15 +30,10 @@ treats actionlint's answer, the `actionlint` binary.
 
 ## Setup and the session hook
 
-- `just setup` (or `./scripts/setup.sh` on a machine with no `just`) is
-  idempotent and stamped (`.dev/setup.stamp`); `scripts/setup-lib.sh`
-  (`REQUIRED_BINS` + a fingerprint of the toolchain and tool pins) is the one
-  source of "ready", so bumping a pin invalidates the stamp. Setup ensures
-  `just` before anything else, checks for Node and Ruby but does not install
-  them, prints one line on success and stops naming any step that fails.
-- The Claude Code **SessionStart hook** (`session-setup.sh`) never blocks the
-  session and does nothing under `CI`: when not ready it launches itself
-  detached, and that one job runs `setup.sh` and only then hands the
-  **released** llmlint to `just setup-llmlint`, its one installer.
-  Its lock is a `mkdir` under `.dev/`, not `flock`, which macOS does not ship.
-  `LLMLINT_NO_AUTO_SETUP=1` only advises; `LLMLINT_SKIP_SETUP=1` does nothing.
+- `scripts/setup-lib.sh` is the one source of "ready": its fingerprint covers
+  every pin, so bumping one invalidates `.dev/setup.stamp`.
+- The SessionStart hook (`session-setup.sh`) must never block the session, and
+  must never install llmlint before the toolchain: the released llmlint comes
+  only from `just setup-llmlint`. Its lock may use only what bash itself
+  guarantees, since neither `flock` (absent on macOS) nor coreutils `mkdir`
+  (non-exclusive in uutils) is a lock on every host the hook runs on.
