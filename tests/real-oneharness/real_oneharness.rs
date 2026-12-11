@@ -682,4 +682,22 @@ fn the_installer_reads_llmlint_tests_pin_from_its_file() {
             "{text:?}: {err}"
         );
     }
+
+    // An unreadable file is refused with cat's own error, never reported as
+    // empty or missing. Root reads past any mode, so the case needs a user.
+    let pin = root.path().join("llmlint-test/oneharness-version");
+    fs::write(&pin, "0.37.0\n").unwrap();
+    fs::set_permissions(&pin, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&pin).is_err() {
+        let out = run();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            err.contains("Permission denied")
+                && err.contains("cannot read")
+                && !err.contains("no version in"),
+            "{err}"
+        );
+    }
+    fs::set_permissions(&pin, fs::Permissions::from_mode(0o644)).unwrap();
 }

@@ -23,11 +23,12 @@ cd "$ROOT" || {
 # The pin, read the way scripts/setup-lib.sh's `_justfile_pin` reads every
 # `<name>-version := "x.y.z"` pin (inlined so this project needs nothing from
 # scripts/). `|| true`: under pipefail a missing pin would otherwise exit here
-# silently.
+# silently; grep's own error stays on stderr, so an unreadable justfile names
+# its cause above the missing-pin message.
 pin="${1:-oneharness-cli-version}"
 case "$pin" in
   oneharness-cli-version | oneharness-cli-report-version)
-    version="$(grep -E "^$pin :=" justfile 2>/dev/null | head -n1 | cut -d'"' -f2 || true)"
+    version="$(grep -E "^$pin :=" justfile | head -n1 | cut -d'"' -f2 || true)"
     if [ -z "$version" ]; then
       echo "install-oneharness: no $pin pin in $ROOT/justfile" >&2
       echo "                    Restore the line: $pin := \"<version>\"" >&2
@@ -39,7 +40,17 @@ case "$pin" in
   llmlint-test-oneharness-version)
     # The whole file, trailing newlines aside: a second line or a space inside
     # is no version, which the check below refuses, rather than read past.
-    version="$(cat llmlint-test/oneharness-version 2>/dev/null || true)"
+    # cat's own error stays on stderr, so an unreadable file names its cause.
+    if [ ! -e llmlint-test/oneharness-version ]; then
+      echo "install-oneharness: no version in $ROOT/llmlint-test/oneharness-version: the file is missing" >&2
+      echo "                    Restore the file with one line, a release such as 0.37.0" >&2
+      exit 1
+    fi
+    if ! version="$(cat llmlint-test/oneharness-version)"; then
+      echo "install-oneharness: cannot read $ROOT/llmlint-test/oneharness-version (cat's error above)" >&2
+      echo "                    Make it readable (chmod u+r), then re-run" >&2
+      exit 1
+    fi
     if [ -z "$version" ]; then
       echo "install-oneharness: no version in $ROOT/llmlint-test/oneharness-version" >&2
       echo "                    Restore the file with one line, a release such as 0.37.0" >&2
