@@ -28,11 +28,20 @@ allow = [
     "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.9
-exceptions = []
+exceptions = [
+    # MIT-0 is OSI-approved and permissive (MIT without the attribution
+    # clause). Scoped to the one crate carrying it: `borrow-or-share`, reached
+    # only by llmlint-test through onevcs -> jsonschema -> fluent-uri.
+    { allow = ["MIT-0"], crate = "borrow-or-share" },
+]
 
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+# A versionless path dependency is allowed only in a crate marked
+# `publish = false` (llmlint-test's e2e crate on its SDK); a published crate's
+# wildcard is still denied.
+allow-wildcard-paths = true
 allow = []
 deny = [
     { name = "serde_yaml", reason = "RUSTSEC-2024-0449: reject the unmaintained libyaml translation" },
