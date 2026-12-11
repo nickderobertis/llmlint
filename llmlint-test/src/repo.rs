@@ -50,9 +50,18 @@ pub fn find_root(start: &Path) -> Result<PathBuf> {
 
 /// A path as git spells it: `/`-separated. A path that is not UTF-8 is
 /// refused, naming it, rather than placed or compared under a mangled name.
+/// Only Windows separates with `\`; elsewhere it is a literal character of a
+/// name, kept so the repository-path grammar refuses it rather than aliasing
+/// another path.
 pub fn slash(path: &Path) -> std::result::Result<String, String> {
     path.to_str()
-        .map(|text| text.replace('\\', "/"))
+        .map(|text| {
+            if cfg!(windows) {
+                text.replace('\\', "/")
+            } else {
+                text.to_string()
+            }
+        })
         .ok_or_else(|| {
             format!(
                 "{} is not UTF-8, so no case can name or place it",

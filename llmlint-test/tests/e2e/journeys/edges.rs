@@ -762,3 +762,25 @@ fn an_unreadable_directory_fails_discovery_rather_than_being_skipped() {
         stderr(&instructions)
     );
 }
+
+/// Outside Windows a `\` is a literal character of a file name, not a
+/// separator: a repository holding `src\b.rs` is refused, naming that file,
+/// rather than read as the different path `src/b.rs`.
+#[cfg(unix)]
+#[test]
+fn a_file_name_holding_a_backslash_is_refused_not_aliased() {
+    let (s, _, _) = two_commits();
+    s.write("src\\b.rs", "fn c() {}\n");
+    let odd = s.commit("feat: add a backslashed name");
+    s.cases(&case_yaml(&s, "odd", &odd, ""));
+    let (code, report) = s.json(&["check"]);
+    assert_eq!(code, 1, "{report:#}");
+    let errored = case(&report, "odd");
+    assert_eq!(errored["status"], "errored", "{errored:#}");
+    let error = errored["error"].as_str().unwrap();
+    assert!(
+        error.contains(r#""src\\b.rs" names no file relative to the repository"#),
+        "{error}"
+    );
+    assert!(!error.contains("src/b.rs"), "{error}");
+}

@@ -106,9 +106,13 @@ fn base_name(path: &str) -> &str {
 }
 
 /// `dir/reference` collapsed lexically, or `None` when it leaves the root or
-/// names no file.
+/// names no file. Only on Windows is a `\` a separator, as llmlint reads it.
 fn resolve_reference(dir: &str, reference: &str) -> Option<RepoFile> {
-    let reference = reference.replace('\\', "/");
+    let reference = if cfg!(windows) {
+        reference.replace('\\', "/")
+    } else {
+        reference.to_string()
+    };
     let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
     for part in reference.split('/') {
         match part {
@@ -736,6 +740,12 @@ mod tests {
         assert_eq!(resolve_reference("a/b", "c/./d.yml"), file("a/b/c/d.yml"));
         assert_eq!(resolve_reference("", "../a.yml"), None);
         assert_eq!(resolve_reference("svc", ".."), None);
+        // A literal `\` names no other path outside Windows.
+        if cfg!(windows) {
+            assert_eq!(resolve_reference("", r"rules\a.yml"), file("rules/a.yml"));
+        } else {
+            assert_eq!(resolve_reference("", r"rules\a.yml"), None);
+        }
     }
 
     #[test]
