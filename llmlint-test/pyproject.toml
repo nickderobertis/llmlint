@@ -2,8 +2,8 @@
 # pyproject.toml ships llmlint: maturin's `bin` bindings wrap the Rust binary
 # in per-platform wheels, published by .github/workflows/release-llmlint-test.yml
 # through PyPI Trusted Publishing. The name `llmlint-test-cli` follows
-# `llmlint-cli`; the installed binary is `llmlint-test`. Version and
-# description come from Cargo.toml (release-plz is the only version driver).
+# `llmlint-cli`; the installed binary is `llmlint-test`. Version, description
+# and license come from Cargo.toml (release-plz is the only version driver).
 
 [build-system]
 requires = ["maturin>=1.7,<2.0"]
@@ -11,22 +11,19 @@ build-backend = "maturin"
 
 [project]
 name = "llmlint-test-cli"
-description = "Test llmlint rules against registered commits."
 readme = "README.md"
 requires-python = ">=3.8"
-license = { text = "MIT" }
 keywords = ["cli", "linter", "llm", "testing", "llmlint"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Rust",
     "Topic :: Software Development :: Quality Assurance",
     "Topic :: Software Development :: Testing",
 ]
-dynamic = ["version"]
+dynamic = ["version", "description", "license"]
 # llmlint-test runs llmlint, and llmlint-cli brings oneharness-cli, so this
 # makes `pip install llmlint-test-cli` a complete install. The floor is
 # llmlint::MIN_LLMLINT in src/llmlint.rs, the first llmlint release with what
