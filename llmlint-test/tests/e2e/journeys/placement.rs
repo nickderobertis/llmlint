@@ -202,8 +202,10 @@ fn map_and_ignore_at_either_level_reach_zero_warnings() {
     assert!(case["warnings"].as_array().unwrap().is_empty());
 }
 
-#[test]
-fn a_directory_gathered_from_several_is_split_and_not_carried() {
+/// Today's `lib/` gathers `a/one.rs` and `b/two.rs`, after the case's commit
+/// (which changes `a/one.rs`); `lib/AGENTS.md` is split across `a/` and `b/`.
+/// Returns the sandbox and the case's commit.
+fn split_history() -> (Sandbox, String) {
     let s = Sandbox::new();
     s.write("llmlint.yml", ROOT_CONFIG)
         .write("a/one.rs", "fn one() {}\n")
@@ -217,6 +219,13 @@ fn a_directory_gathered_from_several_is_split_and_not_carried() {
     s.write("lib/AGENTS.md", "Library rules.\n");
     s.commit("refactor: gather a and b into lib");
     s.cases(&case_yaml(&s, "one", &commit, ""));
+    s.verdicts(r#"{"r": true}"#);
+    (s, commit)
+}
+
+#[test]
+fn a_directory_gathered_from_several_is_split_and_not_carried() {
+    let (s, _) = split_history();
     let (_, case) = check(&s, "one", &[]);
     assert_eq!(
         warning_keys(&case),
@@ -227,6 +236,86 @@ fn a_directory_gathered_from_several_is_split_and_not_carried() {
         message.contains("a/") && message.contains("b/"),
         "{message}"
     );
+}
+
+#[test]
+fn map_and_ignore_at_either_level_bring_a_split_directory_to_zero_warnings() {
+    let (s, commit) = split_history();
+    // The split's warning fails `--deny-warnings` until a variant clears it.
+    let (code, case) = check(&s, "one", &["--deny-warnings"]);
+    assert_eq!(code, 1, "{case:#}");
+    assert_eq!(
+        warning_keys(&case),
+        ["instruction-not-placed:lib/AGENTS.md"]
+    );
+
+    // Each variant on its own: (settings file, the case's own block, where
+    // lib/AGENTS.md lands in the judged tree, or None when it is ignored).
+    let variants: [(Option<&str>, &str, Option<&str>); 4] = [
+        (
+            Some("instructions:\n  map:\n    lib/AGENTS.md: a\n"),
+            "",
+            Some("a/AGENTS.md"),
+        ),
+        (
+            None,
+            "    instructions:\n      map:\n        lib/AGENTS.md: b/\n",
+            Some("b/AGENTS.md"),
+        ),
+        (Some("instructions:\n  ignore: [\"lib/**\"]\n"), "", None),
+        (
+            None,
+            "    instructions:\n      ignore: [lib/AGENTS.md]\n",
+            None,
+        ),
+    ];
+    for (settings, block, at) in variants {
+        let label = format!("settings {settings:?}, case {block:?}");
+        match settings {
+            Some(text) => s.write("llmlint-test.yaml", text),
+            None => s.write("llmlint-test.yaml", "{}\n"),
+        };
+        s.cases(&case_yaml(&s, "one", &commit, block));
+
+        let (code, case) = check(&s, "one", &["--deny-warnings"]);
+        assert_eq!(code, 0, "{label}: {case:#}");
+        assert!(
+            case["warnings"].as_array().unwrap().is_empty(),
+            "{label}: {case:#}"
+        );
+        assert_eq!(
+            placed_at(&case, "lib/AGENTS.md").as_deref(),
+            at,
+            "{label}: {case:#}"
+        );
+
+        // The judged tree agrees: today's file at the mapped place, or at none.
+        s.clear_logs();
+        let (code, report) = s.json(&["run", "one", "--deny-warnings"]);
+        assert_eq!(code, 0, "{label}: {report:#}");
+        let ran = crate::support::case(&report, "one");
+        assert_eq!(ran["status"], "passed", "{label}: {ran:#}");
+        assert!(
+            ran["warnings"].as_array().unwrap().is_empty(),
+            "{label}: {ran:#}"
+        );
+        let tree = &s
+            .trees()
+            .into_iter()
+            .find(|t| {
+                t["rules"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|n| n == "r"))
+            })
+            .expect("llmlint judged the case")["files"];
+        for path in ["a/AGENTS.md", "b/AGENTS.md", "lib/AGENTS.md", "AGENTS.md"] {
+            if Some(path) == at {
+                assert_eq!(tree[path], "Library rules.\n", "{label}: {tree:#}");
+            } else {
+                assert!(tree.get(path).is_none(), "{label}: {path} in {tree:#}");
+            }
+        }
+    }
 }
 
 #[test]
