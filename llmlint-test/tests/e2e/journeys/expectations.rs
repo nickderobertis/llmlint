@@ -147,14 +147,35 @@ fn the_judge_settings_choose_the_rationale_judges_harness_and_model() {
         "{args:?}"
     );
     assert_eq!(after(&args, "--model"), None, "{args:?}");
+    assert_eq!(
+        after(&args, "--timeout").as_deref(),
+        Some("300"),
+        "{args:?}"
+    );
 
-    // A null harness lets oneharness choose; a model reaches the judge.
-    let args = judge_args("judge:\n  harness: null\n  model: judge-model\n");
+    // A null harness lets oneharness choose; a model and a timeout reach the
+    // judge.
+    let args = judge_args("judge:\n  harness: null\n  model: judge-model\n  timeout_secs: 7\n");
     assert_eq!(after(&args, "--harness"), None, "{args:?}");
     assert_eq!(
         after(&args, "--model").as_deref(),
         Some("judge-model"),
         "{args:?}"
+    );
+    assert_eq!(after(&args, "--timeout").as_deref(), Some("7"), "{args:?}");
+
+    // `judge.oneharness_bin` is the judge's own binary, apart from the one
+    // llmlint runs: llmlint still lints through the mock, and the case errors
+    // naming the judge's binary that cannot start.
+    let (code, report) = s.json(&["run", "--set", "judge.oneharness_bin=no-such-oneharness"]);
+    assert_eq!(code, 1, "{report:#}");
+    let error = case(&report, "add-b")["error"].clone();
+    assert!(
+        error
+            .as_str()
+            .unwrap()
+            .starts_with("cannot run oneharness (no-such-oneharness): "),
+        "{error}"
     );
 }
 
