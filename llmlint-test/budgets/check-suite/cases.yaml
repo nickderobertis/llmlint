@@ -1,0 +1,52 @@
+schema_version: 1
+cases:
+- name: fix-harness-accept-the-confidentiality-domain-entries-in-one
+  commit: cda672dcb47baf4aad5f5ee93961599f18911ef2
+  base: 7c4a7f2aef209215ab0778e1b43eb2f3b12357d0
+  subject: "fix(harness): accept the confidentiality-domain entries in oneharness's config report (#273)"
+  expect: []
+- name: fix-deps-update-rustls-past-rustsec-2026-0346-and-0347-247
+  commit: 64187546172273cbc1d10264d81155ea18b55b5b
+  base: df0a32dc55cf92facdbb05ddb78e04cfc542db3f
+  subject: "fix(deps): update rustls past RUSTSEC-2026-0346 and -0347 (#247)"
+  expect: []
+- name: fix-hooks-remove-ci-duplicated-pre-push-checks-241
+  commit: d7e3b621e5987382eea2ef815237903d8fddaf81
+  base: 85f1f63a5930acfb3649d2d8f884cb030ad8880e
+  subject: "fix(hooks): remove CI-duplicated pre-push checks (#241)"
+  expect: []
+- name: fix-diff-review-a-renamed-file-by-its-edits-and-bump-check-e
+  commit: 9ed63437759f85ede8e39db3d895b5f013c09871
+  base: 446ad229d852d885a68b34a83a71eab4987b1437
+  subject: "fix(diff): review a renamed file by its edits, and bump-check edited renames (#226)"
+  expect: []
+- name: fix-label-oneharness-sessions-as-llmlint-166
+  commit: fb18f0d8db7b7038bcf57b648f523f82c75e4a2f
+  base: 27c6f9b05ea48204d7d6b27e9bef1d8e00354ec5
+  subject: "fix: label oneharness sessions as llmlint (#166)"
+  expect: []
+- name: fix-pass-the-judge-system-prompt-by-file-not-an-argv-string
+  commit: f124253a65003152eb22c7522e76028c67ac2a6e
+  base: ab1eb30add57c00adc7a33ba7e2f60b5bbdc2ff0
+  subject: "fix: pass the judge system prompt by file, not an argv string (#131)"
+  expect: []
+- name: fix-scope-agents-to-their-subtree-and-remove-agent-files-99
+  commit: 718d42b36ef70e38e5903cfe10e5d6b25561664a
+  base: 9c12865c874fa62828df526adddf5ad79a1cd4f9
+  subject: "fix!: scope agents to their subtree and remove agent.files (#99)"
+  expect: []
+- name: fix-config-relevance-gate-the-subtree-cascade-by-the-linted
+  commit: 5455561bd125732a654129dd89782680be072d91
+  base: bba3378b76d882b0cc5e42fdabc3c6d07b12237f
+  subject: "fix(config): relevance-gate the subtree cascade by the linted files (#72)"
+  expect: []
+- name: feat-rationales-option-with-strict-verdict-ordering-and-per
+  commit: f4b96b0e20c1dc3411d048dca26b112f3f6b23a6
+  base: 8b17e72cc62c21bb961e80d7e5ef7d4b019e503a
+  subject: "feat: rationales option with strict verdict ordering and per-judge breakdown (#40)"
+  expect: []
+- name: fix-render-target-file-paths-with-forward-slashes-on-all-pla
+  commit: d7c9bec15beb3f1a181abaa14dee6275ca6b3c90
+  base: 0476733397a7b5fa3e63a794f9b78754fd6bc96e
+  subject: "fix: render target file paths with forward slashes on all platforms (#1)"
+  expect: []

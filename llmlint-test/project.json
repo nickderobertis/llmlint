@@ -19,19 +19,32 @@
     "format": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test -- --check"
+        "commands": [
+          "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test -p llmlint-test-budgets -- --check",
+          "bash tools/shell/shell.sh format llmlint-test/budgets/*.sh"
+        ],
+        "parallel": false
       },
       "configurations": {
         "write": {
-          "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test"
+          "commands": [
+            "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test -p llmlint-test-budgets",
+            "bash tools/shell/shell.sh format --write llmlint-test/budgets/*.sh"
+          ]
         }
       }
     },
     "lint": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test --all-targets --locked -- -D warnings"
-      }
+        "commands": [
+          "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test --all-targets --locked -- -D warnings",
+          "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test-budgets --all-targets --locked --ignore-rust-version -- -D warnings",
+          "bash tools/shell/shell.sh lint llmlint-test/budgets/*.sh"
+        ],
+        "parallel": false
+      },
+      "//": "The budget measurer (llmlint-test-budgets) builds with --ignore-rust-version: onebudgetspec-core declares rust-version 1.97 but compiles on the pinned 1.96.0; drop the flag when rust-toolchain.toml reaches 1.97. It applies to that crate alone."
     },
     "build": {
       "executor": "nx:run-commands",

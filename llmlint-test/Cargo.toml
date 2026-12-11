@@ -30,7 +30,7 @@ name = "llmlint-test"
 path = "src/main.rs"
 
 [workspace]
-members = [".", "tests/e2e", "tests/live"]
+members = [".", "tests/e2e", "tests/live", "budgets"]
 resolver = "2"
 
 [workspace.package]

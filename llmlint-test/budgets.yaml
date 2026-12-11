@@ -1,0 +1,21 @@
+# llmlint-test's budget. Basis: a measurement. `check` over the ten-case
+# check suite (llmlint's own commits, from its first fix to within the last 20,
+# three after the tests/AGENTS.md move) took 8.1 s in a debug build with a
+# coverage build running beside it; 15 s holds a release build on a slower
+# runner with room to spare.
+schema_version: 1
+budgets:
+  - id: llmlint-test-check-seconds
+    description: |
+      Wall-clock seconds `llmlint-test check` takes over a ten-case suite of
+      llmlint's own commits: validating each, opening its snapshot, following
+      moves back from HEAD, placing today's instruction files and configs and
+      applying the commit, with no model turn. Protects how long a rule author
+      waits to learn whether their suite still lines up with history before
+      any paid run, the step they repeat after every rebase.
+    measure: reported
+    command: ["./budgets/measure-check.sh"]
+    unit: seconds
+    direction: max
+    threshold: 15
+    timeout_seconds: 1800
