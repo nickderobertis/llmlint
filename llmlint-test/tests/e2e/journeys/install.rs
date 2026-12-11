@@ -8,6 +8,7 @@
 //! a script that picks the newest llmlint-test release itself installs
 //! anything.
 
+// llmlint: ignore-file[e2e_not_mocked] the real install.sh runs under the host's sh with the host's curl, tar, awk and hash tools against a real HTTP server on localhost; a test cannot own the host's OS and CPU or whether Rosetta translates it (`uname`, `sysctl`), nor hold a Sigstore bundle signed by release-llmlint-test.yml's OIDC identity (`cosign`, `sigstore`, `gh`), so only those are stood in, each verifier accepting only the exact arguments the installer must pass
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
@@ -258,6 +259,12 @@ impl Forge {
             Some(stubs) => std::env::join_paths([stubs, self.tools.as_path()]).unwrap(),
             None => self.tools.clone().into_os_string(),
         };
+        self.install_on(&path, args, env)
+    }
+
+    /// install.sh with `args` on exactly `path`, wired to this forge, with
+    /// `env` set over the wiring.
+    fn install_on(&self, path: &std::ffi::OsStr, args: &[&str], env: &[(&str, &str)]) -> Output {
         let mut cmd = Command::new("sh");
         cmd.arg(self.root.join("llmlint-test/install.sh"))
             .args(args)
@@ -365,32 +372,49 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
 }
 
 #[test]
-fn install_sh_reads_every_release_of_a_compact_list_and_refuses_one_that_is_not_a_list() {
+fn install_sh_reads_the_list_as_json_and_refuses_one_that_is_not_a_list_of_releases() {
     let forge = Forge::new();
-    // GitHub's API may answer on one line: every release on it counts.
+    // GitHub's API may answer on one line, after whitespace, at a URL with a
+    // query: every release on it counts, and only a release's own
+    // `tag_name`, never one nested in another field.
     let compact = format!(
-        "[{{\"tag_name\":\"v10.0.0\"}},{{\"tag_name\":\"{}\"}},{{\"tag_name\":\"llmlint-test-v0.0.9\"}}]",
+        "\n  [{{\"tag_name\":\"v10.0.0\",\"draft\":false,\"id\":-1.5e3,\"author\":{{\"tag_name\":\"llmlint-test-v99.9.9\"}},\"assets\":[]}},{{\"name\":\"a \\\"quoted\\\" [name]\",\"tag_name\":\"{}\"}},{{\"tag_name\":\"llmlint-test-v0.0.9\",\"body\":null}}]  \n",
         forge.tag
     );
-    forge.put("/releases", compact.as_bytes());
+    forge.put("/releases?per_page=100", compact.as_bytes());
     let to = forge.path().join("bin");
-    installed(&forge, &forge.install(&to), &to, "its SHA-256 checksum");
+    let list = format!("{}/releases?per_page=100", forge.mirror);
+    let out = forge.install_with(
+        &["--to", to.to_str().unwrap()],
+        None,
+        &[("LLMLINT_TEST_RELEASES_URL", &list)],
+    );
+    installed(&forge, &out, &to, "its SHA-256 checksum");
 
+    let tag = &forge.tag;
     for (body, says) in [
         (
-            "{\"message\": \"Not Found\", \"tag_name\": \"llmlint-test-v9.9.9\"}",
-            "is not a JSON array of releases",
+            format!("{{\"message\": \"Not Found\", \"tag_name\": \"{tag}\"}}"),
+            "it is not a JSON array",
         ),
+        ("<html>rate limited</html>".to_string(), "it holds an unexpected \"<\""),
         (
-            "<html>rate limited</html>",
-            "is not a JSON array of releases",
+            format!("[{{\"tag_name\": \"{tag}\"}}, {{\"tag_name\": \"v1"),
+            "a string is cut off",
         ),
+        (format!("[{{\"tag_name\": \"{tag}\"}},"), "it is cut off"),
+        (format!("[\"{tag}\"]"), "an entry is not a release object"),
+        (format!("[{{\"tag_name\" \"{tag}\"}}]"), "a value is out of place"),
+        (format!("[{{\"tag_name\": \"{tag}\"]"), "a bracket does not match"),
+        (format!("[{{\"tag_name\": \"{tag}\"}}] []"), "there is text after the list"),
+        ("".to_string(), "it is empty"),
     ] {
         forge.put("/releases", body.as_bytes());
         let said = refused(&forge.install(&forge.path().join("not-a-list")));
         assert!(
-            said.contains(says) && said.contains("--version <tag>"),
-            "{said}"
+            said.contains(&format!("is not a JSON array of releases ({says})"))
+                && said.contains("--version <tag>"),
+            "{body}: {said}"
         );
     }
     forge.drop_file("/releases");
@@ -514,6 +538,69 @@ fn install_sh_refuses_a_missing_or_hollow_archive_and_an_unwritable_destination(
     assert!(said.contains("download failed: "), "{said}");
 }
 
+/// A stand-in Sigstore verifier `name` vouching only when called with exactly
+/// the arguments install.sh must pass for this release (`stem`), and only for
+/// the bundle the forge served.
+fn verifier(dir: &Path, name: &str, stem: &str) {
+    // `None` is the downloaded bundle, `Some("")` the downloaded archive, any
+    // other `Some` that argument exactly.
+    let bundle = None;
+    let archive = Some("");
+    let args: Vec<Option<&str>> = match name {
+        "cosign" => vec![
+            Some("verify-blob-attestation"),
+            Some("--new-bundle-format"),
+            Some("--bundle"),
+            bundle,
+            Some("--type"),
+            Some("https://slsa.dev/provenance/v1"),
+            Some("--certificate-oidc-issuer"),
+            Some("https://token.actions.githubusercontent.com"),
+            Some("--certificate-identity-regexp"),
+            Some(r"^https://github.com/nickderobertis/llmlint/\.github/workflows/release-llmlint-test\.yml@"),
+            archive,
+        ],
+        "sigstore" => vec![
+            Some("verify"),
+            Some("github"),
+            Some("--bundle"),
+            bundle,
+            Some("--offline"),
+            Some("--repository"),
+            Some("nickderobertis/llmlint"),
+            archive,
+        ],
+        "gh" => vec![
+            Some("attestation"),
+            Some("verify"),
+            archive,
+            Some("--bundle"),
+            bundle,
+            Some("--repo"),
+            Some("nickderobertis/llmlint"),
+        ],
+        other => panic!("no verifier {other}"),
+    };
+    let mut body = format!(
+        "bad() {{ echo \"unexpected arguments: $*\" >&2; exit 1; }}\n[ $# -eq {} ] || bad \"$@\"\n",
+        args.len()
+    );
+    for (i, arg) in args.iter().enumerate() {
+        let at = format!("${{{}}}", i + 1);
+        body += &match arg {
+            None => format!(
+                "case \"{at}\" in */'{stem}.tar.gz.sigstore.json') ;; *) bad \"$@\" ;; esac\n\
+                 [ \"$(cat \"{at}\")\" = '{BUNDLE}' ] || {{ echo 'not the served bundle' >&2; exit 1; }}\n"
+            ),
+            Some("") => format!("case \"{at}\" in */'{stem}.tar.gz') ;; *) bad \"$@\" ;; esac\n"),
+            Some(exact) => format!("[ \"{at}\" = '{exact}' ] || bad \"$@\"\n"),
+        };
+    }
+    stub(dir, name, &body);
+}
+
+const BUNDLE: &str = "{\"stand-in\": \"bundle\"}";
+
 #[test]
 fn install_sh_trusts_a_sigstore_verifier_and_never_a_checksum_on_the_mirrors_origin() {
     let forge = Forge::new();
@@ -524,28 +611,29 @@ fn install_sh_trusts_a_sigstore_verifier_and_never_a_checksum_on_the_mirrors_ori
     let to = forge.path().join("bin");
     let said = refused(&forge.install_with(&["--to", to.to_str().unwrap()], None, &same_origin));
     assert!(
-        said.contains("the only checksum shares the mirror's origin")
+        said.contains("no Sigstore verifier is installed, and the only checksum shares the mirror's origin")
             && said.contains("Install a verifier"),
         "{said}"
     );
     assert!(!to.join("llmlint-test").exists());
 
     // Each verifier that vouches is enough, even then.
-    forge.put(&bundle, b"{\"stand-in\": \"bundle\"}");
-    for verifier in ["cosign", "sigstore", "gh"] {
-        let stubs = forge.path().join(format!("stubs-{verifier}"));
-        stub(&stubs, verifier, "exit 0");
-        let to = forge.path().join(format!("by-{verifier}"));
+    forge.put(&bundle, BUNDLE.as_bytes());
+    for name in ["cosign", "sigstore", "gh"] {
+        let stubs = forge.path().join(format!("stubs-{name}"));
+        verifier(&stubs, name, &forge.stem);
+        let to = forge.path().join(format!("by-{name}"));
         let out = forge.install_with(&["--to", to.to_str().unwrap()], Some(&stubs), &same_origin);
         installed(
             &forge,
             &out,
             &to,
-            &format!("its Sigstore provenance ({verifier})"),
+            &format!("its Sigstore provenance ({name})"),
         );
     }
 
-    // A verifier that cannot vouch says why, and the checksum root decides.
+    // A verifier that cannot vouch: the checksum root decides, and the one
+    // line says why.
     let stubs = forge.path().join("stubs-failing");
     stub(
         &stubs,
@@ -554,28 +642,146 @@ fn install_sh_trusts_a_sigstore_verifier_and_never_a_checksum_on_the_mirrors_ori
     );
     let to = forge.path().join("by-checksum");
     let out = forge.install_with(&["--to", to.to_str().unwrap()], Some(&stubs), &[]);
-    assert!(out.status.success(), "{out:?}");
-    let said = stderr_of(&out);
+    installed(
+        &forge,
+        &out,
+        &to,
+        "its SHA-256 checksum, as no installed Sigstore verifier vouched for the attestation",
+    );
+    // With no checksum root, the verifier's own output and the refusal.
+    let said = refused(&forge.install_with(
+        &["--to", forge.path().join("unverified").to_str().unwrap()],
+        Some(&stubs),
+        &same_origin,
+    ));
     assert!(
-        said.contains("no verifier could vouch for the attestation")
-            && said.contains("  Error: no matching signatures")
-            && said.contains("verified by its SHA-256 checksum"),
+        said.contains("  Error: no matching signatures\n")
+            && said.contains("no installed Sigstore verifier vouched for the attestation, and the only checksum shares the mirror's origin"),
         "{said}"
     );
     // So does a missing bundle.
     forge.drop_file(&bundle);
     let to = forge.path().join("no-bundle");
     let out = forge.install_with(&["--to", to.to_str().unwrap()], Some(&stubs), &[]);
-    assert!(out.status.success(), "{out:?}");
-    assert!(
-        stderr_of(&out).contains("note: no attestation bundle at")
-            && stderr_of(&out).contains("verified by its SHA-256 checksum"),
-        "{out:?}"
+    installed(
+        &forge,
+        &out,
+        &to,
+        &format!(
+            "its SHA-256 checksum, as the release has no attestation bundle at {}{bundle}",
+            forge.mirror
+        ),
     );
-    // And with neither a verifier nor a checksum root, nothing installs.
+    // And with neither a verifier's word nor a checksum root, nothing installs.
     let said =
         refused(&forge.install_with(&["--to", to.to_str().unwrap()], Some(&stubs), &same_origin));
-    assert!(said.contains("shares the mirror's origin"), "{said}");
+    assert!(
+        said.contains("has no attestation bundle at") && said.contains("shares the mirror's origin"),
+        "{said}"
+    );
+}
+
+/// One origin however it is spelled: host case and a default port do not make
+/// a mirror's own checksum a second root. Refused before any download, so no
+/// server need answer on these origins.
+#[test]
+fn install_sh_compares_origins_as_origins_and_refuses_malformed_urls() {
+    let forge = Forge::new();
+    for (mirror, sums) in [
+        ("http://127.0.0.1:80/mirror", "http://127.0.0.1/sums"),
+        ("https://Mirror.Example.COM/a", "https://mirror.example.com:443/b"),
+    ] {
+        let said = refused(&forge.install_with(
+            &["--base-url", mirror],
+            None,
+            &[("LLMLINT_TEST_CHECKSUM_BASE_URL", sums)],
+        ));
+        assert!(
+            said.contains("the only checksum shares the mirror's origin"),
+            "{mirror} / {sums}: {said}"
+        );
+    }
+    // Reading an origin needs tr; without it the run says so.
+    let no_tr: Vec<&str> = TOOLS.iter().copied().filter(|t| *t != "tr").collect();
+    let path = tool_dir(forge.path(), "no-tr", &no_tr);
+    let said = refused(&forge.install_on(path.as_os_str(), &[], &[]));
+    assert!(said.contains("check that tr is installed"), "{said}");
+
+    for (setting, url, says) in [
+        ("--base-url", "http://user:secret@127.0.0.1/m", "naming a host and an optional numeric port, without credentials"),
+        ("--base-url", "http:///m", "naming a host"),
+        ("--base-url", "http://127.0.0.1:8x/m", "an optional numeric port"),
+        ("--base-url", "http://127.0.0.1/m?x=1", "takes no query or fragment"),
+        ("--base-url", "http://127.0.0.1/m#x", "takes no query or fragment"),
+        ("--base-url", "http://127.0.0.1/a b", "without spaces or backslashes"),
+        ("LLMLINT_TEST_CHECKSUM_BASE_URL", "https://@x.example/s", "without credentials"),
+        ("LLMLINT_TEST_RELEASES_URL", "ftp://x.example/releases", "must be an http:// or https:// URL"),
+        ("LLMLINT_TEST_RELEASES_URL", "https://?per_page=100", "naming a host"),
+    ] {
+        let out = if setting == "--base-url" {
+            forge.install_with(&["--base-url", url], None, &[])
+        } else {
+            forge.install_with(&[], None, &[(setting, url)])
+        };
+        let said = refused(&out);
+        assert!(said.contains(&format!("not '{url}'")) && said.contains(says), "{url}: {said}");
+    }
+}
+
+/// The checksum root must answer a digest, and any one of the hash tools a
+/// host may have computes the archive's.
+#[test]
+fn install_sh_needs_a_checksum_digest_and_hashes_with_whichever_tool_the_host_has() {
+    let forge = Forge::new();
+    let sum = format!("/sums/{}/{}.sha256", forge.tag, forge.stem);
+    let served = forge.files.lock().unwrap()[&sum].clone();
+    let on_host = |tool: &str| {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .any(|d| d.join(tool).is_file())
+    };
+    // Each tool alone: the one the host lacks is skipped (stock macOS has no
+    // sha256sum, a minimal Linux no shasum).
+    for tool in ["sha256sum", "shasum", "openssl"] {
+        if !on_host(tool) {
+            continue;
+        }
+        let only: Vec<&str> = TOOLS
+            .iter()
+            .copied()
+            .filter(|t| !["sha256sum", "shasum", "openssl"].contains(t) || t == &tool)
+            .collect();
+        let path = tool_dir(forge.path(), &format!("only-{tool}"), &only);
+        let to = forge.path().join(format!("by-{tool}"));
+        let out = forge.install_on(path.as_os_str(), &["--to", to.to_str().unwrap()], &[]);
+        installed(&forge, &out, &to, "its SHA-256 checksum");
+    }
+    let none: Vec<&str> = TOOLS
+        .iter()
+        .copied()
+        .filter(|t| !["sha256sum", "shasum", "openssl"].contains(t))
+        .collect();
+    let path = tool_dir(forge.path(), "no-hash", &none);
+    let said = refused(&forge.install_on(path.as_os_str(), &[], &[]));
+    assert!(
+        said.contains("no SHA-256 tool (need sha256sum, shasum, or openssl); install one"),
+        "{said}"
+    );
+
+    for body in [&b""[..], b"\n", b"not-a-digest  archive.tar.gz\n"] {
+        forge.put(&sum, body);
+        let said = refused(&forge.install(&forge.path().join("no-digest")));
+        assert!(
+            said.contains("holds no SHA-256 digest") && said.contains("--version <tag>"),
+            "{body:?}: {said}"
+        );
+    }
+    forge.drop_file(&sum);
+    let said = refused(&forge.install(&forge.path().join("no-sum")));
+    assert!(
+        said.contains("checksum download failed from the trust root") && said.contains("LLMLINT_TEST_CHECKSUM_BASE_URL"),
+        "{said}"
+    );
+    forge.put(&sum, &served);
 }
 
 #[test]
