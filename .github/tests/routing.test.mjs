@@ -252,6 +252,15 @@ test('a docs-only change runs no llmlint-test job and no project work, and every
   assert.deepEqual(Object.keys(UNROUTED), ['visual-docs.yml'], 'visual-docs is the one unrouted exception');
 });
 
+// The reverse of the llmlint-test-only isolation above: a change to llmlint's
+// own sources selects neither llmlint-test nor llmlint-test-live, and no
+// llmlint-test-only job. Two selections are deliberate exceptions:
+// - llmlint-test-e2e runs, because its journeys drive the workspace-built
+//   llmlint and read its report's `warnings` array, the contract between the two
+//   programs; without the edge an llmlint change could break it unseen.
+// - deny audits llmlint-test's Cargo workspace, because llmlint-test-e2e is a
+//   member of it, and a nested workspace is audited when any member is affected
+//   (route-boundary.test.mjs).
 test('a src change still runs llmlint cross and install, and the llmlint-test-e2e suite in the gate', () => {
   const paths = change('src', () => append('src/main.rs', '\n// routing probe\n'));
   const s = scenarioFor('src', paths);
