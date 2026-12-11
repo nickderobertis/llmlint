@@ -81,7 +81,7 @@ held_by_a_live_process() {
 # Take $LOCK for this job, or exit 0 when a live process holds it or is
 # replacing it.
 take_lock() {
-  local why dead
+  local why dead left claim
   echo "$$" >"$MINE" || fail "cannot write $MINE; make $ROOT/.dev writable, then run: just setup"
   for _ in 1 2 3; do
     # ln's status is not trusted: the lock is this job's only if it is $MINE.
@@ -111,14 +111,18 @@ take_lock() {
     # after it was read. If it still names that pid, nothing but this claim
     # can change it now.
     read_pid "$LOCK"
+    left=
     if [ "$PID_IN" = "$dead" ]; then
-      mv -- "$MINE" "$LOCK"
-      rm -- "$CLAIM"
-      CLAIM=
-      return 0
+      why="$(mv -- "$MINE" "$LOCK" 2>&1)" \
+        || fail "cannot replace $LOCK ($why); it still names exited process $dead, and $CLAIM is removed as this job exits; make $ROOT/.dev writable, then start a new session"
+      left="$LOCK names this job, so the next session replaces it"
     fi
-    rm -- "$CLAIM"
+    claim="$CLAIM"
+    # Cleared first, so this job's exit leaves the claim as the message says.
     CLAIM=
+    why="$(rm -- "$claim" 2>&1)" \
+      || fail "cannot remove $claim ($why); it stays${left:+, and $left}; delete it once no setup is running, then start a new session"
+    [ -z "$left" ] || return 0
   done
   fail "cannot take $LOCK ($why); delete it, then run: just setup"
 }

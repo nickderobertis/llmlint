@@ -3139,12 +3139,62 @@ fn a_job_that_cannot_take_the_lock_names_the_cause_and_leaves_it() {
     let host = SetupHost::new();
     host.wrap("mv", "echo \"mv: $*: Operation not permitted\" >&2\nexit 1");
     let out = run_against(&host, &[], |lock| fs::write(lock, &dead).unwrap());
-    assert_did_not_start(&host, &out, "Operation not permitted");
+    assert_did_not_start(
+        &host,
+        &out,
+        "session-setup: cannot replace .dev/provision.lock (mv: -- .dev/provision.",
+    );
+    assert!(
+        host.log().contains(&format!(
+            "Operation not permitted); it still names exited process {dead}"
+        )),
+        "{}",
+        host.log()
+    );
     assert_eq!(
         fs::read_to_string(host.p.path().join(".dev/provision.lock")).unwrap(),
         dead
     );
     assert_eq!(host.lock_files(), ["provision.lock"]);
+
+    // A claim that cannot be removed once the stale lock is replaced stays,
+    // named with rm's cause; deleting it, as the message says, recovers.
+    let host = SetupHost::new();
+    host.stamp();
+    let claim = format!(".dev/provision.reclaim.{dead}");
+    host.wrap(
+        "rm",
+        "case \"$*\" in *provision.reclaim.*) echo \"rm: cannot remove '$2': Read-only file system\" >&2; exit 1 ;; esac",
+    );
+    // The job, run here in the foreground: its hook has already returned once
+    // the lock names the job.
+    let out = run_against(&host, &["--provision"], |lock| {
+        fs::write(lock, &dead).unwrap()
+    });
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(host.calls().is_empty(), "{:?}", host.calls());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(&format!(
+            "session-setup: cannot remove {claim} (rm: cannot remove '{claim}': Read-only \
+             file system); it stays, and .dev/provision.lock names this job, so the next \
+             session replaces it; delete it once no setup is running"
+        )),
+        "{out:?}"
+    );
+    assert_eq!(
+        host.lock_files(),
+        ["provision.lock", &claim[".dev/".len()..]]
+    );
+    let job = fs::read_to_string(host.p.path().join(".dev/provision.lock")).unwrap();
+    assert_ne!(job, dead, "the lock was replaced by the job's own");
+    assert_eq!(fs::read_to_string(host.p.path().join(&claim)).unwrap(), job);
+    fs::remove_file(host.bin.join("rm")).unwrap();
+    std::os::unix::fs::symlink(on_path("rm").unwrap(), host.bin.join("rm")).unwrap();
+    fs::remove_file(host.p.path().join(&claim)).unwrap();
+    let out = host.run("scripts/session-setup.sh", &[]);
+    assert!(out.status.success(), "{out:?}");
+    host.wait_for_provisioning();
+    assert_eq!(host.calls(), ["just setup-llmlint"]);
 
     // A claim on the stale lock left by a job that died is named, never
     // waited on for ever.
