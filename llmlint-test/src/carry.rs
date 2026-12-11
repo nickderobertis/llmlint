@@ -158,6 +158,55 @@ fn canonical(path: &Path) -> Result<PathBuf> {
     std::fs::canonicalize(path).map_err(|e| Error::io(crate::error::IoAction::Resolve, path, e))
 }
 
+/// `path` with its directory's symlinks resolved, as `root` is, and its own
+/// name kept: a symlinked file is known by the name it is found under.
+fn canonical_dir(path: &Path) -> Result<PathBuf> {
+    match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) => Ok(canonical(dir)?.join(name)),
+        _ => canonical(path),
+    }
+}
+
+/// The file a symlinked config at `path` (known as `config`) links to by a
+/// relative path, carried as a file that config names by that path, so the
+/// link placed with the config still leads to today's rules. A link by an
+/// absolute path is read where it leads, as an absolute `plugins:` entry is.
+fn linked_config(root: &Path, path: &Path, config: RepoFile, set: &mut CarrySet) -> Result<()> {
+    let is_link = std::fs::symlink_metadata(path)
+        .map_err(|e| Error::io(crate::error::IoAction::Read, path, e))?
+        .file_type()
+        .is_symlink();
+    if !is_link {
+        return Ok(());
+    }
+    let link =
+        std::fs::read_link(path).map_err(|e| Error::io(crate::error::IoAction::Read, path, e))?;
+    if link.is_absolute() {
+        return Ok(());
+    }
+    let reference = crate::repo::slash(&link)
+        .and_then(NonBlank::try_from)
+        .map_err(|reason| Error::Repository {
+            repo: root.to_path_buf(),
+            reason,
+        })?;
+    let target = canonical(path)?;
+    match inside(root, &target)? {
+        Some(current) => set.files.push(Carried {
+            source: target,
+            current,
+            kind: Kind::Config,
+            how: How::ByReference { config, reference },
+        }),
+        None => set.unreachable.push(Unreachable {
+            path: target,
+            kind: Kind::Config,
+            reason: Unreachability::ReferenceLeaves { config, reference },
+        }),
+    }
+    Ok(())
+}
+
 /// Every instruction file in the working tree, repository-relative: a file or
 /// a symlink named one of `names` that git does not ignore, tracked or not. A
 /// gitignored one (a local note, one in `target/` or an installed dependency)
@@ -270,16 +319,19 @@ fn resolve_local(
 ) -> Result<()> {
     match file {
         LocalFile::Config { path, .. } => {
-            let path = canonical(path)?;
+            // Known by the name llmlint discovered it under: a symlinked
+            // config stays a symlink at that name, never its target's path.
+            let path = canonical_dir(path)?;
             match inside(root, &path)? {
                 Some(current) => {
                     if seen.insert(current.clone()) {
                         set.files.push(Carried {
-                            source: path,
-                            current,
+                            source: path.clone(),
+                            current: current.clone(),
                             kind: Kind::Config,
                             how: How::ByDirectory,
                         });
+                        linked_config(root, &path, current, set)?;
                     }
                 }
                 None => set.unreachable.push(Unreachable {

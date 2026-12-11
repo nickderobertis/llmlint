@@ -390,6 +390,80 @@ fn a_symlinked_claude_md_is_carried_as_a_symlink() {
     assert_eq!(tree["AGENTS.md"], "Shared rules.\n");
 }
 
+/// A discovered config that is a symlink keeps its discovered name and stays
+/// a symlink, and the file it links to is carried beside it, so llmlint finds
+/// the config in the snapshot and reads today's rules through the link.
+#[test]
+fn a_symlinked_config_is_carried_as_a_symlink_to_todays_rules() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let commit = s.commit("feat: add b");
+    s.remove("llmlint.yml")
+        .write(
+            "configs/shared.yml",
+            &ROOT_CONFIG.replace("Functions are small.", "Functions are short."),
+        )
+        .symlink("llmlint.yml", "configs/shared.yml");
+    s.commit("chore: share the config");
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &commit,
+        "    expect:\n      - { rule: r, result: pass }\n",
+    ));
+    s.verdicts(r#"{"r": true}"#);
+    let (case, tree) = run(&s, "add-b");
+    assert_eq!(case["status"], "passed", "{case:#}");
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
+    assert_eq!(
+        tree["llmlint.yml"],
+        json!({"symlink": "configs/shared.yml"})
+    );
+    assert!(
+        tree["configs/shared.yml"]
+            .as_str()
+            .is_some_and(|text| text.contains("Functions are short.")),
+        "{tree:#}"
+    );
+    let prompt = s.prompts()[0]["system"].as_str().unwrap().to_string();
+    assert!(prompt.contains("Functions are short."), "{prompt}");
+
+    // A link by an absolute path is read where it leads, with no warning.
+    let outside = s.base().join("shared.yml");
+    std::fs::write(
+        &outside,
+        ROOT_CONFIG.replace("Functions are small.", "Functions are tiny."),
+    )
+    .unwrap();
+    s.remove("llmlint.yml")
+        .symlink("llmlint.yml", outside.to_str().unwrap());
+    s.clear_logs();
+    let (case, tree) = run(&s, "add-b");
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
+    assert_eq!(
+        tree["llmlint.yml"],
+        json!({"symlink": outside.to_str().unwrap()})
+    );
+    let prompt = s.prompts()[0]["system"].as_str().unwrap().to_string();
+    assert!(prompt.contains("Functions are tiny."), "{prompt}");
+
+    // One by a relative path that leaves the repository cannot lead there
+    // from a snapshot: a warning names it.
+    s.remove("llmlint.yml")
+        .symlink("llmlint.yml", "../shared.yml");
+    let (code, case) = check(&s, "add-b", &[]);
+    assert_eq!(code, 0, "{case:#}");
+    let keys = warning_keys(&case);
+    assert_eq!(keys.len(), 1, "{case:#}");
+    assert!(
+        warning(&case, &keys[0]).contains("by the relative path \"../shared.yml\""),
+        "{case:#}"
+    );
+}
+
 #[test]
 fn rules_added_reworded_or_edited_uncommitted_since_the_commit_are_todays() {
     let s = Sandbox::new();
