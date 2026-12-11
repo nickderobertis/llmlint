@@ -392,16 +392,35 @@ pub fn plan(repo: &Repo, commit: &Commit, carry: &CarrySet, rules: &Rules) -> Re
         for current in ready {
             let refs = pending.remove(&current).expect("ready is pending");
             let mut targets: BTreeSet<Option<String>> = BTreeSet::new();
+            let mut unplaced: BTreeSet<&str> = BTreeSet::new();
             for file in &refs {
                 if let How::ByReference { config, reference } = &file.how {
-                    // A naming config that was not carried has its own warning.
-                    if let Some(config_at) = placed.get(config) {
-                        targets.insert(resolve_reference(parent(config_at), reference));
+                    match placed.get(config) {
+                        Some(config_at) => {
+                            targets.insert(resolve_reference(parent(config_at), reference));
+                        }
+                        // A config the settings leave out takes its files with it.
+                        None if rules.ignored(config) => {}
+                        None => {
+                            unplaced.insert(config);
+                        }
                     }
                 }
             }
             let file = refs[0];
             if targets.is_empty() {
+                if !unplaced.is_empty() {
+                    let configs: Vec<&str> = unplaced.into_iter().collect();
+                    not_placed(
+                        &mut plan,
+                        file,
+                        format!(
+                            "the config that loads it ({}) is not carried, so it has no place \
+                             to be loaded from",
+                            configs.join(", ")
+                        ),
+                    );
+                }
                 continue;
             }
             if targets.contains(&None) {

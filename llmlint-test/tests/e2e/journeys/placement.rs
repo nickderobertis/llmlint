@@ -547,3 +547,42 @@ fn a_config_the_commit_changes_warns_until_acknowledged() {
 fn case_ack(report: &Value) -> Value {
     case(report, "add-b")["warnings"][0]["acknowledged"].clone()
 }
+
+#[test]
+fn a_config_and_its_rules_file_with_no_place_warn_that_the_config_wont_load_as_today() {
+    let s = no_counterpart();
+    s.write("newdir/llmlint.yml", NESTED)
+        .write("newdir/rules.yml", NESTED_RULES);
+    let (_, case) = check(&s, "add-b", &[]);
+    let keys = warning_keys(&case);
+    assert!(
+        keys.contains(&"carried-not-placed:newdir/llmlint.yml".to_string()),
+        "{case:#}"
+    );
+    assert!(
+        keys.contains(&"carried-not-placed:newdir/rules.yml".to_string()),
+        "{case:#}"
+    );
+    let rules = case["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["key"] == "carried-not-placed:newdir/rules.yml")
+        .unwrap()["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(rules.contains("will not load as today"), "{rules}");
+    assert!(
+        rules.contains("(newdir/llmlint.yml) is not carried"),
+        "{rules}"
+    );
+
+    // Leaving the config out takes its rules file with it, silently.
+    s.write(
+        "llmlint-test.yaml",
+        "instructions:\n  ignore: [newdir/llmlint.yml, newdir/AGENTS.md]\n",
+    );
+    let (code, case) = check(&s, "add-b", &["--deny-warnings"]);
+    assert_eq!(code, 0, "{case:#}");
+}
