@@ -9,6 +9,9 @@
 //! - `oneharness-files`: `fingerprint --format json` without `oneharness_config_files`.
 //! - `warnings`: `lint --format json` without `warnings`.
 //! - `lint-garbage`: `lint` prints no report and exits 2.
+//! - `fingerprint-fails`: `fingerprint` exits 2 for a reason other than `--format`.
+//! - `local-files-malformed`, `warnings-malformed`, `rules-malformed`: that
+//!   field of `config --sources` or the lint report is a string, not a list.
 
 use std::io::Write;
 use std::process::{Command, ExitCode};
@@ -29,6 +32,9 @@ fn main() -> ExitCode {
         ("fingerprint-format", "fingerprint") if args.iter().any(|a| a == "--format") => {
             return fail(2, "error: unexpected argument '--format' found");
         }
+        ("fingerprint-fails", "fingerprint") => {
+            return fail(2, "llmlint: unreadable harness config")
+        }
         ("lint-garbage", "lint") if args.iter().any(|a| a == "--diff") => {
             return fail(2, "llmlint: the judge crashed");
         }
@@ -39,16 +45,24 @@ fn main() -> ExitCode {
         .args(&args)
         .output()
         .expect("the real llmlint runs");
-    let strip = match (lacks.as_str(), first) {
-        ("local-files", "config") => Some("local_files"),
-        ("oneharness-files", "fingerprint") => Some("oneharness_config_files"),
-        ("warnings", "lint") => Some("warnings"),
+    // The field to take away, and what (if anything) stands in its place.
+    let malformed = || Some(Value::String("not a list".to_string()));
+    let change = match (lacks.as_str(), first) {
+        ("local-files", "config") => Some(("local_files", None)),
+        ("local-files-malformed", "config") => Some(("local_files", malformed())),
+        ("oneharness-files", "fingerprint") => Some(("oneharness_config_files", None)),
+        ("warnings", "lint") => Some(("warnings", None)),
+        ("warnings-malformed", "lint") => Some(("warnings", malformed())),
+        ("rules-malformed", "lint") => Some(("rules", malformed())),
         _ => None,
     };
     let mut stdout = out.stdout.clone();
-    if let Some(key) = strip {
+    if let Some((key, replacement)) = change {
         if let Ok(Value::Object(mut map)) = serde_json::from_slice::<Value>(&out.stdout) {
             map.remove(key);
+            if let Some(value) = replacement {
+                map.insert(key.to_string(), value);
+            }
             stdout = serde_json::to_vec(&Value::Object(map)).expect("JSON");
         }
     }

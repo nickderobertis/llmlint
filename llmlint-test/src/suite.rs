@@ -209,7 +209,7 @@ fn prefetch_history(repo: &Repo, loaded: &[Loaded], workers: usize) {
 
 /// The instruction settings for one case: the settings', with the case's
 /// map entries over them and its ignore globs beside them.
-fn case_rules(settings: &Settings, case: &Case) -> Result<Rules> {
+fn case_rules(settings: &Settings, case: &Case) -> Rules {
     let mut map = settings.instructions.map.clone();
     map.extend(case.instructions.map.clone());
     let globs: Vec<&String> = settings
@@ -218,26 +218,19 @@ fn case_rules(settings: &Settings, case: &Case) -> Result<Rules> {
         .iter()
         .chain(&case.instructions.ignore)
         .collect();
-    let ignore = if globs.is_empty() {
-        None
-    } else {
+    // Every glob was checked when the settings and case files were read.
+    let ignore = (!globs.is_empty()).then(|| {
         let mut builder = globset::GlobSetBuilder::new();
         for glob in globs {
-            builder.add(globset::Glob::new(glob).map_err(|e| Error::Setting {
-                setting: "instructions.ignore".to_string(),
-                reason: format!("{glob:?}: {e}"),
-            })?);
+            builder.add(globset::Glob::new(glob).expect("a glob checked on reading"));
         }
-        Some(builder.build().map_err(|e| Error::Setting {
-            setting: "instructions.ignore".to_string(),
-            reason: e.to_string(),
-        })?)
-    };
-    Ok(Rules {
+        builder.build().expect("globs checked on reading")
+    });
+    Rules {
         names: settings.instructions.names.clone(),
         map,
         ignore,
-    })
+    }
 }
 
 fn expected_text(ask: &Ask) -> String {
@@ -362,7 +355,7 @@ fn prepare_and_run(
     commit: &Commit,
     report: &mut CaseReport,
 ) -> Result<()> {
-    let rules = case_rules(&shared.ctx.settings, case)?;
+    let rules = case_rules(&shared.ctx.settings, case);
     let plan = place::plan(&shared.repo, commit, &shared.carry, &rules)?;
     report.timings.follow = plan.follow_secs;
     report.commits_walked = plan.commits_walked;
@@ -377,20 +370,14 @@ fn prepare_and_run(
         .collect();
 
     let opened = Instant::now();
-    let mut snapshot = Snapshot::open(&shared.repo.root, commit.parents.first()).map_err(|e| {
-        Error::Repository {
-            repo: shared.repo.root.clone(),
-            reason: e.to_string(),
-        }
-    })?;
+    let root = &shared.repo.root;
+    let mut snapshot =
+        Snapshot::open(root, commit.parents.first()).map_err(|e| Error::repository(root, e))?;
     report.timings.open = opened.elapsed().as_secs_f64();
     let outcome = in_snapshot(shared, case, commit, &plan, &rules, &mut snapshot, report);
     let closing = Instant::now();
     let path = snapshot.path().to_path_buf();
-    let closed = snapshot.close().map_err(|e| Error::Repository {
-        repo: path,
-        reason: e.to_string(),
-    });
+    let closed = snapshot.close().map_err(|e| Error::repository(&path, e));
     report.timings.close = closing.elapsed().as_secs_f64();
     let lint_warnings = outcome?;
     closed?;
@@ -495,11 +482,9 @@ fn decide(
         let outcome = result.map_or("not_relevant", |r| r.outcome.as_str());
         entry.actual = Some(outcome.to_string());
         let judged = result.is_some_and(|r| r.judged());
-        let ask = expectation.ask().map_err(|reason| Error::Case {
-            path: PathBuf::new(),
-            case: case.name.clone(),
-            reason,
-        })?;
+        let ask = expectation
+            .ask()
+            .expect("expectations are checked on reading");
         match ask {
             Ask::Result(verdict) => {
                 if !judged {

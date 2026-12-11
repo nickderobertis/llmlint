@@ -194,17 +194,8 @@ mod tests {
                 fields.extend(properties.keys().cloned());
             }
         };
+        // `#[serde(flatten)]` inlines `Options`' fields into each variant.
         collect(variant);
-        if let Some(all) = variant["allOf"].as_array() {
-            for part in all {
-                let part = part["$ref"]
-                    .as_str()
-                    .and_then(|r| r.strip_prefix('#'))
-                    .and_then(|p| schema.pointer(p))
-                    .unwrap_or(part);
-                collect(part);
-            }
-        }
         fields.remove("command");
         fields
     }

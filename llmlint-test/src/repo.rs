@@ -26,10 +26,7 @@ pub struct Repo {
 
 /// Lift an onevcs error into this package's, naming the repository.
 fn read_error(repo: &Path) -> impl Fn(onevcs::Error) -> Error + '_ {
-    move |error| Error::Repository {
-        repo: repo.to_path_buf(),
-        reason: error.to_string(),
-    }
+    move |error| Error::repository(repo, error)
 }
 
 /// The working tree root holding `start`: the nearest directory, `start` or

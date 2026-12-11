@@ -728,3 +728,77 @@ fn a_config_the_commit_changes_where_today_carries_none_is_left_out() {
     assert!(tree.get("old/llmlint.yml").is_none(), "{tree:#}");
     assert_eq!(tree["old/o.rs"], "fn o() { 1 }\n");
 }
+
+/// A nested config at `today` (loading `shared/rules.yml` by `reference`),
+/// renamed there from `then` after the case's commit; the root config loads
+/// the same rules file when `root_loads` is set.
+fn shared_rules(then: &str, today: &str, reference: &str, root_loads: bool) -> Sandbox {
+    let s = Sandbox::new();
+    let root = if root_loads {
+        ROOT_CONFIG.replace("rules:\n", "plugins:\n  - ./shared/rules.yml\nrules:\n")
+    } else {
+        ROOT_CONFIG.to_string()
+    };
+    s.write("llmlint.yml", &root)
+        .write("src/lib.rs", "fn a() {}\n")
+        .write(&format!("{then}/x.rs"), "fn x() {}\n")
+        .write("shared/rules.yml", NESTED_RULES);
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let second = s.commit("feat: add b");
+    std::fs::create_dir_all(s.root().join(today).parent().unwrap()).unwrap();
+    s.git(&["mv", then, today]);
+    s.write(
+        &format!("{today}/llmlint.yml"),
+        &NESTED.replace("./rules.yml", reference),
+    );
+    s.commit("refactor: move the service, with its own config");
+    s.cases(&case_yaml(&s, "add-b", &second, ""));
+    s
+}
+
+#[test]
+fn a_rules_file_whose_configs_were_placed_apart_or_out_of_reach_is_not_carried() {
+    // Today `svc/` sits beside `shared/`; then it was two levels down, so its
+    // `../shared/rules.yml` would be `deep/shared/rules.yml` while the root
+    // config's is `shared/rules.yml`.
+    let s = shared_rules("deep/service", "svc", "../shared/rules.yml", true);
+    let (_, case) = check(&s, "add-b", &[]);
+    assert_eq!(
+        placed_at(&case, "svc/llmlint.yml").as_deref(),
+        Some("deep/service/llmlint.yml"),
+        "{case:#}"
+    );
+    let message = warning(&case, "carried-not-placed:shared/rules.yml");
+    assert!(
+        message.contains("placed apart")
+            && message.contains("deep/shared/rules.yml")
+            && message.contains(", shared/rules.yml"),
+        "{message}"
+    );
+
+    // Today `a/svc/` reaches `shared/` by `../../`; then it sat at the root's
+    // `svc/`, from where that path leaves the repository.
+    let s = shared_rules("svc", "a/svc", "../../shared/rules.yml", false);
+    let (_, case) = check(&s, "add-b", &[]);
+    assert_eq!(
+        placed_at(&case, "a/svc/llmlint.yml").as_deref(),
+        Some("svc/llmlint.yml"),
+        "{case:#}"
+    );
+    let message = warning(&case, "carried-not-placed:shared/rules.yml");
+    assert!(message.contains("leaves the repository"), "{message}");
+}
+
+/// The message of the case's warning keyed `key`.
+fn warning(case: &Value, key: &str) -> String {
+    case["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["key"] == key)
+        .unwrap_or_else(|| panic!("no warning {key}: {case:#}"))["message"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}

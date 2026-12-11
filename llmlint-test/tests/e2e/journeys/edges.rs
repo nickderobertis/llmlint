@@ -44,6 +44,8 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
         ),
         ("version-fails", "llmlint --version failed"),
         ("config-fails", "llmlint config --sources failed"),
+        ("fingerprint-fails", "llmlint: unreadable harness config"),
+        ("local-files-malformed", "its `local_files` are malformed"),
     ] {
         let out = with_fake(&s, lacks, &["run"]);
         assert_eq!(code(&out), 2, "{lacks}: {out:?}");
@@ -53,12 +55,27 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
     let out = with_fake(&s, "lint-garbage", &["run", "--format", "json"]);
     assert_eq!(code(&out), 1, "{out:?}");
     let report = parse(&out);
-    let case = case(&report, "add-b");
-    assert_eq!(case["status"], "errored");
+    let errored = case(&report, "add-b");
+    assert_eq!(errored["status"], "errored");
     assert_eq!(
-        case["error"],
+        errored["error"],
         "llmlint lint exited 2 with no JSON report: llmlint: the judge crashed"
     );
+    for (lacks, field) in [
+        ("warnings-malformed", "warnings"),
+        ("rules-malformed", "rules"),
+    ] {
+        let out = with_fake(&s, lacks, &["run", "--format", "json"]);
+        assert_eq!(code(&out), 1, "{lacks}: {out:?}");
+        let error = case(&parse(&out), "add-b")["error"].clone();
+        assert!(
+            error
+                .as_str()
+                .unwrap()
+                .contains(&format!("llmlint's report has malformed `{field}`")),
+            "{lacks}: {error}"
+        );
+    }
     let out = with_fake(&s, "lint-garbage", &["run"]);
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("ERROR add-b"),

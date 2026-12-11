@@ -132,6 +132,22 @@ fn in_a_shallow_clone_missing_history_is_asked_for_never_called_a_rewrite() {
         assert!(message.contains("git fetch --deepen"), "{message}");
         assert!(!message.contains("rewritten"), "{message}");
     }
+    // Registering a commit the shallow clone dropped asks for history too.
+    let first = s.sha("HEAD~2");
+    let out = s
+        .cmd_in(&shallow, &["register", &first, "--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(code(&out), 1, "{out:?}");
+    let refused = &parse(&out)["refusal"];
+    assert_eq!(refused["kind"], "history-missing", "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("git fetch --deepen"),
+        "{refused}"
+    );
 }
 
 #[test]

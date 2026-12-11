@@ -628,10 +628,7 @@ pub fn apply(
     }
     let place_secs = started.elapsed().as_secs_f64();
     let started = Instant::now();
-    let lift = |e: onevcs::Error| Error::Repository {
-        repo: tree.clone(),
-        reason: e.to_string(),
-    };
+    let lift = |e: onevcs::Error| Error::repository(&tree, e);
     snapshot
         .record("llmlint-test: the commit's parent, with today's instructions and configs")
         .map_err(lift)?;

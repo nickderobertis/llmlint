@@ -105,6 +105,14 @@ impl Error {
         }
     }
 
+    /// A git read or write through onevcs failed in `repo`.
+    pub fn repository(repo: &std::path::Path, error: onevcs::Error) -> Self {
+        Error::Repository {
+            repo: repo.to_path_buf(),
+            reason: error.to_string(),
+        }
+    }
+
     /// The exit code a command ending in this error returns.
     pub fn exit_code(&self) -> u8 {
         match self {
