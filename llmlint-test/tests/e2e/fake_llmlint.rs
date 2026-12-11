@@ -13,6 +13,9 @@
 //! - `config-names`: `config --sources` without `config_names`.
 //! - `local-files-malformed`, `warnings-malformed`, `rules-malformed`: that
 //!   field of `config --sources` or the lint report is a string, not a list.
+//! - `fingerprint-malformed`: `oneharness_config_files` is a string.
+//! - `fingerprint-relative`: it names a oneharness config file by a relative
+//!   path.
 //! - `lint-exit-3`: `lint` prints its report but exits 3, as a run cut short
 //!   after writing it would.
 
@@ -55,6 +58,11 @@ fn main() -> ExitCode {
         ("config-names", "config") => Some(("config_names", None)),
         ("local-files-malformed", "config") => Some(("local_files", malformed())),
         ("oneharness-files", "fingerprint") => Some(("oneharness_config_files", None)),
+        ("fingerprint-malformed", "fingerprint") => Some(("oneharness_config_files", malformed())),
+        ("fingerprint-relative", "fingerprint") => Some((
+            "oneharness_config_files",
+            Some(Value::Array(vec![Value::String("oneharness.toml".into())])),
+        )),
         ("warnings", "lint") => Some(("warnings", None)),
         ("warnings-malformed", "lint") => Some(("warnings", malformed())),
         ("rules-malformed", "lint") => Some(("rules", malformed())),

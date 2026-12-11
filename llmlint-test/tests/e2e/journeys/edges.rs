@@ -409,3 +409,82 @@ fn the_rationale_judge_reads_the_harness_a_fallback_ran_and_no_other() {
     );
     assert!(error.contains("; claude-code (ok: no answer)"), "{error}");
 }
+
+/// A carried file mapped under a directory that is a symlink in the commit's
+/// tree is never written through it: the case errors, naming the directory.
+#[cfg(unix)]
+#[test]
+fn a_carried_file_is_never_written_through_a_symlinked_historical_directory() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("AGENTS.md", "Keep functions small.\n")
+        .write("real/x.rs", "fn x() {}\n")
+        .symlink("link", "real")
+        .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let second = s.commit("feat: add b");
+    s.write("svc/AGENTS.md", "Service rules.\n");
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &second,
+        "    instructions:\n      map:\n        svc/AGENTS.md: link\n",
+    ));
+    let (code, report) = s.json(&["check"]);
+    assert_eq!(code, 1, "{report:#}");
+    let errored = case(&report, "add-b");
+    assert_eq!(errored["status"], "errored", "{errored:#}");
+    let error = errored["error"].as_str().unwrap();
+    assert!(
+        error.contains("link/AGENTS.md would be written through this symlinked directory"),
+        "{error}"
+    );
+    // The symlink's target in the user's checkout is untouched.
+    assert!(!s.root().join("real/AGENTS.md").exists());
+}
+
+/// A directory discovery cannot read fails the command, naming it, rather
+/// than silently shrinking the suite or the instruction files carried.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_directory_fails_discovery_rather_than_being_skipped() {
+    use std::os::unix::fs::PermissionsExt;
+    let (s, _, second) = two_commits();
+    s.write(
+        "suite/cases/c.yaml",
+        &format!(
+            "schema_version: 1\ncases:\n{}",
+            case_yaml(&s, "add-b", &second, "")
+        ),
+    )
+    .write("suite/llmlint-test.yaml", "cases: [\"cases/*.yaml\"]\n")
+    .write("locked/x.rs", "fn x() {}\n");
+    let locked = s.root().join("locked");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // A user who can read it anyway (root) cannot see this refusal.
+    if std::fs::read_dir(&locked).is_ok() {
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    // The case files' walk meets it first...
+    let cases = s.cmd(&["check"]).output().unwrap();
+    // ...and with the suite elsewhere, the instruction files' walk does.
+    let instructions = s
+        .cmd(&["check", "--config", "suite/llmlint-test.yaml"])
+        .output()
+        .unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(code(&cases), 2, "{cases:?}");
+    assert!(
+        stderr(&cases).contains("cannot list the case files"),
+        "{}",
+        stderr(&cases)
+    );
+    assert_eq!(code(&instructions), 2, "{instructions:?}");
+    assert!(
+        stderr(&instructions).contains("find the instruction files in"),
+        "{}",
+        stderr(&instructions)
+    );
+}

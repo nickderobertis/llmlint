@@ -398,6 +398,33 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_of_expectation_is_written_as_a_case_file_writes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cases.yaml");
+        let mut written = case("one");
+        for ask in [
+            Ask::Result(Verdict::Fail),
+            Ask::Relevant(false),
+            Ask::Rationale("names the query".to_string()),
+        ] {
+            written.expect.push(Expectation {
+                rule: "r".to_string(),
+                ask,
+            });
+        }
+        append(&path, &written).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for line in [
+            "result: fail",
+            "relevant: false",
+            "rationale: names the query",
+        ] {
+            assert!(text.contains(line), "{line}: {text}");
+        }
+        assert_eq!(read(&path).unwrap().cases, vec![written]);
+    }
+
+    #[test]
     fn append_rewrites_a_file_whose_list_is_not_last() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cases.yaml");

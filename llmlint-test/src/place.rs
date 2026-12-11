@@ -566,13 +566,15 @@ fn tree_files(tree: &Path) -> Result<Vec<String>> {
 fn copy_one(tree: &Path, source: &Path, at: &str) -> Result<()> {
     let target = tree.join(at);
     let mut dir = tree.to_path_buf();
+    let mut relative = PathBuf::new();
     for part in parent(at).split('/').filter(|p| !p.is_empty()) {
         dir.push(part);
+        relative.push(part);
         match std::fs::symlink_metadata(&dir) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err(Error::Io {
-                    action: "place a carried file under".to_string(),
-                    path: dir,
+                    action: "place a carried file under the commit's directory".to_string(),
+                    path: relative,
                     reason: format!(
                         "{at} would be written through this symlinked directory of the \
                          commit's tree; map the file elsewhere with instructions.map, or \
