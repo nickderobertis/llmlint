@@ -262,7 +262,7 @@ fn update(
         .unwrap()
 }
 
-// llmlint: ignore-block[shell_test_tiers_stay_split] only the real release-plz can show it accepts each package's configuration against its own workspace; the pinned binary is installed once by `just bootstrap`, and this journey runs it offline over a local scratch repository, reaching no network, so an unrelated workflow edit pays one local release-plz run
+// llmlint: ignore-block[shell_test_tiers_stay_split] only the real release-plz can show it accepts each package's configuration against its own workspace; the pinned binary is installed once by `just bootstrap`, and this journey runs it offline over a local scratch repository, reaching no network, and only an edit to the release files this project names as inputs runs it
 /// The real, pinned release-plz accepts each package's configuration against
 /// its own workspace and versions only the package a change touches: a change
 /// only under llmlint-test/ gives no new llmlint version (nor changelog
