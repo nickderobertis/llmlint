@@ -1285,6 +1285,17 @@ errored result naming it ("the judge returned no verdict for it"), and a rule th
 reply names that the call did not select is an errored result naming it and is
 never counted as passed — with `judges: N`, each of the N calls is held to it.
 
+## Testing your rules
+
+[llmlint-test](llmlint-test/README.md) pins a rule's verdicts to real
+history. Register a commit, say what each rule should say about its change
+(`result: fail`, `relevant: false`, or what the `rationale` should say), and
+`llmlint-test run` judges exactly that change under today's rules. It runs on
+a snapshot carrying today's `AGENTS.md` files and configs to where they
+belonged at that commit, so a reworded rule that stops catching what it caught
+fails a test. It first refuses a commit that a rebase moved, naming the likely
+counterpart.
+
 ## Development
 
 ```console

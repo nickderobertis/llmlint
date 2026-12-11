@@ -1,0 +1,225 @@
+# llmlint-test
+
+Tests for [llmlint](../README.md) rules, checked against commits you register.
+
+A rule is only as good as its verdicts. llmlint-test lets you pin a rule's
+behaviour to real history. You register a commit that should fail a rule (or
+pass it, or not concern it at all) and say so in a case file. From then on,
+`llmlint-test run` asks today's rules about exactly that commit's change, so a
+rewording that stops catching the violation shows up as a failing test.
+
+Each case runs in a temporary snapshot of the commit's parent, never in your
+checkout. Today's instruction files (`AGENTS.md`, `CLAUDE.md`) and llmlint
+configs are laid over the snapshot where they belonged back then, then the
+commit's own change is applied and llmlint judges that diff.
+
+## Install
+
+From a clone of this repository:
+
+```sh
+cargo install --locked --path llmlint-test
+```
+
+or straight from GitHub:
+
+```sh
+cargo install --locked --git https://github.com/nickderobertis/llmlint llmlint-test
+```
+
+It drives two binaries it does not bundle:
+
+- **llmlint**, with `lint --unknown-rule-ignores` (the release after 0.4.14).
+  An older llmlint is refused, naming its version and what it lacks.
+- **oneharness**, which llmlint judges through. llmlint-test's own judge uses
+  it too, for `rationale` expectations.
+
+## Usage
+
+```sh
+# 1. Register a commit (any revision in HEAD's history). It is checked as a
+#    case would be, then added to llmlint-tests/cases.yaml.
+llmlint-test register HEAD~3
+
+# 2. Write what each rule should say about it, under `expect:`.
+
+# 3. Validate and prepare every case, with no model turn: refusals, warnings
+#    and per-phase timings.
+llmlint-test check
+
+# 4. Run every case (llmlint, and the judge for rationale expectations).
+llmlint-test run
+llmlint-test run 'auth-*' --deny-warnings --format json
+```
+
+Commands:
+
+| Command             | What it does                                              |
+| ------------------- | --------------------------------------------------------- |
+| `register <commit>` | Add a case for a commit (`--name`, `--file`).             |
+| `check [CASES]...`  | Validate and prepare cases; no model turn.                |
+| `run [CASES]...`    | Run cases; exits 1 on a failed expectation or refused case. |
+| `schema <target>`   | Print the JSON Schema of the settings (`config`) or a case file (`case`). |
+
+Every command also takes these options:
+
+- `--cwd DIR`: where to run.
+- `--config FILE`: the settings file. The default is `llmlint-test.yaml` in the working directory.
+- `--set path=value`: set one setting; repeatable.
+- `--format human|json`: how the result is printed.
+
+A `CASES` filter is a case name or a glob over names. A filter that selects
+nothing is an error.
+
+Exit codes:
+
+- **0**: every case passed (or was ready, for `check`).
+- **1**: a case failed, was refused or errored. With `--deny-warnings`, an
+  unacknowledged warning also gives 1, and so does a commit `register` refused.
+- **2**: a usage, settings or case-file error, or an llmlint too old.
+
+## Case files
+
+```yaml
+schema_version: 1
+cases:
+  - name: logs-without-context
+    commit: 3f0c2a9d2e1b7c4a5d6e7f8091a2b3c4d5e6f708 # full id
+    base: 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d   # its only parent; null for a root commit
+    subject: "feat(api): log failures"               # optional; names a counterpart after a rebase
+    instructions:                                    # optional, this case only
+      map: { docs/AGENTS.md: documentation }
+      ignore: ["scratch/**"]
+    acknowledge: ["config-changed:llmlint.yml"]      # optional, this case only
+    expect:
+      - { rule: errors_have_context, result: fail }  # judged, and failed
+      - { rule: docs_are_short, relevant: false }    # not judged at all
+      - { rule: errors_have_context, rationale: "names the bare log call in handler.rs" }
+```
+
+An expectation gives exactly one of these keys:
+
+- **`result: pass|fail`**: the rule was judged with that verdict. If the rule
+  was not judged at all, the expectation fails and says so.
+- **`relevant: true|false`**: whether the rule was judged (passed or failed).
+- **`rationale: <text>`**: a judge decides whether llmlint's rationale for the
+  rule says this.
+  - All of a case's rationale expectations are decided in one judge call,
+    through oneharness.
+  - The rule needs rationales on. If they are off, the case is refused before
+    any model turn, naming the setting: `llmlint.args: [--rationales]`, or the
+    rule's own `rationale:`, which wins.
+
+`llmlint-test schema case` prints the full schema.
+
+## Before any model turn: is the commit still the one registered?
+
+Every case is validated first. A refusal names the case, what moved and what
+to do:
+
+| Refusal | When |
+| --- | --- |
+| `history-missing` | A shallow clone lacks the commit or its base. Fetch more history. This is never called a rewrite. |
+| `commit-missing` | The commit is gone: history was rewritten. Names the likely counterpart (same subject in today's history) and its parent. |
+| `not-in-history` | The commit is no longer in HEAD's history (rebased, reordered). Names the counterpart. |
+| `merge-commit` | A merge. Register the commit that brought the change in instead. |
+| `base-mismatch` | The commit's parents are not the stored `base`. Names both. |
+| `unknown-rule` | An expectation names a rule today's configs do not declare. |
+| `rationales-off` | A rationale expectation on a rule with rationales off. |
+
+`register` refuses the same commits.
+
+## What carries over from today
+
+Carried files are:
+
+- every instruction file (`instructions.names`) in the working tree, including
+  uncommitted, untracked and gitignored ones (a gitignored directory such as
+  `target/` is never searched);
+- every llmlint config llmlint discovers, and the local rules files those
+  configs load;
+- the oneharness configs the configs name, and the discovered `oneharness.toml`.
+
+They are read from your working tree and placed like this:
+
+- **By directory** (instruction files, configs): at the historical location of
+  its directory, found by following renames from HEAD back to the commit.
+  Root files stay at the root.
+- **By reference** (a rules file a config names by a relative path): at that
+  path from wherever the config was placed.
+- **oneharness configs**: at their own path. A file outside the repository is
+  used in place.
+
+The snapshot's historical files of these kinds are removed first, except
+paths the commit itself changes:
+
+- An instruction file the commit changes keeps the commit's version. This
+  gives an `instruction-changed:<path>` notice.
+- Any other carried file the commit changes stays at today's version and is
+  left out of the judged diff. This gives a `config-changed:<path>` warning.
+
+A file with no single place is not carried, with a warning:
+
+- its directory has no counterpart at the commit, or
+- the directory was gathered from several.
+
+When a config needs that file, the warning says the config will not load as
+today. Use `instructions.map` (file → historical directory) or
+`instructions.ignore` (globs) in the settings or a case to reach zero warnings.
+
+Warning keys, for `acknowledge`:
+
+- `instruction-not-placed:<path>`
+- `carried-not-placed:<path>`
+- `config-changed:<path>`
+- `unknown-rule-ignore:<path>:<rule>`: llmlint found an inline ignore naming a
+  rule today's configs no longer declare.
+
+An acknowledged warning is reported and never fails a run.
+
+llmlint runs as `llmlint lint --diff --diff-base HEAD --format json
+--unknown-rule-ignores warn`, plus `llmlint.args`. Arguments that would change
+the diff, its base, config discovery or the report format are refused by name.
+
+## Settings (`llmlint-test.yaml`)
+
+```yaml
+cases: ["llmlint-tests/**/*.yaml"]   # case-file globs, relative to this file
+llmlint: { bin: llmlint, args: [] }
+judge: { oneharness_bin: oneharness, harness: claude-code, model: null, timeout_secs: 300 }
+max_parallel: 4
+instructions: { names: [AGENTS.md, CLAUDE.md], map: {}, ignore: [] }
+acknowledge: []
+```
+
+Each setting resolves in this order, first match wins:
+
+1. `--set path=value` (CLI) or the SDK's `set`.
+2. The environment, `LLMLINT_TEST_<PATH>`, with each `.` written `__`, for
+   example `LLMLINT_TEST_JUDGE__MODEL=opus`.
+3. The settings file.
+4. The default.
+
+A value is JSON, except that a string setting takes bare text.
+`llmlint-test schema config` prints the schema.
+
+## Rust SDK
+
+The CLI parses into the SDK's `Request`, so each option means the same in both:
+
+```rust
+use llmlint_test::{Options, SuiteRequest};
+
+fn main() -> Result<(), llmlint_test::Error> {
+    let report = llmlint_test::run(&SuiteRequest {
+        options: Options { set: vec!["max_parallel=2".into()], ..Options::default() },
+        cases: vec!["auth-*".into()],
+        deny_warnings: true,
+    })?;
+    assert!(report.ok);
+    Ok(())
+}
+```
+
+`llmlint_test::register`, `check` and `schema` mirror the other commands.
+`Request::execute` runs any of them.
