@@ -1,0 +1,463 @@
+//! The command surface: exit codes, `--deny-warnings`, `check` making no
+//! model turn, case filters, parallel runs matching serial ones, settings
+//! precedence across layers, `schema`, an llmlint too old, and the warnings
+//! llmlint raises for ignores naming rules today's configs do not declare.
+
+use std::process::Command;
+
+use serde_json::Value;
+
+use super::basics::two_commits;
+use crate::support::*;
+
+/// Four cases over one history: `pass`, `fail`, `warned` (a file with no
+/// historical place) and `refused` (an expectation on an undeclared rule).
+pub fn four_cases() -> Sandbox {
+    let (s, root, second) = two_commits();
+    s.write("src/other.rs", "fn c() {}\n");
+    let third = s.commit("feat: add c");
+    s.write("newdir/AGENTS.md", "New rules.\n");
+    s.commit("docs: newdir rules");
+    s.cases(&format!(
+        "{}{}{}{}",
+        case_yaml(
+            &s,
+            "pass",
+            &second,
+            "    expect:\n      - { rule: r, result: pass }\n"
+        ),
+        case_yaml(
+            &s,
+            "fail",
+            &third,
+            "    expect:\n      - { rule: r, result: fail }\n"
+        ),
+        case_yaml(
+            &s,
+            "warned",
+            &root,
+            "    expect:\n      - { rule: r, relevant: true }\n"
+        ),
+        case_yaml(
+            &s,
+            "refused",
+            &third,
+            "    expect:\n      - { rule: gone, result: pass }\n"
+        ),
+    ));
+    s.verdicts(r#"{"r": true}"#);
+    s
+}
+
+#[test]
+fn exit_codes_say_passed_failed_or_refused_and_usage_errors() {
+    let s = four_cases();
+    for (filter, want) in [("pass", 0), ("fail", 1), ("refused", 1), ("warned", 0)] {
+        let (code, report) = s.json(&["run", filter]);
+        assert_eq!(code, want, "{filter}: {report:#}");
+        assert_eq!(report["ok"], want == 0);
+    }
+    let (denied, report) = s.json(&["run", "warned", "--deny-warnings"]);
+    assert_eq!(denied, 1, "{report:#}");
+    // The root commit both adds the config and predates `newdir/`.
+    assert_eq!(report["summary"]["warnings"], 2);
+
+    // Usage, settings and case-file errors are 2, naming what is wrong.
+    for (args, says) in [
+        (&["run", "nope"][..], "case filter \"nope\" selects no case; the suite's cases are: pass, fail, warned, refused"),
+        (&["run", "--set", "no.such=1"][..], "setting no.such: no such setting"),
+        (&["run", "--set", "max_parallel=0"][..], "setting max_parallel: invalid value: integer `0`, expected a nonzero"),
+        (&["run", "--config", "missing.yaml"][..], "missing.yaml: no such settings file"),
+    ] {
+        let out = s.cmd(args).output().unwrap();
+        assert_eq!(code(&out), 2, "{args:?}: {out:?}");
+        assert!(stderr(&out).contains(says), "{args:?}: {}", stderr(&out));
+    }
+    s.write(
+        "llmlint-tests/bad.yaml",
+        "schema_version: 1\ncases:\n  - { name: x, commit: abc, base: null }\n",
+    );
+    let out = s.cmd(&["check"]).output().unwrap();
+    assert_eq!(code(&out), 2, "{out:?}");
+    assert!(
+        stderr(&out).contains("\"abc\" is not a full commit id"),
+        "{out:?}"
+    );
+    s.write("llmlint-tests/bad.yaml", "schema_version: 2\ncases: []\n");
+    let out = s.cmd(&["check"]).output().unwrap();
+    assert!(
+        stderr(&out).contains("schema_version is 2; only 1 exists"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn check_validates_and_prepares_every_case_without_a_model_turn() {
+    let s = four_cases();
+    let (code, report) = s.json(&["check"]);
+    assert_eq!(code, 1, "the refused case fails check too: {report:#}");
+    assert!(s.judge_calls().is_empty(), "{:?}", s.judge_calls());
+    assert!(s.prompts().is_empty());
+    let pass = case(&report, "pass");
+    assert_eq!(pass["status"], "ready");
+    assert_eq!(pass["expectations"][0]["outcome"], "unchecked");
+    assert_eq!(placed_at(pass, "AGENTS.md").as_deref(), Some("AGENTS.md"));
+    assert_eq!(
+        warning_keys(case(&report, "warned")),
+        [
+            "instruction-not-placed:newdir/AGENTS.md",
+            "config-changed:llmlint.yml"
+        ]
+    );
+    // Per-phase seconds for every prepared case.
+    let timings = &pass["timings"];
+    for phase in [
+        "validate", "open", "follow", "place", "apply", "close", "total",
+    ] {
+        assert!(timings[phase].as_f64().is_some(), "{phase}: {timings}");
+    }
+    assert_eq!(timings["lint"], 0.0);
+    assert_eq!(timings["judge"], 0.0);
+
+    // The human report says it plainly.
+    let out = s.cmd(&["check"]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("ready pass"), "{text}");
+    assert!(text.contains("REFUSED refused"), "{text}");
+    assert!(
+        text.contains("warning [instruction-not-placed:newdir/AGENTS.md]"),
+        "{text}"
+    );
+    assert!(text.contains("4 case(s): 3 ready, 1 refused"), "{text}");
+}
+
+#[test]
+fn filters_select_cases_by_name_or_glob() {
+    let s = four_cases();
+    let names = |report: &Value| -> Vec<String> {
+        report["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (_, report) = s.json(&["check", "pass"]);
+    assert_eq!(names(&report), ["pass"]);
+    let (_, report) = s.json(&["check", "*a*", "refused"]);
+    assert_eq!(names(&report), ["pass", "fail", "warned", "refused"]);
+    let (_, report) = s.json(&["check", "f*"]);
+    assert_eq!(names(&report), ["fail"]);
+}
+
+#[test]
+fn case_files_are_found_as_git_sees_the_tree() {
+    let (s, _, second) = two_commits();
+    s.cases(&case_yaml(&s, "tracked", &second, ""));
+    let names = |report: &Value| -> Vec<String> {
+        report["cases"]
+            .as_array()
+            .expect("cases")
+            .iter()
+            .map(|c| c["name"].as_str().expect("name").to_string())
+            .collect()
+    };
+    // A case file `.gitignore` excludes is no case file, as in any clone.
+    s.write(
+        "llmlint-tests/scratch.yaml",
+        &format!(
+            "schema_version: 1\ncases:\n{}",
+            case_yaml(&s, "scratch", &second, "")
+        ),
+    );
+    s.write(".gitignore", "llmlint-tests/scratch.yaml\n");
+    let (code, report) = s.json(&["check"]);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(names(&report), ["tracked"]);
+    s.remove(".gitignore");
+    let (_, report) = s.json(&["check"]);
+    assert_eq!(names(&report), ["tracked", "scratch"], "the control");
+    s.remove("llmlint-tests/scratch.yaml");
+    // A symlinked case file is read through its link.
+    #[cfg(unix)]
+    {
+        s.write(
+            "shared/linked.yaml",
+            &format!(
+                "schema_version: 1\ncases:\n{}",
+                case_yaml(&s, "linked", &second, "")
+            ),
+        );
+        std::os::unix::fs::symlink(
+            "../shared/linked.yaml",
+            s.root().join("llmlint-tests/linked.yaml"),
+        )
+        .expect("link a case file");
+        let (code, report) = s.json(&["check"]);
+        assert_eq!(code, 0, "{report}");
+        assert_eq!(names(&report), ["tracked", "linked"]);
+    }
+}
+
+#[test]
+fn a_parallel_run_reports_what_a_serial_run_does() {
+    let s = four_cases();
+    let (code, serial) = s.json(&["run", "--set", "max_parallel=1"]);
+    assert_eq!(code, 1);
+    let (_, parallel) = s.json_env(&["run"], &[("LLMLINT_TEST_MAX_PARALLEL", "4")]);
+    assert_eq!(without_timings(serial), without_timings(parallel));
+}
+
+#[test]
+fn settings_resolve_cli_over_environment_over_file_over_default() {
+    let (s, _, second) = two_commits();
+    s.cases(&case_yaml(&s, "add-b", &second, ""));
+    s.write(
+        "llmlint-test.yaml",
+        "schema_version: 1\nllmlint:\n  bin: from-the-file\n",
+    );
+    let real = built("llmlint");
+    let real = real.to_str().unwrap();
+    // The default is `llmlint` looked up on PATH: a PATH holding git's
+    // directory alone (onevcs runs git), and no llmlint, so the default is seen
+    // by name whatever the host has installed.
+    let git = format!("git{}", std::env::consts::EXE_SUFFIX);
+    let llmlint = format!("llmlint{}", std::env::consts::EXE_SUFFIX);
+    let git_only = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .find(|dir| dir.join(&git).is_file())
+        .expect("git is on PATH");
+    assert!(
+        !git_only.join(&llmlint).exists(),
+        "{} holds both git and an llmlint, so no PATH here lacks llmlint",
+        git_only.display()
+    );
+    let run = |env: Option<&str>, set: Option<&str>| {
+        let mut args = vec!["check"];
+        let assignment = set.map(|v| format!("llmlint.bin={v}"));
+        if let Some(a) = &assignment {
+            args.extend(["--set", a.as_str()]);
+        }
+        let mut cmd = s.cmd(&args);
+        match env {
+            Some(value) => cmd.env("LLMLINT_TEST_LLMLINT__BIN", value),
+            None => cmd.env_remove("LLMLINT_TEST_LLMLINT__BIN"),
+        };
+        cmd.env("PATH", &git_only);
+        cmd.output().unwrap()
+    };
+    let out = run(Some("from-the-env"), Some(real));
+    assert_eq!(code(&out), 0, "--set wins: {out:?}");
+    let out = run(Some("from-the-env"), None);
+    assert!(
+        stderr(&out).contains("(from-the-env)"),
+        "the environment wins: {out:?}"
+    );
+    let out = run(None, None);
+    assert!(
+        stderr(&out).contains("(from-the-file)"),
+        "the file wins: {out:?}"
+    );
+    // A whole block set from the environment or `--set` merges key by key:
+    // the `llmlint` block, naming only `args`, keeps the file's `bin`.
+    let block = |cmd: &mut Command| {
+        cmd.env_remove("LLMLINT_TEST_LLMLINT__BIN")
+            .env("PATH", &git_only)
+            .output()
+            .unwrap()
+    };
+    let out = block(
+        s.cmd(&["check"])
+            .env("LLMLINT_TEST_LLMLINT", r#"{"args": ["--verbose"]}"#),
+    );
+    assert!(
+        stderr(&out).contains("(from-the-file)"),
+        "an environment block keeps the file's keys: {out:?}"
+    );
+    let out = block(&mut s.cmd(&["check", "--set", r#"llmlint={"args": ["--verbose"]}"#]));
+    assert!(
+        stderr(&out).contains("(from-the-file)"),
+        "a --set block keeps the file's keys: {out:?}"
+    );
+    let assignment = format!(r#"llmlint={{"bin": "{}"}}"#, real.replace('\\', "\\\\"));
+    let out = block(&mut s.cmd(&["check", "--set", &assignment]));
+    assert_eq!(code(&out), 0, "a block's own key wins: {out:?}");
+    s.remove("llmlint-test.yaml");
+    // Windows looks a bare program name up in the running executable's own
+    // directory before PATH, and the built llmlint-test sits beside the built
+    // llmlint: the default layer runs a copy of llmlint-test kept apart from it.
+    let lone = s.base().join("lone");
+    std::fs::create_dir_all(&lone).unwrap();
+    let copy = lone.join(format!("llmlint-test{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(built("llmlint-test"), &copy).unwrap();
+    let mut cmd = Command::new(&copy);
+    cmd.arg("check").current_dir(s.root());
+    s.wire(&mut cmd);
+    let out = block(&mut cmd);
+    assert!(stderr(&out).contains("(llmlint)"), "the default: {out:?}");
+}
+
+#[test]
+fn schema_prints_the_committed_schemas() {
+    let s = Sandbox::new();
+    for (target, file) in [
+        ("config", "llmlint-test.schema.json"),
+        ("case", "llmlint-test-case.schema.json"),
+    ] {
+        let out = s.cmd(&["schema", target]).output().unwrap();
+        assert_eq!(code(&out), 0, "{out:?}");
+        let committed = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../schemas")
+                .join(file),
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), committed, "{target}");
+    }
+}
+
+// llmlint: ignore-block[e2e_not_mocked] the llmlint this journey needs is a released one older than the capability, which a test cannot install offline; a two-line script answering `--version` and `lint --help` as llmlint 0.4.12 did is the whole surface llmlint-test probes before refusing it
+#[cfg(unix)]
+#[test]
+fn an_llmlint_too_old_is_refused_naming_its_version_and_what_it_lacks() {
+    use std::os::unix::fs::PermissionsExt;
+    let (s, _, second) = two_commits();
+    s.cases(&case_yaml(&s, "add-b", &second, ""));
+    let old = s.base().join("old-llmlint");
+    std::fs::write(
+        &old,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'llmlint 0.4.12'; exit 0; fi\n\
+         echo 'Usage: llmlint lint [--diff] [--diff-base <REF>]'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = s
+        .cmd(&["run"])
+        .env("LLMLINT_TEST_LLMLINT__BIN", &old)
+        .output()
+        .unwrap();
+    assert_eq!(code(&out), 2, "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("llmlint 0.4.12"), "{err}");
+    assert!(
+        err.contains("is too old for llmlint-test: it lacks `lint --unknown-rule-ignores`"),
+        "{err}"
+    );
+    assert!(s.judge_calls().is_empty());
+}
+// llmlint: ignore-end[e2e_not_mocked]
+
+#[test]
+fn an_ignore_naming_a_rule_no_config_declares_warns_until_acknowledged() {
+    let (s, _, _) = two_commits();
+    s.write(
+        "src/lib.rs",
+        "fn a() {}\nfn b() {}\n// llmlint: ignore[retired_rule] written under the old rules\nfn c() {}\n",
+    );
+    let commit = s.commit("feat: add c");
+    s.cases(&case_yaml(
+        &s,
+        "add-c",
+        &commit,
+        "    expect:\n      - { rule: r, result: pass }\n",
+    ));
+    s.verdicts(r#"{"r": true}"#);
+    let (code, report) = s.json(&["run", "--deny-warnings"]);
+    assert_eq!(code, 1, "{report:#}");
+    let case = case(&report, "add-c");
+    assert_eq!(case["status"], "passed", "{case:#}");
+    assert_eq!(
+        warning_keys(case),
+        ["unknown-rule-ignore:src/lib.rs:retired_rule"]
+    );
+    let message = case["warnings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("src/lib.rs:3 ignores rule \"retired_rule\""),
+        "{message}"
+    );
+
+    s.write(
+        "llmlint-test.yaml",
+        "acknowledge: [\"unknown-rule-ignore:src/lib.rs:retired_rule\"]\n",
+    );
+    let (code, report) = s.json(&["run", "--deny-warnings"]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(report["summary"]["acknowledged"], 1);
+}
+
+/// llmlint-test's lists of `llmlint lint` options (those taking a value, those
+/// taking none, and those it refuses in `llmlint.args`) match the built
+/// llmlint's own `lint --help`: together they are exactly its options, so a
+/// flag llmlint adds or renames fails here rather than being let through or
+/// refused as unknown.
+#[test]
+fn the_llmlint_args_option_lists_match_the_built_llmlints_lint_help() {
+    use llmlint_test::settings::{FLAG_OPTIONS, REFUSED_FLAGS, VALUE_FLAGS};
+    use std::collections::BTreeSet;
+
+    let out = std::process::Command::new(built("llmlint"))
+        .args(["lint", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let help = String::from_utf8_lossy(&out.stdout);
+    // `  -c, --config <PATH>`: each name an option line gives, and whether it
+    // requires a value (`<V>`; an optional `[<V>]` does not).
+    let mut options: BTreeSet<String> = BTreeSet::new();
+    let mut valued: BTreeSet<String> = BTreeSet::new();
+    for line in help.lines() {
+        let line = line.trim_start();
+        if !line.starts_with('-') {
+            continue;
+        }
+        let spec = line.split("  ").next().unwrap_or(line);
+        let takes_value = spec.contains(" <");
+        // An option's name: `-x` or `--name` (a `- value:` line documents a
+        // possible value, not an option).
+        let named = |part: &&str| {
+            part.trim_start_matches('-')
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic())
+                && part.starts_with('-')
+        };
+        for name in spec.split([',', ' ']).filter(named) {
+            let name = name.trim_end_matches("...").to_string();
+            options.insert(name.clone());
+            if takes_value {
+                valued.insert(name);
+            }
+        }
+    }
+    let refused: BTreeSet<String> = REFUSED_FLAGS.iter().map(|(f, _)| f.to_string()).collect();
+    let listed: BTreeSet<String> = VALUE_FLAGS.iter().map(|f| f.to_string()).collect();
+    let flags: BTreeSet<String> = FLAG_OPTIONS.iter().map(|f| f.to_string()).collect();
+    let unlisted: Vec<&String> = options
+        .iter()
+        .filter(|f| !listed.contains(*f) && !refused.contains(*f) && !flags.contains(*f))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "llmlint lint options llmlint-test's VALUE_FLAGS, FLAG_OPTIONS and REFUSED_FLAGS \
+         lack: {unlisted:?}"
+    );
+    let gone: Vec<&String> = listed
+        .iter()
+        .chain(&refused)
+        .chain(&flags)
+        .filter(|f| !options.contains(*f))
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "options llmlint-test lists that llmlint lint no longer has: {gone:?}"
+    );
+    let not_valued: Vec<&String> = listed.iter().filter(|f| !valued.contains(*f)).collect();
+    assert!(
+        not_valued.is_empty(),
+        "VALUE_FLAGS entries llmlint lint gives no value: {not_valued:?}"
+    );
+    let valued_flags: Vec<&String> = flags.iter().filter(|f| valued.contains(*f)).collect();
+    assert!(
+        valued_flags.is_empty(),
+        "FLAG_OPTIONS entries llmlint lint gives a value: {valued_flags:?}"
+    );
+}

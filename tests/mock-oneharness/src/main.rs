@@ -15,6 +15,11 @@
 //!   per `run` call in arrival order (the last repeating), emitted verbatim as a
 //!   schema-valid reply — e.g. `{}`, or a reply naming only some rules.
 //! - `LLMLINT_MOCK_FAIL_SCHEMA=1` — emit `schema_valid=false` (validation fail).
+//! - `LLMLINT_MOCK_ONLY_FOR=<name>` — `LLMLINT_MOCK_REPLIES`,
+//!   `LLMLINT_MOCK_FAIL_SCHEMA` and `LLMLINT_MOCK_GARBAGE` apply only to a `run` whose `--schema` asks
+//!   about `<name>` (a rule, or llmlint-test's expectation id `e1`); every
+//!   other call answers from `LLMLINT_MOCK_VERDICTS`. So a journey can break
+//!   one judge's answer and leave the others answering.
 //! - `LLMLINT_MOCK_NO_STRUCTURED=1` — emit `structured=null` + a non-ok status
 //!   (the shape oneharness returns on a timeout / nonzero run).
 //! - `LLMLINT_MOCK_DEFERRED=1` — emit a `failure_kind="tool_deferred"` result
@@ -55,6 +60,10 @@
 //! - `LLMLINT_MOCK_PROMPTLOG=<dir>` — one JSON file per `run` call holding the
 //!   `system` prompt and the user `prompt` it received, so a test can assert
 //!   every prompt's size and contents (not only the last one, as `DUMP` keeps).
+//! - `LLMLINT_MOCK_TREELOG=<dir>` — one JSON file per `run` call holding the
+//!   rule names it was asked about (`rules`, from `--schema`) and every file
+//!   under its `--cwd` (`.git` aside) as `path -> contents`, a symlink as
+//!   `{"symlink": <target>}`: the working tree the judge could read.
 //! - `LLMLINT_MOCK_DUMP_SCHEMA=<path>` — copy the generated `--schema` JSON so a
 //!   test can assert its shape (per-rule `name`/`rationale`/`holds` ordering).
 //! - `LLMLINT_MOCK_RUNLOG=<dir>` — record one file per invocation listing the
@@ -143,14 +152,24 @@ fn verdict_for(rule: &str, verdicts: &Map<String, Value>) -> Value {
 /// Atomically claim the next free `{prefix}-{i}` file in `dir`. `create_new`
 /// (O_EXCL) makes concurrent claimers pick distinct indices, so the file count
 /// is an exact invocation count even under parallelism.
+/// A directory it cannot create or a file it cannot claim for another reason
+/// than a peer holding it is a broken fixture: the mock refuses (exit 2)
+/// rather than loop or record nothing.
 fn claim_indexed(dir: &Path, prefix: &str) -> PathBuf {
-    let _ = fs::create_dir_all(dir);
+    let refuse = |why: String| -> ! {
+        eprintln!("mock: {why}");
+        std::process::exit(2)
+    };
+    if let Err(e) = fs::create_dir_all(dir) {
+        refuse(format!("creating {}: {e}", dir.display()));
+    }
     let mut i = 0usize;
     loop {
         let p = dir.join(format!("{prefix}-{i}"));
         match fs::OpenOptions::new().write(true).create_new(true).open(&p) {
             Ok(_) => return p,
-            Err(_) => i += 1,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => i += 1,
+            Err(e) => refuse(format!("claiming {}: {e}", p.display())),
         }
     }
 }
@@ -164,7 +183,10 @@ fn claim_indexed(dir: &Path, prefix: &str) -> PathBuf {
 /// A script that is set but unusable (unreadable, not a JSON array, empty) is a
 /// broken fixture: the mock refuses it (exit 2) rather than fall back to default
 /// verdicts a test would then read as llmlint's behavior.
-fn scripted_reply() -> Option<Value> {
+fn scripted_reply(targeted: bool) -> Option<Value> {
+    if !targeted {
+        return None;
+    }
     let path = env::var("LLMLINT_MOCK_REPLIES").ok()?;
     let refuse = |why: String| -> ! {
         eprintln!("mock: LLMLINT_MOCK_REPLIES={path}: {why}");
@@ -308,10 +330,17 @@ fn load_layer(
         fs::read_to_string(path).map_err(|e| format!("reading config {}: {e}", path.display()))?;
     let mut table: toml::Table =
         toml::from_str(&text).map_err(|e| format!("parsing config {}: {e}", path.display()))?;
-    let source = fs::canonicalize(path)
-        .unwrap_or_else(|_| path.to_path_buf())
-        .display()
-        .to_string();
+    // Real oneharness reports a file by the path it resolved: a `--config`
+    // given relative (to its working directory) comes back relative, and so
+    // do its `extends` parents. An absolute one is reported canonical.
+    let source = if path.is_relative() {
+        path.display().to_string()
+    } else {
+        fs::canonicalize(path)
+            .map_err(|e| format!("resolving config {}: {e}", path.display()))?
+            .display()
+            .to_string()
+    };
     let mut merged = Value::Object(Map::new());
     if let Some(parent) = table.remove("extends") {
         let parent = parent
@@ -482,7 +511,7 @@ fn config_command(args: &[String]) -> i32 {
         merge_into(&mut merged, json!({ field: leaf }));
     }
     if from_env {
-        files.push("environment".into());
+        files.push(llmlint::io::oneharness::ENVIRONMENT_ENTRY.into());
     }
     let replacements = resolve_domain(&mut merged);
     let mut report = Map::new();
@@ -495,6 +524,71 @@ fn config_command(args: &[String]) -> i32 {
     }
     println!("{}", serde_json::to_string(&Value::Object(report)).unwrap());
     0
+}
+
+/// Every file under `dir` (relative to `root`, joined by `/` from its own
+/// components, so a Unix name keeps a literal backslash), `.git` aside:
+/// a file's contents, or a symlink's target, never followed. A directory,
+/// entry, symlink or file it cannot read is an error naming it: a record
+/// missing a file would read as a tree without it.
+fn record_tree(root: &Path, dir: &Path, files: &mut Map<String, Value>) -> Result<(), String> {
+    let failed = |what: &str, path: &Path, e: std::io::Error| {
+        format!("mock: LLMLINT_MOCK_TREELOG: {what} {}: {e}", path.display())
+    };
+    let entries = fs::read_dir(dir).map_err(|e| failed("reading the directory", dir, e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| failed("listing", dir, e))?;
+        let path = entry.path();
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(root)
+            .map_err(|_| format!("mock: {} is not under {}", path.display(), root.display()))?
+            .components()
+            .map(|part| {
+                part.as_os_str().to_str().ok_or_else(|| {
+                    format!(
+                        "mock: LLMLINT_MOCK_TREELOG: {} is not UTF-8",
+                        path.display()
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .join("/");
+        let kind = entry
+            .file_type()
+            .map_err(|e| failed("reading the type of", &path, e))?;
+        if kind.is_symlink() {
+            let target =
+                fs::read_link(&path).map_err(|e| failed("reading the symlink", &path, e))?;
+            let target = target.to_str().ok_or_else(|| {
+                format!(
+                    "mock: LLMLINT_MOCK_TREELOG: the target of {} is not UTF-8",
+                    path.display()
+                )
+            })?;
+            // A backslash separates only on Windows; on Unix it is part of a name.
+            let target = if cfg!(windows) {
+                target.replace('\\', "/")
+            } else {
+                target.to_string()
+            };
+            files.insert(rel, json!({ "symlink": target }));
+        } else if kind.is_dir() {
+            record_tree(root, &path, files)?;
+        } else {
+            let text = fs::read(&path).map_err(|e| failed("reading", &path, e))?;
+            let text = String::from_utf8(text).map_err(|e| {
+                format!(
+                    "mock: LLMLINT_MOCK_TREELOG: {} is not UTF-8: {e}",
+                    path.display()
+                )
+            })?;
+            files.insert(rel, json!(text));
+        }
+    }
+    Ok(())
 }
 
 fn next_count(rule: &str) -> usize {
@@ -608,6 +702,39 @@ fn main() {
 
     let schema_path = arg_value(&args, "--schema").unwrap_or_default();
     let names = rule_names(&schema_path);
+    // Whether the switches `LLMLINT_MOCK_ONLY_FOR` scopes apply to this call.
+    // Set, it must name something: an empty or non-UTF-8 value is a broken
+    // fixture, refused, never read as "every call".
+    let targeted = match env::var("LLMLINT_MOCK_ONLY_FOR") {
+        Err(env::VarError::NotPresent) => true,
+        Ok(name) if !name.is_empty() => names.contains(&name),
+        other => {
+            eprintln!("mock: LLMLINT_MOCK_ONLY_FOR is {other:?}, not a rule or expectation id");
+            std::process::exit(2);
+        }
+    };
+
+    if let Some(dir) = env::var_os("LLMLINT_MOCK_TREELOG") {
+        let path = claim_indexed(&PathBuf::from(dir), "tree");
+        // llmlint and llmlint-test always name the judge's `--cwd`; a run
+        // without one records nothing it could be checked against.
+        let Some(cwd) = arg_value(&args, "--cwd").map(PathBuf::from) else {
+            eprintln!("mock: LLMLINT_MOCK_TREELOG needs the run's --cwd");
+            std::process::exit(2);
+        };
+        let mut files = Map::new();
+        let recorded = record_tree(&cwd, &cwd, &mut files).and_then(|()| {
+            let record = json!({"rules": names, "files": files});
+            fs::write(&path, record.to_string())
+                .map_err(|e| format!("mock: writing {}: {e}", path.display()))
+        });
+        if let Err(why) = recorded {
+            // A broken record is a broken fixture: refuse, as a scripted
+            // reply that cannot be read is refused, never answer without it.
+            eprintln!("{why}");
+            std::process::exit(2);
+        }
+    }
 
     // Optionally copy the generated `--schema` JSON so a test can assert its
     // shape (e.g. that each rule requires/orders `name`, `rationale`, `holds`).
@@ -633,7 +760,7 @@ fn main() {
         std::process::exit(1);
     }
 
-    if flag("LLMLINT_MOCK_GARBAGE") {
+    if targeted && flag("LLMLINT_MOCK_GARBAGE") {
         println!("this is not json");
         return;
     }
@@ -649,6 +776,7 @@ fn main() {
         return;
     }
 
+    let fail_schema = targeted && flag("LLMLINT_MOCK_FAIL_SCHEMA");
     let result = if flag("LLMLINT_MOCK_BAD_SHAPE") {
         // Valid JSON, valid against no schema check here, but not a verdict map.
         json!({
@@ -661,7 +789,7 @@ fn main() {
             "schema_error": null,
             "error": null,
         })
-    } else if flag("LLMLINT_MOCK_FAIL_SCHEMA") {
+    } else if fail_schema {
         json!({
             "harness": harness,
             "status": "nonzero",
@@ -699,7 +827,7 @@ fn main() {
             "schema_error": null,
             "error": "mock: no structured output",
         })
-    } else if let Some(reply) = scripted_reply() {
+    } else if let Some(reply) = scripted_reply(targeted) {
         json!({
             "harness": harness,
             "status": "ok",
@@ -781,8 +909,6 @@ fn main() {
     println!("{}", serde_json::to_string(&report).unwrap());
 
     // A real run exits 0 on ok/skipped, 1 otherwise; mirror that loosely.
-    let ok = !(flag("LLMLINT_MOCK_FAIL_SCHEMA")
-        || flag("LLMLINT_MOCK_NO_STRUCTURED")
-        || flag("LLMLINT_MOCK_DEFERRED"));
+    let ok = !(fail_schema || flag("LLMLINT_MOCK_NO_STRUCTURED") || flag("LLMLINT_MOCK_DEFERRED"));
     std::process::exit(if ok { 0 } else { 1 });
 }

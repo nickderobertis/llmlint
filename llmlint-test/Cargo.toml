@@ -30,10 +30,25 @@ name = "llmlint-test"
 path = "src/main.rs"
 
 [workspace]
-members = [".", "tests/e2e", "tests/live"]
+members = [".", "tests/e2e", "tests/live", "budgets"]
 resolver = "2"
 
 [workspace.package]
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+dunce = "1"
+globset = "0.4"
+ignore = "0.4"
+onevcs = "=0.73.2"
+regex = "1"
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = "3"
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_path_to_error = "0.1"
+tempfile = "3"
+thiserror = "2"

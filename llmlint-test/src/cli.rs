@@ -1,0 +1,291 @@
+//! The command line: clap parses it into the SDK's [`Request`], so every
+//! option is the SDK's under the same name. `--format` alone is the CLI's: it
+//! chooses how the response is rendered, never what runs.
+
+use std::path::PathBuf;
+
+use crate::names::CaseName;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use crate::{Options, RegisterRequest, Request, SchemaRequest, SchemaTarget, SuiteRequest};
+
+/// How the response is printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Format {
+    /// Text for a terminal.
+    Human,
+    /// The SDK's value, as JSON.
+    Json,
+}
+
+/// Test llmlint rules against registered commits.
+#[derive(Debug, Parser)]
+#[command(name = "llmlint-test", version, about, long_about = None)]
+pub struct Cli {
+    /// The command.
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+/// Where a command runs, and the settings layers above the environment.
+#[derive(Debug, Args)]
+pub struct Common {
+    /// The working directory, inside the repository [default: the current one].
+    #[arg(long, global = true)]
+    pub cwd: Option<PathBuf>,
+    /// The settings file [default: llmlint-test.yaml in the working directory].
+    #[arg(long, global = true)]
+    pub config: Option<PathBuf>,
+    /// Set a setting, `path=value` (repeatable; over the environment and file).
+    #[arg(long, global = true, value_name = "PATH=VALUE")]
+    pub set: Vec<String>,
+    /// How the result is printed.
+    #[arg(long, global = true, value_enum, default_value_t = Format::Human)]
+    pub format: Format,
+}
+
+impl Common {
+    fn options(&self) -> Options {
+        Options {
+            cwd: self.cwd.clone(),
+            config: self.config.clone(),
+            set: self.set.clone(),
+        }
+    }
+}
+
+/// The commands.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Add a case for a commit, refused as a case on it would be.
+    Register {
+        /// The commit: any revision naming a commit in HEAD's history.
+        commit: String,
+        /// The case's name [default: from the commit's subject].
+        #[arg(long, value_parser = |name: &str| CaseName::try_from(name))]
+        name: Option<CaseName>,
+        /// The case file [default: llmlint-tests/cases.yaml beside the settings].
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Validate and prepare every selected case, with no model turn.
+    Check {
+        #[command(flatten)]
+        suite: SuiteArgs,
+    },
+    /// Run every selected case.
+    Run {
+        #[command(flatten)]
+        suite: SuiteArgs,
+    },
+    /// Print the JSON Schema of the settings file or a case file.
+    Schema {
+        /// Which schema.
+        #[arg(value_enum)]
+        target: SchemaArg,
+        #[command(flatten)]
+        common: Common,
+    },
+}
+
+/// `check`'s and `run`'s arguments.
+#[derive(Debug, Args)]
+pub struct SuiteArgs {
+    /// Case filters: names, or globs over names [default: every case].
+    pub cases: Vec<String>,
+    /// Fail on an unacknowledged warning.
+    #[arg(long)]
+    pub deny_warnings: bool,
+    #[command(flatten)]
+    pub common: Common,
+}
+
+/// `schema`'s target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SchemaArg {
+    /// The settings file.
+    Config,
+    /// A case file.
+    Case,
+}
+
+impl Cli {
+    /// The SDK request the command line means, and how to print its result.
+    pub fn request(self) -> (Request, Format) {
+        match self.command {
+            Command::Register {
+                commit,
+                name,
+                file,
+                common,
+            } => (
+                Request::Register(RegisterRequest {
+                    options: common.options(),
+                    commit,
+                    name,
+                    file,
+                }),
+                common.format,
+            ),
+            Command::Check { suite } => {
+                let format = suite.common.format;
+                (Request::Check(suite.into_request()), format)
+            }
+            Command::Run { suite } => {
+                let format = suite.common.format;
+                (Request::Run(suite.into_request()), format)
+            }
+            Command::Schema { target, common } => (
+                Request::Schema(SchemaRequest {
+                    target: match target {
+                        SchemaArg::Config => SchemaTarget::Config,
+                        SchemaArg::Case => SchemaTarget::Case,
+                    },
+                }),
+                common.format,
+            ),
+        }
+    }
+}
+
+impl SuiteArgs {
+    fn into_request(self) -> SuiteRequest {
+        SuiteRequest {
+            options: self.common.options(),
+            cases: self.cases,
+            deny_warnings: self.deny_warnings,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use clap::CommandFactory;
+    use serde_json::Value;
+
+    use super::*;
+
+    /// The CLI's arguments for each command, by the SDK's field names.
+    fn cli_fields(name: &str) -> BTreeSet<String> {
+        let cli = Cli::command();
+        let command = cli.find_subcommand(name).expect("subcommand");
+        command
+            .get_arguments()
+            .map(|arg| arg.get_id().as_str().to_string())
+            .filter(|id| !["help", "version", "format"].contains(&id.as_str()))
+            .collect()
+    }
+
+    /// The SDK request's fields for each command, from its JSON Schema.
+    fn sdk_fields(name: &str) -> BTreeSet<String> {
+        let schema = serde_json::to_value(schemars::schema_for!(Request)).expect("JSON");
+        let variant = schema["oneOf"]
+            .as_array()
+            .expect("variants")
+            .iter()
+            .find(|v| v["properties"]["command"]["const"] == name)
+            .expect("variant");
+        let mut fields = BTreeSet::new();
+        let mut collect = |node: &Value| {
+            if let Some(properties) = node["properties"].as_object() {
+                fields.extend(properties.keys().cloned());
+            }
+        };
+        // `#[serde(flatten)]` inlines `Options`' fields into each variant.
+        collect(variant);
+        fields.remove("command");
+        fields
+    }
+
+    /// The CLI's commands, from clap.
+    fn cli_commands() -> BTreeSet<String> {
+        Cli::command()
+            .get_subcommands()
+            .map(|c| c.get_name().to_string())
+            .filter(|name| name != "help")
+            .collect()
+    }
+
+    /// The SDK's operations: the `Request` variants, from its JSON Schema.
+    fn sdk_operations() -> BTreeSet<String> {
+        let schema = serde_json::to_value(schemars::schema_for!(Request)).expect("JSON");
+        schema["oneOf"]
+            .as_array()
+            .expect("variants")
+            .iter()
+            .map(|v| {
+                v["properties"]["command"]["const"]
+                    .as_str()
+                    .expect("a tagged variant")
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_cli_command_is_an_sdk_operation_and_every_operation_a_command() {
+        assert_eq!(cli_commands(), sdk_operations());
+    }
+
+    #[test]
+    fn every_cli_option_is_an_sdk_field_and_every_sdk_field_a_cli_option() {
+        for name in &cli_commands() {
+            let name = name.as_str();
+            let cli = cli_fields(name);
+            let mut sdk = sdk_fields(name);
+            if name == "schema" {
+                // `schema` reads no settings; its CLI accepts the global options
+                // every command shares, which it ignores.
+                sdk.extend(["cwd", "config", "set"].map(String::from));
+            }
+            assert_eq!(cli, sdk, "`{name}`: CLI options vs SDK request fields");
+        }
+    }
+
+    #[test]
+    fn the_command_line_parses_into_the_sdk_request() {
+        let cli = Cli::try_parse_from([
+            "llmlint-test",
+            "run",
+            "a",
+            "b*",
+            "--deny-warnings",
+            "--cwd",
+            "repo",
+            "--set",
+            "max_parallel=1",
+            "--format",
+            "json",
+        ])
+        .expect("parses");
+        let (request, format) = cli.request();
+        assert_eq!(format, Format::Json);
+        assert_eq!(
+            request,
+            Request::Run(SuiteRequest {
+                options: Options {
+                    cwd: Some("repo".into()),
+                    config: None,
+                    set: vec!["max_parallel=1".into()],
+                },
+                cases: vec!["a".into(), "b*".into()],
+                deny_warnings: true,
+            })
+        );
+        let cli = Cli::try_parse_from(["llmlint-test", "register", "HEAD~1", "--name", "n"])
+            .expect("parses");
+        let (request, _) = cli.request();
+        let json = serde_json::to_value(&request).expect("JSON");
+        assert_eq!(
+            json,
+            serde_json::json!({"command": "register", "commit": "HEAD~1", "name": "n"})
+        );
+        let parsed: Request = serde_json::from_value(json).expect("round-trips");
+        assert_eq!(parsed, request);
+    }
+}

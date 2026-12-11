@@ -3,7 +3,9 @@
 // lists, backdates and prunes the shared target/, so a task compiling into it at
 // the same time vanishes files from the measurement's listings, skews its
 // before/after comparison and its timing, and can lose entries to the pruner.
-// Nx's `"parallelism": false` keeps every other task off the runner meanwhile.
+// llmlint-test's budgets time a wall-clock `llmlint-test check`, which a test
+// suite running beside it slows to twice its figure. Nx's `"parallelism": false`
+// keeps every other task off the runner meanwhile.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -22,4 +24,8 @@ function target(project, name) {
 
 test("the pool-maintenance budget's measurement runs alone, never beside a task building into target/", () => {
   expect(target("pool-maintenance-budget", "budgets-host").parallelism).toBe(false);
+});
+
+test("llmlint-test's wall-clock budget runs alone, never beside a test suite contending for the host", () => {
+  expect(target("llmlint-test", "budgets").parallelism).toBe(false);
 });

@@ -53,6 +53,89 @@ pub struct Report {
     /// history record all explain the batching from one source. `None` for reports
     /// built without a plan (e.g. unit tests).
     pub plan: Option<PlanExplanation>,
+    /// What the run noticed without failing on it: under
+    /// `--unknown-rule-ignores warn`, each inline ignore directive naming a rule
+    /// no loaded config declares. Emitted as the `lint --format json` report's
+    /// top-level `warnings` array (always present, empty when there are none).
+    pub warnings: Vec<RunWarning>,
+}
+
+/// A file's path relative to the lint directory, `/`-separated: never empty,
+/// absolute, or leaving the directory through `..`. Built only by
+/// [`RelativePath::new`], which checks it; serializes as the bare string.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(transparent)]
+pub struct RelativePath(String);
+
+impl RelativePath {
+    /// `path` as a relative, `/`-separated path (`.` steps dropped), or why it
+    /// is not one. A component that is not UTF-8 is refused rather than
+    /// converted lossily, which could name a different file or alias two.
+    pub fn new(path: &std::path::Path) -> Result<Self, String> {
+        use std::path::Component;
+        let mut parts = Vec::new();
+        for component in path.components() {
+            match component {
+                Component::Normal(part) => match part.to_str() {
+                    Some(part) => parts.push(part),
+                    None => {
+                        return Err(format!(
+                            "{} is not valid UTF-8, so it cannot be reported by name",
+                            path.display()
+                        ))
+                    }
+                },
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(format!(
+                        "{} is not a path inside the lint directory",
+                        path.display()
+                    ))
+                }
+            }
+        }
+        if parts.is_empty() {
+            return Err(format!("{:?} names no file", path.display().to_string()));
+        }
+        Ok(RelativePath(parts.join("/")))
+    }
+}
+
+impl std::fmt::Display for RelativePath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// One entry of the `lint --format json` report's top-level `warnings` array.
+/// A contract with llmlint-test, which reads it from the real binary: its
+/// shape is pinned by the e2e suite on both sides.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind")]
+pub enum RunWarning {
+    /// An inline ignore directive naming a rule no loaded config declares; it
+    /// suppressed nothing.
+    #[serde(rename = "unknown-rule-ignore")]
+    UnknownRuleIgnore {
+        /// The file holding the directive, relative to the lint directory.
+        path: RelativePath,
+        /// The directive's 1-based line.
+        line: usize,
+        /// The undeclared rule it names.
+        rule: crate::domain::rule_listing::RuleName,
+    },
+}
+
+impl RunWarning {
+    /// The one-line form the human report prints on stderr.
+    pub fn to_human(&self) -> String {
+        match self {
+            RunWarning::UnknownRuleIgnore { path, line, rule } => format!(
+                "warning: {path}:{line}: ignore directive names rule \"{rule}\", which no loaded \
+                 config declares; it suppresses nothing"
+            ),
+        }
+    }
 }
 
 impl Report {
@@ -62,7 +145,29 @@ impl Report {
             outcomes,
             run_errors,
             plan: None,
+            warnings: Vec::new(),
         }
+    }
+
+    /// Attach the run's warnings (builder style).
+    pub fn with_warnings(mut self, warnings: Vec<RunWarning>) -> Self {
+        self.warnings = warnings;
+        self
+    }
+
+    /// The `lint --format json` report: [`Report::to_json`] plus the top-level
+    /// `warnings` array. Kept apart from `to_json`, which the history record
+    /// folds in, so the record's shape is unchanged.
+    pub fn to_output_json(&self) -> Value {
+        let mut obj = self.to_json();
+        if let Value::Object(map) = &mut obj {
+            map.insert(
+                "warnings".to_string(),
+                serde_json::to_value(&self.warnings)
+                    .expect("a warning is strings and numbers, which always serialize"),
+            );
+        }
+        obj
     }
 
     /// Attach the plan explanation (builder style), so the report can render and
@@ -302,6 +407,27 @@ mod tests {
     use super::*;
 
     use crate::domain::verdict::JudgeOpinion;
+
+    #[test]
+    fn a_relative_path_is_slash_separated_inside_the_lint_directory() {
+        use std::path::Path;
+        let ok = |p: &str| RelativePath::new(Path::new(p)).map(|r| r.to_string());
+        assert_eq!(ok("src/lib.rs"), Ok("src/lib.rs".to_string()));
+        assert_eq!(ok("./src/./lib.rs"), Ok("src/lib.rs".to_string()));
+        assert!(ok("../lib.rs").unwrap_err().contains("not a path inside"));
+        assert!(ok("/abs/lib.rs").unwrap_err().contains("not a path inside"));
+        assert!(ok(".").unwrap_err().contains("names no file"));
+        assert!(ok("").unwrap_err().contains("names no file"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_path_refuses_a_component_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"src/bad\xff.rs"));
+        let err = RelativePath::new(path).unwrap_err();
+        assert!(err.contains("not valid UTF-8"), "{err}");
+    }
 
     fn fail(name: &str, v: Vec<Violation>) -> RuleOutcome {
         RuleOutcome {

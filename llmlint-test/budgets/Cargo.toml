@@ -1,0 +1,22 @@
+# The measurer behind llmlint-test's `llmlint-test-check-seconds` budget
+# (budgets.yaml): it times `llmlint-test check` over the check suite and hands
+# the figure, with per-case detail, to onebudgetspec. Test tooling; never
+# published. Its onebudgetspec-core declares rust-version 1.97 but compiles on
+# the pinned 1.96.0, so its build and lint pass --ignore-rust-version until
+# rust-toolchain.toml reaches 1.97.
+[package]
+name = "llmlint-test-budgets"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "measure-check"
+path = "src/main.rs"
+
+[dependencies]
+# The report types `check --format json` prints, read back as they are written.
+llmlint-test = { path = ".." }
+onebudgetspec-core = "0.3"
+serde_json = "1.0.157"

@@ -75,6 +75,9 @@ test("the app crate depending on its e2e crate fails, naming both and the edge",
   expect(r.code).toBe(1);
   expect(r.stderr).toContain("app (type:app) may not depend on app-e2e (type:e2e)");
   expect(r.stderr).toContain("Cargo dev dependency app-e2e");
+  // The whole report reaches a piped stderr: on macOS a line-by-line write cut
+  // off at exit once left only the first violation.
+  expect(r.stderr.trimEnd().endsWith("see tools/project-boundaries.json for the allowed edges.")).toBe(true);
 });
 
 test("a root reached through a symlink is read the way cargo reports it", () => {

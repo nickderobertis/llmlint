@@ -66,6 +66,17 @@
       "format": "uint64",
       "minimum": 1
     },
+    "unknown_rule_ignores": {
+      "description": "What `lint` does with an inline ignore directive naming a rule no loaded\nconfig declares: `error` (the default) refuses the run, exit 2, so a\ntypo never silently ignores nothing; `warn` lets the run go on, the\ndirective suppressing nothing, and lists it in the JSON report's\n`warnings` (and on stderr for the human report). `warn` is for judging\ncode written under other rules, such as an old commit. The\n`--unknown-rule-ignores` flag overrides it.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/UnknownRules"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "history": {
       "description": "Whether/how/where to log each run's full results to disk (default: on, the\nlast 100 runs, in the platform data dir). See [`HistoryCfg`].",
       "$ref": "#/$defs/HistoryCfg"
@@ -176,6 +187,21 @@
         }
       },
       "additionalProperties": false
+    },
+    "UnknownRules": {
+      "description": "How a directive naming a rule no loaded config declares is treated: `Error`\n(the default) makes it a [`Problem`]; `Warn` records it as an\n[`UnknownRuleIgnore`] instead, so it fails nothing — and, since only declared\nrules ever reach [`suppressions`], it suppresses nothing either.",
+      "oneOf": [
+        {
+          "description": "A directive naming an undeclared rule is a structural problem.",
+          "type": "string",
+          "const": "error"
+        },
+        {
+          "description": "A directive naming an undeclared rule is reported, never a problem.",
+          "type": "string",
+          "const": "warn"
+        }
+      ]
     },
     "HistoryCfg": {
       "description": "Whether, how many, and where to log each run's full results to disk. When\nlogging is on (the default) every `lint`/`lint-config` run is written as one\nJSON record so callers can retrieve the complete results later — including\nthe per-rule detail the terminal report omits — via `llmlint history <id>`.",

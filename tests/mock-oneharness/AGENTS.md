@@ -37,6 +37,10 @@ only; it never reimplements llmlint's own logic.
 - `LLMLINT_MOCK_PROMPTLOG=<dir>` — one JSON file per `run` call with the `system`
   prompt and user `prompt` it received, to assert every prompt's size and what it
   carried (`DUMP` keeps only the last).
+- `LLMLINT_MOCK_TREELOG=<dir>` — one JSON file per `run` call with the rule
+  names it was asked about (`rules`) and every file under its `--cwd` (`.git`
+  aside) as `files: {path: contents}`, a symlink as `{"symlink": target}`: the
+  working tree the judge could read (llmlint-test's journeys assert on it).
 - `LLMLINT_MOCK_DUMP_ARGS=<file>` — record the raw `run` arg vector, to assert
   which flags llmlint passed (e.g. `--harness` omitted when an agent leaves it unset).
 - `LLMLINT_MOCK_DUMP_HISTORY_LABELS=<dir>` — record the history-label environment

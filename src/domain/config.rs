@@ -12,6 +12,7 @@ use std::num::NonZeroU64;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::domain::ignore::UnknownRules;
 use crate::domain::version::Version;
 use crate::errors::{Error, Result};
 
@@ -335,6 +336,15 @@ pub struct Config {
     /// `--max-prompt-chars` flag overrides it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_prompt_chars: Option<NonZeroU64>,
+    /// What `lint` does with an inline ignore directive naming a rule no loaded
+    /// config declares: `error` (the default) refuses the run, exit 2, so a
+    /// typo never silently ignores nothing; `warn` lets the run go on, the
+    /// directive suppressing nothing, and lists it in the JSON report's
+    /// `warnings` (and on stderr for the human report). `warn` is for judging
+    /// code written under other rules, such as an old commit. The
+    /// `--unknown-rule-ignores` flag overrides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown_rule_ignores: Option<UnknownRules>,
     /// Whether/how/where to log each run's full results to disk (default: on, the
     /// last 100 runs, in the platform data dir). See [`HistoryCfg`].
     #[serde(default, skip_serializing_if = "HistoryCfg::is_empty")]
@@ -377,6 +387,7 @@ impl Config {
         self.rationales = self.rationales.or(other.rationales);
         self.diff_base = self.diff_base.take().or(other.diff_base);
         self.max_prompt_chars = self.max_prompt_chars.or(other.max_prompt_chars);
+        self.unknown_rule_ignores = self.unknown_rule_ignores.or(other.unknown_rule_ignores);
         self.history.merge_under(other.history);
         for (name, agent) in other.agents {
             self.agents.entry(name).or_insert(agent);
@@ -465,6 +476,7 @@ pub const SETTING_KEYS: &[&str] = &[
     "rationales",
     "diff_base",
     "max_prompt_chars",
+    "unknown_rule_ignores",
     "history.enabled",
     "history.max_runs",
     "history.dir",
@@ -565,6 +577,7 @@ impl ProvenanceBuilder {
             ("rationales", cfg.rationales.is_some()),
             ("diff_base", cfg.diff_base.is_some()),
             ("max_prompt_chars", cfg.max_prompt_chars.is_some()),
+            ("unknown_rule_ignores", cfg.unknown_rule_ignores.is_some()),
             ("history.enabled", cfg.history.enabled.is_some()),
             ("history.max_runs", cfg.history.max_runs.is_some()),
             ("history.dir", cfg.history.dir.is_some()),
@@ -1503,6 +1516,7 @@ mod tests {
             rationales: Some(true),
             diff_base: Some("main".into()),
             max_prompt_chars: NonZeroU64::new(5000),
+            unknown_rule_ignores: Some(UnknownRules::Warn),
             history: HistoryCfg {
                 enabled: Some(true),
                 max_runs: Some(50),

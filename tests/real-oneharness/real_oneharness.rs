@@ -405,6 +405,42 @@ fn fingerprint_reads_the_real_harness_configuration() {
     let env_model = fingerprint(&a, &[], &[("ONEHARNESS_MODEL", "env-model")]);
     assert_ne!(env_model, base, "an ONEHARNESS_MODEL override is the judge");
 
+    // The files `--format json` lists are the ones the real `config` report
+    // read, each absolute; the environment override it also lists as a layer
+    // is no file and is left out.
+    let mut cmd = Command::cargo_bin("llmlint").unwrap();
+    clear_steering_env(&mut cmd);
+    let out = cmd
+        .current_dir(a.path())
+        .env("LLMLINT_HISTORY_DIR", a.path().join(".llmlint-history"))
+        .env("ONEHARNESS_MODEL", "env-model")
+        .args(["fingerprint", "--format", "json", "--oneharness-bin"])
+        .arg(report_oneharness())
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    let canonical = |path: &Path| fs::canonicalize(path).unwrap();
+    let mut listed: Vec<PathBuf> = report["oneharness_config_files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no file list: {report}"))
+        .iter()
+        .map(|file| {
+            let file = Path::new(file.as_str().expect("a path"));
+            assert!(file.is_absolute(), "{report}");
+            canonical(file)
+        })
+        .collect();
+    listed.sort();
+    let mut read = vec![
+        canonical(&a.path().join("oneharness.toml")),
+        canonical(&a.path().join("harness/base.toml")),
+    ];
+    read.sort();
+    assert_eq!(listed, read, "{report}");
+
     let named = fingerprint(&a, &["--oneharness-config", "harness/named.toml"], &[]);
     assert_ne!(named, base);
     assert_eq!(
@@ -518,9 +554,10 @@ fn the_installer_refuses_a_pin_that_is_not_a_release_version() {
     }
 }
 
-/// The installer's argument names which justfile pin to install, and only the
-/// tier's two pins are installable — any other name is refused before anything
-/// is read, created or fetched. Offline, like the pin check above.
+/// The installer's argument names which pin to install, and only the tier's
+/// two justfile pins and llmlint-test's `oneharness-version` are installable —
+/// any other name is refused before anything is read, created or fetched.
+/// Offline, like the pin check above.
 #[cfg(unix)]
 #[test]
 fn the_installer_refuses_a_pin_name_it_does_not_install() {
@@ -559,5 +596,108 @@ fn the_installer_refuses_a_pin_name_it_does_not_install() {
         err.contains("no oneharness-cli-report-version pin"),
         "{err}"
     );
+    // llmlint-test's pin is read from its own file, and a missing one is named.
+    let out = std::process::Command::new("bash")
+        .arg(dir.join("install-oneharness.sh"))
+        .arg("llmlint-test-oneharness-version")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        err.contains("no version in") && err.contains("llmlint-test/oneharness-version"),
+        "{err}"
+    );
     assert!(!root.path().join(".dev").exists(), "nothing created");
+}
+
+/// llmlint-test's pin is read from `llmlint-test/oneharness-version`: the
+/// release it names selects that release's install, which an existing one at
+/// the pin satisfies, so this stays offline. A pin in that file that is not a
+/// release version is refused naming the file.
+#[cfg(unix)]
+#[test]
+fn the_installer_reads_llmlint_tests_pin_from_its_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("install-oneharness.sh");
+    let root = TempDir::new().unwrap();
+    let dir = root.path().join("tests/real-oneharness");
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy(&script, dir.join("install-oneharness.sh")).unwrap();
+    fs::create_dir_all(root.path().join("llmlint-test")).unwrap();
+    // The justfile's pins name other releases: the file's pin is the one read.
+    fs::write(
+        root.path().join("justfile"),
+        "oneharness-cli-version := \"0.18.0\"\n",
+    )
+    .unwrap();
+    let install = |version: &str| {
+        let bin = root
+            .path()
+            .join(format!(".dev/oneharness-cli-{version}/bin/oneharness"));
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::write(
+            &bin,
+            format!("#!/usr/bin/env bash\necho \"oneharness {version}\"\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    };
+    let wanted = install("0.37.0");
+    install("0.18.0");
+    let run = || {
+        std::process::Command::new("bash")
+            .arg(dir.join("install-oneharness.sh"))
+            .arg("llmlint-test-oneharness-version")
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        root.path().join("llmlint-test/oneharness-version"),
+        "0.37.0\n",
+    )
+    .unwrap();
+    let out = run();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        wanted.display().to_string()
+    );
+
+    // A file that is not exactly one release is refused, never read past.
+    for (text, shown) in [
+        ("latest\n", "'latest'"),
+        ("0.3 7.0\n", "'0.3 7.0'"),
+        ("0.37.0\n0.18.0\n", "'0.37.0\n0.18.0'"),
+    ] {
+        fs::write(root.path().join("llmlint-test/oneharness-version"), text).unwrap();
+        let out = run();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{text:?}: {out:?}");
+        assert!(
+            err.contains(&format!(
+                "llmlint-test/oneharness-version is {shown}, not a release version"
+            )),
+            "{text:?}: {err}"
+        );
+    }
+
+    // An unreadable file is refused with cat's own error, never reported as
+    // empty or missing. Root reads past any mode, so the case needs a user.
+    let pin = root.path().join("llmlint-test/oneharness-version");
+    fs::write(&pin, "0.37.0\n").unwrap();
+    fs::set_permissions(&pin, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&pin).is_err() {
+        let out = run();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(
+            err.contains("Permission denied")
+                && err.contains("cannot read")
+                && !err.contains("no version in"),
+            "{err}"
+        );
+    }
+    fs::set_permissions(&pin, fs::Permissions::from_mode(0o644)).unwrap();
 }

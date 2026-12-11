@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "llmlint-test settings",
+  "description": "Settings for llmlint-test (llmlint-test.yaml). Every key is also settable by `--set path=value` (CLI) or the SDK's `set`, and by the environment (LLMLINT_TEST_<PATH>, `.` written `__`), with the precedence CLI/SDK, environment, this file, default.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "description": "The settings format's version; only 1 exists. Optional.",
+      "const": 1
+    },
+    "cases": {
+      "description": "Globs selecting the case files, relative to this file's directory (or\nthe working directory when there is no settings file). A file\n`.gitignore` excludes is not selected; a symlinked one is read through\nits link.",
+      "type": "array",
+      "items": {
+        "description": "A glob over `/`-separated paths (`*`, `**`, `?`, `[...]`, `{a,b}`), refused when it does not compile.",
+        "type": "string"
+      },
+      "default": [
+        "llmlint-tests/**/*.yaml"
+      ]
+    },
+    "llmlint": {
+      "description": "The llmlint every case runs.",
+      "$ref": "#/$defs/LlmlintSettings",
+      "default": {
+        "bin": "llmlint",
+        "args": []
+      }
+    },
+    "judge": {
+      "description": "The judge that decides `rationale` expectations, through oneharness.",
+      "$ref": "#/$defs/JudgeSettings",
+      "default": {
+        "oneharness_bin": "oneharness",
+        "harness": "claude-code",
+        "model": null,
+        "timeout_secs": 300
+      }
+    },
+    "max_parallel": {
+      "description": "How many cases run at once (at least 1).",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 1,
+      "default": 4
+    },
+    "instructions": {
+      "description": "How today's instruction files and configs are carried onto each case's\nhistorical tree.",
+      "$ref": "#/$defs/InstructionSettings",
+      "default": {
+        "names": [
+          "AGENTS.md",
+          "CLAUDE.md"
+        ],
+        "map": {},
+        "ignore": []
+      }
+    },
+    "acknowledge": {
+      "description": "Warning keys accepted for every case (such as\n`instruction-not-placed:docs/AGENTS.md`): an acknowledged warning is\nreported as such and fails nothing, even under `--deny-warnings`.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?:(instruction-not-placed|config-changed):((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*)|carried-not-placed:((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*|(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)[^\\n]*)|unknown-rule-ignore:((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*):([A-Za-z][A-Za-z0-9_]*))$"
+      },
+      "default": []
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "LlmlintSettings": {
+      "description": "The llmlint each case runs.",
+      "type": "object",
+      "properties": {
+        "bin": {
+          "description": "The llmlint binary: a path, or a name looked up on PATH.",
+          "type": "string",
+          "pattern": "\\S",
+          "default": "llmlint"
+        },
+        "args": {
+          "description": "Extra `llmlint lint` arguments, such as `--rationales`. One that would\nchange the judged diff (`--diff`, `--diff-base`, FILES), the config\ndiscovery (`--config`, `--cwd`) or the report (`--format`,\n`--unknown-rule-ignores`, `--plan-only`) is refused.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "JudgeSettings": {
+      "description": "The judge for `rationale` expectations.",
+      "type": "object",
+      "properties": {
+        "oneharness_bin": {
+          "description": "The oneharness binary: a path, or a name looked up on PATH.",
+          "type": "string",
+          "pattern": "\\S",
+          "default": "oneharness"
+        },
+        "harness": {
+          "description": "The harness oneharness runs the judge on; `null` lets oneharness choose.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "\\S",
+          "default": "claude-code"
+        },
+        "model": {
+          "description": "The judge's model; `null` lets the harness choose.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "\\S",
+          "default": null
+        },
+        "timeout_secs": {
+          "description": "Seconds one judge call may take (at least 1).",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 300
+        }
+      },
+      "additionalProperties": false
+    },
+    "InstructionSettings": {
+      "description": "How instruction files are found and carried.",
+      "type": "object",
+      "properties": {
+        "names": {
+          "description": "The file names that are instruction files, found in every directory of\nthe working tree that git does not ignore.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:[^/\\\\]*[^/\\\\.\\s][^/\\\\]*)$"
+          },
+          "default": [
+            "AGENTS.md",
+            "CLAUDE.md"
+          ]
+        },
+        "map": {
+          "description": "A current file (repository-relative, `/`-separated) mapped to the\nhistorical directory it is placed in (`\"\"` or `.` for the root),\noverriding where moves would place it.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^(?:(?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*)$": {
+              "type": "string",
+              "pattern": "^(?:(?:(?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*|\\.(?:/\\.?)*)?)$"
+            }
+          },
+          "default": {}
+        },
+        "ignore": {
+          "description": "Globs of current files (repository-relative) never carried.",
+          "type": "array",
+          "items": {
+            "description": "A glob over `/`-separated paths (`*`, `**`, `?`, `[...]`, `{a,b}`), refused when it does not compile.",
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

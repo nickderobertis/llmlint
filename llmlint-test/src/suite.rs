@@ -1,0 +1,708 @@
+//! The commands over a suite: `check` and `run` (every selected case through
+//! validate, snapshot, place, apply, and for `run` llmlint and the judge), and
+//! `register`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
+
+use onevcs::history::{Commit, Snapshot};
+
+use crate::carry::{self, CarrySet};
+use crate::cases::{self, Ask, Case, Loaded};
+use crate::error::{Error, Result};
+use crate::judge;
+use crate::llmlint::{LintOutcome, LintReport, Llmlint, ReportWarning, RuleResult, Today};
+use crate::names::{self, CaseName, CommitId, ExpectationId, Glob, NonBlank, WarningKey};
+use crate::place::{self, Plan, ResolvedInstructions};
+use crate::repo::Repo;
+use crate::report::{
+    CaseReport, Ending, ExpectationReport, Mode, Outcome, ShownPath, SuiteReport, Timings, Warning,
+};
+use crate::settings::{self, Settings, DEFAULT_FILE};
+use crate::validate::{self, Refusal, RefusalKind};
+
+/// The default case file `register` appends to, relative to the settings
+/// file's directory.
+pub const DEFAULT_CASE_FILE: &str = "llmlint-tests/cases.yaml";
+
+/// What every command starts from: the working directory and the settings
+/// resolved through every layer.
+#[derive(Debug, Clone)]
+pub struct Context {
+    /// The working directory, inside the repository the cases register.
+    pub cwd: PathBuf,
+    /// The settings.
+    pub settings: Settings,
+    /// The directory the `cases` globs are relative to.
+    pub cases_root: PathBuf,
+}
+
+impl Context {
+    /// Resolve the settings for `cwd`: `config` names the settings file
+    /// (else `llmlint-test.yaml` in `cwd` when present), `env` reads the
+    /// environment, `set` the CLI's or SDK's assignments.
+    pub fn load(
+        cwd: &Path,
+        config: Option<&Path>,
+        env: &dyn Fn(&str) -> Option<String>,
+        set: &[String],
+    ) -> Result<Context> {
+        let cwd = std::path::absolute(cwd)
+            .map_err(|e| Error::io(crate::error::IoAction::Resolve, cwd, e))?;
+        if !cwd.is_dir() {
+            return Err(Error::Usage(format!(
+                "the working directory {} is not a directory",
+                cwd.display()
+            )));
+        }
+        // Every path the run names is the directory's physical one, as the
+        // process's own working directory always is: a cwd reached through a
+        // symlink (macOS's `/var` is one) names the repository the same way
+        // from the SDK as from the CLI. `dunce` keeps a Windows path in the
+        // form `current_dir` gives, never the `\\?\` one.
+        let cwd = dunce::canonicalize(&cwd)
+            .map_err(|e| Error::io(crate::error::IoAction::Resolve, &cwd, e))?;
+        let file = match config {
+            Some(path) => {
+                let path = cwd.join(path);
+                if !path.is_file() {
+                    return Err(Error::File {
+                        path,
+                        reason: "no such settings file".to_string(),
+                    });
+                }
+                Some(path)
+            }
+            None => Some(cwd.join(DEFAULT_FILE)).filter(|path| path.is_file()),
+        };
+        let settings = settings::resolve(file.as_deref(), env, set)?;
+        let cases_root = file
+            .as_deref()
+            .and_then(Path::parent)
+            .map_or_else(|| cwd.clone(), Path::to_path_buf);
+        Ok(Context {
+            cwd,
+            settings,
+            cases_root,
+        })
+    }
+}
+
+/// The cases `filters` select (each a case name or a glob over names); every
+/// filter must select one.
+fn select(loaded: Vec<Loaded>, filters: &[String]) -> Result<Vec<Loaded>> {
+    if filters.is_empty() {
+        return Ok(loaded);
+    }
+    let mut matchers = Vec::new();
+    for filter in filters {
+        // Parsed and built as every other glob is, so one past the matcher's
+        // size limit is a usage error, never a panic.
+        let matcher = names::Glob::try_from(filter.as_str())
+            .and_then(|glob| names::glob_set([&glob]))
+            .map_err(|e| Error::Usage(format!("case filter {filter:?}: {e}")))?;
+        matchers.push((filter, matcher));
+    }
+    for (filter, matcher) in &matchers {
+        if !loaded.iter().any(|l| matcher.is_match(&*l.case.name)) {
+            let names: Vec<&str> = loaded.iter().map(|l| &*l.case.name).collect();
+            return Err(Error::Usage(format!(
+                "case filter {filter:?} selects no case; the suite's cases are: {}",
+                if names.is_empty() {
+                    "none".to_string()
+                } else {
+                    names.join(", ")
+                }
+            )));
+        }
+    }
+    Ok(loaded
+        .into_iter()
+        .filter(|l| matchers.iter().any(|(_, m)| m.is_match(&*l.case.name)))
+        .collect())
+}
+
+/// What every case of one command shares.
+struct Shared<'a> {
+    ctx: &'a Context,
+    repo: Repo,
+    llmlint: Llmlint,
+    today: Today,
+    carry: CarrySet,
+    mode: Mode,
+}
+
+/// Run `check` or `run` over the cases `filters` select.
+pub fn run_suite(
+    ctx: &Context,
+    mode: Mode,
+    filters: &[String],
+    deny_warnings: bool,
+) -> Result<SuiteReport> {
+    let started = Instant::now();
+    let repo = Repo::open(&ctx.cwd)?;
+    let loaded = select(
+        cases::discover(&ctx.cases_root, &ctx.settings.cases)?,
+        filters,
+    )?;
+    let llmlint = Llmlint::probe(&ctx.settings.llmlint.bin, &repo.root)?;
+    let today = llmlint.today(&repo.root)?;
+    let carry = carry::resolve(&repo.root, &ctx.settings.instructions.names, &today)?;
+    prefetch_history(&repo, &loaded, ctx.settings.max_parallel.get())?;
+    let shared = Shared {
+        ctx,
+        repo,
+        llmlint,
+        today,
+        carry,
+        mode,
+    };
+    let setup_seconds = started.elapsed().as_secs_f64();
+
+    let slots: Vec<Mutex<Option<Result<CaseReport>>>> =
+        loaded.iter().map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    let workers = ctx.settings.max_parallel.get().min(loaded.len()).max(1);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::SeqCst);
+                let Some(case) = loaded.get(index) else { break };
+                let result = run_case(&shared, case);
+                *slots[index].lock().expect("lock") = Some(result);
+            });
+        }
+    });
+    let mut reports = Vec::new();
+    for slot in slots {
+        let result = slot.into_inner().expect("lock").expect("every case ran");
+        reports.push(result?);
+    }
+    Ok(SuiteReport::new(
+        mode,
+        shared.llmlint.version.clone(),
+        reports,
+        deny_warnings,
+        setup_seconds,
+        started.elapsed().as_secs_f64(),
+    ))
+}
+
+/// Read, in parallel, the changes of every first-parent commit any case
+/// follows moves through (HEAD back to its commit), so the cases share them.
+/// A case whose commit is missing or outside HEAD's history walks nothing:
+/// its validation refuses it. A failed read is an error, as it would be in
+/// the case that read it.
+fn prefetch_history(repo: &Repo, loaded: &[Loaded], workers: usize) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    let mut walk: Vec<Commit> = Vec::new();
+    for case in loaded {
+        let Some(commit) = repo.commit(&case.case.commit)? else {
+            continue;
+        };
+        if !repo.is_ancestor(&commit.id, &repo.head.id)? {
+            continue;
+        }
+        for step in repo.first_parents_since(&commit.id)? {
+            if seen.insert(step.id.0.clone()) {
+                walk.push(step);
+            }
+        }
+    }
+    repo.prefetch_changes(&walk, workers);
+    Ok(())
+}
+
+/// The instruction settings for one case: the settings', with the case's
+/// map entries over them and its ignore globs beside them.
+fn case_instructions(settings: &Settings, case: &Case) -> Result<ResolvedInstructions> {
+    let mut map = settings.instructions.map.clone();
+    map.extend(case.instructions.map.clone());
+    let globs: Vec<&Glob> = settings
+        .instructions
+        .ignore
+        .iter()
+        .chain(&case.instructions.ignore)
+        .collect();
+    let ignore = if globs.is_empty() {
+        None
+    } else {
+        // The settings' globs and the case's are built into one matcher here,
+        // which can fail though each built alone.
+        Some(
+            crate::names::glob_set(globs).map_err(|reason| Error::Setting {
+                setting: "instructions.ignore".to_string(),
+                reason: format!("with case {}'s instructions.ignore, {reason}", case.name),
+            })?,
+        )
+    };
+    Ok(ResolvedInstructions {
+        names: settings.instructions.names.clone(),
+        map,
+        ignore,
+    })
+}
+
+/// The refusals decided from today's configs before any model turn: an
+/// expectation naming an undeclared rule, or asking a rationale of a rule
+/// whose rationales are off.
+fn expectation_refusal(shared: &Shared, case: &Case) -> Option<Refusal> {
+    let run_setting = shared
+        .ctx
+        .settings
+        .args_rationales()
+        .or(shared.today.rationales)
+        .unwrap_or(true);
+    for expectation in &case.expect {
+        let Some(own) = shared.today.rules.get(&*expectation.rule) else {
+            return Some(validate::unknown_rule(&case.name, &expectation.rule));
+        };
+        if matches!(expectation.ask, Ask::Rationale(_)) && !own.unwrap_or(run_setting) {
+            let by = if *own == Some(false) {
+                validate::RationalesOffBy::Rule
+            } else {
+                validate::RationalesOffBy::Run
+            };
+            return Some(validate::rationales_off(&case.name, &expectation.rule, by));
+        }
+    }
+    None
+}
+
+fn run_case(shared: &Shared, loaded: &Loaded) -> Result<CaseReport> {
+    let started = Instant::now();
+    let case = &loaded.case;
+    let mut report = CaseReport {
+        name: case.name.clone(),
+        file: ShownPath::of(&shared.ctx.cwd, &loaded.file),
+        commit: case.commit.clone(),
+        ending: match shared.mode {
+            Mode::Check => Ending::Ready,
+            Mode::Run => Ending::Passed,
+        },
+        warnings: Vec::new(),
+        notices: Vec::new(),
+        placements: Vec::new(),
+        expectations: case
+            .expect
+            .iter()
+            .map(|e| ExpectationReport {
+                rule: e.rule.clone(),
+                expected: e.ask.clone(),
+                outcome: Outcome::Unchecked,
+                actual: None,
+                reason: None,
+            })
+            .collect(),
+        timings: Timings::default(),
+        commits_walked: 0,
+        files_placed: 0,
+    };
+
+    let validated = validate::check_case(
+        &shared.repo,
+        &case.name,
+        &case.commit,
+        case.base.as_ref(),
+        case.subject.as_ref(),
+    )
+    .map(|checked| {
+        checked.and_then(|commit| expectation_refusal(shared, case).map_or(Ok(commit), Err))
+    });
+    report.timings.validate = started.elapsed().as_secs_f64();
+    let commit = match validated {
+        Ok(Ok(commit)) => commit,
+        Ok(Err(refusal)) => {
+            report.ending = Ending::Refused { refusal };
+            report.timings.total = started.elapsed().as_secs_f64();
+            return Ok(report);
+        }
+        Err(error) => return Ok(errored(report, error, started)),
+    };
+
+    match prepare_and_run(shared, case, &commit, &mut report) {
+        Ok(()) => {}
+        Err(error @ Error::LlmlintTooOld { .. }) => return Err(error),
+        Err(error) => report = errored(report, error, started),
+    }
+    report.timings.total = started.elapsed().as_secs_f64();
+    Ok(report)
+}
+
+fn errored(mut report: CaseReport, error: Error, started: Instant) -> CaseReport {
+    report.ending = Ending::Errored {
+        error: error.to_string(),
+    };
+    report.timings.total = started.elapsed().as_secs_f64();
+    report
+}
+
+fn acknowledged(shared: &Shared, case: &Case) -> BTreeSet<WarningKey> {
+    shared
+        .ctx
+        .settings
+        .acknowledge
+        .iter()
+        .chain(&case.acknowledge)
+        .cloned()
+        .collect()
+}
+
+/// Steps 2 to 6 of a validated case. The snapshot is closed however the
+/// steps after opening it end.
+fn prepare_and_run(
+    shared: &Shared,
+    case: &Case,
+    commit: &Commit,
+    report: &mut CaseReport,
+) -> Result<()> {
+    let rules = case_instructions(&shared.ctx.settings, case)?;
+    let plan = place::plan(&shared.repo, commit, &shared.carry, &rules)?;
+    report.timings.follow = plan.follow_secs;
+    report.commits_walked = plan.commits_walked;
+    report.files_placed = plan.placements.len();
+    report.placements = plan.placements.clone();
+    report.notices = plan.notices.clone();
+    let accepted = acknowledged(shared, case);
+    let mut warnings: Vec<(WarningKey, String)> = plan
+        .warnings
+        .iter()
+        .map(|w| (w.key.clone(), w.message.clone()))
+        .collect();
+
+    let opened = Instant::now();
+    let root = &shared.repo.root;
+    let mut snapshot =
+        Snapshot::open(root, commit.parents.first()).map_err(|e| Error::repository(root, e))?;
+    report.timings.open = opened.elapsed().as_secs_f64();
+    let outcome = in_snapshot(shared, case, commit, &plan, &rules, &mut snapshot, report);
+    let closing = Instant::now();
+    let path = snapshot.path().to_path_buf();
+    let closed = snapshot.close().map_err(|e| Error::repository(&path, e));
+    report.timings.close = closing.elapsed().as_secs_f64();
+    let lint_warnings = outcome?;
+    closed?;
+    warnings.extend(lint_warnings);
+    report.warnings = warnings
+        .into_iter()
+        .map(|(key, message)| Warning {
+            acknowledged: accepted.contains(&key),
+            key,
+            message,
+        })
+        .collect();
+    Ok(())
+}
+
+/// Place, apply, and for `run`, lint and decide. Returns the lint's warnings
+/// as (key, message).
+fn in_snapshot(
+    shared: &Shared,
+    case: &Case,
+    commit: &Commit,
+    plan: &Plan,
+    rules: &ResolvedInstructions,
+    snapshot: &mut Snapshot,
+    report: &mut CaseReport,
+) -> Result<Vec<(WarningKey, String)>> {
+    let applied = place::apply(snapshot, commit, plan, rules)?;
+    report.timings.place = applied.place_secs;
+    report.timings.apply = applied.apply_secs;
+    if shared.mode == Mode::Check {
+        return Ok(Vec::new());
+    }
+    let linted = Instant::now();
+    let lint = shared
+        .llmlint
+        .lint(snapshot.path(), &shared.ctx.settings.llmlint.args)?;
+    report.timings.lint = linted.elapsed().as_secs_f64();
+    let lint = match lint {
+        Ok(lint) => lint,
+        Err(error) => {
+            report.ending = Ending::Errored { error };
+            return Ok(Vec::new());
+        }
+    };
+    let warnings = lint
+        .warnings
+        .iter()
+        .map(|warning| match warning {
+            ReportWarning::UnknownRuleIgnore { path, line, rule } => (
+                WarningKey::UnknownRuleIgnore {
+                    path: path.clone(),
+                    rule: rule.clone(),
+                },
+                format!(
+                    "{path}:{line} ignores rule {rule:?}, which no config llmlint loads at this \
+                     commit declares; the ignore suppresses nothing"
+                ),
+            ),
+        })
+        .collect();
+    if !lint.errors.is_empty() {
+        report.ending = Ending::Errored {
+            error: format!("llmlint's judge failed: {}", lint.errors.join("; ")),
+        };
+        return Ok(warnings);
+    }
+    let judged = Instant::now();
+    decide(shared, case, &lint, snapshot.path(), report)?;
+    report.timings.judge = judged.elapsed().as_secs_f64();
+    Ok(warnings)
+}
+
+/// Decide every expectation from the lint report, the rationale ones in one
+/// judge call.
+fn decide(
+    shared: &Shared,
+    case: &Case,
+    lint: &LintReport,
+    tree: &Path,
+    report: &mut CaseReport,
+) -> Result<()> {
+    let by_rule: BTreeMap<&str, &RuleResult> = lint.rules.iter().map(|r| (&*r.name, r)).collect();
+    let mut items: Vec<(usize, judge::Item)> = Vec::new();
+    for (index, expectation) in case.expect.iter().enumerate() {
+        let entry = &mut report.expectations[index];
+        let result = by_rule.get(&*expectation.rule);
+        let outcome = result.map_or(LintOutcome::NotRelevant, |r| r.outcome);
+        entry.actual = Some(outcome);
+        let judged = result.is_some_and(|r| r.judged());
+        let outcome = outcome.as_str();
+        match expectation.ask.clone() {
+            Ask::Result(verdict) => {
+                if !judged {
+                    entry.outcome = Outcome::Unmet;
+                    entry.reason = Some(format!(
+                        "rule {:?} was not relevant to the commit's change (llmlint: {outcome}), \
+                         so it did not {}",
+                        expectation.rule,
+                        verdict.as_str()
+                    ));
+                } else if result.is_some_and(|r| r.outcome == verdict.outcome()) {
+                    entry.outcome = Outcome::Met;
+                } else {
+                    entry.outcome = Outcome::Unmet;
+                    entry.reason = Some(format!(
+                        "expected rule {:?} to {}, but it {}ed{}",
+                        expectation.rule,
+                        verdict.as_str(),
+                        outcome,
+                        result
+                            .and_then(|r| r.rationale.clone())
+                            .map_or(String::new(), |why| format!(": {why}"))
+                    ));
+                }
+            }
+            Ask::Relevant(relevant) => {
+                if judged == relevant {
+                    entry.outcome = Outcome::Met;
+                } else {
+                    entry.outcome = Outcome::Unmet;
+                    entry.reason = Some(if relevant {
+                        format!(
+                            "expected rule {:?} to be relevant to the commit's change, but \
+                             llmlint did not judge it ({outcome})",
+                            expectation.rule
+                        )
+                    } else {
+                        format!(
+                            "expected rule {:?} not to be relevant to the commit's change, but \
+                             llmlint judged it ({outcome})",
+                            expectation.rule
+                        )
+                    });
+                }
+            }
+            Ask::Rationale(text) => {
+                match result.filter(|_| judged).and_then(|r| r.rationale.clone()) {
+                    Some(rationale) => items.push((
+                        index,
+                        judge::Item {
+                            id: ExpectationId::at(index),
+                            rule: expectation.rule.clone(),
+                            rationale,
+                            expectation: text.clone(),
+                        },
+                    )),
+                    None => {
+                        entry.outcome = Outcome::Unmet;
+                        entry.reason = Some(if judged {
+                            format!("llmlint gave no rationale for rule {:?}", expectation.rule)
+                        } else {
+                            format!(
+                                "rule {:?} was not relevant to the commit's change (llmlint: \
+                             {outcome}), so it has no rationale",
+                                expectation.rule
+                            )
+                        });
+                    }
+                }
+            }
+        }
+    }
+    if !items.is_empty() {
+        let asked: Vec<judge::Item> = items.iter().map(|(_, item)| item.clone()).collect();
+        match judge::decide(&shared.ctx.settings.judge, tree, &asked)? {
+            Ok(answers) => {
+                for (index, item) in &items {
+                    let answer = &answers[&item.id];
+                    let entry = &mut report.expectations[*index];
+                    entry.outcome = if answer.met {
+                        Outcome::Met
+                    } else {
+                        Outcome::Unmet
+                    };
+                    entry.reason = Some(answer.reason.to_string());
+                }
+            }
+            Err(error) => {
+                report.ending = Ending::Errored { error };
+                return Ok(());
+            }
+        }
+    }
+    if report
+        .expectations
+        .iter()
+        .any(|e| e.outcome == Outcome::Unmet)
+    {
+        report.ending = Ending::Failed;
+    }
+    Ok(())
+}
+
+/// What `register` added.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+pub struct Registered {
+    /// The case file it was added to, relative to the working directory when
+    /// inside it.
+    pub file: ShownPath,
+    /// Whether the settings' `cases` globs select that file.
+    pub selected: bool,
+    /// The case, with no expectations yet.
+    pub case: Case,
+}
+
+/// A case name from a subject: lower-case words joined by `-`.
+fn slug(subject: &str) -> String {
+    let mut out = String::new();
+    for c in subject.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+        if out.len() >= 60 {
+            break;
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+/// Register `rev`: refuse it as a case on it would be refused, else add a
+/// case for it to `file` (else the default case file).
+pub fn register(
+    ctx: &Context,
+    rev: &str,
+    name: Option<&CaseName>,
+    file: Option<&Path>,
+) -> Result<Registered> {
+    let repo = Repo::open(&ctx.cwd)?;
+    let label = format!("commit {rev:?}");
+    let Some(found) = repo.commit(rev)? else {
+        return Err(Error::Refused(if repo.is_shallow()? {
+            Refusal::new(
+                RefusalKind::HistoryMissing,
+                format!(
+                    "{label} is not in this shallow clone, so the history it needs may be \
+                     missing; fetch more history (`git fetch --deepen=<n>`, or `git fetch \
+                     --unshallow`) and register again"
+                ),
+            )
+        } else {
+            Refusal::new(
+                RefusalKind::NotACommit,
+                format!("{label} names no commit in this repository"),
+            )
+        }));
+    };
+    let id = |sha: &onevcs::Sha| {
+        CommitId::try_from(sha.0.as_str()).map_err(|reason| Error::Repository {
+            repo: repo.root.clone(),
+            reason,
+        })
+    };
+    let commit =
+        validate::check_commit(&repo, &id(&found.id)?, None, &label)?.map_err(Error::Refused)?;
+    let commit_id = id(&commit.id)?;
+    let existing = cases::discover(&ctx.cases_root, &ctx.settings.cases)?;
+    let taken: BTreeSet<&str> = existing.iter().map(|l| &*l.case.name).collect();
+    let name = match name {
+        Some(name) => {
+            let name = name.clone();
+            if taken.contains(&*name) {
+                return Err(Error::Usage(format!(
+                    "a case named {:?} already exists; pass another --name",
+                    &*name
+                )));
+            }
+            name
+        }
+        None => {
+            let base = Some(slug(&commit.summary))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "case".to_string());
+            let name = if taken.contains(base.as_str()) {
+                format!("{base}-{}", &commit_id[..12])
+            } else {
+                base
+            };
+            CaseName::try_from(name).map_err(Error::Usage)?
+        }
+    };
+    let case = Case {
+        name,
+        commit: commit_id,
+        base: commit.parents.first().map(id).transpose()?,
+        // A commit with a blank subject stores none.
+        subject: NonBlank::try_from(commit.summary.clone()).ok(),
+        instructions: Default::default(),
+        acknowledge: Vec::new(),
+        expect: Vec::new(),
+    };
+    let path = match file {
+        Some(file) => ctx.cwd.join(file),
+        None => ctx.cases_root.join(DEFAULT_CASE_FILE),
+    };
+    cases::add_case(&path, &case)?;
+    let selected = path.strip_prefix(&ctx.cases_root).is_ok_and(|relative| {
+        ctx.settings
+            .cases
+            .iter()
+            .any(|glob| glob.compiled().compile_matcher().is_match(relative))
+    });
+    Ok(Registered {
+        file: ShownPath::of(&ctx.cwd, &path),
+        selected,
+        case,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_subject_slugs_to_a_case_name() {
+        assert_eq!(
+            slug("feat(api): Add the /v2 route!"),
+            "feat-api-add-the-v2-route"
+        );
+        assert_eq!(slug("..."), "");
+        assert!(slug(&"word ".repeat(40)).len() <= 60);
+    }
+}

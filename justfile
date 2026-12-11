@@ -72,7 +72,9 @@ setup-check:
 
 # CI calls this directly after installing the toolchain + tools its own way.
 # Fetch deps, add toolchain components, install the pinned bun + the locked Nx,
-# the pinned shfmt + shellcheck, and the locked bashcov (Ruby is a prerequisite).
+# the pinned shfmt + shellcheck, the locked bashcov (Ruby is a prerequisite), and
+# the released oneharness llmlint-test's judge reader is reconciled with (pinned
+# in llmlint-test/oneharness-version; Python 3 is a prerequisite).
 bootstrap:
     rustup show active-toolchain
     rustup component add rustfmt clippy llvm-tools
@@ -82,6 +84,7 @@ bootstrap:
     bash tools/shell/install-shell-tools.sh
     bash tools/coverage/shcov.sh install
     bash pool-maintenance/install-pruner.sh
+    bash tests/real-oneharness/install-oneharness.sh llmlint-test-oneharness-version >/dev/null
 
 # Remove superseded cargo builds older than 2 days from every target dir, keeping
 # each unit's newest build and every build from the last 2 days: the pass
@@ -446,11 +449,12 @@ lint-llm *paths:
     llmlint {{paths}}
 
 # Files whose only inline ignore-directive occurrences are *examples* — placeholder
-# rule names in the docs, prompt template, ignore parser, and its tests — not real
+# rule names in the docs, prompt template, ignore parser, its tests and the
+# unknown-rule-ignore journeys (llmlint's and llmlint-test's) — not real
 # suppressions. llmlint *defines* the ignore-directive syntax, so check-ignores
 # can't tell an example from the real thing and flags them all. Keep this list
 # current as those examples move between files.
-ignore-scan-exclude := "README.md:src/AGENTS.md:tests/e2e/AGENTS.md:assets/default_template.md:scripts/setup-llmlint.sh:src/domain/ignore.rs:src/io/files.rs:src/commands/check_ignores.rs:src/errors.rs:src/domain/plan.rs:tests/e2e/main.rs"
+ignore-scan-exclude := "README.md:src/AGENTS.md:tests/e2e/AGENTS.md:assets/default_template.md:scripts/setup-llmlint.sh:src/domain/ignore.rs:src/io/files.rs:src/commands/check_ignores.rs:src/errors.rs:src/domain/plan.rs:tests/e2e/main.rs:tests/e2e/reading_other_rules.rs:llmlint-test/tests/e2e/journeys/commands.rs"
 
 # Deterministic llmlint config/ignore/version-bump validation. The exclude above is
 # applied via the LLMLINT_FILES_EXCLUDE env layer (issue #152: CLI > env > config;

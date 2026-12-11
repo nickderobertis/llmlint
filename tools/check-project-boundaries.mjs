@@ -20,7 +20,7 @@
 // Exit status: 0 (quiet) when every edge is allowed; 1 with each violation
 // printed; 2 on a usage error.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -39,21 +39,27 @@ const canon = (p) => {
 };
 const memberRel = (p) => rel(canon(root), canon(p));
 
+// Report and exit in one synchronous write: a console.error per line followed by
+// process.exit can lose every line after the first when stderr is a pipe
+// (seen on macOS), which would hide a violation from CI and the tests.
+function exitWith(code, lines) {
+  writeSync(2, lines.map((line) => `${line}\n`).join(""));
+  process.exit(code);
+}
+
 /** `[--root <existing dir>]`, nothing else; the default is the repository. */
 function parseRoot(argv, fallback) {
   if (argv.length === 0) return fallback;
   if (argv.length === 2 && argv[0] === "--root" && existsSync(argv[1]) && statSync(argv[1]).isDirectory()) {
     return resolve(argv[1]);
   }
-  console.error(`usage: bun ${process.argv[1]} [--root <existing directory>] (got: ${argv.join(" ") || "nothing"})`);
-  process.exit(2);
+  exitWith(2, [`usage: bun ${process.argv[1]} [--root <existing directory>] (got: ${argv.join(" ") || "nothing"})`]);
 }
 
 const root = parseRoot(process.argv.slice(2), resolve(join(import.meta.dir, "..")));
 
 function fail(lines) {
-  for (const line of lines) console.error(`project-boundaries: ${line}`);
-  process.exit(1);
+  exitWith(1, lines.map((line) => `project-boundaries: ${line}`));
 }
 
 function readJson(file) {

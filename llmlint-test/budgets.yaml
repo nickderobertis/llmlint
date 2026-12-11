@@ -1,0 +1,24 @@
+# llmlint-test's budget. Basis: an estimate. The git work a case needs, measured
+# with the git CLI on 2026-12-10: a shared clone plus detached checkout of this
+# repository took 0.13 s and a rename-detecting walk of 100 of its commits
+# 0.10 s, so ten cases come to about 3 to 5 s with process start and placement;
+# 15 s leaves room for a cold cache and a slower runner while still catching a
+# per-case cost growing past linear in history. The suite: ten non-merge commits
+# of llmlint's own history, from its first week to main's tip, on both sides of
+# the tests/AGENTS.md move (fcc5737).
+schema_version: 1
+budgets:
+  - id: llmlint-test-check-seconds
+    description: |
+      Wall-clock seconds `llmlint-test check` takes over a ten-case suite of
+      llmlint's own commits: validating each, opening its snapshot, following
+      moves back from HEAD, placing today's instruction files and configs and
+      applying the commit, with no model turn. Protects how long a rule author
+      waits to learn whether their suite still lines up with history before
+      any paid run, the step they repeat after every rebase.
+    measure: reported
+    command: ["./budgets/measure-check.sh"]
+    unit: seconds
+    direction: max
+    threshold: 15
+    timeout_seconds: 1800

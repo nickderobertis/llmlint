@@ -504,6 +504,53 @@ fn recording_only_settings_leave_the_digest_alone() {
     assert_ne!(digest(&mut fingerprint(&p)), base);
 }
 
+/// oneharness reports a `--config` it was given relative by that relative
+/// path, its `extends` parents too; `fingerprint --format json` still lists
+/// every file absolute, as the files resolution read.
+#[test]
+fn a_relative_harness_config_is_listed_by_its_absolute_path() {
+    let p = judge_project();
+    let out = fingerprint(&p)
+        .args([
+            "--oneharness-config",
+            "harness/named.toml",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let files = report["oneharness_config_files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no file list: {report}"));
+    assert_eq!(files.len(), 2, "named.toml and its parent: {report}");
+    for file in files {
+        let file = Path::new(file.as_str().expect("a path"));
+        assert!(file.is_absolute() && file.is_file(), "{report}");
+    }
+}
+
+#[test]
+fn the_unknown_rule_ignores_default_written_out_is_the_same_judge() {
+    let p = judge_project();
+    let base = digest(&mut fingerprint(&p));
+    let cfg = fs::read_to_string(p.path().join("llmlint.yml")).unwrap();
+    let with = |mode: &str| {
+        p.write(
+            "llmlint.yml",
+            &format!("unknown_rule_ignores: {mode}\n{cfg}"),
+        );
+        digest(&mut fingerprint(&p))
+    };
+    assert_eq!(with("error"), base, "`error` is the default, written out");
+    assert_ne!(
+        with("warn"),
+        base,
+        "`warn` judges stale ignores differently"
+    );
+}
+
 #[test]
 fn fingerprint_makes_no_judge_call() {
     let p = judge_project();
@@ -728,6 +775,20 @@ fn a_malformed_harness_configuration_report_fails_with_nothing_on_stdout() {
         assert!(
             msg.contains("did not report a configuration"),
             "{reply}: {msg}"
+        );
+    }
+    // A config file that is not an absolute path is refused, naming it, for
+    // both the digest and the JSON report that lists the files.
+    for format in ["human", "json"] {
+        let msg = failure(fingerprint(&p).args(["--format", format]).env(
+            "LLMLINT_MOCK_CONFIG_REPLY",
+            r#"{"config_files": ["environment", "harness/oneharness.toml"]}"#,
+        ));
+        assert!(
+            msg.contains(
+                "reported the config file \"harness/oneharness.toml\", which is not an absolute path"
+            ),
+            "{format}: {msg}"
         );
     }
     // A domain entry of the wrong shape is refused, naming the entry, rather

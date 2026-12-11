@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "llmlint-test case file",
+  "description": "Registered commits and what today's llmlint rules should say about each commit's own change.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "description": "The format's version; only 1 exists.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0,
+      "const": 1
+    },
+    "cases": {
+      "description": "The cases, each with a name unique across the suite.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Case"
+      },
+      "default": []
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version"
+  ],
+  "$defs": {
+    "Case": {
+      "description": "One registered commit and its expectations.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The case's name, unique across the suite (a case filter names it).",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "commit": {
+          "description": "The commit's full id.",
+          "type": "string",
+          "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
+        },
+        "base": {
+          "description": "The commit's only parent, as registered; `null` only for a root commit.\nA case whose commit's parents are not exactly this is refused. Always\nwritten: a case missing it is refused, never read as a root commit.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
+        },
+        "subject": {
+          "description": "The commit's subject line, as registered. Optional; used only to name a\nlikely counterpart when the commit has left the checkout's history.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "\\S"
+        },
+        "instructions": {
+          "description": "Additions to the settings' `instructions.map` and `instructions.ignore`\nfor this case alone.",
+          "$ref": "#/$defs/CaseInstructions"
+        },
+        "acknowledge": {
+          "description": "Warning keys accepted for this case alone.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:(instruction-not-placed|config-changed):((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*)|carried-not-placed:((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*|(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)[^\\n]*)|unknown-rule-ignore:((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*):([A-Za-z][A-Za-z0-9_]*))$"
+          }
+        },
+        "expect": {
+          "description": "What each rule should say about the commit's change.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Expectation"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "commit",
+        "base"
+      ]
+    },
+    "CaseInstructions": {
+      "description": "A case's additions to the instruction settings.",
+      "type": "object",
+      "properties": {
+        "map": {
+          "description": "Current file -> historical directory, over the settings' map.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^(?:(?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*)$": {
+              "type": "string",
+              "pattern": "^(?:(?:(?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*|\\.(?:/\\.?)*)?)$"
+            }
+          }
+        },
+        "ignore": {
+          "description": "Globs of current files never carried, beside the settings' globs.",
+          "type": "array",
+          "items": {
+            "description": "A glob over `/`-separated paths (`*`, `**`, `?`, `[...]`, `{a,b}`), refused when it does not compile.",
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Expectation": {
+      "description": "One expectation about one rule: `rule`, and exactly one of `result`, `relevant` and `rationale`.",
+      "oneOf": [
+        {
+          "description": "The rule was judged and passed or failed. A rule that was not judged\nfails this expectation.",
+          "type": "object",
+          "properties": {
+            "result": {
+              "$ref": "#/$defs/Verdict"
+            },
+            "rule": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z][A-Za-z0-9_]*)$"
+            }
+          },
+          "required": [
+            "rule",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Whether the rule was judged (passed or failed) at all.",
+          "type": "object",
+          "properties": {
+            "relevant": {
+              "type": "boolean"
+            },
+            "rule": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z][A-Za-z0-9_]*)$"
+            }
+          },
+          "required": [
+            "rule",
+            "relevant"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "What the rule's rationale should say, decided by a judge. Needs\nrationales on for the rule.",
+          "type": "object",
+          "properties": {
+            "rationale": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "rule": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z][A-Za-z0-9_]*)$"
+            }
+          },
+          "required": [
+            "rule",
+            "rationale"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Verdict": {
+      "description": "A rule's verdict.",
+      "oneOf": [
+        {
+          "description": "The rule held.",
+          "type": "string",
+          "const": "pass"
+        },
+        {
+          "description": "The rule was violated.",
+          "type": "string",
+          "const": "fail"
+        }
+      ]
+    }
+  }
+}

@@ -14,8 +14,9 @@
 #   5. ensures the pinned `actionlint` (the gate's workflow linter) via
 #      `just actionlint-tools` (prebuilt release, digest-verified),
 #   6. fetches dependencies, adds toolchain components, and installs the pinned
-#      bun + the locked Nx, the pinned shfmt + shellcheck and the locked bashcov
-#      via `just bootstrap`,
+#      bun + the locked Nx, the pinned shfmt + shellcheck, the locked bashcov
+#      and the released oneharness llmlint-test/oneharness-version pins (from
+#      PyPI; Python 3 is a prerequisite) via `just bootstrap`,
 #   7. records a setup stamp for the fast session check (scripts/setup-check.sh).
 #
 # Quiet on success apart from one closing line; a failed step stops setup with a

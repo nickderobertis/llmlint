@@ -12,3 +12,7 @@ publish = false
 [[test]]
 name = "live"
 path = "live.rs"
+
+[dependencies]
+serde_json = "1"
+tempfile = "3"

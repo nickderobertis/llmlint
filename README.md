@@ -307,6 +307,7 @@ unset.
 | `rationales` | `LLMLINT_RATIONALES` | `--rationales` / `--no-rationales` | bool |
 | `diff_base` | `LLMLINT_DIFF_BASE` | `--diff-base` | any git revision/range |
 | `max_prompt_chars` | `LLMLINT_MAX_PROMPT_CHARS` | `--max-prompt-chars` | ≥ 1; default 1,000,000 (see [Batching](#batching)) |
+| `unknown_rule_ignores` | `LLMLINT_UNKNOWN_RULE_IGNORES` | `--unknown-rule-ignores` (`lint`) | `error` (default) or `warn` (see [Ignore directives](#ignore-directives)) |
 | `history.enabled` | `LLMLINT_HISTORY_ENABLED` | `--no-history` (force off) | bool; supersedes the legacy `LLMLINT_NO_HISTORY=1` off-switch |
 | `history.max_runs` | `LLMLINT_HISTORY_MAX_RUNS` | — | ≥ 1 |
 | `history.dir` | `LLMLINT_HISTORY_DIR` | — | path |
@@ -623,6 +624,24 @@ reads true, but a custom `prompt_template` can omit the ignore guidance without
 changing behavior — llmlint enforces it either way. Because the prefix is
 reserved, a *linted* file that merely documents the feature must use real rule
 names or avoid the literal `llmlint: ignore[…]` form.
+
+**Judging code written under other rules.** `lint --unknown-rule-ignores warn`
+(or `unknown_rule_ignores: warn`, or `LLMLINT_UNKNOWN_RULE_IGNORES=warn`) relaxes
+only the unknown-rule check, for judging code whose directives name rules the
+loaded configs no longer declare, such as an old commit under today's rules (what
+[llmlint-test](llmlint-test/README.md) does). Such a directive then suppresses
+nothing and does not fail the run; it is named on stderr, and the `--format json`
+report lists it in its top-level `warnings` array (always present, empty when
+there is nothing to report):
+
+```json
+"warnings": [
+  {"kind": "unknown-rule-ignore", "path": "src/db.rs", "line": 12, "rule": "renamed_rule"}
+]
+```
+
+Every other structural problem still fails the run. `error`, the default, is the
+behavior above.
 
 This structural check is **deterministic and free** — no model call — so it is
 also exposed as its own command, [`llmlint check-ignores`](#commands--exit-codes).
@@ -1027,6 +1046,13 @@ A rule with no cross-file override has no `fields` entry; settings and agents ar
 each kept whole from the nearest-root config that set them, so they have a single
 source.
 
+`--sources` also adds `local_files`: every local file the load read, in load
+order. Each is `{"path", "kind"}` — `kind` is `config` or `plugin` — and a config
+adds `discovered` (whether llmlint found it by its directory), a plugin
+`referenced_by` (the config whose `plugins:` entry named it) and `reference` (that
+entry as written). A tool that needs the exact local files a run reads takes them
+from here rather than re-implementing discovery.
+
 ### Listing the rules that judge some paths
 
 `llmlint rules` answers "which rules will judge these paths?" before anything is
@@ -1210,7 +1236,11 @@ demoted below it). The JSON is declared once as `RulesDocument`
   `--rationales`/`--no-rationales`, `--max-prompt-chars` and `--cwd`; run with the
   same options and environment as a `lint`, it describes the judge that `lint`
   would run. It makes **no model call** — it only asks oneharness for its version
-  and its resolved configuration (`oneharness config`).
+  and its resolved configuration (`oneharness config`). `--format json` prints
+  `{"fingerprint": <digest>, "oneharness_config_files": [...]}` instead, the
+  second listing, as absolute paths, every oneharness config file that resolution
+  read: the named ones, the discovered `oneharness.toml`, and each `extends`
+  parent.
 
   The digest covers llmlint's own version; the effective merged configuration
   (after `LLMLINT_*` and flag overrides), with every remote plugin as the version
@@ -1254,6 +1284,17 @@ the rules that call selected, so a selected rule the reply leaves unanswered is 
 errored result naming it ("the judge returned no verdict for it"), and a rule the
 reply names that the call did not select is an errored result naming it and is
 never counted as passed — with `judges: N`, each of the N calls is held to it.
+
+## Testing your rules
+
+[llmlint-test](llmlint-test/README.md) pins a rule's verdicts to real
+history. Register a commit, say what each rule should say about its change
+(`result: fail`, `relevant: false`, or what the `rationale` should say), and
+`llmlint-test run` judges exactly that change under today's rules. It runs on
+a snapshot carrying today's `AGENTS.md` files and configs to where they
+belonged at that commit, so a reworded rule that stops catching what it caught
+fails a test. It first refuses a commit that a rebase moved, naming the likely
+counterpart.
 
 ## Development
 

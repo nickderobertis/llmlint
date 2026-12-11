@@ -1,0 +1,447 @@
+//! The llmlint under test, driven as a user drives it: its `--version`, its
+//! `config --sources` and `fingerprint --format json` in the user's checkout
+//! (what today's resolution reads), and `lint --diff` in each snapshot.
+//!
+//! What this reads is detected by what the binary supports, never by its
+//! version number, so a workspace-built llmlint passes before its release.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::{Error, Program, Result};
+use crate::names::{FileName, LlmlintVersion, NonBlank, RepoFile, RuleName};
+use crate::process;
+
+/// A path llmlint reports absolute: one it reports relative is a malformed
+/// report, never resolved against llmlint-test's own directory.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "PathBuf")]
+pub struct AbsPath(PathBuf);
+
+impl TryFrom<PathBuf> for AbsPath {
+    type Error = String;
+
+    fn try_from(path: PathBuf) -> std::result::Result<Self, String> {
+        if path.is_absolute() {
+            Ok(AbsPath(path))
+        } else {
+            Err(format!(
+                "it names {} by a relative path; llmlint reports its files absolute",
+                path.display()
+            ))
+        }
+    }
+}
+
+impl std::ops::Deref for AbsPath {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// What names a plugin in its `plugins:` list, as llmlint reports it: a
+/// local config's or plugin's absolute path, or a remote plugin's `url[@req]`
+/// key (which can only name a local file by its absolute path).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub enum Referrer {
+    /// A local file.
+    Local(AbsPath),
+    /// A remote plugin, by its key.
+    Remote(NonBlank),
+}
+
+impl TryFrom<String> for Referrer {
+    type Error = String;
+
+    fn try_from(text: String) -> std::result::Result<Self, String> {
+        const SCHEMES: [&str; 3] = ["http://", "https://", "file://"];
+        if SCHEMES.iter().any(|scheme| text.starts_with(scheme)) {
+            NonBlank::try_from(text).map(Referrer::Remote)
+        } else {
+            AbsPath::try_from(PathBuf::from(text)).map(Referrer::Local)
+        }
+    }
+}
+
+/// The llmlint the settings name, probed for what llmlint-test reads.
+#[derive(Debug, Clone)]
+pub struct Llmlint {
+    /// The binary as configured.
+    pub bin: NonBlank,
+    /// What `llmlint --version` printed.
+    pub version: LlmlintVersion,
+}
+
+/// One entry of `llmlint config --sources`'s `local_files`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LocalFile {
+    /// An llmlint config file.
+    Config {
+        /// Absolute path.
+        path: AbsPath,
+        /// Found by its directory, rather than named by `--config`.
+        discovered: bool,
+    },
+    /// A local file a config's `plugins:` entry loads.
+    Plugin {
+        /// Absolute path.
+        path: AbsPath,
+        /// What names it in its `plugins:` list.
+        referenced_by: Referrer,
+        /// The `plugins:` entry as written.
+        reference: NonBlank,
+    },
+}
+
+/// What today's llmlint resolution reads, from the user's checkout.
+#[derive(Debug, Clone, Default)]
+pub struct Today {
+    /// Every rule today's configs declare, with its own `rationale` setting.
+    pub rules: BTreeMap<RuleName, Option<bool>>,
+    /// The run's `rationales` setting after the config and environment layers.
+    pub rationales: Option<bool>,
+    /// Every local file the config load read.
+    pub local_files: Vec<LocalFile>,
+    /// The file names llmlint's nested discovery looks for.
+    pub config_names: Vec<FileName>,
+    /// The merged `oneharness.config` entries, as written.
+    pub oneharness_config: Vec<NonBlank>,
+    /// Every oneharness config file the judge run would read, absolute.
+    pub oneharness_files: Vec<AbsPath>,
+}
+
+/// A rule's outcome in llmlint's JSON report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LintOutcome {
+    /// Judged, and it held.
+    Pass,
+    /// Judged, and it was violated.
+    Fail,
+    /// No file it covers changed.
+    Skipped,
+    /// Every file it covers is ignored by an `ignore-file` directive.
+    Ignored,
+    /// Its judges ruled it not relevant to the change.
+    NotRelevant,
+}
+
+impl LintOutcome {
+    /// The word llmlint's report uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LintOutcome::Pass => "pass",
+            LintOutcome::Fail => "fail",
+            LintOutcome::Skipped => "skipped",
+            LintOutcome::Ignored => "ignored",
+            LintOutcome::NotRelevant => "not_relevant",
+        }
+    }
+}
+
+/// One rule's result in llmlint's JSON report.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RuleResult {
+    /// The rule.
+    pub name: RuleName,
+    /// What llmlint decided.
+    pub outcome: LintOutcome,
+    /// The representative rationale: for a multi-judge rule, llmlint's vote
+    /// takes one from a judge that gave one. A blank one is none.
+    #[serde(default, deserialize_with = "blank_as_none")]
+    pub rationale: Option<NonBlank>,
+}
+
+/// One entry of the report's `warnings` array.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind")]
+pub enum ReportWarning {
+    /// An inline ignore directive naming a rule no loaded config declares.
+    #[serde(rename = "unknown-rule-ignore")]
+    UnknownRuleIgnore {
+        /// The file, relative to the snapshot.
+        path: RepoFile,
+        /// The directive's line, counted from 1.
+        line: std::num::NonZeroU64,
+        /// The undeclared rule, as the directive writes it: llmlint warns
+        /// only of a well-formed rule name.
+        rule: RuleName,
+    },
+}
+
+/// llmlint's JSON report, as far as llmlint-test reads it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LintReport {
+    /// Every rule's result.
+    pub rules: Vec<RuleResult>,
+    /// Judge runs that failed.
+    pub errors: Vec<String>,
+    /// What the run noticed without failing.
+    pub warnings: Vec<ReportWarning>,
+}
+
+impl LintReport {
+    /// The exit code llmlint gives this report: 2 when a judge run failed,
+    /// else 1 when a rule failed, else 0.
+    fn exit_code(&self) -> i32 {
+        if !self.errors.is_empty() {
+            2
+        } else if self.rules.iter().any(|r| r.outcome == LintOutcome::Fail) {
+            1
+        } else {
+            0
+        }
+    }
+}
+
+/// The parts of `config --sources` llmlint-test reads. Both lists are
+/// required arrays: a missing key is an older llmlint (checked before this is
+/// read), and a `null` is a malformed report, never an empty list.
+#[derive(Debug, Deserialize)]
+struct ConfigSources {
+    local_files: Vec<LocalFile>,
+    config_names: Vec<FileName>,
+    config: MergedConfig,
+}
+
+#[derive(Debug, Deserialize)]
+struct MergedConfig {
+    rules: Vec<ConfigRule>,
+    #[serde(default)]
+    rationales: Option<bool>,
+    /// Always reported, its `config` list empty when no config names one; a
+    /// missing or `null` one is a malformed report.
+    oneharness: OneharnessSection,
+}
+
+#[derive(Debug, Deserialize)]
+struct ConfigRule {
+    name: RuleName,
+    #[serde(default)]
+    rationale: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OneharnessSection {
+    config: Vec<NonBlank>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Fingerprint {
+    oneharness_config_files: Option<Vec<AbsPath>>,
+}
+
+/// An optional text, with a blank one read as absent. llmlint passes its
+/// judge's rationale through verbatim, and a judge may answer with an empty
+/// one: that is no rationale, which a rationale expectation then reports as
+/// "llmlint gave no rationale" (journey
+/// `rationale_expectations_with_nothing_to_judge_or_a_failing_judge`), never
+/// a malformed report.
+fn blank_as_none<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<NonBlank>, D::Error> {
+    let text: Option<String> = Option::deserialize(deserializer)?;
+    Ok(text.and_then(|text| NonBlank::try_from(text).ok()))
+}
+
+impl RuleResult {
+    /// Whether the rule was judged: it passed or failed.
+    pub fn judged(&self) -> bool {
+        matches!(self.outcome, LintOutcome::Pass | LintOutcome::Fail)
+    }
+}
+
+fn command_line(args: &[&str]) -> String {
+    args.join(" ")
+}
+
+impl Llmlint {
+    /// Probe the llmlint `bin` names, from `cwd`: its version, and that `lint`
+    /// has `--unknown-rule-ignores`.
+    pub fn probe(bin: &NonBlank, cwd: &Path) -> Result<Llmlint> {
+        let failed = |command: &str, reason: String| Error::Llmlint {
+            command: command.to_string(),
+            cwd: cwd.to_path_buf(),
+            reason,
+        };
+        let out = process::run(Program::Llmlint, bin, &["--version"], cwd, &[])?;
+        if out.code != Some(0) {
+            return Err(failed("--version", out.stderr.trim().to_string()));
+        }
+        let version = LlmlintVersion::try_from(out.stdout.trim())
+            .map_err(|reason| failed("--version", reason))?;
+        let llmlint = Llmlint {
+            bin: bin.clone(),
+            version,
+        };
+        let help = process::run(Program::Llmlint, bin, &["lint", "--help"], cwd, &[])?;
+        if help.code != Some(0) {
+            return Err(failed("lint --help", help.stderr.trim().to_string()));
+        }
+        if !help.stdout.contains("--unknown-rule-ignores") {
+            return Err(llmlint.too_old(
+                "`lint --unknown-rule-ignores` and the JSON report's `warnings` array it adds",
+            ));
+        }
+        Ok(llmlint)
+    }
+
+    fn too_old(&self, missing: &str) -> Error {
+        Error::LlmlintTooOld {
+            version: self.version.clone(),
+            bin: self.bin.to_string(),
+            missing: missing.to_string(),
+        }
+    }
+
+    fn json(&self, args: &[&str], cwd: &Path) -> Result<std::result::Result<Value, String>> {
+        let out = process::run(Program::Llmlint, &self.bin, args, cwd, &[])?;
+        if out.code != Some(0) {
+            return Ok(Err(out.stderr.trim().to_string()));
+        }
+        Ok(serde_json::from_str(&out.stdout)
+            .map_err(|e| format!("its output is not JSON ({e}): {}", out.stdout.trim())))
+    }
+
+    /// What today's resolution reads, run in the user's checkout `root`.
+    pub fn today(&self, root: &Path) -> Result<Today> {
+        let args = ["config", "--sources"];
+        let malformed = |reason: String| Error::Llmlint {
+            command: command_line(&args),
+            cwd: root.to_path_buf(),
+            reason,
+        };
+        let config = self.json(&args, root)?.map_err(malformed)?;
+        if config.get("local_files").is_none() {
+            return Err(self.too_old("`config --sources`'s `local_files`"));
+        }
+        if config.get("config_names").is_none() {
+            return Err(self.too_old("`config --sources`'s `config_names`"));
+        }
+        let config: ConfigSources = serde_json::from_value(config)
+            .map_err(|e| malformed(format!("its output is malformed: {e}")))?;
+        let mut rules = BTreeMap::new();
+        for rule in config.config.rules {
+            if rules.insert(rule.name.clone(), rule.rationale).is_some() {
+                return Err(malformed(format!("it declares rule {:?} twice", rule.name)));
+            }
+        }
+
+        let args = ["fingerprint", "--format", "json"];
+        let fingerprint = self.json(&args, root)?;
+        let fingerprint = match fingerprint {
+            Ok(value) => value,
+            // clap's refusal of an option this llmlint does not have.
+            Err(reason) if reason.contains("unexpected argument '--format'") => {
+                return Err(self.too_old("`fingerprint --format json`"))
+            }
+            Err(reason) => {
+                return Err(Error::Llmlint {
+                    command: command_line(&args),
+                    cwd: root.to_path_buf(),
+                    reason,
+                })
+            }
+        };
+        let fingerprint: Fingerprint =
+            serde_json::from_value(fingerprint).map_err(|e| Error::Llmlint {
+                command: command_line(&args),
+                cwd: root.to_path_buf(),
+                reason: format!("its output is malformed: {e}"),
+            })?;
+        let Some(files) = fingerprint.oneharness_config_files else {
+            return Err(self.too_old("`fingerprint --format json`'s `oneharness_config_files`"));
+        };
+        Ok(Today {
+            rules,
+            rationales: config.config.rationales,
+            local_files: config.local_files,
+            config_names: config.config_names,
+            oneharness_config: config.config.oneharness.config,
+            oneharness_files: files,
+        })
+    }
+
+    /// `llmlint lint` over the commit's change in `snapshot`: the diff against
+    /// the snapshot's HEAD, named explicitly so a `diff_base` in today's configs
+    /// or `LLMLINT_DIFF_BASE` cannot move it, with today's configs discovered in
+    /// the tree. `Ok(Err(..))` is a failure of this one case.
+    pub fn lint(
+        &self,
+        snapshot: &Path,
+        extra: &[String],
+    ) -> Result<std::result::Result<LintReport, String>> {
+        let mut args: Vec<String> = [
+            "lint",
+            "--diff",
+            "--diff-base",
+            "HEAD",
+            "--format",
+            "json",
+            "--unknown-rule-ignores",
+            "warn",
+            "--no-history",
+            "--progress",
+            "never",
+            "--color",
+            "never",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        args.extend(extra.iter().cloned());
+        let out = process::run(Program::Llmlint, &self.bin, &args, snapshot, &[])?;
+        let exited = out
+            .code
+            .map_or("by a signal".to_string(), |c| format!("with {c}"));
+        let report: Value = match serde_json::from_str(&out.stdout) {
+            Ok(report) => report,
+            Err(_) => {
+                return Ok(Err(format!(
+                    "llmlint lint exited {exited} and printed no JSON report: {}",
+                    out.stderr.trim()
+                )))
+            }
+        };
+        if report.get("warnings").is_none() {
+            return Err(
+                self.too_old("the `lint --format json` report's top-level `warnings` array")
+            );
+        }
+        let report: LintReport = serde_json::from_value(report).map_err(|e| Error::Llmlint {
+            command: "lint".to_string(),
+            cwd: snapshot.to_path_buf(),
+            reason: format!("llmlint's report is malformed: {e}"),
+        })?;
+        let mut seen = std::collections::BTreeSet::new();
+        if let Some(twice) = report.rules.iter().find(|r| !seen.insert(&*r.name)) {
+            return Err(Error::Llmlint {
+                command: "lint".to_string(),
+                cwd: snapshot.to_path_buf(),
+                reason: format!(
+                    "llmlint's report is malformed: it gives rule {:?} more than one result",
+                    twice.name
+                ),
+            });
+        }
+        // A report counts only as the run's own result: one llmlint exits
+        // with, never one a failed or killed run left half-written.
+        let expected = report.exit_code();
+        if out.code != Some(expected) {
+            return Ok(Err(format!(
+                "llmlint lint exited {exited}, but its report calls for exit {expected}, so \
+                 the run did not complete: {}",
+                out.stderr.trim()
+            )));
+        }
+        Ok(Ok(report))
+    }
+}

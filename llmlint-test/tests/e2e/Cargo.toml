@@ -13,3 +13,16 @@ publish = false
 [[test]]
 name = "e2e"
 path = "main.rs"
+
+[dependencies]
+# The SDK, for the journeys holding it to the same results as the binary.
+llmlint-test = { path = "../.." }
+# Resolves a path as llmlint-test names it on Windows: `C:\...`, never `\\?\C:\...`.
+dunce = "1"
+serde_json = "1"
+tempfile = "3"
+
+# An llmlint lacking one capability, for the journeys that prove each is named.
+[[bin]]
+name = "fake-llmlint"
+path = "fake_llmlint.rs"

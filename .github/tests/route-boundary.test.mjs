@@ -67,3 +67,18 @@ test('deny audits a nested Cargo workspace when only its member project is affec
   assert.equal(routeWith(graph(nodes), '["ws-e2e"]', files).deny, 'ws');
   assert.equal(routeWith(graph(nodes), '["other"]', files).deny, '');
 });
+
+test('a workspace member inside a project tree belongs to that project, and one owned by none is refused', () => {
+  const nodes = {
+    ws: { data: { root: 'ws', targets: { 'supply-chain': {} } } },
+    other: project('other'),
+  };
+  const justfile = readFileSync(join(import.meta.dirname, '../../justfile'), 'utf8');
+  const files = { justfile, 'ws/Cargo.toml': '[workspace]\nmembers = [".", "helper"]\n' };
+  assert.equal(routeWith(graph(nodes), '["ws"]', files).deny, 'ws');
+  assert.equal(routeWith(graph(nodes), '["other"]', files).deny, '');
+  // The package rooted at ws/src owns ws/src alone, never its sibling helper.
+  const loose = { ...nodes, ws: { data: { root: 'ws/src', targets: { 'supply-chain': {} } } } };
+  const looseFiles = { justfile, 'ws/Cargo.toml': '[workspace]\nmembers = ["helper"]\n' };
+  assert.throws(() => routeWith(graph(loose), '["other"]', looseFiles), /Cargo workspace member ws\/helper \(ws\/Cargo.toml\) is no Nx project/);
+});

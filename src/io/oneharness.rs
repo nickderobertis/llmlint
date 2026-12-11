@@ -337,9 +337,16 @@ impl Client {
             "--format".into(),
             "json".into(),
         ];
+        // oneharness resolves a relative `--config` against its own working
+        // directory, this process's, and reports the files it read by the
+        // path it resolved, so a relative one comes back relative, its
+        // `extends` parents too. Made absolute against that same directory,
+        // each resolves to the same file and every reported path is absolute.
         for c in configs {
+            let c = std::path::absolute(c)
+                .map_err(|e| io_err(format!("resolving {}", c.display()), e))?;
             args.push("--config".into());
-            args.push(c.as_os_str().to_os_string());
+            args.push(c.into_os_string());
         }
         let output = match Command::new(&self.bin)
             .args(&args)
@@ -753,6 +760,11 @@ fn fallback_chain_error(report: &Report, harness: &str) -> Error {
 /// sealed run swapped for its cleared variant. The selected `domain` itself is an
 /// ordinary setting.
 pub const DOMAIN_ENTRIES: [&str; 2] = ["domains", "domain_replacements"];
+
+/// The `config_files` entry `oneharness config` lists for its `ONEHARNESS_*`
+/// environment overrides, which are no file. The mock harness lists it from
+/// here, and the real-oneharness tier holds the released oneharness to it.
+pub const ENVIRONMENT_ENTRY: &str = "environment";
 
 /// Why `report` is not a `oneharness config` report, if it is not one: it must
 /// be an object with a `config_files` list of strings, the [`DOMAIN_ENTRIES`]

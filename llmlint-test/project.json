@@ -19,19 +19,32 @@
     "format": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test -- --check"
+        "commands": [
+          "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test -p llmlint-test-budgets -- --check",
+          "bash tools/shell/shell.sh format llmlint-test/budgets/*.sh"
+        ],
+        "parallel": false
       },
       "configurations": {
         "write": {
-          "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test"
+          "commands": [
+            "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test -p llmlint-test-budgets",
+            "bash tools/shell/shell.sh format --write llmlint-test/budgets/*.sh"
+          ]
         }
       }
     },
     "lint": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test --all-targets --locked -- -D warnings"
-      }
+        "commands": [
+          "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test --all-targets --locked -- -D warnings",
+          "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test-budgets --all-targets --locked --ignore-rust-version -- -D warnings",
+          "bash tools/shell/shell.sh lint llmlint-test/budgets/*.sh"
+        ],
+        "parallel": false
+      },
+      "//": "The budget measurer (llmlint-test-budgets) builds with --ignore-rust-version: onebudgetspec-core declares rust-version 1.97 but compiles on the pinned 1.96.0; drop the flag when rust-toolchain.toml reaches 1.97. It applies to that crate alone."
     },
     "build": {
       "executor": "nx:run-commands",
@@ -45,10 +58,16 @@
       "//": "Produces target/debug/llmlint-test (the clone's shared target dir, .cargo/config.toml), the binary its e2e and live suites spawn."
     },
     "test": {
+      "inputs": [
+        "default",
+        "{workspaceRoot}/assets/llmlint.schema.json",
+        "{projectRoot}/tests/live/live.rs"
+      ],
       "executor": "nx:run-commands",
       "options": {
         "command": "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test --locked"
-      }
+      },
+      "//": "Reads llmlint's published config schema (assets/llmlint.schema.json): a unit test holds llmlint-test's rule-name grammar to the one llmlint owns, so an edit there re-runs it. It reads the live tier's live.rs too, to hold the setting variables it writes to the settings."
     },
     "doc": {
       "executor": "nx:run-commands",
@@ -61,10 +80,11 @@
     },
     "budgets": {
       "executor": "nx:run-commands",
+      "parallelism": false,
       "options": {
         "command": "[ ! -f llmlint-test/budgets.yaml ] || onebudgetspec check llmlint-test/budgets.yaml --exclude-label host"
       },
-      "//": "This package's deterministic budgets, once llmlint-test/budgets.yaml exists (the package task adds it); until then there is nothing to check. An empty budget list passes."
+      "//": "This package's budgets (llmlint-test/budgets.yaml). Runs alone (parallelism false): llmlint-test-check-seconds is wall-clock time, which any target scheduled beside it would inflate. tools/tests/exclusive-targets.test.mjs holds the setting."
     },
     "supply-chain": {
       "inputs": ["default", "{workspaceRoot}/deny.toml"],

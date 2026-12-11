@@ -304,6 +304,17 @@ pub struct LintArgs {
     /// without tripping on them.
     #[arg(long = "no-ignore-check", action = clap::ArgAction::SetTrue)]
     pub no_ignore_check: bool,
+
+    /// What to do with an inline ignore directive naming a rule no loaded
+    /// config declares: `error` (the default) refuses the run (exit 2), so a
+    /// typo never silently ignores nothing; `warn` goes on, the directive
+    /// suppressing nothing, and lists it in the JSON report's `warnings` array
+    /// (`{"kind": "unknown-rule-ignore", "path", "line", "rule"}`) and, for the
+    /// human report, on stderr. For judging code written under other rules,
+    /// such as an old commit. Overrides `LLMLINT_UNKNOWN_RULE_IGNORES` and the
+    /// config `unknown_rule_ignores`.
+    #[arg(long = "unknown-rule-ignores", value_name = "MODE", value_parser = str::parse::<crate::domain::ignore::UnknownRules>)]
+    pub unknown_rule_ignores: Option<crate::domain::ignore::UnknownRules>,
 }
 
 impl LintArgs {
@@ -444,7 +455,9 @@ mod tests {
         let mut argv: Vec<String> = Vec::new();
         for arg in fingerprint.get_arguments() {
             let Some(long) = arg.get_long() else { continue };
-            if long == "help" {
+            // `--format` shapes fingerprint's own output and selects no judge, so
+            // it has no `lint` meaning to keep in step with.
+            if long == "help" || long == "format" {
                 continue;
             }
             argv.push(format!("--{long}"));
@@ -748,6 +761,15 @@ pub struct FingerprintArgs {
     /// Directory to lint from (config discovery + the harness cwd). Default: cwd.
     #[arg(long = "cwd", value_name = "DIR")]
     pub cwd: Option<PathBuf>,
+
+    /// Output format. `human` (the default) prints the digest alone, one line of
+    /// 64 lowercase hex. `json` prints `{"fingerprint": <digest>,
+    /// "oneharness_config_files": [...]}`, adding every oneharness config file the
+    /// judge run would read as `oneharness config` resolves them (named, discovered
+    /// and `extends` parents, absolute), so a tool can find them without
+    /// re-implementing oneharness's discovery.
+    #[arg(long = "format", value_enum, default_value_t = OutputFormat::Human)]
+    pub format: OutputFormat,
 }
 
 impl FingerprintArgs {
@@ -780,7 +802,11 @@ pub struct ConfigArgs {
     /// file (or plugin URL) it comes from — the path to edit it (a rule also
     /// names any field an `override` pulled from elsewhere). This is the way to
     /// discover where to change something; for one item, `llmlint where <path>`
-    /// is more direct.
+    /// is more direct. Adds a `local_files` list too: every local file the load
+    /// read — each config (with whether it was discovered by its directory) and
+    /// each local `plugins:` file (with the config that named it and the entry
+    /// as written) — and a `config_names` list, the file names nested discovery
+    /// looks for.
     #[arg(long = "sources")]
     pub sources: bool,
 
