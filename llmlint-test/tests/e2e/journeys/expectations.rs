@@ -109,6 +109,56 @@ fn every_rationale_expectation_of_a_case_is_decided_in_one_judge_call() {
 }
 
 #[test]
+fn the_judge_settings_choose_the_rationale_judges_harness_and_model() {
+    let s = with_cases("      - { rule: r, rationale: \"says b is too long\" }\n");
+    s.verdicts(
+        r#"{"r": {"holds": true, "rationale": "b is too long"},
+            "e1": {"reason": "it does", "met": true}}"#,
+    );
+    let dump = s.base().join("judge-args.txt");
+    let dump_env = [("LLMLINT_MOCK_DUMP_ARGS", dump.to_str().unwrap())];
+    // The last oneharness call of a run is the rationale judge's.
+    let judge_args = |settings: &str| {
+        s.write("llmlint-test.yaml", settings);
+        let (code, report) = s.json_env(&["run"], &dump_env);
+        assert_eq!(code, 0, "{report:#}");
+        let args: Vec<String> = std::fs::read_to_string(&dump)
+            .expect("the judge's arguments")
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert!(
+            args.iter().any(|a| a == "## e1"),
+            "the rationale judge's call: {args:?}"
+        );
+        args
+    };
+    let after = |args: &[String], flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .map(|i| args[i + 1].clone())
+    };
+
+    // By default the judge runs on claude-code, and the harness picks the model.
+    let args = judge_args("judge: {}\n");
+    assert_eq!(
+        after(&args, "--harness").as_deref(),
+        Some("claude-code"),
+        "{args:?}"
+    );
+    assert_eq!(after(&args, "--model"), None, "{args:?}");
+
+    // A null harness lets oneharness choose; a model reaches the judge.
+    let args = judge_args("judge:\n  harness: null\n  model: judge-model\n");
+    assert_eq!(after(&args, "--harness"), None, "{args:?}");
+    assert_eq!(
+        after(&args, "--model").as_deref(),
+        Some("judge-model"),
+        "{args:?}"
+    );
+}
+
+#[test]
 fn a_rationale_expectation_with_rationales_off_is_refused_before_any_model_turn() {
     let s = with_cases("      - { rule: r, rationale: \"says b is too long\" }\n");
     s.write(

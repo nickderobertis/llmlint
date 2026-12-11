@@ -1017,3 +1017,61 @@ fn a_rules_file_another_rules_file_loads_goes_where_its_loader_went() {
         "{case:#}"
     );
 }
+
+/// `instructions.names` decides which files are instruction files: one with a
+/// custom name is discovered today, follows its directory's rename back, and
+/// replaces the historical ones of that name, while a default-named file is
+/// then neither carried nor removed. With the default names, the reverse.
+#[test]
+fn custom_instruction_names_decide_discovery_cleanup_and_placement() {
+    let s = Sandbox::new();
+    s.write("llmlint.yml", ROOT_CONFIG)
+        .write("AGENTS.md", "Agents, as they were.\n")
+        .write("docs/GUIDE.md", "Guide, as it was.\n")
+        .write("old/GUIDE.md", "An old guide.\n")
+        .write("src/lib.rs", "fn a() {}\n");
+    s.commit("chore: start");
+    s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
+    let commit = s.commit("feat: add b");
+    s.git(&["mv", "docs", "handbook"]);
+    s.git(&["rm", "-q", "old/GUIDE.md"]);
+    s.commit("refactor: docs/ is handbook/, without the old guide");
+    s.write("handbook/GUIDE.md", "Guide, today.\n")
+        .write("AGENTS.md", "Agents, today.\n");
+    s.commit("docs: today's guide");
+    s.cases(&case_yaml(
+        &s,
+        "add-b",
+        &commit,
+        "    expect:\n      - { rule: r, result: pass }\n",
+    ));
+    s.verdicts(r#"{"r": true}"#);
+
+    s.write("llmlint-test.yaml", "instructions:\n  names: [GUIDE.md]\n");
+    let (case, tree) = run(&s, "add-b");
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
+    assert_eq!(
+        placed_at(&case, "handbook/GUIDE.md").as_deref(),
+        Some("docs/GUIDE.md"),
+        "{case:#}"
+    );
+    assert!(placed_at(&case, "AGENTS.md").is_none(), "{case:#}");
+    assert_eq!(tree["docs/GUIDE.md"], "Guide, today.\n", "{tree:#}");
+    assert!(tree.get("old/GUIDE.md").is_none(), "{tree:#}");
+    assert!(tree.get("handbook/GUIDE.md").is_none(), "{tree:#}");
+    assert_eq!(tree["AGENTS.md"], "Agents, as they were.\n", "{tree:#}");
+
+    s.remove("llmlint-test.yaml");
+    s.clear_logs();
+    let (case, tree) = run(&s, "add-b");
+    assert!(warning_keys(&case).is_empty(), "{case:#}");
+    assert_eq!(
+        placed_at(&case, "AGENTS.md").as_deref(),
+        Some("AGENTS.md"),
+        "{case:#}"
+    );
+    assert!(placed_at(&case, "handbook/GUIDE.md").is_none(), "{case:#}");
+    assert_eq!(tree["AGENTS.md"], "Agents, today.\n", "{tree:#}");
+    assert_eq!(tree["docs/GUIDE.md"], "Guide, as it was.\n", "{tree:#}");
+    assert_eq!(tree["old/GUIDE.md"], "An old guide.\n", "{tree:#}");
+}
