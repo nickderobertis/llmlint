@@ -78,23 +78,39 @@ fn check_and_run_leave_the_checkout_untouched_and_temp_storage_empty() {
         .write("untracked.rs", "fn u() {}\n")
         .write(".gitignore", "ignored.log\n")
         .write("ignored.log", "log\n");
-    s.verdicts(r#"{"r": true}"#);
 
     let before = state(&s);
-    for command in ["check", "run"] {
-        let (code, report) = s.json(&[command]);
-        assert_eq!(code, 0, "{command}: {report:#}");
+    // A check, then runs that pass, fail (llmlint says the rule fails) and
+    // error (llmlint's judge answers garbage).
+    let endings: [(&str, &str, &[(&str, &str)], i32, &str); 4] = [
+        ("check", r#"{"r": true}"#, &[], 0, "ready"),
+        ("run", r#"{"r": true}"#, &[], 0, "passed"),
+        ("run", r#"{"r": false}"#, &[], 1, "failed"),
+        (
+            "run",
+            r#"{"r": true}"#,
+            &[("LLMLINT_MOCK_GARBAGE", "1")],
+            1,
+            "errored",
+        ),
+    ];
+    for (command, verdicts, env, want, status) in endings {
+        s.verdicts(verdicts);
+        let (code, report) = s.json_env(&[command], env);
+        let ending = format!("{command} {verdicts} {env:?}");
+        assert_eq!(code, want, "{ending}: {report:#}");
+        assert_eq!(case(&report, "add-b")["status"], status, "{ending}");
         let after = state(&s);
         for (key, value) in &before {
-            assert_eq!(after.get(key), Some(value), "{command} changed {key}");
+            assert_eq!(after.get(key), Some(value), "{ending} changed {key}");
         }
-        assert_eq!(after.len(), before.len(), "{command} added a file");
+        assert_eq!(after.len(), before.len(), "{ending} added a file");
         let left: Vec<_> = std::fs::read_dir(s.tmp())
             .unwrap()
             .flatten()
             .map(|e| e.path())
             .collect();
-        assert!(left.is_empty(), "{command} left {left:?} in TMPDIR");
+        assert!(left.is_empty(), "{ending} left {left:?} in TMPDIR");
     }
     // The run judged the uncommitted AGENTS.md, from the working tree.
     assert_eq!(
