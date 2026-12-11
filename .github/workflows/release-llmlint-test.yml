@@ -94,8 +94,8 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: ${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.ext }}
-      # The bundle ships beside the archive so llmlint-test/install.sh can
-      # verify a mirror's download offline, as scripts/install.sh does.
+      # The bundle ships beside the archive so scripts/install.sh --package
+      # llmlint-test can verify a mirror's download offline.
       - name: Publish attestation bundle to the release
         shell: bash
         env:
@@ -166,7 +166,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
-  # llmlint-test/install.sh's exact verifier commands against a just-published
+  # scripts/install.sh's exact verifier commands against a just-published
   # archive and its bundle, so a flag or identity drift reddens the release
   # instead of dropping installs to the checksum root.
   verify-attestation:

@@ -21,7 +21,8 @@ git_tag_name = "llmlint-test-v{{ version }}"
 git_release_name = "llmlint-test-v{{ version }}"
 # Never the repository's latest release: llmlint's scripts/install.sh installs
 # whatever `releases/latest` names, and copies of it already in use cannot be
-# changed. llmlint-test/install.sh finds the newest llmlint-test-v* itself.
+# changed. scripts/install.sh --package llmlint-test finds the newest
+# llmlint-test-v* itself.
 git_release_latest = false
 # Not `release-plz-`: the auto-merge step, `.github/scripts/ci-gate.sh` and
 # `.github/macos-policy.mjs` read that prefix as llmlint's own release PR, which

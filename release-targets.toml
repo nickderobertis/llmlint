@@ -68,7 +68,7 @@ manifest = "llmlint-test/pyproject.toml"
 #     matrix) are download artifacts for `scripts/install.sh`, not a name a
 #     dependent resolves from a registry; so are llmlint-test's
 #     `llmlint-test-v<version>-<target>` archives and companions
-#     (release-llmlint-test.yml), downloaded by `llmlint-test/install.sh`;
+#     (release-llmlint-test.yml), downloaded by `scripts/install.sh --package llmlint-test`;
 #   * this repository publishes nothing to npm.
 #
 # No `[[retired]]` entry: this repository has never published an artifact it does

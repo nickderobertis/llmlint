@@ -31,11 +31,11 @@ llmlint-test's own judge uses for `rationale` expectations. Pick one route:
 - **release archive**: download `llmlint-test-v<version>-<target>.tar.gz`
   (`.zip` on Windows) from a
   [`llmlint-test-v*` release](https://github.com/nickderobertis/llmlint/releases),
-  or let the install script pick the newest one, check it and put it on your
+  or let llmlint's install script pick the newest one, check it and put it on your
   PATH:
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/nickderobertis/llmlint/main/llmlint-test/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/nickderobertis/llmlint/main/scripts/install.sh | sh -s -- --package llmlint-test
   ```
 
   It verifies the archive against its Sigstore bundle (with `cosign`,

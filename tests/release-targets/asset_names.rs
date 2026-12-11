@@ -1,12 +1,12 @@
 //! Drift gate between the release assets `.github/workflows/release.yml`
 //! publishes and the ones `scripts/install.sh` downloads, and between
-//! `release-llmlint-test.yml`'s and `llmlint-test/install.sh`'s. An installer
-//! builds each name itself (it runs on a user's machine, with nothing of the
+//! `release-llmlint-test.yml`'s and the ones it downloads with `--package
+//! llmlint-test`. The installer builds each name itself (it runs on a user's machine, with nothing of the
 //! release workflow to read), so this holds the two to each other: for every
 //! released target, the archive, its `.sha256` and its Sigstore bundle the
 //! installer asks for are exactly the ones the release publishes, and a host
-//! of no released target is refused. llmlint-test's installer also restates
-//! its tag prefix and signing workflow, held here to release-plz's tag and the
+//! of no released target is refused. The installer also restates
+//! llmlint-test's tag prefix and signing workflow, held here to release-plz's tag and the
 //! workflow that attests.
 //!
 //! The release side is read from the workflow and the scripts it runs, with the
@@ -194,17 +194,16 @@ fn host_of(target: &str) -> (&'static str, &'static str) {
 
 /// What the real install.sh downloads on a host reporting `os`/`arch`.
 fn downloaded(os: &str, arch: &str) -> Assets {
-    let (out, assets) = fetched_by("scripts/install.sh", &[("LLMLINT_VERSION", TAG)], os, arch);
+    let (out, assets) = fetched_by(&[("LLMLINT_VERSION", TAG)], os, arch);
     // The stand-in archive cannot match its stand-in checksum, so the run stops
     // there, having asked for all three.
     assert_eq!(out.status.code(), Some(1), "{os}/{arch}: {out:?}");
     assets.unwrap_or_else(|| panic!("{os}/{arch}: install.sh fetched nothing: {out:?}"))
 }
 
-/// Run the installer at `script` on a host reporting `os`/`arch`, with `env`:
-/// its output, and the assets it asked for, if any.
+/// Run scripts/install.sh on a host reporting `os`/`arch`, with `env`: its
+/// output, and the assets it asked for, if any.
 fn fetched_by(
-    script: &str,
     env: &[(&str, &str)],
     os: &str,
     arch: &str,
@@ -212,16 +211,7 @@ fn fetched_by(
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     fs::create_dir_all(&bin).unwrap();
-    for tool in [
-        "mktemp",
-        "rm",
-        "awk",
-        "sha256sum",
-        "basename",
-        "mkdir",
-        "tr",
-        "expr",
-    ] {
+    for tool in ["mktemp", "rm", "awk", "sha256sum", "basename", "mkdir"] {
         if let Some(real) = on_path(tool) {
             std::os::unix::fs::symlink(real, bin.join(tool)).unwrap();
         }
@@ -240,14 +230,12 @@ fn fetched_by(
         ),
     );
     write_exe(&bin.join("cosign"), "#!/bin/sh\nexit 1\n");
-    write_exe(&bin.join("sysctl"), "#!/bin/sh\necho 0\n");
     let mut cmd = Command::new("/bin/sh");
-    cmd.arg(repo_root().join(script))
+    cmd.arg(repo_root().join("scripts/install.sh"))
         .env_clear()
         .env("PATH", &bin)
         .env("HOME", dir.path())
-        .env("LLMLINT_INSTALL_DIR", dir.path().join("installed"))
-        .env("LLMLINT_TEST_INSTALL_DIR", dir.path().join("installed"));
+        .env("LLMLINT_INSTALL_DIR", dir.path().join("installed"));
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -398,13 +386,15 @@ fn published_llmlint_test() -> BTreeMap<String, Assets> {
     out
 }
 
-/// A `NAME="value"` assignment in an installer.
-fn assigned(script: &str, name: &str) -> String {
+/// A `NAME="value"` assignment in the installer's `package)` arm.
+fn assigned(script: &str, package: &str, name: &str) -> String {
     script
         .lines()
-        .find_map(|l| l.strip_prefix(&format!("{name}=\"")))
+        .skip_while(|l| l.trim() != format!("{package})"))
+        .take_while(|l| l.trim() != ";;")
+        .find_map(|l| l.trim().strip_prefix(&format!("{name}=\"")))
         .and_then(|v| v.strip_suffix('"'))
-        .unwrap_or_else(|| panic!("the installer assigns {name}"))
+        .unwrap_or_else(|| panic!("the installer assigns {name} for {package}"))
         .to_string()
 }
 
@@ -419,8 +409,10 @@ fn llmlint_test_install_sh_downloads_exactly_what_its_release_publishes_for_ever
     for (target, assets) in &releases {
         let (os, arch) = host_of(target);
         let (out, fetched) = fetched_by(
-            "llmlint-test/install.sh",
-            &[("LLMLINT_TEST_VERSION", TEST_TAG)],
+            &[
+                ("LLMLINT_PACKAGE", "llmlint-test"),
+                ("LLMLINT_VERSION", TEST_TAG),
+            ],
             os,
             arch,
         );
@@ -428,7 +420,7 @@ fn llmlint_test_install_sh_downloads_exactly_what_its_release_publishes_for_ever
         assert_eq!(
             fetched.as_ref(),
             Some(assets),
-            "{target}: llmlint-test/install.sh's downloads differ from what \
+            "{target}: install.sh --package llmlint-test's downloads differ from what \
              release-llmlint-test.yml publishes: {out:?}"
         );
     }
@@ -439,8 +431,10 @@ fn llmlint_test_install_sh_downloads_exactly_what_its_release_publishes_for_ever
         ("FreeBSD", "amd64"),
     ] {
         let (out, fetched) = fetched_by(
-            "llmlint-test/install.sh",
-            &[("LLMLINT_TEST_VERSION", TEST_TAG)],
+            &[
+                ("LLMLINT_PACKAGE", "llmlint-test"),
+                ("LLMLINT_VERSION", TEST_TAG),
+            ],
             os,
             arch,
         );
@@ -450,7 +444,7 @@ fn llmlint_test_install_sh_downloads_exactly_what_its_release_publishes_for_ever
 
     // The tag prefix is release-plz's tag for llmlint-test, and the signing
     // identity the workflow file that attests the archives.
-    let script = read("llmlint-test/install.sh");
+    let script = read("scripts/install.sh");
     let plz: toml::Value = toml::from_str(&read("llmlint-test/release-plz.toml")).unwrap();
     // Its workspace's tag (llmlint-test is the one package it releases).
     let tag_name = plz["workspace"]
@@ -458,11 +452,14 @@ fn llmlint_test_install_sh_downloads_exactly_what_its_release_publishes_for_ever
         .and_then(toml::Value::as_str)
         .expect("llmlint-test/release-plz.toml names llmlint-test's tag");
     assert_eq!(
-        format!("{}{{{{ version }}}}", assigned(&script, "TAG_PREFIX")),
+        format!(
+            "{}{{{{ version }}}}",
+            assigned(&script, "llmlint-test", "TAG_PREFIX")
+        ),
         tag_name,
         "install.sh's TAG_PREFIX is release-plz's tag for llmlint-test"
     );
-    let identity = assigned(&script, "PROVENANCE_IDENTITY_RE");
+    let identity = assigned(&script, "llmlint-test", "PROVENANCE_IDENTITY_RE");
     let workflow = identity
         .strip_prefix("^https://github.com/${REPO}/\\\\.github/workflows/")
         .and_then(|w| w.strip_suffix('@'))

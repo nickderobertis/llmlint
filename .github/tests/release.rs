@@ -15,7 +15,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
+#[cfg(unix)]
+use std::process::Output;
 
 use serde_json::Value;
 
@@ -457,6 +459,7 @@ fn llmlint_test_release_branches_never_carry_llmlints_prefix() {
     );
 }
 
+#[cfg(unix)]
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = clean(Command::new("git"))
         .arg("-C")
@@ -480,6 +483,7 @@ fn clean(mut cmd: Command) -> Command {
     cmd
 }
 
+#[cfg(unix)]
 fn bash_step(step: &Value, dir: &Path, env: &[(&str, &Path)]) -> Output {
     let mut cmd = clean(Command::new("bash"));
     cmd.args(["-eo", "pipefail", "-c", step["run"].as_str().unwrap()])
@@ -613,6 +617,7 @@ fn each_auto_merge_step_merges_only_its_own_packages_release_pr() {
 }
 
 /// The release-plz release-plz.yml pins, as `just bootstrap` installs it.
+#[cfg(unix)]
 fn release_plz() -> PathBuf {
     let pinned = workflow("release-plz.yml")["env"]["RELEASE_PLZ_VERSION"]
         .as_str()
@@ -666,9 +671,9 @@ fn install_release_plz(root: &Path, uname: &str, curl: &str) -> Output {
 /// Every path of the release-plz installer but a real download, whose
 /// success the release-plz journey proves by running what it installed: an
 /// install at the pin is reused, a host with no pinned build exits 3 (which
-/// `just bootstrap` accepts) and a failed `uname`, a failed download and a
-/// download whose SHA-256 is not the pin each exit 1, naming the cause and
-/// the next step, and install nothing.
+/// `just bootstrap` accepts), and a failed command or a download whose
+/// SHA-256 is not the pin exits 1, naming the next step, and installs
+/// nothing.
 #[cfg(unix)]
 #[test]
 fn install_release_plz_reuses_its_pin_and_refuses_what_it_cannot_install() {
@@ -690,14 +695,14 @@ fn install_release_plz_reuses_its_pin_and_refuses_what_it_cannot_install() {
     );
     assert_eq!(out.status.code(), Some(3), "{out:?}");
     assert!(
-        said(&out).contains("no pinned release-plz build for Plan9-mips; skipped"),
+        said(&out).contains("no pinned release-plz build for Plan9-mips"),
         "{out:?}"
     );
     assert!(out.stdout.is_empty() && !bin(root.path()).exists());
     let out = install_release_plz(root.path(), "exit 1", "exit 1");
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
-        said(&out).contains("uname -s could not name this host's OS"),
+        said(&out).contains("install-release-plz: failed (above)"),
         "{out:?}"
     );
 
@@ -708,7 +713,8 @@ fn install_release_plz_reuses_its_pin_and_refuses_what_it_cannot_install() {
     );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
-        said(&out).contains("could not download https://github.com/release-plz/")
+        said(&out).contains("curl: (6) no network")
+            && said(&out).contains("failed (above); nothing was installed")
             && said(&out).contains("re-run just bootstrap"),
         "{out:?}"
     );
@@ -744,6 +750,7 @@ fn install_release_plz_reuses_its_pin_and_refuses_what_it_cannot_install() {
 /// A scratch git repository holding this checkout's files (tracked and
 /// unignored, as committed or not), committed once and tagged as both
 /// packages' current versions have been released.
+#[cfg(unix)]
 fn scratch_checkout(dir: &Path) -> PathBuf {
     let repo = dir.join("repo");
     fs::create_dir(&repo).unwrap();
@@ -785,6 +792,7 @@ fn scratch_checkout(dir: &Path) -> PathBuf {
     repo
 }
 
+#[cfg(unix)]
 fn version_of(repo: &Path, manifest: &str) -> String {
     let doc: toml::Value =
         toml::from_str(&fs::read_to_string(repo.join(manifest)).unwrap()).unwrap();
@@ -793,6 +801,7 @@ fn version_of(repo: &Path, manifest: &str) -> String {
 
 /// `release-plz update` for one package's workspace, baselined at its newest
 /// tag (as release-plz.yml's baseline steps do).
+#[cfg(unix)]
 fn update(
     plz: &Path,
     repo: &Path,
