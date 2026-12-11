@@ -145,6 +145,7 @@ pub fn run_suite(
     let llmlint = Llmlint::probe(&ctx.settings.llmlint.bin, &repo.root)?;
     let today = llmlint.today(&repo.root)?;
     let carry = carry::resolve(&repo.root, &ctx.settings.instructions.names, &today)?;
+    prefetch_history(&repo, &loaded, ctx.settings.max_parallel);
     let shared = Shared {
         ctx,
         repo,
@@ -182,6 +183,28 @@ pub fn run_suite(
         setup_seconds,
         started.elapsed().as_secs_f64(),
     ))
+}
+
+/// Read, in parallel, the changes of every first-parent commit any case
+/// follows moves through (HEAD back to its commit), so the cases share them.
+/// A case whose commit does not hold is skipped: its validation reports it.
+fn prefetch_history(repo: &Repo, loaded: &[Loaded], workers: usize) {
+    let mut seen = BTreeSet::new();
+    let mut walk: Vec<Commit> = Vec::new();
+    for case in loaded {
+        let Ok(Some(commit)) = repo.commit(&case.case.commit) else {
+            continue;
+        };
+        if !repo.is_ancestor(&commit.id, &repo.head.id).unwrap_or(false) {
+            continue;
+        }
+        for step in repo.first_parents_since(&commit.id).unwrap_or_default() {
+            if seen.insert(step.id.0.clone()) {
+                walk.push(step);
+            }
+        }
+    }
+    repo.prefetch_changes(&walk, workers);
 }
 
 /// The instruction settings for one case: the settings', with the case's

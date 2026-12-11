@@ -171,8 +171,9 @@ pub struct SuiteReport {
     pub summary: Summary,
     /// Every selected case, in suite order.
     pub cases: Vec<CaseReport>,
-    /// Seconds before any case: settings, cases, llmlint's resolution and
-    /// what today's configs carry.
+    /// Seconds before any case: settings, cases, llmlint's resolution, what
+    /// today's configs carry, and reading the history the cases follow moves
+    /// through.
     pub setup_seconds: f64,
     /// Seconds for the whole command.
     pub seconds: f64,

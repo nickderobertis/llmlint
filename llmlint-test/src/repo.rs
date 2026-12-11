@@ -162,6 +162,25 @@ impl Repo {
         self.changes(commit.parents.first(), &commit.id)
     }
 
+    /// Read each of `commits`' changes against its first parent into the
+    /// cache, `workers` at a time, so cases following moves through the same
+    /// history read each commit once between them. A failed read is left for
+    /// the case that needs it to report.
+    pub fn prefetch_changes(&self, commits: &[Commit], workers: usize) {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..workers.clamp(1, commits.len().max(1)) {
+                scope.spawn(|| {
+                    while let Some(commit) =
+                        commits.get(next.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+                    {
+                        let _ = self.commit_changes(commit);
+                    }
+                });
+            }
+        });
+    }
+
     /// The likely counterpart of a commit that left the checkout's history: the
     /// newest commit in HEAD's history with the same subject line.
     pub fn counterpart(&self, subject: Option<&str>) -> Result<Option<Commit>> {
