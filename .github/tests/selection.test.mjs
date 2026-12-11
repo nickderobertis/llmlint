@@ -20,16 +20,22 @@ test('a change only under llmlint-test/ selects exactly its three projects', () 
   }
 });
 
-// llmlint-test's release PR changes exactly these files. They select its own
+// llmlint-test's release PR changes the first three of these files. They select its own
 // projects and the release proofs that read its release configuration (with
 // shell-coverage, which merges ci-workflows' shell record), never llmlint, its
 // suites or its packaging: the release PR of one package does not re-test the
 // other.
-const RELEASE_READERS = ['ci-workflows', 'shell-coverage'];
+const RELEASE_READERS = {
+  'llmlint-test/Cargo.toml': ['ci-workflows', 'release-targets', 'shell-coverage'],
+  'llmlint-test/Cargo.lock': ['ci-workflows', 'shell-coverage'],
+  'llmlint-test/CHANGELOG.md': ['ci-workflows', 'shell-coverage'],
+  'llmlint-test/release-plz.toml': ['ci-workflows', 'release-targets', 'shell-coverage'],
+  'llmlint-test/pyproject.toml': ['release-targets', 'shell-coverage'],
+};
 test("llmlint-test's release files select its projects and the release proofs that read them, nothing of llmlint", () => {
-  for (const file of ['llmlint-test/Cargo.toml', 'llmlint-test/Cargo.lock', 'llmlint-test/CHANGELOG.md', 'llmlint-test/release-plz.toml']) {
+  for (const [file, readers] of Object.entries(RELEASE_READERS)) {
     const selected = selects(file);
-    assert.deepEqual(selected, [...TEST_PROJECTS, ...RELEASE_READERS].sort(), file);
+    assert.deepEqual(selected, [...TEST_PROJECTS, ...readers].sort(), file);
     for (const p of ['llmlint', 'llmlint-e2e', 'release-packaging', 'coverage']) assert.ok(!selected.includes(p), `${file} selects ${p}`);
   }
 });

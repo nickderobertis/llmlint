@@ -47,6 +47,9 @@
         "rootManifests",
         "{workspaceRoot}/pyproject.toml",
         "{workspaceRoot}/release-plz.toml",
+        "{workspaceRoot}/llmlint-test/Cargo.toml",
+        "{workspaceRoot}/llmlint-test/pyproject.toml",
+        "{workspaceRoot}/llmlint-test/release-plz.toml",
         "{workspaceRoot}/.github/workflows/*.yml",
         "{workspaceRoot}/scripts/release-probe.sh",
         "{workspaceRoot}/.github/scripts/*.sh",
@@ -56,7 +59,7 @@
         "{workspaceRoot}/scripts/release-packages.sh",
         "{workspaceRoot}/scripts/release-verify.sh"
       ],
-      "//": "The offline half: the declaration held to the canonical schema (restated here), to release.yml and the manifests, the probe against a local stand-in registry, and the asset names scripts/install.sh downloads held to the ones release.yml publishes. Cached: its inputs are every file it reads, every workspace member's Cargo.toml among them. Its edges cannot reach the e2e, capture and bench members (the tag boundaries), so a manifest edit made only there is caught by the release-PR full sweep, before anything ships, rather than by the affected tier.",
+      "//": "The offline half: the declaration held to the canonical schema (restated here), to the release workflows and the manifests they publish from (llmlint-test's among them), the probe against a local stand-in registry, and the asset names scripts/install.sh downloads held to the ones release.yml publishes. Cached: its inputs are every file it reads, every workspace member's Cargo.toml among them. Its edges cannot reach the e2e, capture and bench members (the tag boundaries), so a manifest edit made only there is caught by the release-PR full sweep, before anything ships, rather than by the affected tier.",
       "outputs": [
         "{workspaceRoot}/target/shcov/release-targets.json"
       ]

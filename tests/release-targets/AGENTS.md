@@ -7,14 +7,17 @@
 schema and held to the real release configuration in both directions: the
 published set is *derived* from the workflows' publish steps (`cargo publish`,
 `pypa/gh-action-pypi-publish`, a publishing `release-plz release`) and the
-manifests' package names, and an unrecognised registry publish (`npm publish`,
+names in the manifests they publish from (a step's `working-directory`,
+release-plz's `--manifest-path`/`--config`, the workflow's maturin build
+directory), so llmlint-test's targets are derived from
+`release-llmlint-test.yml` and `llmlint-test/`, and an unrecognised registry publish (`npm publish`,
 `twine upload`, …) fails the gate. The drift check is also driven over the real
-`release.yml`/manifests edited to disagree. `scripts/release-probe.sh` runs for
+release workflows and manifests edited to disagree. `scripts/release-probe.sh` runs for
 real, with a cleared environment, against a stand-in registry on localhost
 (`LLMLINT_RELEASE_PROBE_{CRATES,PYPI}_URL`): a served version for each target,
 404 → no release yet, error status / refused connection / a stalled connection
 (stopped by the probe's own curl timeout) → not answered, planted credentials never sent, and any
-identifier but the two declared ids → not answered. Unix-only. Two tests need
+identifier but the declared ids → not answered. Unix-only. Two tests need
 the network and are `#[ignore]`-d (`just test-release-targets`): the probe
 against the live registries, and the restated schema reconciled against onevcs's
 canonical implementation (constants, version-1 key sets, rule expressions, and
@@ -36,5 +39,6 @@ test-release-targets` runs the two network tests (its `network` target); the
 change to what they read and weekly. `release-targets.toml` is the canonical
 release-target declaration (schema defined in onevcs's `docs/contract.md`) other
 repositories wait on; its target ids and short names (`crate:llmlint`/`crate`,
-`pypi:llmlint-cli`/`cli`) are named by consumers' plans, so never rename them
+`pypi:llmlint-cli`/`cli`, `crate:llmlint-test`/`test-crate`,
+`pypi:llmlint-test-cli`/`test-cli`) are named by consumers' plans, so never rename them
 unilaterally.

@@ -297,9 +297,10 @@ struct ReleaseConfig {
     /// `(repo-relative path, text)` for every CI script a workflow step runs
     /// (`.github/scripts/*.sh`), so a publish inside one is still derived.
     scripts: Vec<(String, String)>,
-    cargo_toml: String,
-    pyproject: String,
-    release_plz: String,
+    /// Repository files the derivation reads (manifests and release-plz
+    /// configurations), by repo-relative path, as edited by a test; a path not
+    /// here is read from the checkout.
+    files: BTreeMap<String, String>,
 }
 
 impl ReleaseConfig {
@@ -333,10 +334,25 @@ impl ReleaseConfig {
         Self {
             workflows,
             scripts,
-            cargo_toml: read(&root.join("Cargo.toml")),
-            pyproject: read(&root.join("pyproject.toml")),
-            release_plz: read(&root.join("release-plz.toml")),
+            files: BTreeMap::new(),
         }
+    }
+
+    /// A repository file the derivation reads, or an error naming it.
+    fn file(&self, path: &str) -> Result<String, String> {
+        if let Some(text) = self.files.get(path) {
+            return Ok(text.clone());
+        }
+        fs::read_to_string(repo_root().join(path))
+            .map_err(|e| format!("reading {path}, which a release step names: {e}"))
+    }
+
+    fn with_file(mut self, path: &str, edit: impl Fn(&str) -> String) -> Self {
+        let text = self.file(path).unwrap();
+        let edited = edit(&text);
+        assert_ne!(edited, text, "the edit to {path} changed nothing");
+        self.files.insert(path.to_owned(), edited);
+        self
     }
 
     fn with_workflow(mut self, path: &str, edit: impl Fn(&str) -> String) -> Self {
@@ -357,7 +373,7 @@ impl ReleaseConfig {
 struct Publisher {
     workflow: String,
     job: String,
-    manifest: &'static str,
+    manifest: String,
 }
 
 fn toml_field(document: &str, origin: &str, table: &str, key: &str) -> Option<String> {
@@ -366,29 +382,45 @@ fn toml_field(document: &str, origin: &str, table: &str, key: &str) -> Option<St
     value.get(table)?.get(key)?.as_str().map(str::to_owned)
 }
 
+/// `dir` joined to the repo-relative `path`, with `.` and `..` resolved.
+fn joined(dir: &str, path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in dir.split('/').chain(path.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+/// The value following `flag` among `words`.
+fn flag_value<'a>(words: &[&'a str], flag: &str) -> Option<&'a str> {
+    words.windows(2).find(|w| w[0] == flag).map(|w| w[1])
+}
+
 /// The registry-qualified artifacts the workflows publish, derived from the real
 /// release configuration rather than an inventory transcribed into this test:
 ///
-/// * crates.io — a `cargo publish` step (not `--dry-run`) publishes Cargo.toml's
-///   `[package] name`; so does a `release-plz release` step unless
-///   `release-plz.toml` sets `publish = false`.
-/// * PyPI — a `pypa/gh-action-pypi-publish` step publishes pyproject.toml's
-///   `[project] name` (the one distribution this tree builds).
+/// * crates.io — a `cargo publish` step (not `--dry-run`) publishes the
+///   `[package] name` of the Cargo.toml in the directory it runs in (its
+///   `working-directory`, else the job's default, else the root); so does a
+///   `release-plz release` step, from its `--manifest-path` (else Cargo.toml),
+///   unless its `--config` (else release-plz.toml) sets `publish = false`.
+/// * PyPI — a `pypa/gh-action-pypi-publish` step publishes the `[project] name`
+///   of the pyproject.toml its workflow builds wheels from (the directory of
+///   its `PyO3/maturin-action` steps; one per workflow).
 ///
 /// Any other registry-publishing command is an error: a kind of artifact this
 /// gate does not derive has to be derived and declared, not shipped unseen.
 fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>, String> {
-    let crate_name = toml_field(&config.cargo_toml, "Cargo.toml", "package", "name")
-        .ok_or("Cargo.toml has no [package] name")?;
-    let dist_name = toml_field(&config.pyproject, "pyproject.toml", "project", "name")
-        .ok_or("pyproject.toml has no [project] name")?;
-    let release_plz_publishes = toml_field_bool(
-        &config.release_plz,
-        "release-plz.toml",
-        "workspace",
-        "publish",
-    )
-    .unwrap_or(true);
+    let field = |path: &str, table: &str, key: &str| -> Result<String, String> {
+        toml_field(&config.file(path)?, path, table, key)
+            .ok_or_else(|| format!("{path} has no [{table}] {key}"))
+    };
 
     let mut out: BTreeMap<String, Vec<Publisher>> = BTreeMap::new();
     for (path, text) in &config.workflows {
@@ -397,10 +429,31 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
         let Some(jobs) = doc.get("jobs").and_then(serde_json::Value::as_object) else {
             continue;
         };
+        let str_at = |v: &serde_json::Value, keys: &[&str]| -> Option<String> {
+            keys.iter()
+                .try_fold(v, |v, k| v.get(*k))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        };
+        // The directories this workflow builds wheels in.
+        let wheel_dirs: BTreeSet<String> = jobs
+            .values()
+            .flat_map(|job| job["steps"].as_array().into_iter().flatten())
+            .filter(|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|u| u.starts_with("PyO3/maturin-action"))
+            })
+            .map(|step| str_at(step, &["with", "working-directory"]).unwrap_or_default())
+            .collect();
         for (job, body) in jobs {
             let job = job.as_str();
+            let job_dir = str_at(body, &["defaults", "run", "working-directory"]);
             let steps = body.get("steps").and_then(serde_json::Value::as_array);
             for step in steps.into_iter().flatten() {
+                let dir = str_at(step, &["working-directory"])
+                    .or_else(|| job_dir.clone())
+                    .unwrap_or_default();
                 let run = step
                     .get("run")
                     .and_then(serde_json::Value::as_str)
@@ -411,18 +464,18 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                     .unwrap_or("");
                 let mut words: Vec<&str> = run.split_whitespace().collect();
                 // A step that runs a CI script publishes whatever that script does.
-                let ran: Vec<&str> = words
+                let ran: Vec<String> = words
                     .windows(2)
                     .filter(|w| w[0] == "bash")
-                    .map(|w| w[1])
+                    .map(|w| joined(&dir, w[1]))
                     .collect();
                 for script in ran {
-                    if let Some((_, text)) = config.scripts.iter().find(|(p, _)| p == script) {
+                    if let Some((_, text)) = config.scripts.iter().find(|(p, _)| *p == script) {
                         words.extend(text.split_whitespace());
                     }
                 }
                 let has = |a: &str, b: &str| words.windows(2).any(|w| w[0] == a && w[1] == b);
-                let mut publish = |id: String, manifest: &'static str| {
+                let mut publish = |id: String, manifest: String| {
                     out.entry(id).or_default().push(Publisher {
                         workflow: path.clone(),
                         job: job.to_owned(),
@@ -430,13 +483,42 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                     });
                 };
                 if has("cargo", "publish") && !words.contains(&"--dry-run") {
-                    publish(format!("crate:{crate_name}"), "Cargo.toml");
+                    let manifest = joined(&dir, "Cargo.toml");
+                    publish(
+                        format!("crate:{}", field(&manifest, "package", "name")?),
+                        manifest,
+                    );
                 }
-                if has("release-plz", "release") && release_plz_publishes {
-                    publish(format!("crate:{crate_name}"), "Cargo.toml");
+                if has("release-plz", "release") {
+                    let manifest = joined(
+                        &dir,
+                        flag_value(&words, "--manifest-path").unwrap_or("Cargo.toml"),
+                    );
+                    let plz = joined(
+                        &dir,
+                        flag_value(&words, "--config").unwrap_or("release-plz.toml"),
+                    );
+                    if toml_field_bool(&config.file(&plz)?, &plz, "workspace", "publish")
+                        .unwrap_or(true)
+                    {
+                        publish(
+                            format!("crate:{}", field(&manifest, "package", "name")?),
+                            manifest,
+                        );
+                    }
                 }
                 if uses.starts_with("pypa/gh-action-pypi-publish") {
-                    publish(format!("pypi:{dist_name}"), "pyproject.toml");
+                    let [wheel_dir] = wheel_dirs.iter().collect::<Vec<_>>()[..] else {
+                        return Err(format!(
+                            "{path} job `{job}` publishes to PyPI, but the workflow builds \
+                             wheels in {wheel_dirs:?}, not one directory"
+                        ));
+                    };
+                    let manifest = joined(wheel_dir, "pyproject.toml");
+                    publish(
+                        format!("pypi:{}", field(&manifest, "project", "name")?),
+                        manifest,
+                    );
                 }
                 for (a, b) in [
                     ("npm", "publish"),
@@ -515,7 +597,7 @@ fn drift(declaration: &Declaration, config: &ReleaseConfig) -> Vec<String> {
                     target.id, target.published_by, p.workflow, p.job
                 ));
             }
-            if target.manifest.as_deref() != Some(p.manifest) {
+            if target.manifest.as_deref() != Some(p.manifest.as_str()) {
                 problems.push(format!(
                     "{}'s manifest is {:?}, but it is published from {}",
                     target.id, target.manifest, p.manifest
@@ -526,13 +608,14 @@ fn drift(declaration: &Declaration, config: &ReleaseConfig) -> Vec<String> {
     problems
 }
 
-/// Only the `llmlint` package is released. Every other workspace member — the
+/// Only the `llmlint` package of the root workspace is released (llmlint-test is
+/// its own workspace, released by its own configuration). Every other member — the
 /// test, fixture, bench and tooling crates — is `publish = false` in its own
 /// manifest and `release = false` in release-plz.toml, so release-plz never
 /// gives one a version, a changelog or a tag. A member added without both would
 /// start shipping (or versioning) a crate nobody consumes.
 #[test]
-fn only_the_llmlint_package_is_released() {
+fn only_the_llmlint_package_of_the_root_workspace_is_released() {
     let root = repo_root();
     let manifest: toml::Value = toml::from_str(&read(&root.join("Cargo.toml"))).unwrap();
     assert_eq!(manifest["package"]["name"].as_str(), Some("llmlint"));
@@ -575,8 +658,9 @@ fn only_the_llmlint_package_is_released() {
 /// `llmlint` package (cargo metadata over the root workspace) holds no package
 /// from that directory, the root workspace and lockfile name none, and the
 /// llmlint-cli wheel is built by maturin from the root manifest alone. Judged from
-/// the published side only: this suite reads nothing under `llmlint-test/`, so a
-/// change there never re-runs it.
+/// the published side only: the suite reads nothing under `llmlint-test/` but
+/// the release manifests and configuration it derives llmlint-test's targets
+/// from, so a change to its sources never re-runs it.
 #[test]
 fn nothing_of_llmlint_test_ships_in_the_crate_or_the_wheel() {
     let root = repo_root();
@@ -697,8 +781,9 @@ fn nothing_of_llmlint_test_ships_in_the_crate_or_the_wheel() {
     assert!(!read(&root.join("pyproject.toml")).contains("llmlint-test"));
 }
 
-/// The document conforms to the canonical schema and names exactly the two
-/// targets consumers wait on, by the short names they wait on them by.
+/// The document conforms to the canonical schema and names exactly the four
+/// targets consumers wait on (llmlint's and llmlint-test's crate and wheel), by
+/// the short names they wait on them by.
 #[test]
 fn the_declaration_conforms_to_the_canonical_schema() {
     let declaration = schema::parse(&declaration_text(), "release-targets.toml").unwrap();
@@ -718,6 +803,16 @@ fn the_declaration_conforms_to_the_canonical_schema() {
         [
             ("crate:llmlint", "crate", Some("Cargo.toml")),
             ("pypi:llmlint-cli", "cli", Some("pyproject.toml")),
+            (
+                "crate:llmlint-test",
+                "test-crate",
+                Some("llmlint-test/Cargo.toml")
+            ),
+            (
+                "pypi:llmlint-test-cli",
+                "test-cli",
+                Some("llmlint-test/pyproject.toml")
+            ),
         ]
     );
     for target in &declaration.targets {
@@ -744,7 +839,7 @@ fn the_declaration_matches_the_real_release_configuration() {
         [Publisher {
             workflow: ".github/workflows/release.yml".into(),
             job: "publish-crate".into(),
-            manifest: "Cargo.toml",
+            manifest: "Cargo.toml".into(),
         }]
     );
     assert_eq!(
@@ -752,9 +847,27 @@ fn the_declaration_matches_the_real_release_configuration() {
         [Publisher {
             workflow: ".github/workflows/release.yml".into(),
             job: "publish-pypi".into(),
-            manifest: "pyproject.toml",
+            manifest: "pyproject.toml".into(),
         }]
     );
+    let test_release = ".github/workflows/release-llmlint-test.yml";
+    assert_eq!(
+        published["crate:llmlint-test"],
+        [Publisher {
+            workflow: test_release.into(),
+            job: "publish-crate".into(),
+            manifest: "llmlint-test/Cargo.toml".into(),
+        }]
+    );
+    assert_eq!(
+        published["pypi:llmlint-test-cli"],
+        [Publisher {
+            workflow: test_release.into(),
+            job: "publish-pypi".into(),
+            manifest: "llmlint-test/pyproject.toml".into(),
+        }]
+    );
+    assert_eq!(published.len(), 4, "{published:#?}");
 }
 
 /// The drift check fails in both directions, driven over the real release
@@ -786,19 +899,16 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
         "job `upload-pypi`",
     );
     // A manifest's package name no longer matches the declared id: both directions.
-    let mut renamed = ReleaseConfig::real();
-    renamed.cargo_toml =
-        renamed
-            .cargo_toml
-            .replacen("name = \"llmlint\"", "name = \"llmlint-core\"", 1);
-    expect(renamed, "crate:llmlint-core is published by");
-    let mut renamed = ReleaseConfig::real();
-    renamed.pyproject =
-        renamed
-            .pyproject
-            .replacen("name = \"llmlint-cli\"", "name = \"llmlint-bin\"", 1);
     expect(
-        renamed,
+        ReleaseConfig::real().with_file("Cargo.toml", |t| {
+            t.replacen("name = \"llmlint\"", "name = \"llmlint-core\"", 1)
+        }),
+        "crate:llmlint-core is published by",
+    );
+    expect(
+        ReleaseConfig::real().with_file("pyproject.toml", |t| {
+            t.replacen("name = \"llmlint-cli\"", "name = \"llmlint-bin\"", 1)
+        }),
         "pypi:llmlint-cli is declared but nothing in the workflows publishes it",
     );
     // release.yml publishes an artifact the declaration does not name.
@@ -812,15 +922,65 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
         "runs `npm publish`",
     );
     // release-plz turned into a second crate publisher.
-    let mut plz = ReleaseConfig::real();
-    plz.release_plz = plz.release_plz.replace("publish = false", "publish = true");
-    expect(plz, ".github/workflows/release-plz.yml job `release-plz`");
+    expect(
+        ReleaseConfig::real().with_file("release-plz.toml", |t| {
+            t.replace("publish = false", "publish = true")
+        }),
+        ".github/workflows/release-plz.yml job `release-plz`",
+    );
     // The publishing step removed: a declared target nothing publishes.
     expect(
         ReleaseConfig::real().with_workflow(release, |t| {
             t.replace("      - uses: pypa/gh-action-pypi-publish@release/v1\n        with:\n          packages-dir: dist\n          skip-existing: true\n", "")
         }),
         "pypi:llmlint-cli is declared but nothing",
+    );
+
+    // The same, for llmlint-test's release workflow, whose crate publish runs
+    // in llmlint-test/ and whose wheels are built there.
+    let test_release = ".github/workflows/release-llmlint-test.yml";
+    expect(
+        ReleaseConfig::real().with_workflow(test_release, |t| {
+            t.replace("\n  publish-crate:\n", "\n  ship-crate:\n")
+        }),
+        "does not name its publisher: .github/workflows/release-llmlint-test.yml job `ship-crate`",
+    );
+    expect(
+        ReleaseConfig::real().with_file("llmlint-test/Cargo.toml", |t| {
+            t.replacen("name = \"llmlint-test\"", "name = \"llmlint-check\"", 1)
+        }),
+        "crate:llmlint-check is published by .github/workflows/release-llmlint-test.yml",
+    );
+    expect(
+        ReleaseConfig::real().with_file("llmlint-test/pyproject.toml", |t| {
+            t.replacen(
+                "name = \"llmlint-test-cli\"",
+                "name = \"llmlint-test-bin\"",
+                1,
+            )
+        }),
+        "pypi:llmlint-test-cli is declared but nothing in the workflows publishes it",
+    );
+    // Its crate published from the root instead: the wrong manifest.
+    expect(
+        ReleaseConfig::real().with_workflow(test_release, |t| {
+            t.replace("        working-directory: llmlint-test\n        run: bash ../.github/scripts/publish-crate.sh\n", "        run: bash .github/scripts/publish-crate.sh\n")
+        }),
+        "crate:llmlint-test is declared but nothing in the workflows publishes it",
+    );
+    // Its wheels built from the root: it would publish llmlint's distribution.
+    expect(
+        ReleaseConfig::real().with_workflow(test_release, |t| {
+            t.replacen("          working-directory: llmlint-test\n", "", 1)
+        }),
+        "pypi:llmlint-cli's published_by",
+    );
+    // llmlint-test's release-plz configuration turned into a crate publisher.
+    expect(
+        ReleaseConfig::real().with_file("llmlint-test/release-plz.toml", |t| {
+            t.replace("publish = false", "publish = true")
+        }),
+        "crate:llmlint-test's published_by",
     );
 }
 
@@ -1190,6 +1350,31 @@ mod probe {
     const CRATE_BODY: &str = r#"{"crate":{"name":"llmlint","max_stable_version":"0.4.2","newest_version":"0.5.0-rc.1"}}"#;
     const PYPI_BODY: &str = r#"{"info":{"name":"llmlint-cli","version":"0.4.2"}}"#;
 
+    /// The probe answers exactly what release-targets.toml declares: every
+    /// declared id is looked up at its registry's path for its name.
+    #[test]
+    fn every_declared_target_is_looked_up_at_its_registry() {
+        let declaration =
+            super::schema::parse(&super::declaration_text(), "release-targets.toml").unwrap();
+        assert_eq!(declaration.targets.len(), 4);
+        for target in &declaration.targets {
+            let (kind, name) = target.id.split_once(':').unwrap();
+            let (body, path) = match kind {
+                "crate" => (CRATE_BODY, format!("/api/v1/crates/{name}")),
+                "pypi" => (PYPI_BODY, format!("/pypi/{name}/json")),
+                other => panic!("{other}: a registry the probe does not read"),
+            };
+            let registry = registry(Reply::Status(200, body));
+            assert_version(&against(&registry, &target.id), "0.4.2");
+            let requests = registry.requests.lock().unwrap();
+            assert!(
+                requests[0].starts_with(&format!("GET {path} HTTP/1.1\r\n")),
+                "{}: {requests:?}",
+                target.id
+            );
+        }
+    }
+
     #[test]
     fn the_crate_answers_the_stable_version_crates_io_serves() {
         let registry = registry(Reply::Status(200, CRATE_BODY));
@@ -1338,7 +1523,7 @@ mod probe {
 
     /// No registry is involved: each of these is refused before any lookup.
     #[test]
-    fn an_identifier_other_than_the_declared_two_is_not_answered() {
+    fn an_identifier_other_than_the_declared_ones_is_not_answered() {
         // A registry that would answer, so a wrong answer could not hide behind a
         // lookup failure.
         let registry = registry(Reply::Status(200, CRATE_BODY));
@@ -1350,6 +1535,14 @@ mod probe {
             ("pypi:llm lint", "is not a registry artifact name"),
             ("crate:serde", "not a release target of this repository"),
             ("pypi:llmlint", "not a release target of this repository"),
+            (
+                "pypi:llmlint-test",
+                "not a release target of this repository",
+            ),
+            (
+                "crate:llmlint-test-cli",
+                "not a release target of this repository",
+            ),
             (
                 "pypi:onejudge-cli",
                 "not a release target of this repository",
@@ -1406,11 +1599,16 @@ mod probe {
     }
 
     /// Network tier: the real public registries answer a version or no release
-    /// yet for both declared targets, never not answered.
+    /// yet for every declared target, never not answered.
     #[test]
     #[ignore = "network: reads crates.io and PyPI; run via `just test-release-targets`"]
     fn the_public_registries_answer_every_declared_target() {
-        for id in ["crate:llmlint", "pypi:llmlint-cli"] {
+        for id in [
+            "crate:llmlint",
+            "pypi:llmlint-cli",
+            "crate:llmlint-test",
+            "pypi:llmlint-test-cli",
+        ] {
             let (output, _home) = run(&[id], &[]);
             assert!(output.status.success(), "{id}: {}", stderr(&output));
             let out = stdout(&output);

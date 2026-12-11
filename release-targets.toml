@@ -1,5 +1,5 @@
 # What this repository publishes: the artifacts a dependent names in order to
-# depend on llmlint. Written against the canonical release-target schema
+# depend on llmlint or llmlint-test. Written against the canonical release-target schema
 # (`schema_version = 1`), which is defined once, in `docs/contract.md` of
 # github.com/nickderobertis/onevcs, and read across repositories by machinery
 # that does not know this one.
@@ -11,8 +11,8 @@
 # means. Each target also carries the short `name` a consumer's plan waits on.
 #
 # `tests/release_targets.rs` holds this document to the schema and to the real
-# release configuration (`.github/workflows/release.yml` and the manifests it
-# publishes from), in both directions, so an artifact the workflow publishes
+# release configuration (the release workflows and the manifests they
+# publish from), in both directions, so an artifact the workflow publishes
 # without a target here fails the gate rather than going silently undeclared.
 
 schema_version = 1
@@ -36,6 +36,23 @@ what = "The prebuilt `llmlint` binary as a wheel, installed with `pip install ll
 published_by = ".github/workflows/release.yml — the `publish-pypi` job's `pypa/gh-action-pypi-publish` step, from pyproject.toml (maturin wraps the crate's binary)."
 manifest = "pyproject.toml"
 
+# llmlint-test, the rule-testing package beside llmlint: its own Cargo workspace,
+# versioned and tagged on its own (`llmlint-test-v<version>`) and released by its
+# own workflow.
+[[target]]
+id = "crate:llmlint-test"
+name = "test-crate"
+what = "The llmlint-test crate, as a Rust user installs it with `cargo install llmlint-test`."
+published_by = ".github/workflows/release-llmlint-test.yml — the `publish-crate` job's `cargo publish --locked` step, run in llmlint-test/, from llmlint-test/Cargo.toml's [package] name."
+manifest = "llmlint-test/Cargo.toml"
+
+[[target]]
+id = "pypi:llmlint-test-cli"
+name = "test-cli"
+what = "The prebuilt `llmlint-test` binary as a wheel, installed with `pip install llmlint-test-cli` (which brings llmlint-cli, and so llmlint and oneharness)."
+published_by = ".github/workflows/release-llmlint-test.yml — the `publish-pypi` job's `pypa/gh-action-pypi-publish` step, from llmlint-test/pyproject.toml (maturin wraps the crate's binary)."
+manifest = "llmlint-test/pyproject.toml"
+
 # Named artifacts that are deliberately NOT targets of their own, and are not
 # `covers` entries either, because `covers` names registry-qualified identifiers
 # and none of these is one:
@@ -44,10 +61,14 @@ manifest = "pyproject.toml"
 #     matrix) are builds of `pypi:llmlint-cli`, resolved by pip at that
 #     project's own version — ONE name, many wheels, not many names, so there is
 #     no second identifier to cover;
+#   * the per-platform `llmlint-test-cli` wheels likewise build
+#     `pypi:llmlint-test-cli`;
 #   * the `llmlint-<tag>-<target>.(tar.gz|zip)` GitHub Release archives and
 #     their `.sha256` / `.sigstore.json` companions (release.yml's `upload`
 #     matrix) are download artifacts for `scripts/install.sh`, not a name a
-#     dependent resolves from a registry;
+#     dependent resolves from a registry; so are llmlint-test's
+#     `llmlint-test-v<version>-<target>` archives and companions
+#     (release-llmlint-test.yml), downloaded by `llmlint-test/install.sh`;
 #   * this repository publishes nothing to npm.
 #
 # No `[[retired]]` entry: this repository has never published an artifact it does
