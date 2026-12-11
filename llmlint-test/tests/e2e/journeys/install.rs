@@ -72,13 +72,15 @@ fn run(program: &str, args: &[&str], cwd: &Path) -> Output {
 
 /// The host tools the installer uses. No Sigstore verifier (cosign,
 /// sigstore, gh) is among them, so the checksum root decides.
-const TOOLS: [&str; 20] = [
+const TOOLS: [&str; 22] = [
     "sh",
     "uname",
     "sysctl",
     "curl",
     "sed",
     "awk",
+    "grep",
+    "tr",
     "expr",
     "mktemp",
     "mkdir",
@@ -339,6 +341,43 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
         );
         forge.put(page, &body);
     }
+
+    // A page that answers but is not a release list (an error object, a
+    // cut-off body, an entry without a tag) is refused too, rather than read
+    // as a short last page that ends the list early.
+    for page in [PAGE_2, LIST] {
+        for bad in [
+            &b"{\"message\": \"API rate limit exceeded\"}\n"[..],
+            &release_list(&["v1.0.0", "llmlint-test-v0.0.1"])[..40],
+            &b"[\n  {\n    \"url\": \"https://api.github.com/x\"\n  }\n]\n"[..],
+        ] {
+            let body = forge.drop_path(page);
+            forge.put(page, bad);
+            let to = forge.path().join("malformed");
+            let said = refused(&forge.install(&to, &["--package", "llmlint-test"]), &to);
+            assert!(
+                said.contains(&format!(
+                    "page {} of the release list is not a release list",
+                    if page == LIST { 1 } else { 2 }
+                )) && said.contains("--version <tag>"),
+                "{page}: {said}"
+            );
+            forge.put(page, &body);
+        }
+    }
+
+    // A list printed on one line is read release by release, as a
+    // pretty-printed one is.
+    let body = forge.drop_path(LIST);
+    let one_line: Vec<u8> = body.iter().copied().filter(|b| *b != b'\n').collect();
+    forge.put(LIST, &one_line);
+    let to = forge.path().join("minified");
+    let out = forge.install(&to, &["--package", "llmlint-test"]);
+    assert!(
+        stderr_of(&out).contains(&format!("installed llmlint-test {}", forge.tag)),
+        "{out:?}"
+    );
+    forge.put(LIST, &body);
 
     // A list with no llmlint-test release says so, and how to pick one.
     forge.put(

@@ -231,18 +231,39 @@ EOF
 }
 
 # The newest release of a package whose releases are not the repository's
-# latest: the highest ${TAG_PREFIX}X.Y.Z "tag_name" in the release list (one
-# key per line, as the GitHub API prints it), read page by page until a page
-# holds fewer than the 100 a page can. Every other package's tags, and
-# prereleases, are passed over.
+# latest: the highest ${TAG_PREFIX}X.Y.Z "tag_name" in the release list, read
+# page by page until a page holds fewer than the 100 a page can. Every other
+# package's tags, and prereleases, are passed over. A short page ends the
+# list, so a page that is not a release list (an error object, a cut-off body,
+# an entry without a tag) is refused rather than read as the end of it.
 newest_tag() {
   _best="" _page=1 _n=100
   while [ "$_n" -eq 100 ]; do
     _body="$(api_get "$API_URL/releases?per_page=100&page=$_page")" \
       || err "could not query the release list (set GITHUB_TOKEN if rate-limited)"
+    _bad="the GitHub API's answer for page $_page of the release list is not a release list; pass the release with --version <tag>"
+    _list="${_body#"${_body%%[![:space:]]*}"}"
+    _list="${_list%"${_list##*[![:space:]]}"}"
+    case "$_list" in
+      '['*']') ;;
+      *) err "$_bad" ;;
+    esac
+    _inner="${_list#?}" && _inner="${_inner%?}"
+    _inner="${_inner#"${_inner%%[![:space:]]*}"}"
+    # One key per line however the answer is laid out: a comma ends each.
+    _flat="$(
+      tr ',' '\n' <<EOF
+$_body
+EOF
+    )" || err "$_bad"
+    _keys="$(
+      grep -c '"tag_name"' <<EOF
+$_flat
+EOF
+    )" || [ "$_keys" = 0 ] || err "$_bad"
     _tags="$(
       sed -n -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/p' <<EOF
-$_body
+$_flat
 EOF
     )" || err "could not read the release tags from the GitHub API's answer; pass the release with --version <tag>"
     _n=0
@@ -262,6 +283,11 @@ EOF
     done <<EOF
 $_tags
 EOF
+    # Every release names its tag, so a page with entries names at least one,
+    # and every tag_name key read as one.
+    if [ "$_n" -ne "$_keys" ] || { [ -n "$_inner" ] && [ "$_n" -eq 0 ]; }; then
+      err "$_bad"
+    fi
     _page=$((_page + 1))
   done
   [ -n "$_best" ] || err "the release list names no ${TAG_PREFIX}X.Y.Z release; pass the release with --version <tag>"
