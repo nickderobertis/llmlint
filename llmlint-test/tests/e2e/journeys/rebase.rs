@@ -7,7 +7,6 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::basics::two_commits;
-use super::commands::without_timings;
 use crate::support::*;
 
 /// Register the root, `feat: add b` and `feat: add c`, then swap the last two
@@ -65,11 +64,7 @@ fn both_moved_refused(report: &Value, kind: &str, phrase: &str, dir: &Path, b: &
 /// Judge calls a `run` of only the root case makes, from scratch.
 fn root_case_calls(s: &Sandbox, dir: &Path) -> usize {
     s.clear_logs();
-    let out = s
-        .cmd_in(dir, &["run", "chore-start", "--format", "json"])
-        .output()
-        .unwrap();
-    let report = parse(&out);
+    let (_, report) = s.json_in(dir, &["run", "chore-start"]);
     assert_eq!(
         case(&report, "chore-start")["status"],
         "passed",
@@ -152,12 +147,8 @@ fn in_a_fresh_clone_the_rewritten_commit_is_missing_and_called_a_rewrite() {
     std::fs::remove_dir_all(s.root()).unwrap();
     for command in ["check", "run"] {
         s.clear_logs();
-        let out = s
-            .cmd_in(&fresh, &[command, "--format", "json"])
-            .output()
-            .unwrap();
-        assert_eq!(code(&out), 1, "{command}: {out:?}");
-        let report = parse(&out);
+        let (code, report) = s.json_in(&fresh, &[command]);
+        assert_eq!(code, 1, "{command}: {report:#}");
         both_moved_refused(
             &report,
             "commit-missing",
@@ -207,12 +198,8 @@ fn in_a_shallow_clone_missing_history_is_asked_for_never_called_a_rewrite() {
         shallow.join("llmlint-tests/cases.yaml"),
     )
     .unwrap();
-    let out = s
-        .cmd_in(&shallow, &["check", "--format", "json"])
-        .output()
-        .unwrap();
-    assert_eq!(code(&out), 1, "{out:?}");
-    let report = parse(&out);
+    let (code, report) = s.json_in(&shallow, &["check"]);
+    assert_eq!(code, 1, "{report:#}");
     for name in ["feat-add-b", "feat-add-c"] {
         let (kind, message) = refusal(&report, name);
         assert_eq!(kind, "history-missing", "{name}: {message}");
@@ -221,12 +208,9 @@ fn in_a_shallow_clone_missing_history_is_asked_for_never_called_a_rewrite() {
     }
     // Registering a commit the shallow clone dropped asks for history too.
     let first = s.sha("HEAD~2");
-    let out = s
-        .cmd_in(&shallow, &["register", &first, "--format", "json"])
-        .output()
-        .unwrap();
-    assert_eq!(code(&out), 1, "{out:?}");
-    let refused = &parse(&out)["refusal"];
+    let (code, out) = s.json_in(&shallow, &["register", &first]);
+    assert_eq!(code, 1, "{out:#}");
+    let refused = &out["refusal"];
     assert_eq!(refused["kind"], "history-missing", "{refused}");
     assert!(
         refused["message"]

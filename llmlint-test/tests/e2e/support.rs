@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use llmlint_test::{Options, RegisterRequest, Request, SuiteRequest};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -175,22 +176,107 @@ impl Sandbox {
     }
 
     /// Run `llmlint-test` with `args` and `--format json`; its exit code and
-    /// the JSON it printed.
+    /// the JSON it printed. A `register`, `check` or `run` is driven through
+    /// the public SDK too, on this same repository, first: see
+    /// [`Sandbox::json_env`].
     pub fn json(&self, args: &[&str]) -> (i32, Value) {
-        let mut all = args.to_vec();
-        all.extend(["--format", "json"]);
-        let out = self.cmd(&all).output().expect("llmlint-test runs");
-        (code(&out), parse(&out))
+        self.json_env(args, &[])
     }
 
     /// [`Sandbox::json`] with `env` set over the wiring.
+    ///
+    /// Every journey's `register`, `check` and `run` is held to SDK parity
+    /// here, rather than in a suite of its own: the typed SDK request the
+    /// arguments mean runs first, in this process with the same environment,
+    /// and everything it left in the sandbox (the case file `register`
+    /// writes, the mock's logs, llmlint's history) is put back before the
+    /// binary runs, so the journey's own assertions read the binary's run
+    /// alone. The two must give the same exit code, the same JSON (timings
+    /// aside: wall-clock) and the same changes to the repository.
     pub fn json_env(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, Value) {
+        self.json_in_env(&self.root(), args, env)
+    }
+
+    /// [`Sandbox::json`] run in `dir` (another clone in the sandbox).
+    pub fn json_in(&self, dir: &Path, args: &[&str]) -> (i32, Value) {
+        self.json_in_env(dir, args, &[])
+    }
+
+    fn json_in_env(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> (i32, Value) {
+        let clone = dir
+            .strip_prefix(self.base())
+            .expect("a clone in the sandbox");
+        let sdk = sdk_request(dir, args).map(|request| {
+            let before = tree_state(self.base());
+            let (code, value) = self.with_wired_env(env, || match request.execute() {
+                Ok(response) => (
+                    i32::from(response.exit_code()),
+                    serde_json::to_value(&response).expect("a response is JSON"),
+                ),
+                Err(llmlint_test::Error::Refused(refusal)) => {
+                    (1, serde_json::json!({ "refusal": refusal }))
+                }
+                Err(e) => panic!("the SDK errored on {args:?}: {e}"),
+            });
+            let changed = repo_changes(clone, &before, &tree_state(self.base()));
+            restore(self.base(), &before);
+            (code, value, changed)
+        });
+        let before = tree_state(self.base());
+        let (code, cli) = self.cli_json(dir, args, env);
+        if let Some((sdk_code, sdk, sdk_changed)) = sdk {
+            assert_eq!(sdk_code, code, "SDK vs CLI exit code for {args:?}");
+            assert_eq!(
+                without_timings(sdk),
+                without_timings(cli.clone()),
+                "SDK vs CLI result for {args:?}"
+            );
+            let changed = repo_changes(clone, &before, &tree_state(self.base()));
+            assert_eq!(
+                sdk_changed, changed,
+                "SDK vs CLI changes to the repository for {args:?}"
+            );
+        }
+        (code, cli)
+    }
+
+    /// The binary alone with `args`, `--format json` and `env`.
+    fn cli_json(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> (i32, Value) {
         let mut all = args.to_vec();
         all.extend(["--format", "json"]);
-        let mut cmd = self.cmd(&all);
+        let mut cmd = self.cmd_in(dir, &all);
         cmd.envs(env.iter().copied());
         let out = cmd.output().expect("llmlint-test runs");
         (code(&out), parse(&out))
+    }
+
+    /// Run `f` in this process with exactly the environment the binary gets
+    /// ([`Sandbox::wire`] plus `extra`), then put the process's back.
+    pub fn with_wired_env<T>(&self, extra: &[(&str, &str)], f: impl FnOnce() -> T) -> T {
+        let saved: Vec<_> = std::env::vars_os().collect();
+        let mut probe = Command::new("unused");
+        self.wire(&mut probe);
+        probe.envs(extra.iter().copied());
+        for (name, _) in &saved {
+            let key = name.to_string_lossy();
+            if STEERING_PREFIXES.iter().any(|p| key.starts_with(p)) {
+                std::env::remove_var(name);
+            }
+        }
+        for (key, value) in probe.get_envs() {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+        let result = f();
+        for (name, _) in std::env::vars_os() {
+            std::env::remove_var(name);
+        }
+        for (name, value) in saved {
+            std::env::set_var(name, value);
+        }
+        result
     }
 
     /// Every tree the mock's `run` calls saw, in call order.
@@ -356,4 +442,161 @@ pub fn case_yaml(sandbox: &Sandbox, name: &str, commit: &str, extra: &str) -> St
         .nth(1)
         .map_or("null".to_string(), str::to_string);
     format!("  - name: {name}\n    commit: {commit}\n    base: {base}\n{extra}")
+}
+
+/// A JSON value without its wall-clock fields, which no two runs share.
+pub fn without_timings(mut value: Value) -> Value {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                for key in ["timings", "seconds", "setup_seconds"] {
+                    map.remove(key);
+                }
+                map.values_mut().for_each(strip);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    strip(&mut value);
+    value
+}
+
+/// The typed SDK request a `register`, `check` or `run` command line means,
+/// run in `dir`, built field by field (not through the CLI's parser, so a parser slip
+/// shows as a difference); `None` for any other command.
+pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
+    let (&command, rest) = args.split_first()?;
+    if !["register", "check", "run"].contains(&command) {
+        return None;
+    }
+    let mut options = Options {
+        cwd: Some(dir.to_path_buf()),
+        ..Options::default()
+    };
+    let (mut positional, mut deny_warnings, mut name, mut file) = (vec![], false, None, None);
+    let mut rest = rest.iter();
+    while let Some(&arg) = rest.next() {
+        let mut value = || {
+            rest.next()
+                .unwrap_or_else(|| panic!("{arg} takes a value"))
+                .to_string()
+        };
+        match arg {
+            "--deny-warnings" => deny_warnings = true,
+            "--set" => options.set.push(value()),
+            "--config" => options.config = Some(value().into()),
+            "--cwd" => options.cwd = Some(dir.join(value())),
+            "--name" => name = Some(value()),
+            "--file" => file = Some(value().into()),
+            flag if flag.starts_with("--") => panic!("no SDK field for {flag}"),
+            _ => positional.push(arg.to_string()),
+        }
+    }
+    let suite = |options, cases| SuiteRequest {
+        options,
+        cases,
+        deny_warnings,
+    };
+    Some(match command {
+        "register" => {
+            assert_eq!(positional.len(), 1, "register takes one commit: {args:?}");
+            Request::Register(RegisterRequest {
+                options,
+                commit: positional.remove(0),
+                name,
+                file,
+            })
+        }
+        "check" => Request::Check(suite(options, positional)),
+        _ => Request::Run(suite(options, positional)),
+    })
+}
+
+/// One entry of a directory tree: a file's bytes, a symlink's target, or a
+/// directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Entry {
+    File(Vec<u8>),
+    Link(PathBuf),
+    Dir,
+}
+
+/// Everything under `dir` by relative path, but a repository's `.git`.
+fn tree_state(dir: &Path) -> std::collections::BTreeMap<PathBuf, Entry> {
+    fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Entry>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            let rel = path.strip_prefix(root).expect("under root").to_path_buf();
+            let meta = fs::symlink_metadata(&path).expect("stat");
+            if meta.file_type().is_symlink() {
+                out.insert(rel, Entry::Link(fs::read_link(&path).expect("readlink")));
+            } else if meta.is_dir() {
+                out.insert(rel, Entry::Dir);
+                walk(root, &path, out);
+            } else {
+                out.insert(rel, Entry::File(fs::read(&path).expect("read")));
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+type Changes = Vec<(PathBuf, Option<Entry>)>;
+
+/// What changed under the clone at `clone` (relative to the sandbox)
+/// between two states.
+fn repo_changes(
+    clone: &Path,
+    before: &std::collections::BTreeMap<PathBuf, Entry>,
+    after: &std::collections::BTreeMap<PathBuf, Entry>,
+) -> Changes {
+    let mut paths: Vec<&PathBuf> = before.keys().chain(after.keys()).collect();
+    paths.sort();
+    paths.dedup();
+    paths
+        .into_iter()
+        .filter(|p| p.starts_with(clone) && before.get(*p) != after.get(*p))
+        .map(|p| (p.clone(), after.get(p).cloned()))
+        .collect()
+}
+
+/// Put the tree under `dir` back as `state` holds it.
+fn restore(dir: &Path, state: &std::collections::BTreeMap<PathBuf, Entry>) {
+    let now = tree_state(dir);
+    // Deepest first, so a directory is empty when it goes.
+    for (rel, entry) in now.iter().rev() {
+        if state.get(rel) != Some(entry) {
+            let path = dir.join(rel);
+            match entry {
+                Entry::Dir if state.get(rel).is_none() => {
+                    fs::remove_dir_all(&path).expect("remove dir")
+                }
+                Entry::Dir => {}
+                _ => fs::remove_file(&path).expect("remove"),
+            }
+        }
+    }
+    for (rel, entry) in state {
+        let path = dir.join(rel);
+        if fs::symlink_metadata(&path).is_ok() {
+            continue;
+        }
+        match entry {
+            Entry::Dir => fs::create_dir_all(&path).expect("create"),
+            Entry::File(bytes) => fs::write(&path, bytes).expect("write"),
+            #[cfg(unix)]
+            Entry::Link(target) => std::os::unix::fs::symlink(target, &path).expect("symlink"),
+            #[cfg(not(unix))]
+            Entry::Link(_) => panic!("no symlinks here"),
+        }
+    }
 }

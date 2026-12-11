@@ -44,7 +44,12 @@ own `e1..` rationale judge). `basics` register/run; `diff` the judged diff;
 `expectations` result/relevant/rationale and their refusals; `placement`
 carrying; `rebase` step-1 refusals; `snapshot` the checkout left untouched;
 `commands` exit codes, filters, precedence, schema, too-old llmlint, unknown
-rule ignores; `sdk` SDK/CLI parity. The coverage target builds llmlint-test in
+rule ignores; `sdk` the SDK's schemas and own entry points. SDK/CLI parity is
+not a suite of its own: `Sandbox::json`/`json_in` run every journey's
+`register`, `check` and `run` through the typed SDK request first, put back
+what it left in the sandbox, then run the binary and assert the same exit
+code, JSON (timings aside) and repository changes. Use them, not `cmd`, for
+any of those three commands with a JSON result. The coverage target builds llmlint-test in
 its own target dir and finds llmlint and the mock in `target/debug` through
 `LLMLINT_TEST_E2E_BIN_DIR`.
 

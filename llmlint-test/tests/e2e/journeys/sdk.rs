@@ -1,11 +1,14 @@
 //! The Rust SDK gives what the binary gives, on the same repository: the same
 //! reports (pass, fail, warning, refused), the same registered cases and
-//! refusals, the same schemas.
+//! refusals, the same schemas. Every other journey's `register`, `check` and
+//! `run` is held to the same parity by `Sandbox::json` (support.rs); these
+//! drive the SDK's own entry points (`Request::execute`, `register`,
+//! `schema`) directly.
 
 use llmlint_test::{Error, Options, RegisterRequest, Request, SchemaTarget, SuiteRequest};
 use serde_json::Value;
 
-use super::commands::{four_cases, without_timings};
+use super::commands::four_cases;
 use crate::support::*;
 
 /// Give this test process the environment the binary gets (nextest runs each

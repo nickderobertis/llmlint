@@ -8,24 +8,6 @@ use serde_json::Value;
 use super::basics::two_commits;
 use crate::support::*;
 
-/// Drop what differs between two equal runs: seconds.
-pub fn without_timings(mut value: Value) -> Value {
-    fn strip(value: &mut Value) {
-        match value {
-            Value::Object(map) => {
-                for key in ["timings", "seconds", "setup_seconds"] {
-                    map.remove(key);
-                }
-                map.values_mut().for_each(strip);
-            }
-            Value::Array(items) => items.iter_mut().for_each(strip),
-            _ => {}
-        }
-    }
-    strip(&mut value);
-    value
-}
-
 /// Four cases over one history: `pass`, `fail`, `warned` (a file with no
 /// historical place) and `refused` (an expectation on an undeclared rule).
 pub fn four_cases() -> Sandbox {
