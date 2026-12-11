@@ -286,6 +286,7 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
     let out = forge.install(&to, &["--package", "llmlint-test"]);
     assert!(out.status.success(), "{out:?}");
     let said = stderr_of(&out);
+    eprintln!("$ install.sh --package llmlint-test\n{said}");
     assert!(
         said.contains(&format!(
             "installed llmlint-test {} to {}/llmlint-test",
@@ -319,6 +320,7 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
     );
     let to = forge.path().join("tampered");
     let said = refused(&forge.install(&to, &["--package=llmlint-test"]), &to);
+    eprintln!("$ install.sh --package=llmlint-test (checksum tampered)\n{said}");
     assert!(
         said.contains(&format!("checksum mismatch for {}.tar.gz", forge.stem)),
         "{said}"
