@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.19](https://github.com/nickderobertis/llmlint/compare/v0.4.18...v0.4.19) - 2026-12-12
+
+### Added
+
+- publish llmlint and llmlint-test to npm as @llmlint/cli and @llmlint/test ([#301](https://github.com/nickderobertis/llmlint/pull/301))
+
 ## [0.4.18](https://github.com/nickderobertis/llmlint/compare/v0.4.17...v0.4.18) - 2026-12-12
 
 ### Fixed
