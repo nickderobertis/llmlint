@@ -304,11 +304,11 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
     eprintln!("$ install.sh --package llmlint-test\n{said}");
     assert!(
         said.contains(&format!(
-            "installed llmlint-test {} to {}/llmlint-test",
+            "installed llmlint-test {} to {}/llmlint-test; llmlint-test runs llmlint and \
+             oneharness: install them with 'pip install llmlint-cli'.\n",
             forge.tag,
             to.display()
-        )) && said.contains("checksum OK.")
-            && said.contains("install them with 'pip install llmlint-cli'"),
+        )) && said.contains("checksum OK."),
         "{said}"
     );
     let binary = to.join("llmlint-test");

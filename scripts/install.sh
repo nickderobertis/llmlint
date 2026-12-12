@@ -555,7 +555,7 @@ main() {
     { cp "$src" "$dest" && chmod 0755 "$dest"; } || err "could not install to $dest; choose a writable directory with --to <dir>"
   fi
 
-  say "installed ${BIN} ${version} to ${dest}"
+  say "installed ${BIN} ${version} to ${dest}; ${NEXT_STEP}"
 
   case ":${PATH}:" in
     *":${bindir}:"*) ;;
@@ -565,8 +565,6 @@ main() {
       say "  export PATH=\"${bindir}:\$PATH\""
       ;;
   esac
-
-  say "$NEXT_STEP"
 }
 
 main "$@"

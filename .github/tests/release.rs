@@ -559,6 +559,53 @@ fn the_version_baseline_steps_pick_each_packages_own_newest_tag() {
     }
 }
 
+/// Before a package's first release no tag of its own exists, though the
+/// other package's do: its baseline step hands release-plz no baseline (an
+/// empty `arg`, so the current version is released) and checks nothing out.
+#[cfg(unix)]
+#[test]
+fn a_version_baseline_step_with_no_tag_of_its_own_releases_the_current_version() {
+    let scratch = tempfile::tempdir().unwrap();
+    let repo = scratch.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "t@t.t"]);
+    git(&repo, &["config", "user.name", "t"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    for (step, dir, tags) in [
+        (
+            "Use the latest llmlint-test release tag as its version baseline",
+            "llmlint-test-release-baseline",
+            "v0.4.15",
+        ),
+        (
+            "Use the latest release tag as the version baseline",
+            "release-baseline",
+            "llmlint-test-v0.1.0",
+        ),
+    ] {
+        for old in git(&repo, &["tag", "--list"]).lines() {
+            git(&repo, &["tag", "-d", old]);
+        }
+        git(&repo, &["tag", tags]);
+        let runner_temp = scratch.path().join(format!("{dir}-runner"));
+        fs::create_dir(&runner_temp).unwrap();
+        let output = scratch.path().join(format!("{dir}.out"));
+        let out = bash_step(
+            &plz_step(step),
+            &repo,
+            &[("RUNNER_TEMP", &runner_temp), ("GITHUB_OUTPUT", &output)],
+        );
+        assert!(out.status.success(), "{step}: {out:?}");
+        assert_eq!(fs::read_to_string(&output).unwrap(), "arg=\n", "{step}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("first release uses the current version"),
+            "{step}: {out:?}"
+        );
+        assert_eq!(fs::read_dir(&runner_temp).unwrap().count(), 0, "{step}");
+    }
+}
+
 /// With both packages' release PRs open, each auto-merge step enables
 /// auto-merge on its own package's PR and never the other's; with only the
 /// other's open, it merges nothing. When GitHub refuses the merge (auto-merge
