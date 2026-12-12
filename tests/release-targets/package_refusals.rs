@@ -129,37 +129,6 @@ fn package_sh_refuses_what_it_cannot_build_naming_the_next_step() {
         "{said}"
     );
 
-    // A manifest whose version is not a release X.Y.Z (a prerelease, which
-    // PEP 440 would rename in the wheel) is refused before any build.
-    let checkout = dir.path().join("prerelease");
-    fs::create_dir_all(checkout.join("llmlint-test")).unwrap();
-    let manifest = fs::read_to_string(repo_root().join("llmlint-test/Cargo.toml")).unwrap();
-    let released = tag.trim_start_matches("llmlint-test-v");
-    fs::write(
-        checkout.join("llmlint-test/Cargo.toml"),
-        manifest.replacen(
-            &format!("version = \"{released}\""),
-            "version = \"0.9.0-rc.1\"",
-            1,
-        ),
-    )
-    .unwrap();
-    fs::copy(
-        repo_root().join("llmlint-test/pyproject.toml"),
-        checkout.join("llmlint-test/pyproject.toml"),
-    )
-    .unwrap();
-    let said = refused(&package_in(
-        &checkout,
-        &[out, target],
-        "llmlint-test-v0.9.0-rc.1",
-        &path,
-    ));
-    assert!(
-        said.contains("llmlint-test/Cargo.toml's version is 0.9.0-rc.1, not a release X.Y.Z"),
-        "{said}"
-    );
-
     // With no python3 at all, the shell says so before handing over.
     let empty = dir.path().join("empty");
     fs::create_dir_all(&empty).unwrap();
@@ -188,14 +157,28 @@ fn package_sh_refuses_what_it_cannot_build_naming_the_next_step() {
     );
 }
 
-/// The maturin stand-in: writes the wheels `scenario.json` beside it lists
-/// into its `--out`, each a zip of the named entries (`@compiled` the cargo
+/// The maturin stand-in. `pep517 write-dist-info` writes the METADATA
+/// maturin would for `--manifest-path`: its version is the manifest's, or
+/// `spelling` (maturin's PEP 440 form of a prerelease) when the scenario
+/// gives one; under `dist_info: "none"` it writes none, under `"fails"` it
+/// fails. `build` writes the wheels `scenario.json` beside it lists into its
+/// `--out`, each a zip of the named entries (`@compiled` the cargo
 /// stand-in's binary, `@other` some other bytes), then exits `exit`.
 const MATURIN: &str = r#"
-import json, pathlib, sys, zipfile
+import json, pathlib, sys, tomllib, zipfile
 here = pathlib.Path(sys.argv[0]).resolve().parent
 scenario = json.loads((here / 'scenario.json').read_text())
-out = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])
+arg = lambda name: sys.argv[sys.argv.index(name) + 1]
+if sys.argv[1:3] == ['pep517', 'write-dist-info']:
+    if scenario.get('dist_info') == 'fails':
+        sys.exit('maturin: cannot read the manifest')
+    if scenario.get('dist_info') != 'none':
+        version = scenario.get('spelling') or tomllib.loads(pathlib.Path(arg('--manifest-path')).read_text())['package']['version']
+        meta = pathlib.Path(arg('--metadata-directory')) / f'llmlint_test_cli-{version}.dist-info'
+        meta.mkdir(parents=True)
+        (meta / 'METADATA').write_text(f'Metadata-Version: 2.1\nName: llmlint-test-cli\nVersion: {version}\n')
+    sys.exit(0)
+out = pathlib.Path(arg('--out'))
 out.mkdir(parents=True, exist_ok=True)
 for wheel in scenario['wheels']:
     with zipfile.ZipFile(out / wheel['file'], 'w') as z:
@@ -214,6 +197,17 @@ sys.exit(scenario['exit'])
 /// a compiled llmlint-test, and a maturin writing `wheels` and exiting
 /// `exit`: what package.sh reads, with the build itself stood in.
 fn stood_in_build(dir: &Path, wheels: &serde_json::Value, exit: i32) -> PathBuf {
+    stood_in_build_with(dir, wheels, exit, serde_json::json!({}))
+}
+
+/// [`stood_in_build`] with the scenario's other settings (`spelling`,
+/// `dist_info`) from `more`.
+fn stood_in_build_with(
+    dir: &Path,
+    wheels: &serde_json::Value,
+    exit: i32,
+    more: serde_json::Value,
+) -> PathBuf {
     let bin = python_only(dir);
     let target_dir = dir.join("target");
     let compiled = target_dir.join("x86_64-unknown-linux-gnu/release/llmlint-test");
@@ -237,10 +231,15 @@ fn stood_in_build(dir: &Path, wheels: &serde_json::Value, exit: i32) -> PathBuf 
     for tool in [&cargo, &maturin] {
         fs::set_permissions(tool, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    fs::write(
-        bin.join("scenario.json"),
-        serde_json::json!({ "wheels": wheels, "exit": exit, "compiled": compiled }).to_string(),
-    )
+    fs::write(bin.join("scenario.json"), {
+        let mut scenario =
+            serde_json::json!({ "wheels": wheels, "exit": exit, "compiled": compiled });
+        scenario
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        scenario.to_string()
+    })
     .unwrap();
     bin
 }
@@ -372,7 +371,7 @@ fn package_sh_refuses_a_wheel_that_is_not_the_manifests() {
                 &file,
                 &edited(&format!("Version: {version}"), "Version: 9.9.9")
             )]),
-            format!("declares version 9.9.9, not llmlint-test/Cargo.toml's {version}"),
+            format!("declares version 9.9.9, not {version}, maturin's spelling of llmlint-test/Cargo.toml's {version}"),
         ),
         (
             "another version in its file name",
@@ -420,6 +419,127 @@ fn package_sh_refuses_a_wheel_that_is_not_the_manifests() {
             && said.ends_with(&format!(
                 "llmlint-test package: maturin build for {target} failed (above); fix it and rerun\n"
             )),
+        "{said}"
+    );
+
+    // maturin cannot spell the manifest's version: its output, then the step.
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let path = stood_in_build_with(
+        dir.path(),
+        &serde_json::json!([wheel(&file, &entries)]),
+        0,
+        serde_json::json!({ "dist_info": "fails" }),
+    );
+    let failed = package(&[out.to_str().unwrap(), target], &tag, &path);
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    let said = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        said.starts_with("maturin: cannot read the manifest\n")
+            && said.ends_with(&format!(
+                "llmlint-test package: maturin pep517 write-dist-info for {target} failed (above); fix it and rerun\n"
+            )),
+        "{said}"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let path = stood_in_build_with(
+        dir.path(),
+        &serde_json::json!([wheel(&file, &entries)]),
+        0,
+        serde_json::json!({ "dist_info": "none" }),
+    );
+    let said = refused(&package(&[out.to_str().unwrap(), target], &tag, &path));
+    assert!(
+        said.contains("maturin wrote 0 METADATA for llmlint-test/Cargo.toml, not one"),
+        "{said}"
+    );
+}
+
+/// A prerelease manifest packages: the wheel's version is maturin's PEP 440
+/// spelling of it (0.9.0-rc.1 is 0.9.0rc1), which package.sh takes from
+/// maturin rather than restating, and a wheel declaring any other version is
+/// refused naming both.
+#[test]
+fn package_sh_holds_a_prereleases_wheel_to_maturins_spelling_of_its_version() {
+    let target = "x86_64-unknown-linux-gnu";
+    let released = release_tag()
+        .trim_start_matches("llmlint-test-v")
+        .to_string();
+    let (file, entries) = good_wheel();
+    let respelled = |to: &str| {
+        let entries: serde_json::Map<_, _> = entries
+            .iter()
+            .map(|(k, v)| {
+                let v = match v.as_str() {
+                    Some(t) => t
+                        .replace(&format!("Version: {released}"), &format!("Version: {to}"))
+                        .into(),
+                    None => v.clone(),
+                };
+                (k.replace(&released, to), v)
+            })
+            .collect();
+        serde_json::json!([{ "file": file.replace(&released, to), "entries": entries }])
+    };
+
+    // A checkout whose manifest is the prerelease 0.9.0-rc.1.
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().join("checkout");
+    fs::create_dir_all(checkout.join("llmlint-test")).unwrap();
+    let manifest = fs::read_to_string(repo_root().join("llmlint-test/Cargo.toml")).unwrap();
+    fs::write(
+        checkout.join("llmlint-test/Cargo.toml"),
+        manifest.replacen(
+            &format!("version = \"{released}\""),
+            "version = \"0.9.0-rc.1\"",
+            1,
+        ),
+    )
+    .unwrap();
+    fs::copy(
+        repo_root().join("llmlint-test/pyproject.toml"),
+        checkout.join("llmlint-test/pyproject.toml"),
+    )
+    .unwrap();
+    // What the archive packs beside the binary; their text is not under test.
+    for file in [
+        "llmlint-test/README.md",
+        "llmlint-test/CHANGELOG.md",
+        "LICENSE",
+    ] {
+        fs::write(checkout.join(file), file).unwrap();
+    }
+    let tag = "llmlint-test-v0.9.0-rc.1";
+
+    let out = dir.path().join("out");
+    let path = stood_in_build_with(
+        &dir.path().join("rc"),
+        &respelled("0.9.0rc1"),
+        0,
+        serde_json::json!({ "spelling": "0.9.0rc1" }),
+    );
+    let built = package_in(&checkout, &[out.to_str().unwrap(), target], tag, &path);
+    assert!(built.status.success(), "{built:?}");
+    assert!(out.join(file.replace(&released, "0.9.0rc1")).is_file());
+
+    let out = dir.path().join("refused");
+    let path = stood_in_build_with(
+        &dir.path().join("other"),
+        &respelled("0.9.0"),
+        0,
+        serde_json::json!({ "spelling": "0.9.0rc1" }),
+    );
+    let said = refused(&package_in(
+        &checkout,
+        &[out.to_str().unwrap(), target],
+        tag,
+        &path,
+    ));
+    assert!(
+        said.contains(
+            "declares version 0.9.0, not 0.9.0rc1, maturin's spelling of llmlint-test/Cargo.toml's 0.9.0-rc.1"
+        ),
         "{said}"
     );
 }

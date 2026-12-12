@@ -53,10 +53,6 @@ def main():
         fail('no llmlint-test/Cargo.toml here; run from the repository root')
     version = tomllib.loads((package / 'Cargo.toml').read_text())['package']['version']
     project = tomllib.loads((package / 'pyproject.toml').read_text())['project']
-    # A release is X.Y.Z, as release-plz cuts them: its wheel's version is then
-    # the manifest's verbatim (a Cargo prerelease would be renamed by PEP 440).
-    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
-        fail(f'llmlint-test/Cargo.toml\'s version is {version}, not a release X.Y.Z; package a release version')
     tag = os.environ.get('GITHUB_REF_NAME', '')
     if tag != f'llmlint-test-v{version}':
         fail(f'GITHUB_REF_NAME is {tag!r}, not the release tag llmlint-test-v{version}; set it to that tag')
@@ -69,6 +65,14 @@ def main():
         if target.endswith('linux-gnu'):
             # A local build: the PyPI wheels come from maturin-action's manylinux containers.
             build += ['--compatibility', 'linux']
+        # The backend owns Cargo-to-PEP-440 normalization, prerelease spelling
+        # included (as scripts/release-packages.sh does for llmlint): the wheel
+        # must declare the version it writes for this manifest.
+        run(['maturin', 'pep517', 'write-dist-info', '--locked', '--manifest-path', str(package / 'Cargo.toml'), '--target', target, '--metadata-directory', str(scratch / 'expected')], f'maturin pep517 write-dist-info for {target}')
+        expected = [p for p in (scratch / 'expected').glob('*.dist-info/METADATA')]
+        if len(expected) != 1:
+            fail(f'maturin wrote {len(expected)} METADATA for llmlint-test/Cargo.toml, not one; install a maturin within the build-system pin in llmlint-test/pyproject.toml and rerun')
+        expected = email.message_from_bytes(expected[0].read_bytes())['Version']
         run(build, f'maturin build for {target}')
         binary = pathlib.Path(metadata['target_directory']) / target / 'release' / 'llmlint-test'
         wheels = list((scratch / 'wheel').glob('*.whl'))
@@ -104,8 +108,8 @@ def main():
             fail(f'the wheel is {meta["Name"]}, not {project["name"]}; make [project] name in llmlint-test/pyproject.toml the published name')
         if normalize(wheel.name.split('-')[0]) != normalize(project['name']):
             fail(f'the wheel file {wheel.name} does not name {project["name"]}; make [project] name in llmlint-test/pyproject.toml the published name')
-        if meta['Version'] != version or wheel.name.split('-')[1] != version:
-            fail(f'the wheel {wheel.name} declares version {meta["Version"]}, not llmlint-test/Cargo.toml\'s {version}; rebuild from a clean OUT and target directory, so the wheel is built from this manifest')
+        if meta['Version'] != expected or wheel.name.split('-')[1] != expected:
+            fail(f'the wheel {wheel.name} declares version {meta["Version"]}, not {expected}, maturin\'s spelling of llmlint-test/Cargo.toml\'s {version}; rebuild from a clean OUT and target directory, so the wheel is built from this manifest')
         strip = lambda r: r.replace(' ', '').replace('(', '').replace(')', '')
         if sorted(map(strip, meta.get_all('Requires-Dist', []))) != sorted(map(strip, project['dependencies'])):
             fail(f'the wheel requires {meta.get_all("Requires-Dist", [])}, not pyproject.toml\'s {project["dependencies"]}; rebuild from a clean OUT and target directory, so the wheel is built from this pyproject.toml')
