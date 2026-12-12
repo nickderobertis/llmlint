@@ -96,7 +96,6 @@ test('forged, mixed, unknown-input and ordinary fork PRs route through the actua
 });
 test('release artifact transfers stay on the exact tagged run and wait for their producers',()=>{
   const docs=workflows(); const release=docs['release.yml'].jobs;
-  // Each package's release, in its own workflow: llmlint's and llmlint-test's.
   const ran=(tag,workflow)=>graph({id:`release-contract/${tag}`,eventName:'release',event:{action:'published'},paths:[],tag,publish:true,macosRequired:false}).filter(r=>r.workflow===workflow);
   const rows=ran('v1.0.1','release.yml');
   for(const workflowRows of [rows,ran('llmlint-test-v0.1.1','release-llmlint-test.yml')]) {

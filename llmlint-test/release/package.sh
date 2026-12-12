@@ -123,6 +123,5 @@ def main():
 try:
     main()
 except OSError as e:
-    # A read of the checkout or a write under OUT failed: name the path.
     fail(f'{e.strerror or e} at {e.filename or "OUT"}; check the checkout is complete and OUT is writable, then rerun')
 PY
