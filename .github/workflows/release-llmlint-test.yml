@@ -14,7 +14,8 @@ name: Release llmlint-test
 # self-activation: the crate publishes when CARGO_REGISTRY_TOKEN is set, the
 # wheels when the LLMLINT_TEST_PYPI_PUBLISH repository variable is `true`
 # (Trusted Publishing from this workflow file, no environment). Until then
-# everything builds and nothing publishes. There is no sweep `verdict`: an
+# everything builds and the archives are attached to the GitHub release, but
+# nothing reaches crates.io or PyPI. There is no sweep `verdict`: an
 # llmlint-test release PR runs the affected tier, which selects llmlint-test's
 # own suites, so its required checks already gated the released tree.
 
