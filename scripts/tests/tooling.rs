@@ -3476,6 +3476,11 @@ impl Forge {
 
     /// Run the installer for `version`, or for the latest release when `None`.
     fn install_as(&self, version: Option<&str>) -> std::process::Output {
+        self.install_with(version, &[])
+    }
+
+    /// [`Forge::install_as`] with `env` set too.
+    fn install_with(&self, version: Option<&str>, env: &[(&str, &str)]) -> std::process::Output {
         let url = |dir: &str| format!("file://{}", self.p.path().join(dir).display());
         let mut cmd = std::process::Command::new("/bin/sh");
         cmd.arg(repo_root().join("scripts/install.sh"))
@@ -3488,6 +3493,7 @@ impl Forge {
         if let Some(version) = version {
             cmd.env("LLMLINT_VERSION", version);
         }
+        cmd.envs(env.iter().copied());
         cmd.output().unwrap()
     }
 
@@ -3554,6 +3560,36 @@ for a; do case \"$a\" in https://api.github.com/repos/nickderobertis/llmlint/rel
     let out = forge.install_as(None);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(forge.says(), "latest release");
+
+    // LLMLINT_API_URL (a trailing slash aside) replaces the API origin: the
+    // latest release is resolved there, and GitHub's is never asked.
+    fs::write(&answer, "{\n  \"tag_name\": \"v9.9.9\"\n}\n").unwrap();
+    forge.replace("curl", None);
+    write_exe(
+        &forge.bin.join("curl"),
+        &format!(
+            "#!/bin/sh
+for a; do case \"$a\" in https://releases.example/api/repos/llmlint/releases/latest) cat '{}'; exit 0 ;; https://api.github.com/*) echo 'curl: asked GitHub' >&2; exit 22 ;; esac; done\nexec '{}' \"$@\"\n",
+            answer.display(),
+            real_curl.display()
+        ),
+    );
+    let out = forge.install_with(
+        None,
+        &[(
+            "LLMLINT_API_URL",
+            "https://releases.example/api/repos/llmlint/",
+        )],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(forge.says(), "latest release");
+    let out = forge.install_as(None);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("curl: asked GitHub"),
+        "{out:?}"
+    );
+    wrap("{\n  \"tag_name\": \"v9.9.9\"\n}\n");
 
     // A sed that cannot read the answer is named, with sed's own reason.
     let real_sed = on_path("sed").unwrap();

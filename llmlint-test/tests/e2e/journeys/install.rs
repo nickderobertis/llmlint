@@ -383,6 +383,22 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
         said.contains(&format!("could not list the tags of {missing}")),
         "{said}"
     );
+    // Only llmlint's releases: git lists no llmlint-test tag at all.
+    let repo = tagged_repo(
+        &forge.path().join("llmlint-releases.git"),
+        &["v9.9.9", "v10.0.0"],
+    );
+    let to = forge.path().join("unlisted-package");
+    let said = refused(
+        &forge.install_from(&repo, &forge.tools, &to, &["--package", "llmlint-test"]),
+        &to,
+    );
+    assert!(
+        said.contains("has no llmlint-test-vX.Y.Z release tag")
+            && said.contains("--version llmlint-test-vX.Y.Z"),
+        "{said}"
+    );
+    // Only a prerelease: listed, then passed over.
     let repo = tagged_repo(
         &forge.path().join("llmlint-only.git"),
         &["v9.9.9", "v10.0.0", "llmlint-test-v1.0.0-rc.1"],
@@ -394,6 +410,31 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
     );
     assert!(
         said.contains("has no llmlint-test-vX.Y.Z release tag")
+            && said.contains("--version llmlint-test-vX.Y.Z"),
+        "{said}"
+    );
+
+    // A grep that cannot check the listing is a refusal, never a pass.
+    let failing_grep: Vec<&str> = TOOLS.into_iter().filter(|t| *t != "grep").collect();
+    let tools = tool_dir(&forge.path().join("failing-grep"), &failing_grep);
+    std::fs::write(
+        tools.join("grep"),
+        "#!/bin/sh\necho 'grep: out of memory' >&2\nexit 2\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(tools.join("grep"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+    }
+    let to = forge.path().join("grepless");
+    let said = refused(
+        &forge.install_from(&forge.repo, &tools, &to, &["--package", "llmlint-test"]),
+        &to,
+    );
+    assert!(
+        said.contains("grep: out of memory")
+            && said.contains("grep could not check the tags git ls-remote listed")
             && said.contains("--version llmlint-test-vX.Y.Z"),
         "{said}"
     );
