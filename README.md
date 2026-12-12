@@ -1253,7 +1253,36 @@ demoted below it). The JSON is declared once as `RulesDocument`
   harness configuration, directly or through an `extends` parent, changes it, and
   so does a changed confidentiality-domain declaration or chain replacement (the
   `domains` and `domain_replacements` entries oneharness 0.35.0 and later report,
-  hashed as reported).
+  hashed as reported, as is the `answer_settings` entry 0.38.2 and later report).
+
+  `llmlint fingerprint --judgment` prints a second, narrower digest, in the same
+  shapes (one line of 64 lowercase hex; with `--format json`, the same
+  `{"fingerprint": <digest>, "oneharness_config_files": [...]}`) and taking every
+  option above with the same meaning. It is a key for **whether a past verdict
+  still stands** — would this judge still decide the same way — where the default
+  digest stays the cache key for **replaying** one. It covers what the judge is
+  asked and the settings oneharness says can change its answer: the effective
+  merged configuration less the keys that only name where the oneharness
+  configuration lives (`oneharness.config`, `oneharness.bin` and their
+  `LLMLINT_*` and flag equivalents); every remote plugin at the version actually
+  fetched; the selected rules; the prompt template in force; the options that
+  change a prompt or its split (`--model`, `--rationales`/`--no-rationales`,
+  `--max-prompt-chars`, `--schema-max-retries`); and the `answer_settings` object
+  `oneharness config --format json` reports for the configuration the judge would
+  run under — each candidate the selection reaches, with its `model` and the
+  settings that can change an answer (`mode`, `allowed_tools`, `args`,
+  `reasoning`, `system`, ...), read with the same files and environment as the
+  default digest. It **leaves out** llmlint's own version, the oneharness binary's
+  version, the oneharness configuration files' text, paths and `extends` chain,
+  `ONEHARNESS_*` overrides except as `answer_settings` reflects them, the
+  `domains` and `domain_replacements` entries, and every routing setting — so an
+  added `unset_env`, a changed `billing`, a variant the chain never reaches, a
+  reordered chain or a moved configuration file leaves it unchanged, while a
+  changed rule, template, prompt option, plugin version, or candidate `model` or
+  setting changes it. The recording-only settings above are left out too. It needs
+  oneharness 0.38.2 or later: against a oneharness whose report carries no
+  `answer_settings` it prints nothing on stdout, names that release on stderr, and
+  exits `2`.
 
   It holds **nothing checkout-specific**: paths inside the lint directory are
   hashed relative to it, and the oneharness binary's path,
