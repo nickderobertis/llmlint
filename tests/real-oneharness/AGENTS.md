@@ -24,10 +24,18 @@ and none for the recording-only history labels.
 confidentiality-domain entries: for one sealed config (two declared domains, two
 cleared-variant replacements) the mock's `domains` and `domain_replacements` must
 equal the released binary's, and the fingerprint must admit that report and move
-with a domain's field or a replacement's variant. The report journeys run a second
+with a domain's field or a replacement's variant.
+`the_mock_reports_the_real_answer_settings` is the same gate for
+`answer_settings`, over a two-candidate chain and each edit below; and
+`the_judgment_digest_follows_only_the_real_answer_settings` holds `fingerprint
+--judgment` to the released report: one digest across routing-only edits (an
+added `unset_env`, a changed `billing`, an unreached variant, a reordered chain),
+a new one for a reachable candidate's `model`, `mode`, `allowed_tools`, `args` or
+reasoning effort. Report journeys point `HOME` at an empty directory so the
+host's own oneharness user config never joins the files they lay out. The report journeys run a second
 pin, `oneharness-cli-report-version` (the release whose report the mock
 reproduces, passed as `LLMLINT_REAL_ONEHARNESS_REPORT`), since the floor predates
-the domain entries; raise it when the mock follows a newer report. The tests are `#[ignore]`-d; run without the recipe's
+the domain entries and `answer_settings`; raise it when the mock follows a newer report. The tests are `#[ignore]`-d; run without the recipe's
 `LLMLINT_REAL_ONEHARNESS` they fail rather than skip. The one non-ignored test,
 `the_tier_pins_the_multi_file_floor`, holds the pin to the constant in every run.
 <!-- llmlint: ignore-end[agents_md_durable_and_terse] -->

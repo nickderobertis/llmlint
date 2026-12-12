@@ -17,8 +17,9 @@
 //! ([`LAYERED_CONFIG_MIN_VERSION`]) — held there by
 //! [`the_tier_pins_the_multi_file_floor`], which runs everywhere — so the tier
 //! proves the oldest oneharness llmlint lets layer several files actually does.
-//! The report journeys (`fingerprint`, and the domain entries the mock
-//! reproduces) run instead against the `oneharness-cli-report-version` pin,
+//! The report journeys (`fingerprint` and `fingerprint --judgment`, and the
+//! domain entries and `answer_settings` the mock reproduces) run instead
+//! against the `oneharness-cli-report-version` pin,
 //! passed as `LLMLINT_REAL_ONEHARNESS_REPORT`: the release whose `config` report
 //! shape the hermetic double assumes.
 
@@ -45,6 +46,15 @@ fn clear_steering_env(cmd: &mut Command) {
             cmd.env_remove(&name);
         }
     }
+}
+
+/// Point the user-level configuration directory at an empty one inside `p`,
+/// so a real oneharness never layers the host's own `~/.config/oneharness`
+/// under the files a report journey lays out.
+fn isolate_home(cmd: &mut Command, p: &Project) {
+    let home = p.path().join(".home");
+    fs::create_dir_all(&home).unwrap();
+    cmd.env("HOME", &home).env_remove("XDG_CONFIG_HOME");
 }
 
 fn floor() -> String {
@@ -357,6 +367,7 @@ fn fingerprint_project() -> Project {
 fn fingerprint(p: &Project, extra: &[&str], env: &[(&str, &str)]) -> String {
     let mut cmd = Command::cargo_bin("llmlint").unwrap();
     clear_steering_env(&mut cmd);
+    isolate_home(&mut cmd, p);
     cmd.current_dir(p.path())
         .env("LLMLINT_HISTORY_DIR", p.path().join(".llmlint-history"))
         .arg("fingerprint")
@@ -410,6 +421,7 @@ fn fingerprint_reads_the_real_harness_configuration() {
     // is no file and is left out.
     let mut cmd = Command::cargo_bin("llmlint").unwrap();
     clear_steering_env(&mut cmd);
+    isolate_home(&mut cmd, &a);
     let out = cmd
         .current_dir(a.path())
         .env("LLMLINT_HISTORY_DIR", a.path().join(".llmlint-history"))
@@ -477,6 +489,7 @@ fn sealed_harness(beta_billing: &str, codex_variant: &str) -> String {
 fn config_report(bin: &Path, p: &Project) -> Value {
     let mut cmd = Command::new(bin);
     clear_steering_env(&mut cmd);
+    isolate_home(&mut cmd, p);
     cmd.args(["config", "--format", "json", "--cwd"])
         .arg(p.path());
     let out = cmd.assert().success().get_output().stdout.clone();
@@ -523,6 +536,140 @@ fn the_mock_reports_the_real_domain_entries() {
         "a domain replacement's resolved variant is the judge"
     );
     assert_ne!(replaced, billing);
+}
+
+/// A judge reaching two candidates, `claude-code` and `codex` through its
+/// `fast` variant, each with a model and settings of its own.
+const JUDGE_HARNESS: &str = "harnesses = [\"claude-code\", \"codex:fast\"]\nmode = \"read-only\"\n\n\
+                             [harness.claude-code]\nmodel = \"cc-model\"\nallowed_tools = [\"Read\"]\n\n\
+                             [harness.codex]\nmodel = \"gpt-5\"\nargs = [\"--x\"]\n\n\
+                             [harness.codex.variant.fast]\nreasoning = \"low\"\n";
+
+/// Edits of [`JUDGE_HARNESS`] that change only how the judge is routed.
+fn routing_edits() -> [(&'static str, String); 4] {
+    [
+        (
+            "an added unset_env entry",
+            format!("{JUDGE_HARNESS}unset_env = [\"OPENAI_API_KEY\"]\n"),
+        ),
+        (
+            "a changed billing",
+            format!("{JUDGE_HARNESS}billing = \"api-key\"\n"),
+        ),
+        (
+            "a variant the chain does not reach",
+            format!(
+                "{JUDGE_HARNESS}\n[harness.codex.variant.unused]\nmodel = \"other\"\nreasoning = \"high\"\n"
+            ),
+        ),
+        (
+            "a reordered harnesses chain",
+            JUDGE_HARNESS.replace(
+                "[\"claude-code\", \"codex:fast\"]",
+                "[\"codex:fast\", \"claude-code\"]",
+            ),
+        ),
+    ]
+}
+
+/// Edits of [`JUDGE_HARNESS`] that change what a reachable candidate is asked
+/// or how it answers.
+fn answer_edits() -> [(&'static str, String); 5] {
+    [
+        (
+            "a reachable candidate's model",
+            JUDGE_HARNESS.replace("gpt-5", "gpt-6"),
+        ),
+        (
+            "the mode",
+            JUDGE_HARNESS.replace("mode = \"read-only\"", "mode = \"plan\""),
+        ),
+        (
+            "a candidate's allowed_tools",
+            JUDGE_HARNESS.replace("[\"Read\"]", "[\"Read\", \"Grep\"]"),
+        ),
+        (
+            "a candidate's args",
+            JUDGE_HARNESS.replace("[\"--x\"]", "[\"--y\"]"),
+        ),
+        (
+            "a candidate's reasoning effort",
+            JUDGE_HARNESS.replace("reasoning = \"low\"", "reasoning = \"high\""),
+        ),
+    ]
+}
+
+/// `llmlint fingerprint --judgment` in `p` against the released oneharness.
+fn judgment(p: &Project) -> String {
+    fingerprint(p, &["--judgment"], &[])
+}
+
+/// `fingerprint --judgment` against the released oneharness that reports
+/// `answer_settings`, with real oneharness config files: one digest across
+/// routing-only edits — each of which the default digest sees — and a new one
+/// for each change to what a reachable candidate is asked or how it answers.
+#[test]
+#[ignore = "needs the released oneharness; run via `just test-oneharness`"]
+fn the_judgment_digest_follows_only_the_real_answer_settings() {
+    let p = fingerprint_project();
+    p.write("oneharness.toml", JUDGE_HARNESS);
+    let judged = judgment(&p);
+    let replayed = fingerprint(&p, &[], &[]);
+    assert_ne!(judged, replayed);
+    for (what, harness) in routing_edits() {
+        p.write("oneharness.toml", &harness);
+        assert_ne!(
+            fingerprint(&p, &[], &[]),
+            replayed,
+            "{what} must reach the default digest"
+        );
+        assert_eq!(judgment(&p), judged, "{what} routes the judge");
+    }
+    let mut seen = vec![("baseline", judged)];
+    for (what, harness) in answer_edits() {
+        p.write("oneharness.toml", &harness);
+        let d = judgment(&p);
+        for (other, prior) in &seen {
+            assert_ne!(&d, prior, "{what} printed the same digest as {other}");
+        }
+        seen.push((what, d));
+    }
+}
+
+/// The `answer_settings` the hermetic double reports at the release that adds
+/// them is the released binary's, for the judge configuration and each of its
+/// routing and answer edits.
+#[test]
+#[ignore = "needs the released oneharness; run via `just test-oneharness`"]
+fn the_mock_reports_the_real_answer_settings() {
+    let p = fingerprint_project();
+    let real_bin = report_oneharness();
+    let version = justfile_pin("oneharness-cli-report-version");
+    let configs = std::iter::once(("the judge", JUDGE_HARNESS.to_string()))
+        .chain(routing_edits())
+        .chain(answer_edits());
+    for (what, harness) in configs {
+        p.write("oneharness.toml", &harness);
+        let real = config_report(&real_bin, &p);
+        let mut mock = Command::new(cargo_bin("llmlint-mock-oneharness"));
+        clear_steering_env(&mut mock);
+        isolate_home(&mut mock, &p);
+        let out = mock
+            .env("LLMLINT_MOCK_VERSION", &version)
+            .args(["config", "--format", "json", "--cwd"])
+            .arg(p.path())
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let mock: Value = serde_json::from_slice(&out).unwrap();
+        assert!(real["answer_settings"].is_object(), "{what}: {real:#}");
+        assert_eq!(
+            mock["answer_settings"], real["answer_settings"],
+            "{what}: the mock's `answer_settings`"
+        );
+    }
 }
 
 /// `install-oneharness.sh` turns the pin into a directory it deletes and
