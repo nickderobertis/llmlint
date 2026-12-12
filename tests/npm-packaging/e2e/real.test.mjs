@@ -5,7 +5,8 @@
 // project's dev dependency. oneharness-cli is the release `just bootstrap`
 // keeps (llmlint-test/oneharness-version, as llmlint-test's PyPI packaging
 // journey pins its wheel): its launcher and host platform package are fetched
-// from npm (the network) and served by the stand-in, so the journey proves the
+// from npm (the network) at that pinned version, checked against the sha512
+// integrity npm publishes for it, and served by the stand-in, so the journey proves the
 // wiring rather than following whatever oneharness npm calls newest.
 // The installed commands print the crates' versions, and `llmlint-test check`
 // (no model turn) runs the installed llmlint, which runs the installed
@@ -16,6 +17,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -55,9 +57,17 @@ before(async () => {
   const kept = readFileSync(join(REPO_ROOT, 'llmlint-test/oneharness-version'), 'utf8').trim();
   const npmjs = world(join(dir, 'npmjs'), 'https://registry.npmjs.org/');
   for (const spec of [`oneharness-cli@${kept}`, `@oneharness/cli-${process.platform}-${process.arch}@${kept}`]) {
+    // Pinned, and held to the integrity npm publishes for that version before
+    // the stand-in serves it.
+    const published = await run('npm', ['view', spec, 'dist.integrity'], { env: npmjs.env, cwd: npmjs.dir });
+    assert.equal(published.status, 0, `npm view ${spec}: ${published.stderr}`);
+    const integrity = published.stdout.trim();
+    assert.match(integrity, /^sha512-[A-Za-z0-9+/]+=*$/, `${spec} publishes no sha512 integrity`);
     const fetched = await run('npm', ['pack', spec, '--pack-destination', npmjs.dir, '--json'], { env: npmjs.env, cwd: npmjs.dir });
     assert.equal(fetched.status, 0, `npm pack ${spec}: ${fetched.stderr}`);
-    registry.add(readFileSync(join(npmjs.dir, JSON.parse(fetched.stdout)[0].filename)));
+    const bytes = readFileSync(join(npmjs.dir, JSON.parse(fetched.stdout)[0].filename));
+    assert.equal(`sha512-${createHash('sha512').update(bytes).digest('base64')}`, integrity, `${spec} does not match its published integrity`);
+    registry.add(bytes);
   }
   const { env } = world(join(dir, 'build'), registry);
   const cli = await build('cli', releaseArchives(join(dir, 'cli'), 'cli', CLI, binariesWith(readFileSync(llmlint), 'cli')), dir, env);

@@ -29,8 +29,8 @@ import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import {
-  PACKAGES, Refusal, TARGETS, cargoVersion, envCount, fail, lastLines, npm, packageOf, platformName,
-  satisfiesFloor, served, servedVersions, sleep, tarballManifest,
+  PACKAGES, Refusal, TARGETS, cargoVersion, envCount, fail, npmError, npm, packageOf, platformName,
+  refuseUsage, served, servedVersions, sleep, tarballManifest,
 } from './packages.mjs';
 
 const SCRIPT = 'npm-publish';
@@ -68,15 +68,15 @@ function tarballs(pkg, dir, version) {
 }
 
 // @llmlint/test's floor on @llmlint/cli, as its launcher declares it.
-function dependencyReady(launcher, script) {
+function dependencyReady(launcher, { attempts, delay }) {
   const dependency = PACKAGES.cli.name;
   const range = launcher.manifest.dependencies?.[dependency] ?? '';
   const floor = range.match(/^>=(\d+\.\d+\.\d+)$/)?.[1];
   if (!floor) throw new Refusal(`${launcher.path} gives ${dependency} ${JSON.stringify(range)}, not a >=X.Y.Z floor`);
-  const attempts = envCount('LLMLINT_NPM_DEPENDENCY_ATTEMPTS', 20, script);
-  const delay = envCount('LLMLINT_NPM_DEPENDENCY_DELAY', 60, script);
   for (let attempt = 1; ; attempt += 1) {
-    const satisfying = servedVersions(dependency).filter((v) => satisfiesFloor(v, floor));
+    // npm resolves the range itself, so "satisfies" is npm's semver: no
+    // prerelease satisfies a plain floor.
+    const satisfying = servedVersions(`${dependency}@>=${floor}`);
     if (satisfying.length) {
       process.stdout.write(`${dependency} ${satisfying[satisfying.length - 1]} satisfies >=${floor}.\n`);
       return { ready: true, floor };
@@ -89,14 +89,18 @@ function dependencyReady(launcher, script) {
 
 function main(argv) {
   const [key, flag, dist, ...extra] = argv;
-  if (!key || flag !== '--dist' || !dist || extra.length) fail(SCRIPT, USAGE);
+  if (!key || flag !== '--dist' || !dist || extra.length) refuseUsage(SCRIPT, USAGE);
   const pkg = packageOf(SCRIPT, key);
+  const wait = {
+    attempts: envCount('LLMLINT_NPM_DEPENDENCY_ATTEMPTS', 20, SCRIPT),
+    delay: envCount('LLMLINT_NPM_DEPENDENCY_DELAY', 60, SCRIPT),
+  };
   try {
     const version = cargoVersion(pkg);
     const ordered = tarballs(pkg, resolve(dist), version);
     const launcher = ordered[ordered.length - 1];
     if (pkg.key === 'test') {
-      const { ready, floor } = dependencyReady(launcher, SCRIPT);
+      const { ready, floor } = dependencyReady(launcher, wait);
       if (!ready) {
         const message = `${pkg.name}@${version} waits on its dependency ${PACKAGES.cli.name} >=${floor}, ` +
           'which npm does not serve yet: published nothing. release.yml dispatches this ' +
@@ -115,7 +119,7 @@ function main(argv) {
     if (pending.length) {
       const whoami = npm(['whoami']);
       if (whoami.status !== 0) {
-        throw new Refusal(`npm refused the publishing credential (npm whoami: ${lastLines(whoami.stderr)}); ` +
+        throw new Refusal(`npm refused the publishing credential (npm whoami: ${npmError(whoami.stderr)}); ` +
           'published nothing: set a valid NPM_TOKEN secret, then re-run the release');
       }
     }
@@ -123,7 +127,7 @@ function main(argv) {
       const spec = `${manifest.name}@${manifest.version}`;
       const result = npm(['publish', path, '--access', 'public']);
       if (result.status !== 0) {
-        throw new Refusal(`npm could not publish ${spec}: ${lastLines(result.stderr)}; fix that, then re-run the release (what npm already serves is skipped)`);
+        throw new Refusal(`npm could not publish ${spec}: ${npmError(result.stderr)}; fix that, then re-run the release (what npm already serves is skipped)`);
       }
       process.stdout.write(`published ${spec}\n`);
     }

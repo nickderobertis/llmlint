@@ -148,18 +148,33 @@ export function graph(scenario, docs = workflows()) {
         if(!['success','failure','cancelled','skipped'].includes(result)) throw new Error(`${workflow}/${id}: unknown GitHub conclusion ${result}`);
         let outputs = {};
         if (id === 'policy' && enabled) outputs = scenario.policyOutputs ?? policyOutputs(doc, scenario, scenario.cwd);
+        let guardSteps = {};
         if (id === 'guard' && enabled) {
-          const step=job.steps.find(s => s.id === 'check');
+          // Each guard step runs for real: a secret binding is present or absent
+          // as the scenario says, any other env value is resolved from the event.
+          const secrets={CARGO_REGISTRY_TOKEN:scenario.publishCrate??scenario.publish,RELEASE_PLZ_TOKEN:scenario.releaseAutomation??true,NPM_TOKEN:scenario.publishNpm??scenario.publish};
+          const check=job.steps.find(s => s.id === 'check');
           const binding=['release.yml','release-llmlint-test.yml'].includes(workflow)?'${{ secrets.CARGO_REGISTRY_TOKEN }}':workflow==='release-plz.yml'?'${{ secrets.RELEASE_PLZ_TOKEN }}':null;
-          if(!binding || step?.env?.TOKEN !== binding) throw new Error('unsupported release guard secret binding');
-          const present=workflow==='release-plz.yml'?(scenario.releaseAutomation??true):(scenario.publishCrate??scenario.publish);
-          outputs=stepOutputs(step, { TOKEN: present ? 'fixture-secret' : '' }, root);
+          if(!binding || check?.env?.TOKEN !== binding) throw new Error('unsupported release guard secret binding');
+          for (const step of job.steps.filter(s => s.id)) {
+            const env=Object.fromEntries(Object.entries(step.env ?? {}).map(([key,value]) => {
+              const secret=/^\$\{\{\s*secrets\.([A-Z_]+)\s*\}\}$/.exec(value)?.[1];
+              if (secret === undefined) return [key, String(resolve(value, context) ?? '')];
+              if (!Object.hasOwn(secrets, secret)) throw new Error(`${workflow}/guard: unsupported secret ${secret}`);
+              return [key, secrets[secret] ? 'fixture-secret' : ''];
+            }));
+            guardSteps[step.id]=stepOutputs(step, env, root);
+          }
+          outputs=guardSteps.check;
         }
+        // npm/publish.mjs reports whether it published (false when
+        // @llmlint/test waited on @llmlint/cli); the scenario says which.
+        if (id === 'publish-npm' && enabled && result === 'success') outputs = { published: String(scenario.npmPublished ?? true) };
         if (id === 'arches' && enabled) outputs = archesOutputs(job.steps.find(s => s.id === 'read'), inputs, root);
         if (enabled && ['policy','guard','arches','route'].includes(id)) {
           const stepId=id==='policy'?'classify':id==='guard'?'check':id==='route'?'route':'read';
           const routed=['policy','route'].includes(id)?(scenario.routeSteps??sweep()):{};
-          const stepContext={...context,steps:{[stepId]:{outputs},...Object.fromEntries(Object.entries(routed).map(([step,o])=>[step,{outputs:o}]))}};
+          const stepContext={...context,steps:{[stepId]:{outputs},...Object.fromEntries(Object.entries(guardSteps).map(([step,o])=>[step,{outputs:o}])),...Object.fromEntries(Object.entries(routed).map(([step,o])=>[step,{outputs:o}]))}};
           outputs=Object.fromEntries(Object.entries(job.outputs??{}).map(([name,value])=>{
             const resolved=resolve(value,stepContext);
             if(typeof resolved!=='string'||(!resolved&&!(id==='policy'&&['deny'].includes(name))))throw new Error(`${workflow}/${id}: unresolved job output ${name}`);

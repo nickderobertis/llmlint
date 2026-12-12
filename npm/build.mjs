@@ -22,14 +22,19 @@ import { basename, join, resolve } from 'node:path';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 
 import {
-  REPO_ROOT, Refusal, TARGETS, cargoVersion, dependencyFloor, fail, packageOf, platformName, untar,
+  REPO_ROOT, Refusal, TARGETS, cargoVersion, dependencyFloor, fail, packageOf, platformName, refuseUsage, untar,
 } from './packages.mjs';
 
 const SCRIPT = 'npm-build';
 const USAGE = 'usage: node npm/build.mjs <cli|test> --archives <dir> --out <dir>';
 
-// Every file of a zip archive (stored or deflated entries), by name.
+// Every file of a zip archive (stored or deflated entries), by name. Every
+// offset and length the archive states is held inside the archive before it is
+// read, and each entry must come out at the size its directory records.
 function unzip(buffer) {
+  const within = (start, length, what) => {
+    if (start < 0 || length < 0 || start + length > buffer.length) throw new Refusal(`its ${what} runs past the end of the archive`);
+  };
   let end = buffer.length - 22;
   while (end >= 0 && buffer.readUInt32LE(end) !== 0x06054b50) end -= 1;
   if (end < 0) throw new Refusal('it is not a zip archive (no end of central directory)');
@@ -37,20 +42,29 @@ function unzip(buffer) {
   let offset = buffer.readUInt32LE(end + 16);
   const files = new Map();
   for (let i = 0; i < count; i += 1) {
+    within(offset, 46, 'central directory');
     if (buffer.readUInt32LE(offset) !== 0x02014b50) throw new Refusal('its central directory is damaged');
     const method = buffer.readUInt16LE(offset + 10);
-    const size = buffer.readUInt32LE(offset + 20);
+    const compressed = buffer.readUInt32LE(offset + 20);
+    const size = buffer.readUInt32LE(offset + 24);
     const nameLength = buffer.readUInt16LE(offset + 28);
     const extraLength = buffer.readUInt16LE(offset + 30);
     const commentLength = buffer.readUInt16LE(offset + 32);
     const local = buffer.readUInt32LE(offset + 42);
+    within(offset + 46, nameLength + extraLength + commentLength, 'central directory');
     const name = buffer.subarray(offset + 46, offset + 46 + nameLength).toString('utf8');
+    within(local, 30, `local header for ${name}`);
+    if (buffer.readUInt32LE(local) !== 0x04034b50) throw new Refusal(`its local header for ${name} is damaged`);
     const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
-    const data = buffer.subarray(start, start + size);
+    within(start, compressed, `entry ${name}`);
+    const data = buffer.subarray(start, start + compressed);
     if (!name.endsWith('/')) {
-      if (method === 0) files.set(name, { bytes: Buffer.from(data), mode: 0 });
-      else if (method === 8) files.set(name, { bytes: inflateRawSync(data), mode: 0 });
+      let bytes;
+      if (method === 0) bytes = Buffer.from(data);
+      else if (method === 8) bytes = inflateRawSync(data);
       else throw new Refusal(`its entry ${name} uses compression method ${method}, which is neither stored nor deflate`);
+      if (bytes.length !== size) throw new Refusal(`its entry ${name} holds ${bytes.length} bytes, but its directory says ${size}`);
+      files.set(name, { bytes, mode: 0 });
     }
     offset += 46 + nameLength + extraLength + commentLength;
   }
@@ -152,10 +166,10 @@ function main(argv) {
   const [key, ...rest] = argv;
   const args = {};
   for (let i = 0; i < rest.length; i += 2) {
-    if (!['--archives', '--out'].includes(rest[i]) || rest[i + 1] === undefined) fail(SCRIPT, `unexpected argument '${rest[i]}'; ${USAGE}`);
+    if (!['--archives', '--out'].includes(rest[i]) || rest[i + 1] === undefined) refuseUsage(SCRIPT, `unexpected argument '${rest[i]}'; ${USAGE}`);
     args[rest[i].slice(2)] = rest[i + 1];
   }
-  if (!key || !args.archives || !args.out) fail(SCRIPT, USAGE);
+  if (!key || !args.archives || !args.out) refuseUsage(SCRIPT, USAGE);
   const pkg = packageOf(SCRIPT, key);
   const out = resolve(args.out);
   try {

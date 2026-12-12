@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 
-import { satisfiesFloor } from '../../npm/packages.mjs';
 import { startRegistry } from './registry.mjs';
 import {
   SKIP, binariesWith, build, calls, crateVersion, installGlobal, llmlintStandIn, llmlintTestStandIn, oneharnessCli,
@@ -71,6 +70,15 @@ test('@llmlint/cli installed globally runs its executable with the caller\'s arg
   assert.equal(echoed.stderr, 'echo on stderr\n');
 });
 
+test('an executable killed by a signal leaves the launcher killed by the same signal', { skip: SKIP }, async (t) => {
+  const w = await globalWorld(t, [`@llmlint/cli@${CLI}`]);
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    const killed = await run('llmlint', ['signal', signal], { env: w.env });
+    assert.equal(killed.signal, signal, `${signal}: status ${killed.status}, stderr ${killed.stderr}`);
+    assert.equal(killed.status, null);
+  }
+});
+
 test('@llmlint/cli\'s executable reaches the oneharness its oneharness-cli dependency installed, at the pyproject.toml floor', { skip: SKIP }, async (t) => {
   const w = await globalWorld(t, [`@llmlint/cli@${CLI}`]);
   const doctor = await run('llmlint', ['doctor'], { env: w.env });
@@ -80,7 +88,8 @@ test('@llmlint/cli\'s executable reaches the oneharness its oneharness-cli depen
   const cli = join(globalRoot(w), '@llmlint', 'cli');
   assert.deepEqual(manifest(cli).dependencies, { 'oneharness-cli': `>=${ONEHARNESS}` });
   const oneharness = dirname(realpathSync(join(cli, 'node_modules', 'oneharness-cli', 'package.json')));
-  assert.ok(satisfiesFloor(manifest(oneharness).version, ONEHARNESS), manifest(oneharness).version);
+  // The registry holds one oneharness-cli below the floor and one at it.
+  assert.equal(manifest(oneharness).version, ONEHARNESS);
 
   const [llmlint, harness] = calls(w);
   assert.equal(llmlint.program, 'llmlint');
@@ -124,7 +133,7 @@ test('@llmlint/test installed globally reaches llmlint through the @llmlint/cli 
   const floor = pyprojectFloor('test');
   assert.deepEqual(manifest(testDir).dependencies, { '@llmlint/cli': `>=${floor}` });
   const cliDir = dirname(realpathSync(join(testDir, 'node_modules', '@llmlint', 'cli', 'package.json')));
-  assert.ok(satisfiesFloor(manifest(cliDir).version, floor));
+  assert.equal(manifest(cliDir).version, CLI);
 
   const [tester, llmlint, harness] = calls(w);
   assert.equal(tester.program, 'llmlint-test');

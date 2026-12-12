@@ -118,8 +118,6 @@ export function calls(w) {
   return readFileSync(w.log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
 }
 
-// ---- release archives -------------------------------------------------------
-
 function tarEntry(name, bytes, mode) {
   const header = Buffer.alloc(512);
   header.write(name, 0, 'utf8');
@@ -217,10 +215,9 @@ export function hostTarget() {
   return Object.keys(TARGETS).find((t) => TARGETS[t].os === process.platform && TARGETS[t].cpu === process.arch) ?? null;
 }
 
-// ---- stand-in executables ---------------------------------------------------
-
 // A Node program standing in for a release binary. `--version` prints
-// `<name> <version>`; `exit N` exits N; `echo` copies stdin to stdout; anything
+// `<name> <version>`; `exit N` exits N; `signal S` kills itself with signal S;
+// `echo` copies stdin to stdout; anything
 // else records what it saw and runs its dependency (`dep`, found through
 // `env`, then PATH) with `depArgs`, exiting with its status. It fails on a
 // command named in $NPM_STANDIN_FAIL.
@@ -232,6 +229,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const args = process.argv.slice(2);
 if (args[0] === '--version') { process.stdout.write(${JSON.stringify(`${name} ${version}`)} + '\\n'); process.exit(0); }
+if (args[0] === 'signal') { process.kill(process.pid, args[1]); setTimeout(() => process.exit(99), 5000); return; }
 if (args[0] === 'echo') { process.stdout.write(fs.readFileSync(0)); process.stderr.write('echo on stderr\\n'); process.exit(0); }
 const watched = ${JSON.stringify([env, ...record])};
 const seen = {};
@@ -291,7 +289,8 @@ process.stdout.write('oneharness ${version}\\n');
 }
 
 // A stand-in `gh` in its own directory: `release list` prints the releases in
-// $GH_RELEASES; `workflow run` appends its arguments to $GH_DISPATCHES.
+// $GH_RELEASES; `workflow run` appends its arguments to $GH_DISPATCHES. Either
+// fails, as gh does on an API error, when $GH_FAIL names its first word.
 export function ghStandIn(dir) {
   const bin = join(dir, 'gh-bin');
   mkdirSync(bin, { recursive: true });
@@ -299,6 +298,7 @@ export function ghStandIn(dir) {
 'use strict';
 const fs = require('node:fs');
 const args = process.argv.slice(2);
+if (process.env.GH_FAIL === args[0]) { process.stderr.write('HTTP 502: Bad Gateway (gh stand-in)\\n'); process.exit(1); }
 if (args[0] === 'release' && args[1] === 'list') { process.stdout.write(fs.readFileSync(process.env.GH_RELEASES, 'utf8')); process.exit(0); }
 if (args[0] === 'workflow' && args[1] === 'run') { fs.appendFileSync(process.env.GH_DISPATCHES, JSON.stringify(args.slice(2)) + '\\n'); process.exit(0); }
 process.stderr.write('gh stand-in: unexpected ' + args.join(' ') + '\\n');

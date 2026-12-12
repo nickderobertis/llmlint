@@ -8,6 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
@@ -76,4 +77,17 @@ test('an archive that does not match its .sha256, or is missing, builds nothing'
   const missing = await node('npm/build.mjs', ['test', '--archives', archives, '--out', join(dir, 'out2')], { env: w.env });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /llmlint-test-v[\d.]+-x86_64-unknown-linux-gnu\.tar\.gz is missing/);
+});
+
+// The launcher's supported platforms and the targets build.mjs packs are one
+// set: a target added to one without the other would ship a platform package
+// no launcher runs, or a launcher naming a package nobody publishes.
+test('the launcher supports exactly the platforms build.mjs packs, and each template names one package per target', () => {
+  const { PLATFORMS } = createRequire(import.meta.url)('../../npm/launch.js');
+  const packed = Object.values(TARGETS).map(({ os, cpu }) => `${os}-${cpu}`);
+  assert.deepEqual([...PLATFORMS].sort(), [...packed].sort());
+  for (const pkg of Object.values(PACKAGES)) {
+    const template = JSON.parse(readFileSync(new URL(`../../${pkg.template}/package.json`, import.meta.url), 'utf8'));
+    assert.deepEqual(Object.keys(template.optionalDependencies).sort(), packed.map((p) => `${pkg.name}-${p}`).sort(), pkg.name);
+  }
 });

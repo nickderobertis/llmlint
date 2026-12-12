@@ -73,10 +73,12 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
 - `release-plz` (`type:external`, `tests/release-plz/`) — the pinned release-plz
   run over each package's release configuration; its inputs are only the release
   files it reads, so no source or other workflow edit runs it.
-- `npm-packaging` (`type:external`, `tests/npm-packaging/`) — the npm build,
-  publish, launcher and verify journeys over `npm/` against a stand-in
-  registry (`test`), and real built binaries with the real `oneharness-cli`
-  (`e2e`); no edge to either crate, so their source never selects it.
+- `npm-tooling` (`type:tooling`, `npm/`) — the npm build, publish, verify and
+  recovery scripts, the launcher and the two package templates.
+- `npm-packaging` (`type:external`, `tests/npm-packaging/`) — their journeys
+  against a stand-in registry (`test`), and real built binaries with the real
+  `oneharness-cli` (`e2e`); it reads `npm/` as inputs, with no edge to either
+  crate, so their source never selects it.
 - `live` (`type:live`) — the paid live tier, plus its offline input checks.
 - `win-color` (`type:e2e`) — the Windows console rendering check.
 - `screenshots` (`type:capture`), `bench` (`type:bench`) — informational.

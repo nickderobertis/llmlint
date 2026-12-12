@@ -18,7 +18,7 @@
 
 import { spawnSync } from 'node:child_process';
 
-import { PACKAGES, Refusal, compareVersions, fail, isVersion, served } from './packages.mjs';
+import { PACKAGES, Refusal, compareReleases, fail, refuseUsage, releaseCore, served } from './packages.mjs';
 
 const SCRIPT = 'npm-pending';
 const USAGE = 'usage: node npm/pending.mjs --repo <owner/name>';
@@ -34,14 +34,26 @@ function gh(args) {
 
 function main(argv) {
   const [flag, repo, ...extra] = argv;
-  if (flag !== '--repo' || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? '') || extra.length) fail(SCRIPT, USAGE);
+  if (flag !== '--repo' || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? '') || extra.length) refuseUsage(SCRIPT, USAGE);
   const pkg = PACKAGES.test;
   try {
-    const listed = JSON.parse(gh(['release', 'list', '--repo', repo, '--exclude-drafts', '--limit', '1000', '--json', 'tagName']));
+    const raw = gh(['release', 'list', '--repo', repo, '--exclude-drafts', '--limit', '1000', '--json', 'tagName']);
+    let listed;
+    try {
+      listed = JSON.parse(raw);
+    } catch {
+      throw new Refusal(`gh release list answered something that is not JSON: ${JSON.stringify(raw.slice(0, 200))}`);
+    }
+    if (!Array.isArray(listed) || !listed.every((r) => r && typeof r === 'object' && typeof r.tagName === 'string')) {
+      throw new Refusal(`gh release list answered ${JSON.stringify(listed).slice(0, 200)}, not a list of releases with tag names`);
+    }
+    // Only the tags release-llmlint-test.yml's dispatch accepts: the prefix and
+    // a plain X.Y.Z release version (no prerelease, no build metadata).
+    const version = (tag) => tag.slice(pkg.tagPrefix.length);
     const releases = listed
       .map(({ tagName }) => tagName)
-      .filter((tag) => tag.startsWith(pkg.tagPrefix) && isVersion(tag.slice(pkg.tagPrefix.length)))
-      .sort((a, b) => compareVersions(a.slice(pkg.tagPrefix.length), b.slice(pkg.tagPrefix.length)));
+      .filter((tag) => tag.startsWith(pkg.tagPrefix) && releaseCore(version(tag)))
+      .sort((a, b) => compareReleases(version(a), version(b)));
     const tag = releases[releases.length - 1];
     if (!tag) {
       process.stdout.write(`no ${pkg.tagPrefix}* release; nothing to dispatch.\n`);

@@ -3,7 +3,8 @@
 // and its command reports the expected version, passes its smoke commands and
 // reaches its dependency chain; and it fails, naming the package and version,
 // when the version never appears, when the installed command reports another
-// version, or when a smoke command fails.
+// version, when a smoke command fails, or when provenance is missing or does
+// not verify.
 
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -24,17 +25,23 @@ const TEST = crateVersion('test');
 let shared;
 let good;
 let lying;
+let attested;
 before(async () => {
   if (SKIP) return;
   shared = mkdtempSync(join(tmpdir(), 'llmlint-npm-verify-'));
   good = await startRegistry();
   lying = await startRegistry();
+  attested = await startRegistry({ attested: true });
   const { env } = world(shared, good);
   const harness = await oneharnessCli(shared, pyprojectFloor('cli'), env);
   const cli = await build('cli', releaseArchives(join(shared, 'cli'), 'cli', CLI, binariesWith(llmlintStandIn(CLI), 'cli')), shared, env);
   const tst = await build('test', releaseArchives(join(shared, 'test'), 'test', TEST, binariesWith(llmlintTestStandIn(TEST), 'test')), shared, env);
-  for (const tgz of [...cli.tarballs, ...tst.tarballs]) good.add(readFileSync(tgz));
+  for (const tgz of [...cli.tarballs, ...tst.tarballs]) {
+    good.add(readFileSync(tgz));
+    attested.add(readFileSync(tgz));
+  }
   good.add(harness);
+  attested.add(harness);
   // A release whose packaged executable reports a version other than its package's.
   const other = join(shared, 'other');
   const wrong = await build('cli', releaseArchives(join(other, 'cli'), 'cli', CLI, binariesWith(llmlintStandIn('0.0.0'), 'cli')), other, env);
@@ -44,6 +51,7 @@ before(async () => {
 after(async () => {
   await good?.close();
   await lying?.close();
+  await attested?.close();
   if (shared) rmSync(shared, { recursive: true, force: true });
 });
 
@@ -102,4 +110,19 @@ test('a failing smoke command fails, naming the package, version and command', {
   const chain = await node('npm/verify.mjs', ['test', TEST], { env: { ...w.env, NPM_STANDIN_FAIL: 'check' } });
   assert.equal(chain.status, 1);
   assert.match(chain.stderr, new RegExp(`npm-verify: @llmlint/test@${TEST}: \`llmlint-test check\` exited 4`));
+});
+
+// The passing provenance path needs npm's own Sigstore-signed attestations,
+// so it is proved by release.yml's verify-npm on a real release; offline, each
+// way it can fail is.
+test('a package with no provenance attestation, or whose signatures npm cannot verify, fails', { skip: SKIP }, async (t) => {
+  const unattested = verifier(t, good);
+  const missing = await node('npm/verify.mjs', ['cli', CLI], { env: { ...unattested.env, LLMLINT_NPM_VERIFY_PROVENANCE: '1' } });
+  assert.equal(missing.status, 1, missing.stdout);
+  assert.match(missing.stderr, new RegExp(`npm-verify: @llmlint/cli@${CLI}: npm serves no provenance attestation for @llmlint/cli@${CLI}`));
+
+  const unverifiable = verifier(t, attested);
+  const audit = await node('npm/verify.mjs', ['cli', CLI], { env: { ...unverifiable.env, LLMLINT_NPM_VERIFY_PROVENANCE: '1' } });
+  assert.equal(audit.status, 1, audit.stdout);
+  assert.match(audit.stderr, new RegExp(`npm-verify: @llmlint/cli@${CLI}: npm audit signatures failed: `));
 });

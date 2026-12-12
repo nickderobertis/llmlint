@@ -3,17 +3,22 @@
 // bearer token), `npm whoami`, and nothing else. It refuses a write whose token
 // is not the one it was started with (401, as the public registry does) and a
 // version already published (403), and records every publish in order, so a
-// journey can say what reached it and when.
+// journey can say what reached it and when. `failNextPublish(name)` makes the
+// next publish of `name` fail as a registry outage does (503).
 
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 
 import { tarballManifest } from '../../npm/packages.mjs';
 
-export async function startRegistry({ token = 'stand-in-token' } = {}) {
+// With `attested`, every version's dist names a provenance attestation (as npm
+// shows one for a provenance publish) whose bundle the stand-in cannot serve,
+// since only npm's Sigstore-backed registry can sign one.
+export async function startRegistry({ token = 'stand-in-token', attested = false } = {}) {
   const packages = new Map();
   const published = [];
   const requests = [];
+  const failing = new Set();
   let origin;
 
   function add(manifest, bytes) {
@@ -33,6 +38,12 @@ export async function startRegistry({ token = 'stand-in-token' } = {}) {
           tarball: `${origin}/${name}/-/${file}`,
           shasum: createHash('sha1').update(bytes).digest('hex'),
           integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+          ...(attested && {
+            attestations: {
+              url: `${origin}/-/npm/v1/attestations/${encodeURIComponent(name)}@${version}`,
+              provenance: { predicateType: 'https://slsa.dev/provenance/v1' },
+            },
+          }),
         },
       };
     }
@@ -60,6 +71,7 @@ export async function startRegistry({ token = 'stand-in-token' } = {}) {
     }
     if (request.method === 'PUT') {
       if (!authorized(request)) return send(response, 401, { error: 'You must be logged in to publish packages.' });
+      if (failing.delete(path)) return send(response, 503, { error: 'Service Unavailable (stand-in)' });
       const document = JSON.parse(body.toString('utf8'));
       const [attachment] = Object.values(document._attachments ?? {});
       const bytes = Buffer.from(attachment.data, 'base64');
@@ -96,6 +108,7 @@ export async function startRegistry({ token = 'stand-in-token' } = {}) {
     requests,
     add: (bytes) => add(tarballManifest(bytes), bytes),
     has: (name, version) => Boolean(packages.get(name)?.has(version)),
+    failNextPublish: (name) => failing.add(name),
     close: () => new Promise((done) => { server.closeAllConnections?.(); server.close(done); }),
   };
 }

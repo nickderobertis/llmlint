@@ -60,6 +60,7 @@ fn bare(condition: &str) -> &str {
         .trim()
 }
 
+// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] GitHub's evaluator (@actions/expressions) is a JavaScript library this Rust suite cannot call; this three-valued model answers only "may this job run for this event", and github-workflows' graph proof (.github/tests/graph.test.mjs, "npm publishing self-activates on NPM_TOKEN…" among them) evaluates the same workflows' conditions with that real evaluator for release events, so the two are reconciled there
 /// What starts a run: a published GitHub Release of a tag, or a manual
 /// `workflow_dispatch` naming a tag as its `tag` input.
 #[derive(Debug, Clone, Copy)]
@@ -358,6 +359,8 @@ fn runnable(doc: &Value, event: Event) -> BTreeSet<String> {
         .cloned()
         .collect()
 }
+
+// llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
 
 /// Every workflow a published GitHub Release triggers.
 fn release_workflows() -> BTreeMap<String, Value> {

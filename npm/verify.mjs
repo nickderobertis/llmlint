@@ -34,7 +34,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
 import {
-  PACKAGES, Refusal, envCount, fail, isVersion, lastLines, npm, packageOf, served, sleep,
+  PACKAGES, Refusal, envCount, fail, isVersion, npmError, npm, packageOf, refuseUsage, served, sleep,
 } from './packages.mjs';
 
 const SCRIPT = 'npm-verify';
@@ -73,19 +73,19 @@ function waitFor(specs, attempts, delay) {
 
 function main(argv) {
   const [key, version, ...extra] = argv;
-  if (!key || !version || extra.length) fail(SCRIPT, USAGE);
+  if (!key || !version || extra.length) refuseUsage(SCRIPT, USAGE);
   const pkg = packageOf(SCRIPT, key);
+  if (!isVersion(version)) refuseUsage(SCRIPT, `${JSON.stringify(version)} is not a semver version; ${USAGE}`);
   const spec = `${pkg.name}@${version}`;
   const scratch = mkdtempSync(join(tmpdir(), 'llmlint-npm-verify-'));
   try {
-    if (!isVersion(version)) throw new Refusal(`${JSON.stringify(version)} is not a semver version`);
     const host = `${pkg.name}-${process.platform}-${process.arch}`;
     waitFor([spec, `${host}@${version}`], envCount('LLMLINT_NPM_VERIFY_ATTEMPTS', 60, SCRIPT), envCount('LLMLINT_NPM_VERIFY_DELAY', 10, SCRIPT));
 
     const prefix = join(scratch, 'prefix');
     const cache = join(scratch, 'cache');
     const installed = npm(['install', '--global', '--prefix', prefix, '--cache', cache, '--prefer-online', '--no-audit', '--no-fund', spec]);
-    if (installed.status !== 0) throw new Refusal(`npm install --global failed: ${lastLines(installed.stderr)}`);
+    if (installed.status !== 0) throw new Refusal(`npm install --global failed: ${npmError(installed.stderr)}`);
 
     const bin = windows ? prefix : join(prefix, 'bin');
     const git = onPath('git');
@@ -129,14 +129,14 @@ function main(argv) {
       mkdirSync(project);
       writeFileSync(join(project, 'package.json'), '{ "name": "llmlint-npm-verify", "private": true }\n');
       const local = npm(['install', '--save-dev', '--cache', cache, '--no-audit', '--no-fund', spec], { cwd: project });
-      if (local.status !== 0) throw new Refusal(`npm install --save-dev failed: ${lastLines(local.stderr)}`);
+      if (local.status !== 0) throw new Refusal(`npm install --save-dev failed: ${npmError(local.stderr)}`);
       for (const name of [pkg.name, host]) {
         const attested = npm(['view', `${name}@${version}`, 'dist.attestations.provenance.predicateType', '--prefer-online'], { cwd: project });
         if (attested.status !== 0 || !attested.stdout.trim()) throw new Refusal(`npm serves no provenance attestation for ${name}@${version}`);
       }
       const audit = npm(['audit', 'signatures'], { cwd: project });
       process.stdout.write(audit.stdout);
-      if (audit.status !== 0) throw new Refusal(`npm audit signatures failed: ${lastLines(audit.stderr || audit.stdout)}`);
+      if (audit.status !== 0) throw new Refusal(`npm audit signatures failed: ${npmError(audit.stderr || audit.stdout)}`);
     }
     process.stdout.write(`verified ${spec} from npm${pkg.key === 'test' ? ` with ${PACKAGES.cli.name} and oneharness-cli` : ' with oneharness-cli'}\n`);
   } catch (error) {

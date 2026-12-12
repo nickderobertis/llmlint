@@ -53,16 +53,28 @@ export const PACKAGES = {
 
 export class Refusal extends Error {}
 
-// A script's refusal: one line naming what is wrong and the next action.
-export function fail(script, message) {
+// Every script here answers with one of three exit statuses, and says why on
+// one stderr line, `<script>: <what is wrong and the next action>`:
+//
+//   0  it did its work (or found nothing to do);
+//   1  the work failed: an archive, a registry, npm, gh or a command it drove;
+//   2  its invocation was refused before any work: arguments, a package key,
+//      or an LLMLINT_NPM_* environment value.
+export const FAILED = 1;
+export const USAGE_REFUSED = 2;
+
+export function fail(script, message, status = FAILED) {
   process.stderr.write(`${script}: ${message}\n`);
-  process.exit(1);
+  process.exit(status);
 }
 
+export const refuseUsage = (script, message) => fail(script, message, USAGE_REFUSED);
+
 export function packageOf(script, key) {
-  const pkg = PACKAGES[key];
-  if (!pkg) fail(script, `unknown package '${key}'; pass one of: ${Object.keys(PACKAGES).join(', ')}`);
-  return { key, ...pkg };
+  if (!Object.hasOwn(PACKAGES, key ?? '')) {
+    refuseUsage(script, `unknown package '${key}'; pass one of: ${Object.keys(PACKAGES).join(', ')}`);
+  }
+  return { key, ...PACKAGES[key] };
 }
 
 export function platformName(pkg, target) {
@@ -82,7 +94,11 @@ function table(text, header, origin) {
   return lines.join('\n');
 }
 
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+// semver.org's own grammar (its recommended expression): no empty or
+// leading-zero numeric prerelease identifier, no empty build identifier.
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+// A release with no prerelease or build part: what a release tag names.
+const RELEASE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 // The crate's [package] version: the version every npm package of it carries.
 export function cargoVersion(pkg, root = REPO_ROOT) {
@@ -110,37 +126,35 @@ export function dependencyFloor(pkg, root = REPO_ROOT) {
   return floor[1];
 }
 
-function parse(version) {
-  const m = SEMVER.exec(version);
-  return m && { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] };
+// The [major, minor, patch] of a plain release version, else null. Release
+// tags carry only these, so ordering them needs nothing of npm's prerelease
+// precedence; whether a published version satisfies a range is asked of npm
+// itself (servesRange).
+export function releaseCore(version) {
+  const m = RELEASE.exec(version);
+  return m && [Number(m[1]), Number(m[2]), Number(m[3])];
 }
 
-// Whether a version npm serves satisfies `>=floor` as npm reads it: a
-// prerelease never does.
-export function satisfiesFloor(version, floor) {
-  const v = parse(version);
-  const f = parse(floor);
-  if (!v || !f || v.pre) return false;
+export function compareReleases(a, b) {
+  const x = releaseCore(a);
+  const y = releaseCore(b);
   for (let i = 0; i < 3; i += 1) {
-    if (v.core[i] !== f.core[i]) return v.core[i] > f.core[i];
+    if (x[i] !== y[i]) return x[i] - y[i];
   }
-  return true;
-}
-
-// Sort key comparison for release versions, newest last.
-export function compareVersions(a, b) {
-  const x = parse(a);
-  const y = parse(b);
-  for (let i = 0; i < 3; i += 1) {
-    if (x.core[i] !== y.core[i]) return x.core[i] - y.core[i];
-  }
-  if (x.pre === y.pre) return 0;
-  if (!x.pre) return 1;
-  if (!y.pre) return -1;
-  return x.pre < y.pre ? -1 : 1;
+  return 0;
 }
 
 export const isVersion = (v) => SEMVER.test(v);
+
+// A tar header's numeric field: octal digits (space or NUL padded), whole, and
+// small enough to address the archive.
+function octal(text, what) {
+  const digits = text.trim();
+  if (!/^[0-7]*$/.test(digits)) throw new Refusal(`a tar entry's ${what} field ${JSON.stringify(text)} is not octal`);
+  const value = digits ? Number.parseInt(digits, 8) : 0;
+  if (!Number.isSafeInteger(value)) throw new Refusal(`a tar entry's ${what} ${digits} is too large`);
+  return value;
+}
 
 // Every regular file of a tar stream (ustar, with pax and GNU long-name
 // entries), by name without a leading `./`.
@@ -152,8 +166,7 @@ export function untar(buffer) {
     const header = buffer.subarray(offset, offset + 512);
     if (header.every((b) => b === 0)) break;
     const field = (start, length) => header.subarray(start, start + length).toString('utf8').replace(/\0.*$/s, '');
-    const size = Number.parseInt(field(124, 12).trim() || '0', 8);
-    if (!Number.isFinite(size)) throw new Refusal('a tar entry has a size that is not octal');
+    const size = octal(field(124, 12), 'size');
     const type = field(156, 1) || '0';
     const body = buffer.subarray(offset + 512, offset + 512 + size);
     if (body.length !== size) throw new Refusal('a tar entry runs past the end of the archive');
@@ -167,7 +180,7 @@ export function untar(buffer) {
     } else {
       if (type === '0' || type === '7') {
         name = name.replace(/^\.\//, '');
-        files.set(name, { bytes: Buffer.from(body), mode: Number.parseInt(field(100, 8).trim() || '0', 8) });
+        files.set(name, { bytes: Buffer.from(body), mode: octal(field(100, 8), 'mode') });
       }
       longName = undefined;
       paxName = undefined;
@@ -206,26 +219,35 @@ export function npm(args, options = {}) {
 // and a Refusal on anything else (authentication, network, the registry
 // failing), which is never read as "not published".
 export function served(spec) {
-  const result = npm(['view', spec, 'version', '--prefer-online']);
-  if (result.status === 0) return result.stdout.trim() !== '';
-  if (/\bE404\b/.test(result.stderr)) return false;
-  throw new Refusal(`cannot ask npm for ${spec}: ${lastLines(result.stderr)}`);
+  return servedVersions(spec).length > 0;
 }
 
-// Every version npm serves of `name`: [] on a 404, a Refusal otherwise.
-export function servedVersions(name) {
-  const result = npm(['view', name, 'versions', '--json', '--prefer-online']);
-  if (result.status === 0) {
-    const parsed = JSON.parse(result.stdout || '[]');
-    return Array.isArray(parsed) ? parsed : [parsed];
+// The versions npm serves for `spec` (a name@version, or name@range resolved by
+// npm's own semver, which never lets a prerelease satisfy a plain range): [] on
+// a 404, and a Refusal on anything else or on an answer that is not versions.
+export function servedVersions(spec) {
+  const result = npm(['view', spec, 'version', '--json', '--prefer-online']);
+  if (result.status !== 0) {
+    if (/\bE404\b/.test(result.stderr)) return [];
+    throw new Refusal(`cannot ask npm for ${spec}: ${npmError(result.stderr)}`);
   }
-  if (/\bE404\b/.test(result.stderr)) return [];
-  throw new Refusal(`cannot ask npm for the versions of ${name}: ${lastLines(result.stderr)}`);
+  if (result.stdout.trim() === '') return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    throw new Refusal(`npm answered ${spec} with something that is not JSON: ${JSON.stringify(result.stdout.slice(0, 200))}`);
+  }
+  const versions = Array.isArray(parsed) ? parsed : [parsed];
+  if (!versions.every((v) => typeof v === 'string' && isVersion(v))) {
+    throw new Refusal(`npm answered ${spec} with ${JSON.stringify(parsed).slice(0, 200)}, not versions`);
+  }
+  return versions;
 }
 
 // npm's own account of a failure: its first error lines (the code and the
 // request), without the log-file and proxy advice it appends.
-export function lastLines(text) {
+export function npmError(text) {
   const lines = text.split('\n')
     .map((l) => l.replace(/^npm (error|ERR!)\s*/, '').trim())
     .filter((l) => l && !/^[{}]$/.test(l) && !/complete log of this run|proxy|npm help config/.test(l));
@@ -234,10 +256,13 @@ export function lastLines(text) {
 
 export const sleep = (seconds) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000);
 
-// A positive whole number from the environment, else `fallback`.
+// A whole number from the environment, at most MAX_COUNT, else `fallback`: it
+// bounds a wait, so an unbounded one is refused rather than read as forever.
+export const MAX_COUNT = 10000;
 export function envCount(name, fallback, script) {
   const raw = process.env[name];
   if (raw === undefined || raw === '') return fallback;
-  if (!/^\d+$/.test(raw)) fail(script, `${name}=${JSON.stringify(raw)} is not a whole number; unset it or give a count`);
-  return Number(raw);
+  const value = /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
+  if (!(value <= MAX_COUNT)) refuseUsage(script, `${name}=${JSON.stringify(raw)} is not a whole number from 0 to ${MAX_COUNT}; unset it or give one`);
+  return value;
 }

@@ -1,12 +1,14 @@
 // npm/publish.mjs against the stand-in registry: platform packages before the
 // launcher, only what the registry lacks (a re-run publishes nothing and
 // succeeds), nothing at all when the registry refuses the credential or cannot
-// be reached, and @llmlint/test only once an @llmlint/cli satisfying its floor
-// is served; and the recovery (npm/pending.mjs) that publishes a waiting
-// @llmlint/test once @llmlint/cli is published and verified.
+// be reached, nothing from a distribution build.mjs did not pack, and
+// @llmlint/test only once an @llmlint/cli satisfying its floor is served; the
+// recovery (npm/pending.mjs) that publishes a waiting @llmlint/test once
+// @llmlint/cli is published and verified; and status 2 for an invocation
+// refused before any work.
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -210,8 +212,156 @@ test('the recovery dispatches nothing with no llmlint-test release, and fails wh
   assert.throws(() => readFileSync(dispatches), /ENOENT/, 'nothing was dispatched');
 });
 
+test('a distribution that is not exactly what build.mjs packs is refused before anything is published', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const registry = await registryFor(t);
+  const w = world(dir, registry);
+  const { cli } = await dists();
+  const variant = (name, edit) => {
+    const copy = join(dir, name);
+    cpSync(cli, copy, { recursive: true });
+    edit(copy);
+    return copy;
+  };
+  const platform = (d) => join(d, `llmlint-cli-linux-x64-${CLI}.tgz`);
+  const cases = [
+    ['missing', variant('missing', (d) => rmSync(platform(d))), /holds .*; expected exactly .*@llmlint\/cli-linux-x64/],
+    ['unexpected', variant('unexpected', (d) => writeFileSync(join(d, 'other.tgz'), rewriteName(readFileSync(platform(d)), '@llmlint/cli-darwin-x64'))), /holds .*@llmlint\/cli-darwin-x64.*; expected exactly/],
+    ['duplicate', variant('duplicate', (d) => cpSync(platform(d), join(d, 'again.tgz'))), /holds @llmlint\/cli-linux-x64 twice/],
+    ['wrong version', variant('wrong-version', (d) => writeFileSync(platform(d), rewriteVersion(readFileSync(platform(d)), '0.0.1'))), /is @llmlint\/cli-linux-x64@0\.0\.1, but Cargo\.toml is at/],
+    ['corrupt', variant('corrupt', (d) => writeFileSync(platform(d), Buffer.from('not a tarball'))), /cannot read .*llmlint-cli-linux-x64-.*\.tgz: .*rebuild it with npm\/build\.mjs/],
+  ];
+  for (const [name, dist, message] of cases) {
+    const result = await publish('cli', dist, w.env);
+    assert.equal(result.status, 1, `${name}: ${result.stdout}`);
+    assert.match(result.stderr, message, name);
+  }
+  assert.deepEqual(registry.published, []);
+  assert.ok(!registry.requests.some((r) => r.startsWith('PUT')), 'no publish was attempted');
+});
+
+test('a publish npm fails part way fails the run, and a re-run completes it, launcher last', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const registry = await registryFor(t);
+  const w = world(dir, registry);
+  const { cli } = await dists();
+  registry.failNextPublish('@llmlint/cli-darwin-arm64');
+  const failed = await publish('cli', cli, w.env);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /npm-publish: npm could not publish @llmlint\/cli-darwin-arm64@[\d.]+: .*503.*re-run the release/);
+  const all = expected('@llmlint/cli', CLI);
+  assert.deepEqual(registry.published, all.slice(0, 2), 'it stopped at the failure, before the launcher');
+
+  const rerun = await publish('cli', cli, w.env);
+  assert.equal(rerun.status, 0, rerun.stderr);
+  assert.deepEqual(registry.published, all);
+});
+
+test('@llmlint/test publishes once @llmlint/cli appears while it waits, and a prerelease never satisfies its floor', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const registry = await registryFor(t);
+  const w = world(dir, registry);
+  const { cli, test: dist } = await dists();
+  const launcher = readFileSync(join(cli, `llmlint-cli-${CLI}.tgz`));
+
+  // Only a prerelease above the floor: npm's semver does not let it satisfy.
+  const floor = pyprojectFloor('test');
+  const [major, minor, patch] = floor.split('.').map(Number);
+  registry.add(rewriteVersion(launcher, `${major}.${minor}.${patch + 1}-rc.1`));
+  const prerelease = await publish('test', dist, w.env);
+  assert.equal(prerelease.status, 0, prerelease.stderr);
+  assert.match(prerelease.stdout, /waits on its dependency @llmlint\/cli/);
+  assert.deepEqual(registry.published, []);
+
+  // @llmlint/cli arrives during the wait: the publish goes ahead.
+  const waiting = publish('test', dist, w.env, { LLMLINT_NPM_DEPENDENCY_ATTEMPTS: '30', LLMLINT_NPM_DEPENDENCY_DELAY: '1' });
+  await new Promise((done) => setTimeout(done, 2500));
+  registry.add(launcher);
+  const result = await waiting;
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /attempt 1\/30: npm serves no @llmlint\/cli >=/);
+  assert.match(result.stdout, new RegExp(`@llmlint/cli ${CLI.replaceAll('.', '\\.')} satisfies >=`));
+  assert.deepEqual(registry.published, expected('@llmlint/test', TEST));
+});
+
+test('an invocation the scripts cannot act on is refused with status 2, before any work', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const registry = await registryFor(t);
+  const w = world(dir, registry);
+  const { cli } = await dists();
+  for (const [script, args, env, message] of [
+    ['npm/publish.mjs', ['constructor', '--dist', cli], {}, /unknown package 'constructor'; pass one of: cli, test/],
+    ['npm/publish.mjs', ['cli', '--out', cli], {}, /usage: node npm\/publish\.mjs/],
+    ['npm/publish.mjs', ['test', '--dist', cli], { LLMLINT_NPM_DEPENDENCY_ATTEMPTS: '1e9' }, /LLMLINT_NPM_DEPENDENCY_ATTEMPTS="1e9" is not a whole number from 0 to 10000/],
+    ['npm/publish.mjs', ['test', '--dist', cli], { LLMLINT_NPM_DEPENDENCY_DELAY: '99999999' }, /LLMLINT_NPM_DEPENDENCY_DELAY="99999999" is not a whole number/],
+    ['npm/build.mjs', ['cli', '--archives'], {}, /unexpected argument '--archives'/],
+    ['npm/verify.mjs', ['cli', '1.2.3-01'], {}, /"1\.2\.3-01" is not a semver version/],
+    ['npm/pending.mjs', ['--repo', 'not a repo'], {}, /usage: node npm\/pending\.mjs/],
+  ]) {
+    const result = await node(script, args, { env: { ...w.env, ...env } });
+    assert.equal(result.status, 2, `${script} ${args.join(' ')}: ${result.stderr}`);
+    assert.match(result.stderr, message);
+  }
+  assert.deepEqual(registry.requests, [], 'nothing reached the registry');
+});
+
+test('the recovery dispatches the newest plain llmlint-test release, and fails when gh does', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const gh = ghStandIn(dir);
+  const registry = await registryFor(t);
+  const w = world(dir, registry, { path: [gh] });
+  const releases = join(dir, 'releases.json');
+  const dispatches = join(dir, 'dispatches');
+  const env = { ...w.env, GH_RELEASES: releases, GH_DISPATCHES: dispatches };
+  const pending = (extra = {}) => node('npm/pending.mjs', ['--repo', 'owner/llmlint'], { env: { ...env, ...extra } });
+
+  // Unordered, with llmlint's own tags, prereleases and build metadata the
+  // dispatch guard refuses, malformed versions, and a version that sorts
+  // wrongly as text (0.10.0 is newer than 0.9.0).
+  writeFileSync(releases, JSON.stringify([
+    { tagName: 'llmlint-test-v0.9.0' }, { tagName: 'v9.9.9' }, { tagName: 'llmlint-test-v0.10.0' },
+    { tagName: 'llmlint-test-v0.11.0-rc.1' }, { tagName: 'llmlint-test-v0.12.0+build' }, { tagName: 'llmlint-test-v01.0.0' },
+    { tagName: 'llmlint-test-vlatest' }, { tagName: 'llmlint-test-v0.2.0' },
+  ]));
+  const chosen = await pending();
+  assert.equal(chosen.status, 0, chosen.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(dispatches, 'utf8').trim()), ['release-llmlint-test.yml', '--repo', 'owner/llmlint', '-f', 'tag=llmlint-test-v0.10.0']);
+  rmSync(dispatches);
+
+  for (const [what, extra, message] of [
+    ['listing fails', { GH_FAIL: 'release' }, /gh release list .* failed: HTTP 502/],
+    ['dispatch fails', { GH_FAIL: 'workflow' }, /gh workflow run release-llmlint-test\.yml .* failed: HTTP 502/],
+  ]) {
+    const result = await pending(extra);
+    assert.equal(result.status, 1, what);
+    assert.match(result.stderr, message, what);
+  }
+  for (const [body, message] of [
+    ['not json', /gh release list answered something that is not JSON/],
+    ['{"tagName":"llmlint-test-v1.0.0"}', /not a list of releases with tag names/],
+    ['[{"tagName":1}]', /not a list of releases with tag names/],
+    ['[null]', /not a list of releases with tag names/],
+  ]) {
+    writeFileSync(releases, body);
+    const result = await pending();
+    assert.equal(result.status, 1, body);
+    assert.match(result.stderr, message, body);
+  }
+  assert.throws(() => readFileSync(dispatches), /ENOENT/, 'no failing run dispatched anything');
+});
+
+// A copy of an npm tarball with its manifest's name replaced.
+function rewriteName(tgz, name) {
+  return rewriteManifest(tgz, (manifest) => ({ ...manifest, name }));
+}
+
 // A copy of an npm tarball with its manifest's version replaced.
 function rewriteVersion(tgz, version) {
+  return rewriteManifest(tgz, (manifest) => ({ ...manifest, version }));
+}
+
+// A copy of an npm tarball with its package.json passed through `edit`.
+function rewriteManifest(tgz, edit) {
   const tar = gunzipSync(tgz);
   const out = Buffer.from(tar);
   for (let offset = 0; offset + 512 <= out.length;) {
@@ -220,7 +370,7 @@ function rewriteVersion(tgz, version) {
     const size = Number.parseInt(out.subarray(offset + 124, offset + 136).toString('utf8').replace(/\0.*$/s, '').trim(), 8);
     if (name === 'package/package.json') {
       const manifest = JSON.parse(out.subarray(offset + 512, offset + 512 + size).toString('utf8'));
-      const body = Buffer.from(JSON.stringify({ ...manifest, version }));
+      const body = Buffer.from(JSON.stringify(edit(manifest)));
       const header = Buffer.from(out.subarray(offset, offset + 512));
       header.write(`${body.length.toString(8).padStart(11, '0')}\0`, 124);
       header.write('        ', 148);
