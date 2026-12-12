@@ -1,12 +1,10 @@
 # tests/oneharness-report/AGENTS.md
 
-The gate's proof that the published llmlint reads the `oneharness config`
-report of the newest release a fresh install resolves: the built `llmlint
-fingerprint` (and `--judgment`) must exit 0 against the released oneharness at
-the justfile's `oneharness-cli-report-version` pin. oneharness 0.38.2 added
-`answer_settings` to that report and llmlint 0.4.16 refused it, failing every
-lint; the reader now admits entries it does not know, and this journey holds it
-to the real binary.
+The gate's proof that llmlint reads the `oneharness config` report of the
+newest release a fresh install resolves: the built `llmlint fingerprint` (and
+`--judgment`) must exit 0 against the released oneharness at the justfile's
+`oneharness-cli-report-version` pin. The reader must admit top-level report
+entries it does not know, since oneharness adds them without a schema bump.
 
 - **Offline, in the gate.** `just bootstrap` installs the pin under `.dev/`
   (`tests/real-oneharness/install-oneharness.sh oneharness-cli-report-version`);
