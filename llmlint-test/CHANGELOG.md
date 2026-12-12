@@ -8,3 +8,10 @@ hand-edit released sections. llmlint's own changes are in the repository's
 root `CHANGELOG.md`.
 
 ## [Unreleased]
+
+## [0.1.0](https://github.com/nickderobertis/llmlint/releases/tag/llmlint-test-v0.1.0) - 2026-12-12
+
+### Added
+
+- *(llmlint-test)* publish llmlint-test as its own crate, wheel and release archives ([#284](https://github.com/nickderobertis/llmlint/pull/284))
+- *(llmlint-test)* test llmlint rules against registered commits ([#283](https://github.com/nickderobertis/llmlint/pull/283))
