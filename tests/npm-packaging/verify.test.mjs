@@ -1,0 +1,105 @@
+// npm/verify.mjs, the verifier both release workflows run, pointed at the
+// stand-in registry: it succeeds when the published launcher installs globally
+// and its command reports the expected version, passes its smoke commands and
+// reaches its dependency chain; and it fails, naming the package and version,
+// when the version never appears, when the installed command reports another
+// version, or when a smoke command fails.
+
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+
+import { startRegistry } from './registry.mjs';
+import {
+  SKIP, binariesWith, build, calls, crateVersion, llmlintStandIn, llmlintTestStandIn, node, oneharnessCli,
+  pyprojectFloor, releaseArchives, scratch, world,
+} from './helpers.mjs';
+
+const CLI = crateVersion('cli');
+const TEST = crateVersion('test');
+
+let shared;
+let good;
+let lying;
+before(async () => {
+  if (SKIP) return;
+  shared = mkdtempSync(join(tmpdir(), 'llmlint-npm-verify-'));
+  good = await startRegistry();
+  lying = await startRegistry();
+  const { env } = world(shared, good);
+  const harness = await oneharnessCli(shared, pyprojectFloor('cli'), env);
+  const cli = await build('cli', releaseArchives(join(shared, 'cli'), 'cli', CLI, binariesWith(llmlintStandIn(CLI), 'cli')), shared, env);
+  const tst = await build('test', releaseArchives(join(shared, 'test'), 'test', TEST, binariesWith(llmlintTestStandIn(TEST), 'test')), shared, env);
+  for (const tgz of [...cli.tarballs, ...tst.tarballs]) good.add(readFileSync(tgz));
+  good.add(harness);
+  // A release whose packaged executable reports a version other than its package's.
+  const other = join(shared, 'other');
+  const wrong = await build('cli', releaseArchives(join(other, 'cli'), 'cli', CLI, binariesWith(llmlintStandIn('0.0.0'), 'cli')), other, env);
+  for (const tgz of wrong.tarballs) lying.add(readFileSync(tgz));
+  lying.add(harness);
+});
+after(async () => {
+  await good?.close();
+  await lying?.close();
+  if (shared) rmSync(shared, { recursive: true, force: true });
+});
+
+// A world whose PATH holds Node, npm and git (llmlint-test's chain runs in a
+// scratch repository), and a short wait.
+function verifier(t, registry) {
+  const dir = scratch(t);
+  const git = join(dir, 'git-bin');
+  mkdirSync(git);
+  symlinkSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), join(git, 'git'));
+  const w = world(dir, registry, { path: [git] });
+  Object.assign(w.env, { LLMLINT_NPM_VERIFY_PROVENANCE: '0', LLMLINT_NPM_VERIFY_ATTEMPTS: '2', LLMLINT_NPM_VERIFY_DELAY: '0' });
+  return w;
+}
+
+test('a published @llmlint/cli installs, reports its version, passes its smoke commands and reaches oneharness', { skip: SKIP }, async (t) => {
+  const w = verifier(t, good);
+  const result = await node('npm/verify.mjs', ['cli', CLI], { env: w.env });
+  assert.equal(result.status, 0, result.stderr);
+  for (const command of ['--version', '--help', 'init', 'config', 'doctor']) {
+    assert.match(result.stdout, new RegExp(`^\\$ llmlint ${command}$`, 'm'));
+  }
+  assert.match(result.stdout, new RegExp(`verified @llmlint/cli@${CLI} from npm`));
+  assert.deepEqual(calls(w).map((c) => c.program).slice(-2), ['llmlint', 'oneharness'], 'doctor reached oneharness');
+});
+
+test('a published @llmlint/test installs and its llmlint-test reaches llmlint, and through it oneharness', { skip: SKIP }, async (t) => {
+  const w = verifier(t, good);
+  const result = await node('npm/verify.mjs', ['test', TEST], { env: w.env });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^\$ llmlint-test schema config$/m);
+  assert.match(result.stdout, /^\$ llmlint-test check$/m);
+  assert.deepEqual(calls(w).slice(-3).map((c) => c.program), ['llmlint-test', 'llmlint', 'oneharness']);
+});
+
+test('a version that never appears fails, naming the package and version', { skip: SKIP }, async (t) => {
+  const w = verifier(t, good);
+  const result = await node('npm/verify.mjs', ['cli', '9.9.9'], { env: w.env });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /npm-verify: @llmlint\/cli@9\.9\.9: did not appear on npm within 2 attempts \(npm does not serve @llmlint\/cli@9\.9\.9, @llmlint\/cli-\w+-\w+@9\.9\.9 yet\)/);
+});
+
+test('an installed command reporting another version fails, naming the package and version', { skip: SKIP }, async (t) => {
+  const w = verifier(t, lying);
+  const result = await node('npm/verify.mjs', ['cli', CLI], { env: w.env });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, new RegExp(`npm-verify: @llmlint/cli@${CLI}: the installed \`llmlint --version\` printed "llmlint 0.0.0", not "llmlint ${CLI}"`));
+});
+
+test('a failing smoke command fails, naming the package, version and command', { skip: SKIP }, async (t) => {
+  const w = verifier(t, good);
+  const result = await node('npm/verify.mjs', ['cli', CLI], { env: { ...w.env, NPM_STANDIN_FAIL: 'init' } });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, new RegExp(`npm-verify: @llmlint/cli@${CLI}: \`llmlint init\` exited 4: llmlint: failed on purpose`));
+
+  const chain = await node('npm/verify.mjs', ['test', TEST], { env: { ...w.env, NPM_STANDIN_FAIL: 'check' } });
+  assert.equal(chain.status, 1);
+  assert.match(chain.stderr, new RegExp(`npm-verify: @llmlint/test@${TEST}: \`llmlint-test check\` exited 4`));
+});

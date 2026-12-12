@@ -84,14 +84,20 @@ export function world(dir, registry, { token = registry?.token, path = [], scope
     npm_config_userconfig: npmrc,
     npm_config_globalconfig: join(dir, 'globalnpmrc'),
     npm_config_cache: join(dir, 'cache'),
-    npm_config_prefix: prefix,
     npm_config_update_notifier: 'false',
     npm_config_fund: 'false',
     npm_config_audit: 'false',
     npm_config_fetch_retries: '0',
     npm_config_loglevel: 'warn',
+    // npm runs `npx` commands through a shell; an absolute one adds nothing to PATH.
+    npm_config_script_shell: '/bin/sh',
   };
   return { dir, env, prefix, bin: join(prefix, 'bin'), log: env.NPM_STANDIN_LOG };
+}
+
+// `npm install --global` of `specs` into the world's own prefix.
+export function installGlobal(w, specs, extra = []) {
+  return run('npm', ['install', '--global', '--prefix', w.prefix, ...extra, ...specs], { env: w.env, cwd: w.dir });
 }
 
 // Run a program; resolves with its status and output (never rejects), so the
