@@ -1,0 +1,54 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "oneharness-report",
+  "//": "The built `llmlint fingerprint` against the released oneharness at the justfile's oneharness-cli-report-version pin (the newest report a fresh install resolves), installed under .dev/ by `just bootstrap`, so no run reaches the network. Its own project, apart from real-oneharness, because it drives a real installed host tool: an edit to that tier's installer or offline shell tests never runs it. Edge: llmlint, the crate whose oneharness report reader and fingerprint it drives; the justfile is an input for the pin alone.",
+  "projectType": "application",
+  "tags": [
+    "type:e2e"
+  ],
+  "implicitDependencies": [
+    "llmlint"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rust"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt -p llmlint-oneharness-report -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt -p llmlint-oneharness-report"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo clippy -p llmlint-oneharness-report --all-targets --locked -- -D warnings"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "llmlint:build"
+      ],
+      "options": {
+        "command": "cargo nextest run -p llmlint-oneharness-report --locked"
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/justfile"
+      ],
+      "//": "Offline, in the gate tiers: needs `just bootstrap`'s install of the oneharness-cli-report-version pin, and fails naming that command when it is absent."
+    }
+  }
+}

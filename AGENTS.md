@@ -75,6 +75,9 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
   files it reads, so no source or other workflow edit runs it.
 - `live` (`type:live`) — the paid live tier, plus its offline input checks.
 - `win-color` (`type:e2e`) — the Windows console rendering check.
+- `oneharness-report` (`type:e2e`) — the built `llmlint fingerprint` against
+  the newest oneharness release `just bootstrap` installs; apart from
+  `real-oneharness` so an installer edit never runs a real binary.
 - `screenshots` (`type:capture`), `bench` (`type:bench`) — informational.
 - `llmlint-test` (`type:app`, `llmlint-test/`), `llmlint-test-e2e` (`type:e2e`),
   `llmlint-test-live` (`type:live`) and `llmlint-test-packaging`

@@ -43,7 +43,7 @@ test("llmlint-test's release files select its projects and the release proofs th
 test('a src change selects llmlint and its dependents, the llmlint-test e2e suite among them, but not llmlint-test', () => {
   assert.deepEqual(selects('src/main.rs'), [
     'bench', 'coverage', 'fingerprint-version', 'live', 'llmlint', 'llmlint-e2e', 'llmlint-mock-oneharness',
-    'llmlint-test-e2e', 'real-oneharness', 'release-packaging', 'release-targets', 'repo-tooling', 'screenshots', 'shell-coverage', 'win-color',
+    'llmlint-test-e2e', 'oneharness-report', 'real-oneharness', 'release-packaging', 'release-targets', 'repo-tooling', 'screenshots', 'shell-coverage', 'win-color',
   ]);
 });
 
@@ -87,7 +87,7 @@ function literalInputs(project, inputs, named) {
 test('a justfile change selects exactly the projects that read it, each declaring it as an input', () => {
   const selected = selects('justfile');
   assert.deepEqual(selected, [
-    'ci-workflows', 'github-workflows', 'real-oneharness', 'repo-tooling', 'screenshots', 'shell-coverage', 'shell-tools',
+    'ci-workflows', 'github-workflows', 'oneharness-report', 'real-oneharness', 'repo-tooling', 'screenshots', 'shell-coverage', 'shell-tools',
   ]);
   for (const p of ['llmlint', 'llmlint-e2e', ...TEST_PROJECTS]) assert.ok(!selected.includes(p), `the justfile selects ${p}`);
   const named = JSON.parse(readFileSync(new URL('nx.json', root), 'utf8')).namedInputs;

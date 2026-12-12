@@ -78,6 +78,7 @@ members = [
     "tests/release-plz",
     "tests/release-packaging",
     "tests/real-oneharness",
+    "tests/oneharness-report",
     "tests/live",
     "benches",
     "scripts",

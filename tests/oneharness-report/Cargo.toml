@@ -1,0 +1,20 @@
+# The gate's proof that llmlint reads the `oneharness config` report of the
+# newest oneharness a fresh install resolves: the built `llmlint fingerprint`
+# against the released `oneharness-cli-report-version` pin, which `just
+# bootstrap` installs under .dev/. Its own project (`project.json`), apart from
+# the real-oneharness tier, so an installer-only edit never runs it.
+# Test-only; never published.
+[package]
+name = "llmlint-oneharness-report"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[test]]
+name = "oneharness_report"
+path = "oneharness_report.rs"
+
+[dev-dependencies]
+assert_cmd.workspace = true
+tempfile.workspace = true

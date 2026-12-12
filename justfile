@@ -75,7 +75,7 @@ setup-check:
 # the pinned shfmt + shellcheck, the locked bashcov (Ruby is a prerequisite), and
 # two released oneharness builds (Python 3 is a prerequisite): the one
 # llmlint-test's judge reader is reconciled with (pinned in
-# llmlint-test/oneharness-version) and the report release `real-oneharness:test`
+# llmlint-test/oneharness-version) and the report release `oneharness-report:test`
 # runs `llmlint fingerprint` against (`oneharness-cli-report-version`).
 bootstrap:
     rustup show active-toolchain
@@ -284,7 +284,7 @@ oneharness-cli-version := "0.18.0"
 # The release whose `oneharness config` report shape (its domain entries and
 # `answer_settings`) the mock oneharness reproduces; the tier's report journeys,
 # `fingerprint --judgment` among them, run against it, and `just bootstrap`
-# installs it so the gate's `real-oneharness:test` runs `llmlint fingerprint` on
+# installs it so the gate's `oneharness-report:test` runs `llmlint fingerprint` on
 # it too.
 oneharness-cli-report-version := "0.38.2"
 
