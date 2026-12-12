@@ -23,11 +23,12 @@
     "lint": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "for f in tests/npm-packaging/*.mjs tests/npm-packaging/e2e/*.mjs; do node --check \"$f\" || exit 1; done"
+        "command": "node npm/check-syntax.mjs tests/npm-packaging tests/npm-packaging/e2e"
       },
       "cache": true,
       "inputs": [
-        "default"
+        "default",
+        "{workspaceRoot}/npm/check-syntax.mjs"
       ]
     },
     "test": {

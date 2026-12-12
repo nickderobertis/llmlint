@@ -10,7 +10,7 @@
     "lint": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "for f in npm/*.mjs npm/launch.js npm/cli/bin/*.js npm/test/bin/*.js; do node --check \"$f\" || exit 1; done"
+        "command": "node npm/check-syntax.mjs npm npm/cli/bin npm/test/bin"
       },
       "cache": true,
       "inputs": [
