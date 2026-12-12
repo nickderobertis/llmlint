@@ -7,6 +7,13 @@
 //! target (see this directory's `project.json`), outside the gate tiers and the
 //! e2e suite; `just test-fingerprint-version` and the `Fingerprint version`
 //! workflow run it.
+//!
+//! The same two builds prove the other side for `fingerprint --judgment`: it
+//! leaves llmlint's version out, so both print one judgment digest. And the
+//! second build, whose version is fixed, pins the default digest of the fixture
+//! to [`DEFAULT_DIGEST_AT_OTHER_VERSION`], so a change to what the default
+//! digests reads as a failure here rather than as every judged-lint cache keyed
+//! on it missing at once.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,6 +25,20 @@ use tempfile::TempDir;
 
 /// The package version the second build carries.
 const OTHER_VERSION: &str = "999.0.0-fingerprint";
+
+/// The default `llmlint fingerprint` of [`write_project`]'s fixture from a build
+/// at [`OTHER_VERSION`], against the stand-in harness at its default version: the
+/// digest llmlint printed before `--judgment` was added, built from that commit
+/// (8f279fa) at this version. A deliberate change to the default material
+/// updates it here, and voids every cache keyed on the default digest.
+const DEFAULT_DIGEST_AT_OTHER_VERSION: &str =
+    "bf6461ba3bb66e85a8df315cd152aa14d1a869c91bf027ed4269c49b375d07dc";
+
+/// The first oneharness release reporting the `answer_settings` that
+/// `fingerprint --judgment` reads; the stand-in reports it when asked to.
+fn answering_release() -> String {
+    llmlint::io::oneharness::format_version(llmlint::io::oneharness::ANSWER_SETTINGS_MIN_VERSION)
+}
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -57,8 +78,9 @@ fn write_project(dir: &Path) {
 }
 
 /// `<bin> fingerprint` in `project` against the stand-in harness, held to the
-/// output contract (exit 0, one line of 64 lowercase hex).
-fn fingerprint(bin: &Path, project: &Path) -> String {
+/// output contract (exit 0, one line of 64 lowercase hex). With `judgment`,
+/// `fingerprint --judgment` against the stand-in reporting `answer_settings`.
+fn fingerprint(bin: &Path, project: &Path, judgment: bool) -> String {
     let mut cmd = Command::new(bin);
     cmd.current_dir(project)
         .arg("fingerprint")
@@ -71,6 +93,10 @@ fn fingerprint(bin: &Path, project: &Path) -> String {
         if key.starts_with("LLMLINT_") || key.starts_with("ONEHARNESS_") {
             cmd.env_remove(&name);
         }
+    }
+    if judgment {
+        cmd.arg("--judgment")
+            .env("LLMLINT_MOCK_VERSION", answering_release());
     }
     let out = cmd.output().unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
@@ -169,7 +195,7 @@ fn version_line(bin: &Path) -> String {
 }
 
 #[test]
-fn llmlint_s_own_version_changes_the_digest() {
+fn llmlint_s_own_version_changes_the_default_digest_but_not_the_judgment() {
     let root = workspace_root();
     let built = cargo_bin("llmlint");
 
@@ -184,16 +210,29 @@ fn llmlint_s_own_version_changes_the_digest() {
 
     let project = TempDir::new().unwrap();
     write_project(project.path());
-    let first = fingerprint(&built, project.path());
+    let first = fingerprint(&built, project.path(), false);
     assert_eq!(
-        fingerprint(&built, project.path()),
+        fingerprint(&built, project.path(), false),
         first,
         "one build must print one digest"
     );
-    let second = fingerprint(&other, project.path());
-    assert_eq!(fingerprint(&other, project.path()), second);
+    let second = fingerprint(&other, project.path(), false);
+    assert_eq!(fingerprint(&other, project.path(), false), second);
     assert_ne!(
         first, second,
         "builds differing only in their package version must differ"
+    );
+    assert_eq!(
+        second, DEFAULT_DIGEST_AT_OTHER_VERSION,
+        "the default digest's material changed"
+    );
+
+    // `--judgment` leaves llmlint's version out: the two builds agree.
+    let judged = fingerprint(&built, project.path(), true);
+    assert_ne!(judged, first, "the judgment digest is its own material");
+    assert_eq!(
+        fingerprint(&other, project.path(), true),
+        judged,
+        "builds differing only in their package version judge alike"
     );
 }

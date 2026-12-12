@@ -1,6 +1,7 @@
 # Proves llmlint's own version is part of `llmlint fingerprint`: the workspace's
 # built `llmlint` and a second one built from a scratch copy of this repository
-# with only `Cargo.toml`'s package version changed must print different digests.
+# with only `Cargo.toml`'s package version changed must print different digests
+# (and one `--judgment` digest), the second's default digest pinned as a golden.
 # It compiles a second binary, so it is its own project's `version-proof` target
 # (`project.json`), outside the gate tiers and the e2e suite, run by the
 # `Fingerprint version` workflow. Test-only; never published.

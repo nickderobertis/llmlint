@@ -1,7 +1,7 @@
 {
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "name": "fingerprint-version",
-  "//": "Proves llmlint's own version is part of `llmlint fingerprint` through the real CLI: the workspace's built llmlint and a second build from a scratch copy of this repository with only Cargo.toml's package version changed print different digests, while one build agrees with itself. Its own project, and its own `version-proof` target outside the gate tiers, because it compiles a second llmlint (into target/fingerprint-version): neither the e2e suite nor the affected `test` sweep pays for that build; its own workflow runs it instead. Edges: llmlint is the crate it builds and runs, llmlint-mock-oneharness the stand-in harness it runs against.",
+  "//": "Proves llmlint's own version is part of `llmlint fingerprint` through the real CLI: the workspace's built llmlint and a second build from a scratch copy of this repository with only Cargo.toml's package version changed print different digests, while one build agrees with itself, both print one `fingerprint --judgment` digest, and the second build's default digest equals its pinned golden. Its own project, and its own `version-proof` target outside the gate tiers, because it compiles a second llmlint (into target/fingerprint-version): neither the e2e suite nor the affected `test` sweep pays for that build; its own workflow runs it instead. Edges: llmlint is the crate it builds and runs, llmlint-mock-oneharness the stand-in harness it runs against.",
   "projectType": "application",
   "tags": [
     "type:e2e"
