@@ -455,9 +455,10 @@ mod tests {
         let mut argv: Vec<String> = Vec::new();
         for arg in fingerprint.get_arguments() {
             let Some(long) = arg.get_long() else { continue };
-            // `--format` shapes fingerprint's own output and selects no judge, so
-            // it has no `lint` meaning to keep in step with.
-            if long == "help" || long == "format" {
+            // `--format` shapes fingerprint's own output and `--judgment` picks
+            // which digest of the judge it prints; neither selects a judge, so
+            // neither has a `lint` meaning to keep in step with.
+            if matches!(long, "help" | "format" | "judgment") {
                 continue;
             }
             argv.push(format!("--{long}"));
@@ -761,6 +762,15 @@ pub struct FingerprintArgs {
     /// Directory to lint from (config discovery + the harness cwd). Default: cwd.
     #[arg(long = "cwd", value_name = "DIR")]
     pub cwd: Option<PathBuf>,
+
+    /// Print the judgment digest instead: what the judge is asked and the
+    /// settings oneharness reports can change its answer (its `answer_settings`,
+    /// oneharness >= 0.38.2), leaving out how the judge is routed — llmlint's and
+    /// oneharness's versions, the oneharness config files' text, paths and
+    /// `extends` chain, and every routing setting. A key for whether a past
+    /// verdict still stands; the default digest stays the key for replaying one.
+    #[arg(long = "judgment")]
+    pub judgment: bool,
 
     /// Output format. `human` (the default) prints the digest alone, one line of
     /// 64 lowercase hex. `json` prints `{"fingerprint": <digest>,

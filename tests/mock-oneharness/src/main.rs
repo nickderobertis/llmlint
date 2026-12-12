@@ -49,8 +49,14 @@
 //!   earlier one) and `domain_replacements` (with a `domain` selected, each
 //!   `harnesses` entry with a variant cleared for it, rewritten to
 //!   `<harness>:<variant>`). An unreadable or invalid file exits 2 naming it.
-//!   `LLMLINT_MOCK_CONFIG_REPLY=<text>` prints that text instead (exit 0), so a
-//!   test can hand llmlint a malformed report.
+//!   With a reported version (`LLMLINT_MOCK_VERSION`) at or above
+//!   `ANSWER_SETTINGS_MIN_VERSION` (0.38.2), it adds oneharness's plain
+//!   `answer_settings` too: one candidate per harness the selection reaches
+//!   (`harnesses`, else `claude-code` and `codex` less `exclude`), with its
+//!   effective `model` and answer-changing settings (see [`answer_settings`]);
+//!   below it, none, as older releases report. `LLMLINT_MOCK_CONFIG_REPLY=<text>`
+//!   prints that text instead (exit 0), so a test can hand llmlint a malformed
+//!   report.
 //! - `run` honors `--format` like oneharness >= 0.14.0: `json` prints the JSON
 //!   report (every branch below), while `text` or no `--format` at all prints a
 //!   human text view, and any other value is refused with exit 2.
@@ -89,7 +95,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use llmlint::io::oneharness::MIN_VERSION;
+use llmlint::io::oneharness::{ANSWER_SETTINGS, ANSWER_SETTINGS_MIN_VERSION, MIN_VERSION};
 use serde_json::{json, Map, Value};
 
 fn flag(name: &str) -> bool {
@@ -433,6 +439,149 @@ fn resolve_domain(merged: &mut Value) -> Vec<Value> {
     replacements
 }
 
+/// The harness registry a selection with no `harnesses` chain reaches (minus
+/// `exclude`): the two harnesses llmlint's journeys name. Real oneharness has
+/// more; a journey that leaves the chain unset only needs a fixed set.
+const REGISTRY: [&str; 2] = ["claude-code", "codex"];
+
+/// `value` with every object's keys sorted, as oneharness orders its candidates.
+fn canonical(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let sorted: std::collections::BTreeMap<String, Value> =
+                map.into_iter().map(|(k, v)| (k, canonical(v))).collect();
+            Value::Object(sorted.into_iter().collect())
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(canonical).collect()),
+        other => other,
+    }
+}
+
+/// The plain strings of the list setting at `path`, if it is set.
+fn string_list(merged: &Value, path: &[&str]) -> Option<Vec<String>> {
+    let items = setting(merged, path)?.as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect(),
+    )
+}
+
+/// oneharness 0.38.2's `answer_settings`: one candidate per distinct harness
+/// (and `models` entry) the selection reaches — the `harnesses` chain after any
+/// domain replacement, else the registry less `exclude` — each with its
+/// effective `model` (variant, then harness, then top level) and the settings
+/// that can change an answer, their unset values read as their built-in effect;
+/// deduplicated and sorted by canonical JSON. Routing settings (`env`,
+/// `unset_env`, `billing`, `bin`, `timeout`, ...) never appear.
+fn answer_settings(merged: &Value) -> Value {
+    let entries = string_list(merged, &["harnesses"])
+        .filter(|chain| !chain.is_empty())
+        .unwrap_or_else(|| {
+            let exclude = string_list(merged, &["exclude"]).unwrap_or_default();
+            REGISTRY
+                .iter()
+                .filter(|h| !exclude.iter().any(|e| e == *h))
+                .map(|h| h.to_string())
+                .collect()
+        });
+    let models: Vec<Value> = setting(merged, &["models"])
+        .and_then(Value::as_array)
+        .filter(|m| !m.is_empty())
+        .cloned()
+        .unwrap_or_default();
+    let mut candidates = std::collections::BTreeMap::new();
+    for entry in entries {
+        let (harness, variant) = match entry.split_once(':') {
+            Some((h, v)) => (h.to_string(), Some(v.to_string())),
+            None => (entry, None),
+        };
+        // Variant, then harness, then (for `top`) the top level.
+        let pick = |key: &str, top: bool| -> Option<Value> {
+            variant
+                .as_deref()
+                .and_then(|v| setting(merged, &["harness", &harness, "variant", v, key]))
+                .or_else(|| setting(merged, &["harness", &harness, key]))
+                .or_else(|| top.then(|| setting(merged, &[key])).flatten())
+                .filter(|v| !v.is_null())
+                .cloned()
+        };
+        let top = |key: &str, unset: Value| setting(merged, &[key]).cloned().unwrap_or(unset);
+        let mode = setting(merged, &["mode"]).cloned().unwrap_or_else(|| {
+            if setting(merged, &["bypass"]).and_then(Value::as_bool) == Some(true) {
+                json!("bypass")
+            } else {
+                json!("default")
+            }
+        });
+        let sync =
+            |key: &str, unset: Value| setting(merged, &["sync", key]).cloned().unwrap_or(unset);
+        let mut settings = json!({
+            "allowed_tools": pick("allowed_tools", true).unwrap_or(json!([])),
+            "args": pick("args", false).unwrap_or(json!([])),
+            "auto_compact_tokens": top("auto_compact_tokens", Value::Null),
+            "load_mcp": top("load_mcp", json!(true)),
+            "load_skills": top("load_skills", json!(true)),
+            "mode": mode,
+            "output_format": top("output_format", Value::Null),
+            "reasoning": pick("reasoning", true).unwrap_or(Value::Null),
+            "replace_system": top("replace_system", json!(false)),
+            "schema_file": top("schema_file", Value::Null),
+            "sync": {
+                "allowed_tools": sync("allowed_tools", json!([])),
+                "denied_tools": sync("denied_tools", json!([])),
+                "harness_hooks": sync("harness_hooks", Value::Null),
+                "hooks": sync("hooks", json!([])),
+                "settings": sync("settings", Value::Null),
+            },
+            "system": top("system", Value::Null),
+            "tool_set": top("tool_set", Value::Null),
+        });
+        if harness == "codex" {
+            settings["plugins"] = pick("plugins", false).unwrap_or(json!(false));
+            settings["apps"] = pick("apps", false).unwrap_or(json!(false));
+        }
+        let model = pick("model", true).unwrap_or(Value::Null);
+        let for_models = if models.is_empty() {
+            vec![model]
+        } else {
+            models.clone()
+        };
+        for model in for_models {
+            let candidate =
+                canonical(json!({"harness": harness, "model": model, "settings": settings}));
+            candidates.insert(candidate.to_string(), candidate);
+        }
+    }
+    json!({"candidates": candidates.into_values().collect::<Vec<_>>()})
+}
+
+/// The version `--version` reports: `LLMLINT_MOCK_VERSION`, else llmlint's
+/// minimum (one source, so the mock can never drift below the floor).
+fn reported_version() -> String {
+    env::var("LLMLINT_MOCK_VERSION").unwrap_or_else(|_| {
+        let (major, minor, patch) = MIN_VERSION;
+        format!("{major}.{minor}.{patch}")
+    })
+}
+
+/// Whether the reported version is a release whose `config` report carries
+/// `answer_settings` (`ANSWER_SETTINGS_MIN_VERSION` and later).
+fn reports_answer_settings() -> bool {
+    let version = reported_version();
+    let parts: Vec<u64> = version
+        .split(['.', '-', '+'])
+        .take(3)
+        .map_while(|p| p.parse().ok())
+        .collect();
+    match parts[..] {
+        [major, minor, patch] => (major, minor, patch) >= ANSWER_SETTINGS_MIN_VERSION,
+        _ => false,
+    }
+}
+
 /// `config [--cwd DIR] [--config PATH]... --format json`: the named files (each
 /// beneath its `extends` chain) or, with none named, `$ONEHARNESS_CONFIG` under
 /// the nearest `oneharness.toml`/`.oneharness.toml` from `--cwd` up, then every
@@ -515,6 +664,9 @@ fn config_command(args: &[String]) -> i32 {
     }
     let replacements = resolve_domain(&mut merged);
     let mut report = Map::new();
+    if reports_answer_settings() {
+        report.insert(ANSWER_SETTINGS.into(), answer_settings(&merged));
+    }
     report.insert("domains".into(), Value::Object(domains));
     report.insert("domain_replacements".into(), Value::Array(replacements));
     report.insert("schema_version".into(), json!("mock"));
@@ -626,11 +778,7 @@ fn main() {
             let value = env::var("ONEHARNESS_HISTORY_LABELS").unwrap_or_default();
             let _ = fs::write(PathBuf::from(dir).join("version"), value);
         }
-        let version = env::var("LLMLINT_MOCK_VERSION").unwrap_or_else(|_| {
-            let (major, minor, patch) = MIN_VERSION;
-            format!("{major}.{minor}.{patch}")
-        });
-        println!("oneharness {version} (mock)");
+        println!("oneharness {} (mock)", reported_version());
         return;
     }
 

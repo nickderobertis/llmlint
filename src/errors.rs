@@ -85,6 +85,15 @@ pub enum Error {
         files: usize,
     },
 
+    #[error(
+        "oneharness {found} reports no `answer_settings` in `oneharness config`, so \
+         `llmlint fingerprint --judgment` cannot tell which settings decide an answer; \
+         it needs oneharness >= {required}. Upgrade oneharness \
+         (https://github.com/nickderobertis/oneharness), or run `llmlint fingerprint` \
+         without --judgment."
+    )]
+    OneharnessLacksAnswerSettings { found: String, required: String },
+
     #[error("oneharness run failed: {0}")]
     Oneharness(String),
 

@@ -21,6 +21,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 mod fingerprint;
+mod fingerprint_judgment;
 mod judge_reply;
 mod prompt_size;
 mod reading_other_rules;

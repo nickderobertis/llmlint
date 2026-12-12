@@ -49,7 +49,7 @@ fn fingerprint(p: &Project) -> Command {
 
 /// Run `cmd` and return its digest, holding it to the output contract: exit 0
 /// and exactly one line of 64 lowercase hex characters on stdout.
-fn digest(cmd: &mut Command) -> String {
+pub(super) fn digest(cmd: &mut Command) -> String {
     let out = cmd.output().unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(
@@ -72,7 +72,7 @@ fn digest(cmd: &mut Command) -> String {
 
 /// Run `cmd`, expecting a failure: non-zero, nothing on stdout, and a message on
 /// stderr. Returns the message.
-fn failure(cmd: &mut Command) -> String {
+pub(super) fn failure(cmd: &mut Command) -> String {
     let out = cmd.output().unwrap();
     assert_ne!(out.status.code(), Some(0));
     assert!(
