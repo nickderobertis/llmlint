@@ -191,3 +191,23 @@ test('actual reusable workflow contract rejects unknown, missing and wrongly typ
 test('matrix mappings reject arrays and falsy scalar values',()=>{
   for(const matrix of [[],[{}],false,0,'']) assert.throws(()=>expand(matrix,{}),/unresolved matrix/);
 });
+// The npm jobs as GitHub's own expression evaluator gates them (release.rs
+// holds the same gating, event by event, with its own model): build-npm always
+// runs on a release, publish-npm only with NPM_TOKEN, and verify-npm (both
+// lanes) and release.yml's recovery dispatch only once publish-npm reports it
+// published.
+test('npm publishing self-activates on NPM_TOKEN, and verification follows only a publish',()=>{
+  const docs=workflows();
+  for (const [tag,workflow,dispatch] of [['v1.0.1','release.yml',true],['llmlint-test-v0.1.1','release-llmlint-test.yml',false]]) {
+    for (const publishNpm of [false,true]) for (const npmPublished of [false,true]) {
+      const rows=graph({id:`npm/${tag}/${publishNpm}/${npmPublished}`,eventName:'release',event:{action:'published'},paths:[],tag,publish:true,publishNpm,npmPublished,macosRequired:false},docs).filter(r=>r.workflow===workflow);
+      const results=(job)=>rows.filter(r=>r.job===job).map(r=>r.result);
+      const verified=publishNpm&&npmPublished;
+      assert.deepEqual(results('build-npm'),['success'],`${workflow} ${publishNpm}/${npmPublished}`);
+      assert.deepEqual(results('publish-npm'),[publishNpm?'success':'skipped'],`${workflow} ${publishNpm}/${npmPublished}`);
+      assert.deepEqual(results('verify-npm'),verified?['success','success']:['skipped','skipped'],`${workflow} ${publishNpm}/${npmPublished}`);
+      if (verified) assert.deepEqual(rows.filter(r=>r.job==='verify-npm').map(r=>r.runner).sort(),['ubuntu-latest','windows-latest']);
+      assert.deepEqual(results('dispatch-test-npm'),dispatch?[verified?'success':'skipped']:[],`${workflow} ${publishNpm}/${npmPublished}`);
+    }
+  }
+});

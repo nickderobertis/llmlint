@@ -1,0 +1,21 @@
+{
+  "$schema": "../node_modules/nx/schemas/project-schema.json",
+  "name": "npm-tooling",
+  "//": "The npm packaging tooling for @llmlint/cli and @llmlint/test: build, publish, verify and the release recovery (*.mjs), the shared launcher (launch.js) and the two package templates (cli/, test/). Neither built into nor shipped with either crate; the release workflows run it. Its journeys are npm-packaging's, which names these files as inputs rather than depending on this project, so an edit here selects them and nothing else expensive.",
+  "projectType": "library",
+  "tags": [
+    "type:tooling"
+  ],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node npm/check-syntax.mjs npm npm/cli/bin npm/test/bin"
+      },
+      "cache": true,
+      "inputs": [
+        "{projectRoot}/**/*"
+      ]
+    }
+  }
+}

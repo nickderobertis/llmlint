@@ -60,53 +60,307 @@ fn bare(condition: &str) -> &str {
         .trim()
 }
 
-/// Whether a job's `if:` can hold for a release of `tag`. Its tag guard
-/// (`startsWith(github.event.release.tag_name, '…')`, case-insensitive as
-/// GitHub's is) is decided; any other condition (a secret's presence, a
-/// repository variable) may hold. A condition this does not model fails the
-/// test rather than being guessed.
-fn condition_may_hold(condition: &str, tag: &str) -> bool {
-    let c = bare(condition);
-    for status in ["always()", "failure()", "cancelled()", "success()", "||"] {
-        assert!(
-            !c.contains(status),
-            "`{c}` overrides how a skipped need propagates; model it here first"
-        );
-    }
-    c.split("&&").all(|part| {
-        let part = part.trim();
-        match part
-            .strip_prefix("startsWith(github.event.release.tag_name, '")
-            .and_then(|p| p.strip_suffix("')"))
-        {
-            Some(prefix) => tag.to_lowercase().starts_with(&prefix.to_lowercase()),
-            None => {
-                assert!(
-                    !part.contains("tag_name") && !part.contains("github.ref"),
-                    "`{part}` reads the tag in a form not modelled here"
-                );
-                true
-            }
-        }
-    })
+// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] GitHub's evaluator (@actions/expressions) is a JavaScript library this Rust suite cannot call; this three-valued model answers only "may this job run for this event", and github-workflows' graph proof (.github/tests/graph.test.mjs, "npm publishing self-activates on NPM_TOKEN…" among them) evaluates the same workflows' conditions with that real evaluator for release events, so the two are reconciled there
+/// What starts a run: a published GitHub Release of a tag, or a manual
+/// `workflow_dispatch` naming a tag as its `tag` input.
+#[derive(Debug, Clone, Copy)]
+enum Event<'a> {
+    Release(&'a str),
+    Dispatch(&'a str),
 }
 
-/// The jobs of `doc` a release of `tag` may run: each whose `if:` may hold
-/// and whose every need may run (a skipped need skips its dependents).
-fn runnable(doc: &Value, tag: &str) -> BTreeSet<String> {
-    fn may_run(jobs: &serde_json::Map<String, Value>, id: &str, tag: &str) -> bool {
-        let job = &jobs[id];
-        job["if"]
-            .as_str()
-            .is_none_or(|c| condition_may_hold(c, tag))
-            && needs(job).iter().all(|n| may_run(jobs, n, tag))
+/// A value of GitHub's expression language, or one this model cannot know
+/// (a secret's presence, a repository variable, a job's output).
+#[derive(Debug, Clone, PartialEq)]
+enum V {
+    Str(String),
+    Bool(bool),
+    Null,
+    Unknown,
+}
+
+impl V {
+    /// GitHub's truthiness, in three values: `None` is "may be either".
+    fn truth(&self) -> Option<bool> {
+        match self {
+            V::Bool(b) => Some(*b),
+            V::Str(s) => Some(!s.is_empty()),
+            V::Null => Some(false),
+            V::Unknown => None,
+        }
     }
+
+    fn text(&self) -> Option<String> {
+        match self {
+            V::Str(s) => Some(s.to_lowercase()),
+            V::Null => Some(String::new()),
+            V::Bool(b) => Some(b.to_string()),
+            V::Unknown => None,
+        }
+    }
+}
+
+fn three(value: Option<bool>) -> V {
+    value.map_or(V::Unknown, V::Bool)
+}
+
+/// One job's `if:`, evaluated as GitHub evaluates it for `event`, over the
+/// jobs of its workflow.
+struct Condition<'a> {
+    tokens: Vec<String>,
+    at: usize,
+    job: &'a str,
+    jobs: &'a serde_json::Map<String, Value>,
+    event: Event<'a>,
+}
+
+fn tokenize(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+        } else if c == '\'' {
+            let mut literal = String::from("'");
+            i += 1;
+            loop {
+                assert!(i < chars.len(), "an unterminated string in `{text}`");
+                if chars[i] == '\'' && chars.get(i + 1) == Some(&'\'') {
+                    literal.push('\'');
+                    i += 2;
+                } else if chars[i] == '\'' {
+                    i += 1;
+                    break;
+                } else {
+                    literal.push(chars[i]);
+                    i += 1;
+                }
+            }
+            tokens.push(literal);
+        } else if ["&&", "||", "==", "!="].contains(
+            &chars[i..(i + 2).min(chars.len())]
+                .iter()
+                .collect::<String>()
+                .as_str(),
+        ) {
+            tokens.push(chars[i..i + 2].iter().collect());
+            i += 2;
+        } else if "!(),".contains(c) {
+            tokens.push(c.to_string());
+            i += 1;
+        } else if c.is_ascii_alphanumeric() || c == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || "_.-".contains(chars[i]))
+            {
+                i += 1;
+            }
+            tokens.push(chars[start..i].iter().collect());
+        } else {
+            panic!("`{text}` uses `{c}`, which this model does not read; model it here first");
+        }
+    }
+    tokens
+}
+
+impl Condition<'_> {
+    fn peek(&self) -> Option<&str> {
+        self.tokens.get(self.at).map(String::as_str)
+    }
+
+    fn next(&mut self) -> String {
+        let token = self
+            .tokens
+            .get(self.at)
+            .cloned()
+            .expect("a complete expression");
+        self.at += 1;
+        token
+    }
+
+    fn expect(&mut self, token: &str) {
+        let found = self.next();
+        assert_eq!(found, token, "a malformed `if:` on job `{}`", self.job);
+    }
+
+    fn or(&mut self) -> V {
+        let mut value = self.and();
+        while self.peek() == Some("||") {
+            self.next();
+            let right = self.and();
+            value = match (value.truth(), right.truth()) {
+                (Some(true), _) | (_, Some(true)) => V::Bool(true),
+                (Some(false), Some(false)) => V::Bool(false),
+                _ => V::Unknown,
+            };
+        }
+        value
+    }
+
+    fn and(&mut self) -> V {
+        let mut value = self.unary();
+        while self.peek() == Some("&&") {
+            self.next();
+            let right = self.unary();
+            value = match (value.truth(), right.truth()) {
+                (Some(false), _) | (_, Some(false)) => V::Bool(false),
+                (Some(true), Some(true)) => V::Bool(true),
+                _ => V::Unknown,
+            };
+        }
+        value
+    }
+
+    fn unary(&mut self) -> V {
+        if self.peek() == Some("!") {
+            self.next();
+            return three(self.unary().truth().map(|b| !b));
+        }
+        let left = self.primary();
+        match self.peek() {
+            Some(op @ ("==" | "!=")) => {
+                let negate = op == "!=";
+                self.next();
+                let right = self.primary();
+                match (left.text(), right.text()) {
+                    (Some(a), Some(b)) => V::Bool((a == b) != negate),
+                    _ => V::Unknown,
+                }
+            }
+            _ => left,
+        }
+    }
+
+    fn primary(&mut self) -> V {
+        let token = self.next();
+        if token == "(" {
+            let value = self.or();
+            self.expect(")");
+            return value;
+        }
+        if let Some(literal) = token.strip_prefix('\'') {
+            return V::Str(literal.to_string());
+        }
+        if self.peek() == Some("(") {
+            self.next();
+            let mut args = Vec::new();
+            while self.peek() != Some(")") {
+                args.push(self.or());
+                if self.peek() == Some(",") {
+                    self.next();
+                }
+            }
+            self.expect(")");
+            return self.call(&token, &args);
+        }
+        self.context(&token)
+    }
+
+    fn call(&self, function: &str, args: &[V]) -> V {
+        match (function, args) {
+            ("startsWith", [haystack, needle]) => match (haystack.text(), needle.text()) {
+                (Some(h), Some(n)) => V::Bool(h.starts_with(&n)),
+                _ => V::Unknown,
+            },
+            // A run in which nothing is cancelled and nothing fails: what
+            // `runnable` asks is which jobs that run reaches.
+            ("cancelled" | "failure", []) => V::Bool(false),
+            ("always", []) => V::Bool(true),
+            ("success", []) => V::Bool(ancestors_run(self.jobs, self.job, self.event)),
+            _ => panic!(
+                "job `{}` calls {function}{args:?}, which this model does not read",
+                self.job
+            ),
+        }
+    }
+
+    fn context(&self, path: &str) -> V {
+        let need = |name: &str| {
+            assert!(
+                needs(&self.jobs[self.job]).iter().any(|n| n == name),
+                "job `{}` reads needs.{name} without needing it",
+                self.job
+            );
+        };
+        match (path, self.event) {
+            ("github.event_name", Event::Release(_)) => V::Str("release".into()),
+            ("github.event_name", Event::Dispatch(_)) => V::Str("workflow_dispatch".into()),
+            ("github.event.release.tag_name", Event::Release(tag)) => V::Str(tag.into()),
+            ("inputs.tag", Event::Dispatch(tag)) => V::Str(tag.into()),
+            ("github.event.release.tag_name", _) | ("inputs.tag", _) => V::Null,
+            _ => {
+                let parts: Vec<&str> = path.split('.').collect();
+                match parts[..] {
+                    ["needs", name, "result"] => {
+                        need(name);
+                        V::Str(if may_run(self.jobs, name, self.event) { "success" } else { "skipped" }.into())
+                    }
+                    // A job that never ran set no output: it reads empty.
+                    ["needs", name, "outputs", _] => {
+                        need(name);
+                        if may_run(self.jobs, name, self.event) {
+                            V::Unknown
+                        } else {
+                            V::Null
+                        }
+                    }
+                    ["vars", _] => V::Unknown,
+                    _ => panic!("job `{}` reads `{path}`, which this model does not read; model it here first", self.job),
+                }
+            }
+        }
+    }
+}
+
+/// Whether every job `job` needs, directly or through the jobs it needs, may
+/// run: what a job's implicit `success()` asks (a skipped ancestor skips it).
+fn ancestors_run(jobs: &serde_json::Map<String, Value>, job: &str, event: Event) -> bool {
+    needs(&jobs[job])
+        .iter()
+        .all(|n| may_run(jobs, n, event) && ancestors_run(jobs, n, event))
+}
+
+/// Whether `job` may run for `event`, as GitHub decides it: its `if:` (with
+/// the implicit `success()` unless the condition calls a status function)
+/// must be able to hold.
+fn may_run(jobs: &serde_json::Map<String, Value>, job: &str, event: Event) -> bool {
+    let condition = jobs[job]["if"].as_str().map(bare).unwrap_or("");
+    let status = ["success()", "failure()", "cancelled()", "always()"]
+        .iter()
+        .any(|f| condition.contains(f));
+    if !status && !ancestors_run(jobs, job, event) {
+        return false;
+    }
+    if condition.is_empty() {
+        return true;
+    }
+    let mut parsed = Condition {
+        tokens: tokenize(condition),
+        at: 0,
+        job,
+        jobs,
+        event,
+    };
+    let value = parsed.or();
+    assert_eq!(
+        parsed.at,
+        parsed.tokens.len(),
+        "job `{job}`: trailing tokens in `{condition}`"
+    );
+    value.truth() != Some(false)
+}
+
+/// The jobs of `doc` `event` may run.
+fn runnable(doc: &Value, event: Event) -> BTreeSet<String> {
     let jobs = jobs(doc);
     jobs.keys()
-        .filter(|id| may_run(jobs, id, tag))
+        .filter(|id| may_run(jobs, id, event))
         .cloned()
         .collect()
 }
+
+// llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
 
 /// Every workflow a published GitHub Release triggers.
 fn release_workflows() -> BTreeMap<String, Value> {
@@ -124,7 +378,10 @@ fn release_workflows() -> BTreeMap<String, Value> {
 
 /// A `v*` release runs release.yml's jobs and none of
 /// release-llmlint-test.yml's; an `llmlint-test-v*` release the reverse. No
-/// other workflow runs on a release.
+/// other workflow runs on a release. A dispatch of release-llmlint-test.yml
+/// for an `llmlint-test-v*` tag (release.yml's npm recovery) runs only its tag
+/// guard and its npm build, publish and verify jobs; release.yml takes no
+/// dispatch.
 #[test]
 fn each_package_release_runs_only_its_own_release_workflow() {
     let workflows = release_workflows();
@@ -142,33 +399,75 @@ fn each_package_release_runs_only_its_own_release_workflow() {
     let all = |name: &str| -> BTreeSet<String> { jobs(&workflows[name]).keys().cloned().collect() };
     for tag in ["v0.4.15", "v1.0.0"] {
         assert_eq!(
-            runnable(&workflows["release.yml"], tag),
+            runnable(&workflows["release.yml"], Event::Release(tag)),
             all("release.yml"),
             "{tag}"
         );
         assert!(
-            runnable(&workflows["release-llmlint-test.yml"], tag).is_empty(),
+            runnable(&workflows["release-llmlint-test.yml"], Event::Release(tag)).is_empty(),
             "{tag}"
         );
     }
     for tag in ["llmlint-test-v0.1.0", "llmlint-test-v0.2.0"] {
-        assert!(runnable(&workflows["release.yml"], tag).is_empty(), "{tag}");
+        assert!(
+            runnable(&workflows["release.yml"], Event::Release(tag)).is_empty(),
+            "{tag}"
+        );
         assert_eq!(
-            runnable(&workflows["release-llmlint-test.yml"], tag),
+            runnable(&workflows["release-llmlint-test.yml"], Event::Release(tag)),
             all("release-llmlint-test.yml"),
             "{tag}"
         );
+        assert_eq!(
+            runnable(&workflows["release-llmlint-test.yml"], Event::Dispatch(tag)),
+            BTreeSet::from(["guard", "build-npm", "publish-npm", "verify-npm"].map(String::from)),
+            "a dispatch for {tag}"
+        );
     }
+    // A dispatch naming another package's tag runs nothing.
+    assert!(runnable(
+        &workflows["release-llmlint-test.yml"],
+        Event::Dispatch("v0.4.16")
+    )
+    .is_empty());
+    assert!(workflows["release.yml"]["on"]
+        .get("workflow_dispatch")
+        .is_none());
+    assert_eq!(
+        workflows["release-llmlint-test.yml"]["on"]["workflow_dispatch"]["inputs"]["tag"],
+        serde_json::json!({
+            "description": "The llmlint-test-v<version> release whose npm packages to build, publish and verify",
+            "required": true,
+            "type": "string"
+        })
+    );
 }
 
 /// release.yml's jobs, their `needs` and their conditions as llmlint's
 /// release ran them before llmlint-test was released beside it, the tag
 /// guard on its two root jobs aside: a `v*` release still runs every build,
-/// publish and verification job, under the same conditions.
+/// publish and verification job, under the same conditions, beside the npm
+/// jobs added since.
 #[test]
 fn a_v_release_still_runs_every_job_llmlints_release_ran_under_the_same_conditions() {
     const TAG_GUARD: &str = "startsWith(github.event.release.tag_name, 'v')";
-    let before: [(&str, &[&str], Option<&str>); 11] = [
+    let before: [(&str, &[&str], Option<&str>); 15] = [
+        ("build-npm", &["upload", "upload-darwin"], None),
+        (
+            "dispatch-test-npm",
+            &["publish-npm", "verify-npm"],
+            Some("needs.publish-npm.outputs.published == 'true'"),
+        ),
+        (
+            "publish-npm",
+            &["build-npm", "darwin", "guard", "verdict"],
+            Some("needs.guard.outputs.npm == 'true'"),
+        ),
+        (
+            "verify-npm",
+            &["publish-npm"],
+            Some("needs.publish-npm.outputs.published == 'true'"),
+        ),
         ("build-wheels", &["verdict"], None),
         ("darwin", &["verdict"], None),
         ("guard", &[], None),
@@ -211,7 +510,7 @@ fn a_v_release_still_runs_every_job_llmlints_release_ran_under_the_same_conditio
         })
         .collect();
     now.sort();
-    let expected: Vec<(String, Vec<String>, Option<String>)> = before
+    let mut expected: Vec<(String, Vec<String>, Option<String>)> = before
         .iter()
         .map(|(id, n, c)| {
             let guarded = n.is_empty().then_some(TAG_GUARD);
@@ -222,6 +521,7 @@ fn a_v_release_still_runs_every_job_llmlints_release_ran_under_the_same_conditio
             )
         })
         .collect();
+    expected.sort();
     assert_eq!(now, expected);
 }
 
@@ -924,5 +1224,374 @@ fn llmlint_test_publishes_self_activate_and_are_each_verified() {
                 .is_some_and(|r| r.contains(installs) && r.contains("--version"))),
             "{verify} installs the published version and runs it"
         );
+    }
+}
+
+/// Each workflow, the key of the npm package it builds, publishes and
+/// verifies, and the key of the other package, whose npm names it must never touch.
+const NPM: [(&str, &str, &str); 2] = [
+    ("release.yml", "cli", "test"),
+    ("release-llmlint-test.yml", "test", "cli"),
+];
+
+fn steps_of<'a>(doc: &'a Value, job: &str) -> &'a [Value] {
+    doc["jobs"][job]["steps"]
+        .as_array()
+        .unwrap_or_else(|| panic!("job `{job}` has no steps"))
+}
+
+/// The one step of `job` whose `run` contains `needle`, or whose `uses` starts with it.
+fn step<'a>(doc: &'a Value, job: &str, needle: &str) -> &'a Value {
+    let found: Vec<&Value> = steps_of(doc, job)
+        .iter()
+        .filter(|s| {
+            s["run"].as_str().is_some_and(|r| r.contains(needle))
+                || s["uses"].as_str().is_some_and(|u| u.starts_with(needle))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "job `{job}`: steps matching {needle:?}");
+    found[0]
+}
+
+/// Every job `job` needs, directly or through the jobs it needs.
+fn closure(doc: &Value, job: &str) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut todo = needs(&doc["jobs"][job]);
+    while let Some(next) = todo.pop() {
+        if seen.insert(next.clone()) {
+            todo.extend(needs(&doc["jobs"][&next]));
+        }
+    }
+    seen
+}
+
+/// The release targets npm/packages.mjs maps to npm platforms (`TARGETS`).
+fn npm_targets() -> BTreeSet<String> {
+    let source = read("npm/packages.mjs");
+    let table = source
+        .split_once("export const TARGETS = {")
+        .and_then(|(_, rest)| rest.split_once("};"))
+        .expect("npm/packages.mjs declares TARGETS")
+        .0;
+    table
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix('\''))
+        .map(|l| l.split('\'').next().unwrap().to_string())
+        .collect()
+}
+
+/// Each workflow builds its own package's npm packages from the archives of
+/// the release it runs for — every one of the four targets', attached by the
+/// jobs build-npm needs — and publishes exactly what that build produced;
+/// neither workflow builds, publishes or verifies the other package's.
+#[test]
+fn each_workflow_builds_and_publishes_only_its_own_npm_packages_from_its_releases_archives() {
+    let targets = npm_targets();
+    assert_eq!(targets.len(), 4, "{targets:?}");
+    for (name, key, other) in NPM {
+        let doc = workflow(name);
+        let build = publishing_job(&doc, |s| {
+            s["run"]
+                .as_str()
+                .is_some_and(|r| r.contains("npm/build.mjs"))
+        });
+        assert_eq!(build, "build-npm", "{name}");
+        // The four archives: the upload matrix's targets and the Mac job's.
+        let deps = needs(&doc["jobs"]["build-npm"]);
+        for job in ["upload", "upload-darwin"] {
+            assert!(
+                deps.contains(&job.to_string()),
+                "{name}: build-npm needs {job}"
+            );
+        }
+        let mut attached: BTreeSet<String> = doc["jobs"]["upload"]["strategy"]["matrix"]["include"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["target"].as_str().unwrap().to_string())
+            .collect();
+        attached.insert("aarch64-apple-darwin".into());
+        assert_eq!(attached, targets, "{name}");
+        assert_eq!(needs(&doc["jobs"]["upload-darwin"]), ["darwin"], "{name}");
+
+        // The release the run is for: its ref, or for a dispatch the guard's tag.
+        let tag = if key == "cli" {
+            "\"$GITHUB_REF_NAME\""
+        } else {
+            "\"$TAG\""
+        };
+        let download = step(&doc, "build-npm", "gh release download");
+        assert_eq!(
+            download["run"].as_str().unwrap(),
+            format!("gh release download {tag} --repo \"$GITHUB_REPOSITORY\" --dir archives"),
+            "{name}"
+        );
+        if key == "test" {
+            assert_eq!(
+                download["env"]["TAG"].as_str(),
+                Some("${{ needs.guard.outputs.tag }}")
+            );
+            for job in ["build-npm", "publish-npm", "verify-npm"] {
+                assert_eq!(
+                    step(&doc, job, "actions/checkout@")["with"]["ref"].as_str(),
+                    Some("${{ needs.guard.outputs.tag }}"),
+                    "{name} {job} checks out the release's tag"
+                );
+            }
+        }
+        assert_eq!(
+            step(&doc, "build-npm", "npm/build.mjs")["run"].as_str(),
+            Some(format!("node npm/build.mjs {key} --archives archives --out npm-dist").as_str())
+        );
+        let artifact = format!("npm-{key}");
+        let uploaded = step(&doc, "build-npm", "actions/upload-artifact@");
+        assert_eq!(uploaded["with"]["name"].as_str(), Some(artifact.as_str()));
+        assert_eq!(uploaded["with"]["path"].as_str(), Some("npm-dist/*.tgz"));
+
+        let publish = publishing_job(&doc, |s| {
+            s["run"]
+                .as_str()
+                .is_some_and(|r| r.contains("npm/publish.mjs"))
+        });
+        assert_eq!(publish, "publish-npm");
+        assert!(needs(&doc["jobs"]["publish-npm"]).contains(&"build-npm".to_string()));
+        let downloaded = step(&doc, "publish-npm", "actions/download-artifact@");
+        assert_eq!(downloaded["with"]["name"].as_str(), Some(artifact.as_str()));
+        assert_eq!(downloaded["with"]["path"].as_str(), Some("npm-dist"));
+        assert_eq!(
+            step(&doc, "publish-npm", "npm/publish.mjs")["run"].as_str(),
+            Some(format!("node npm/publish.mjs {key} --dist npm-dist").as_str())
+        );
+
+        // Nothing of the other package's npm names.
+        for (job, body) in jobs(&doc) {
+            for s in body["steps"].as_array().into_iter().flatten() {
+                let run = s["run"].as_str().unwrap_or_default();
+                for script in ["build", "publish", "verify"] {
+                    assert!(
+                        !run.contains(&format!("npm/{script}.mjs {other}")),
+                        "{name} job `{job}` runs npm/{script}.mjs for {other}"
+                    );
+                }
+                assert!(
+                    !run.contains(&format!("@llmlint/{other}")),
+                    "{name} job `{job}`: {run}"
+                );
+            }
+        }
+    }
+}
+
+/// Each npm publish runs only when the guard reports NPM_TOKEN present (the
+/// guard's own step run with and without it), authenticates with the token,
+/// publishes with provenance under `id-token: write`, and waits for every job
+/// its workflow's PyPI publish waits for but the wheel build it replaces.
+#[test]
+fn each_npm_publish_self_activates_on_npm_token_with_provenance_after_the_pypi_gates() {
+    for (name, _, _) in NPM {
+        let doc = workflow(name);
+        let job = &doc["jobs"]["publish-npm"];
+        let condition = bare(job["if"].as_str().unwrap()).to_string();
+        let expected = if name == "release.yml" {
+            "needs.guard.outputs.npm == 'true'"
+        } else {
+            "!cancelled() && !failure() && needs.guard.outputs.npm == 'true' && needs.build-npm.result == 'success'"
+        };
+        assert_eq!(condition, expected, "{name}");
+        assert_eq!(
+            job["permissions"]["id-token"].as_str(),
+            Some("write"),
+            "{name}"
+        );
+        let gates: BTreeSet<String> = closure(&doc, "publish-pypi")
+            .into_iter()
+            .filter(|j| j != "build-wheels")
+            .collect();
+        let waits = closure(&doc, "publish-npm");
+        assert!(
+            gates.is_subset(&waits),
+            "{name}: publish-npm waits for {waits:?}, not all of {gates:?}"
+        );
+        assert!(
+            waits.contains("darwin") && waits.contains("guard"),
+            "{name}: {waits:?}"
+        );
+        if name == "release.yml" {
+            assert!(waits.contains("verdict"));
+        }
+
+        let publish = step(&doc, "publish-npm", "npm/publish.mjs");
+        assert_eq!(publish["id"].as_str(), Some("publish"));
+        assert_eq!(
+            publish["env"]["NODE_AUTH_TOKEN"].as_str(),
+            Some("${{ secrets.NPM_TOKEN }}")
+        );
+        assert_eq!(
+            publish["env"]["NPM_CONFIG_PROVENANCE"].as_str(),
+            Some("true")
+        );
+        assert_eq!(
+            step(&doc, "publish-npm", "actions/setup-node@")["with"]["registry-url"].as_str(),
+            Some("https://registry.npmjs.org")
+        );
+        assert_eq!(
+            job["outputs"]["published"].as_str(),
+            Some("${{ steps.publish.outputs.published }}")
+        );
+
+        let guard = &doc["jobs"]["guard"];
+        assert_eq!(
+            guard["outputs"]["npm"].as_str(),
+            Some("${{ steps.npm.outputs.publish }}")
+        );
+        let check = guard["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"].as_str() == Some("npm"))
+            .expect("guard's npm step");
+        assert_eq!(
+            check["env"]["TOKEN"].as_str(),
+            Some("${{ secrets.NPM_TOKEN }}")
+        );
+        let scratch = tempfile::tempdir().unwrap();
+        for (token, publish) in [("", "false"), ("npm_token", "true")] {
+            let output = scratch.path().join(format!("out-{publish}"));
+            let out = bash()
+                .args(["-eo", "pipefail", "-c", check["run"].as_str().unwrap()])
+                .env("TOKEN", token)
+                .env("GITHUB_OUTPUT", &output)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(
+                fs::read_to_string(&output).unwrap(),
+                format!("publish={publish}\n"),
+                "{name}"
+            );
+        }
+    }
+}
+
+/// Each verify job needs its publish job, runs when that published, on both
+/// ubuntu-latest and windows-latest, and runs the shared verifier for its own
+/// package and version, which fails the job when it fails: the verifier's
+/// dependency chain is `llmlint doctor` (llmlint running oneharness) for
+/// @llmlint/cli and `llmlint-test check` (llmlint-test running llmlint, which
+/// runs oneharness) for @llmlint/test.
+#[test]
+fn each_npm_verify_runs_the_shared_verifiers_dependency_chain_on_linux_and_windows() {
+    for (name, key, _) in NPM {
+        let doc = workflow(name);
+        let job = &doc["jobs"]["verify-npm"];
+        assert!(needs(job).contains(&"publish-npm".to_string()), "{name}");
+        assert!(
+            bare(job["if"].as_str().unwrap())
+                .ends_with("needs.publish-npm.outputs.published == 'true'"),
+            "{name}"
+        );
+        assert_eq!(
+            job["strategy"]["matrix"]["os"],
+            serde_json::json!(["ubuntu-latest", "windows-latest"]),
+            "{name}"
+        );
+        assert_eq!(job["runs-on"].as_str(), Some("${{ matrix.os }}"));
+        assert!(job.get("continue-on-error").is_none(), "{name}");
+        let verify = step(&doc, "verify-npm", "npm/verify.mjs");
+        assert!(verify.get("continue-on-error").is_none(), "{name}");
+        assert_eq!(verify["shell"].as_str(), Some("bash"));
+        let expected = if key == "cli" {
+            "node npm/verify.mjs cli \"${GITHUB_REF_NAME#v}\"".to_string()
+        } else {
+            assert_eq!(
+                verify["env"]["VERSION"].as_str(),
+                Some("${{ needs.guard.outputs.version }}")
+            );
+            "node npm/verify.mjs test \"$VERSION\"".to_string()
+        };
+        assert_eq!(verify["run"].as_str(), Some(expected.as_str()), "{name}");
+    }
+    let verifier = read("npm/verify.mjs");
+    let branch = verifier
+        .split_once("if (pkg.key === 'cli') {")
+        .and_then(|(_, rest)| rest.split_once("} else {"))
+        .expect("npm/verify.mjs branches on the package");
+    assert!(branch.0.contains("run(['doctor'], work);"), "{}", branch.0);
+    assert!(branch.1.contains("run(['check'], work);"), "{}", branch.1);
+}
+
+/// After its npm verify job succeeds, release.yml dispatches
+/// release-llmlint-test.yml for the newest llmlint-test release npm lacks
+/// (npm/pending.mjs, under `actions: write`), and release-llmlint-test.yml
+/// takes that dispatch's tag through its guard, which refuses anything but an
+/// llmlint-test release tag before any job reads it.
+#[cfg(unix)]
+#[test]
+fn release_yml_dispatches_the_npm_recovery_of_a_waiting_llmlint_test_release() {
+    let release = workflow("release.yml");
+    let job = &release["jobs"]["dispatch-test-npm"];
+    assert!(needs(job).contains(&"verify-npm".to_string()));
+    assert_eq!(job["permissions"]["actions"].as_str(), Some("write"));
+    let dispatch = step(&release, "dispatch-test-npm", "npm/pending.mjs");
+    assert_eq!(
+        dispatch["run"].as_str(),
+        Some("node npm/pending.mjs --repo \"$GITHUB_REPOSITORY\"")
+    );
+    assert_eq!(
+        dispatch["env"]["GH_TOKEN"].as_str(),
+        Some("${{ secrets.GITHUB_TOKEN }}")
+    );
+    let pending = read("npm/pending.mjs");
+    assert!(pending.contains("const WORKFLOW = 'release-llmlint-test.yml';"));
+    assert!(pending.contains("['workflow', 'run', WORKFLOW, '--repo', repo, '-f', `tag=${tag}`]"));
+
+    let test = workflow("release-llmlint-test.yml");
+    let guard = &test["jobs"]["guard"];
+    for output in ["tag", "version"] {
+        assert_eq!(
+            guard["outputs"][output].as_str().map(str::to_string),
+            Some(format!("${{{{ steps.tag.outputs.{output} }}}}"))
+        );
+    }
+    let tag = guard["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"].as_str() == Some("tag"))
+        .expect("guard's tag step");
+    assert_eq!(
+        tag["env"]["TAG"].as_str(),
+        Some("${{ github.event.release.tag_name || inputs.tag }}")
+    );
+    let scratch = tempfile::tempdir().unwrap();
+    for (input, accepted) in [
+        ("llmlint-test-v0.1.2", Some("0.1.2")),
+        ("llmlint-test-v10.0.0", Some("10.0.0")),
+        ("v0.4.16", None),
+        ("llmlint-test-v1.2", None),
+        ("llmlint-test-v1.2.3-rc.1", None),
+        ("llmlint-test-v1.2.3\"; echo pwned=1 #", None),
+    ] {
+        let output = scratch.path().join("out");
+        let _ = fs::remove_file(&output);
+        let out = bash()
+            .args(["-eo", "pipefail", "-c", tag["run"].as_str().unwrap()])
+            .env("TAG", input)
+            .env("GITHUB_OUTPUT", &output)
+            .output()
+            .unwrap();
+        match accepted {
+            Some(version) => {
+                assert!(out.status.success(), "{input}: {out:?}");
+                assert_eq!(
+                    fs::read_to_string(&output).unwrap(),
+                    format!("tag={input}\nversion={version}\n")
+                );
+            }
+            None => {
+                assert!(!out.status.success(), "{input} was accepted");
+                assert!(!output.exists(), "{input} set an output");
+            }
+        }
     }
 }

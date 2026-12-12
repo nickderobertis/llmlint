@@ -84,6 +84,9 @@ llmlint **shells out to oneharness** — it is a runtime prerequisite (see Insta
 # One step via pip: prebuilt binaries for llmlint AND oneharness (a dependency)
 pip install llmlint-cli
 
+# Or one step via npm: the same prebuilt binaries (Node 18+)
+npm install -g @llmlint/cli
+
 # Or piece by piece:
 # 1) oneharness (the harness driver)
 curl -fsSL https://raw.githubusercontent.com/nickderobertis/oneharness/main/scripts/install.sh | sh
@@ -104,6 +107,14 @@ release publishes prebuilt binaries for those platforms, each with a SHA-256
 checksum and a keyless [Sigstore](https://www.sigstore.dev/) build-provenance
 attestation bundle (`.sigstore.json`); on native Windows PowerShell, use
 `cargo install llmlint --locked`.
+
+**Via npm.** `npm install -g @llmlint/cli` (or `npm install --save-dev
+@llmlint/cli`, then `npx llmlint`) installs a small Node launcher plus the
+prebuilt binary for your platform (Linux x64/arm64, macOS arm64, Windows x64),
+and brings [`oneharness-cli`](https://www.npmjs.com/package/oneharness-cli)
+along, which the launcher points llmlint at unless you set
+`LLMLINT_ONEHARNESS_BIN` yourself. Packages are published with npm provenance
+(`npm audit signatures` checks them).
 
 **Via pip.** Each release also ships per-platform wheels wrapping the same
 prebuilt binary, so anywhere Python is present, `pip install llmlint-cli` (or

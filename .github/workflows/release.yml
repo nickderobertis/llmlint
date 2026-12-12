@@ -38,11 +38,13 @@ jobs:
   # `if:`, so (mirroring release-plz.yml's guard) this job reads the token into
   # an env var and exposes whether it is present as an output the publish jobs
   # gate on. Until the secret is added, publishing stays dormant.
+  # npm publishing self-activates the same way, on the NPM_TOKEN secret (`npm`).
   guard:
     if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.check.outputs.publish }}
+      npm: ${{ steps.npm.outputs.publish }}
     steps:
       - id: check
         env:
@@ -52,6 +54,16 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             echo "CARGO_REGISTRY_TOKEN not set; skipping crates.io publish." >&2
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: npm
+        env:
+          TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "NPM_TOKEN not set; skipping npm publish." >&2
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -436,3 +448,107 @@ jobs:
           llmlint init
           llmlint config
           echo "PyPI install + smoke test passed for llmlint $ver"
+
+  # npm: @llmlint/cli (a Node launcher, no binary) and its four platform
+  # packages (@llmlint/cli-<os>-<cpu>, each holding that target's binary), built
+  # by npm/build.mjs from the four archives this run attached to the release —
+  # the same binaries the archives, and so the installers, ship. Unconditioned,
+  # like build-wheels, so a packaging break reddens the release before anything
+  # reaches npm. Versions come from Cargo.toml, so release-plz stays the single
+  # version driver.
+  build-npm:
+    needs: [upload, upload-darwin]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Download the release's archives
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir archives
+      - name: Build the npm packages
+        run: node npm/build.mjs cli --archives archives --out npm-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-cli
+          path: npm-dist/*.tgz
+
+  # npm publishing self-activates when the NPM_TOKEN secret exists (`guard`),
+  # gated on the same `verdict` and `darwin` jobs as the PyPI publish. It
+  # authenticates with the token (npm configures a Trusted Publisher only on a
+  # package that already exists) and publishes with provenance (`id-token`),
+  # platform packages before the launcher and only versions npm lacks, so a
+  # re-run succeeds; any other registry or authentication error fails it.
+  publish-npm:
+    needs: [guard, verdict, darwin, build-npm]
+    if: ${{ needs.guard.outputs.npm == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-cli
+          path: npm-dist
+      - name: Publish to npm
+        id: publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"
+        run: node npm/publish.mjs cli --dist npm-dist
+
+  # Post-publish gate, on Linux and on Windows (whose npm commands are `.cmd`
+  # shims): npm/verify.mjs installs the published @llmlint/cli globally as a
+  # consumer would, checks its version, smoke-tests it, runs `llmlint doctor`
+  # (the installed llmlint running the installed oneharness), and checks the
+  # packages' provenance. A failure is a broken release, not a blocked publish.
+  verify-npm:
+    name: verify-npm (${{ matrix.os }})
+    needs: publish-npm
+    if: ${{ needs.publish-npm.outputs.published == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Install @llmlint/cli from npm and verify it
+        shell: bash
+        run: node npm/verify.mjs cli "${GITHUB_REF_NAME#v}"
+
+  # The first-release ordering: an llmlint-test
+  # release that came out before npm served an @llmlint/cli satisfying its
+  # floor ended its npm publish without publishing. Now that @llmlint/cli is on
+  # npm and verified, npm/pending.mjs dispatches release-llmlint-test.yml's npm
+  # jobs for the newest llmlint-test-v* release npm lacks, which publish it from
+  # that release's own archives. This workflow publishes nothing of it.
+  dispatch-test-npm:
+    needs: [publish-npm, verify-npm]
+    if: ${{ needs.publish-npm.outputs.published == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Dispatch the npm publish of a waiting llmlint-test release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node npm/pending.mjs --repo "$GITHUB_REPOSITORY"

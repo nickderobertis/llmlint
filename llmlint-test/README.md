@@ -24,9 +24,16 @@ llmlint-test's own judge uses for `rationale` expectations. Pick one route:
   `llmlint-test` with `llmlint-cli`, which brings `oneharness-cli`, so it can
   run a suite as is. `pipx install llmlint-test-cli` or `uv tool install
   llmlint-test-cli` do the same in a tool environment of their own.
+- **npm** (a complete install, Node 18+): `npm install -g @llmlint/test`
+  installs `llmlint-test` with `@llmlint/cli`, which brings `oneharness-cli`;
+  its launcher points llmlint-test at those two unless you set
+  `LLMLINT_TEST_LLMLINT__BIN` or `LLMLINT_TEST_JUDGE__ONEHARNESS_BIN`
+  yourself. `npm install --save-dev @llmlint/test` then `npx llmlint-test`
+  works per project.
 - **cargo**: `cargo install llmlint-test --locked`. This installs
   `llmlint-test` only: also install llmlint and oneharness, for instance with
-  `pip install llmlint-cli` (which brings `oneharness-cli`), or `cargo install
+  `pip install llmlint-cli` or `npm install -g @llmlint/cli` (each brings
+  oneharness), or `cargo install
   llmlint --locked` plus `pip install oneharness-cli`.
 - **release archive**: download `llmlint-test-v<version>-<target>.tar.gz`
   (`.zip` on Windows) from a

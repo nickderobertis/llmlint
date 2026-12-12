@@ -84,6 +84,15 @@ retrigger release.yml); the workflow no-ops until the secret exists.
   `skip-existing`, so a re-run skips the wheels PyPI already holds. Version and
   metadata stay single-sourced from `Cargo.toml`; release-plz is the only version
   driver.
+- **npm** (`@llmlint/cli`, `@llmlint/test`): authenticates with the
+  `NPM_TOKEN` secret, not Trusted Publishing, because npm configures a trusted
+  publisher only on a package that already exists; move once each has
+  released. `publish-npm` self-activates on that secret, like crates.io, and
+  publishes with provenance. `@llmlint/test` may release before a satisfying
+  `@llmlint/cli` exists (release-plz merges each release PR independently), so
+  its publish ends unpublished rather than failing, and release.yml's
+  `dispatch-test-npm` completes it after `@llmlint/cli` verifies; neither
+  workflow ever publishes the other's packages.
 - **llmlint-test** releases apart from llmlint, from the same repository: its
   own release-plz run, tags and workflow, never touching llmlint's. It has no
   sweep verdict: its release PR runs the affected tier, as nothing of

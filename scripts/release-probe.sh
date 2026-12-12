@@ -6,6 +6,7 @@
 #   scripts/release-probe.sh crate:llmlint      -> 0.4.2   (exit 0)
 #   scripts/release-probe.sh crate:llmlint-test -> 0.1.0   (exit 0)
 #   scripts/release-probe.sh pypi:llmlint-cli   -> 0.4.2   (exit 0)
+#   scripts/release-probe.sh npm:@llmlint/cli   -> 0.4.2   (exit 0)
 #
 # Exactly three answers, and a caller must be able to tell them apart:
 #
@@ -28,8 +29,9 @@
 # and nothing from the environment is ever put on the request. Each answer is
 # bounded well inside sixty seconds.
 #
-# LLMLINT_RELEASE_PROBE_CRATES_URL / LLMLINT_RELEASE_PROBE_PYPI_URL replace the
-# registry base URLs (defaults https://crates.io, https://pypi.org) so the tests
+# LLMLINT_RELEASE_PROBE_CRATES_URL / LLMLINT_RELEASE_PROBE_PYPI_URL /
+# LLMLINT_RELEASE_PROBE_NPM_URL replace the registry base URLs (defaults
+# https://crates.io, https://pypi.org, https://registry.npmjs.org) so the tests
 # can point the real script at a local stand-in registry. An override must be a
 # bare http(s)://host[:port] origin — no path, query, or userinfo (so no
 # credential can ride in on it) — else the answer is NOT ANSWERED.
@@ -48,28 +50,30 @@ unanswered() {
 }
 
 if [ "$#" -ne 1 ]; then
-  unanswered "usage: release-probe.sh <id> takes exactly one argument, got $#; pass an id release-targets.toml declares, e.g. crate:llmlint or pypi:llmlint-cli"
+  unanswered "usage: release-probe.sh <id> takes exactly one argument, got $#; pass an id release-targets.toml declares, e.g. crate:llmlint, pypi:llmlint-cli or npm:@llmlint/cli"
 fi
 
 id=$1
 registry=${id%%:*}
 name=${id#*:}
 if [ "$registry" = "$id" ]; then
-  unanswered "unrecognised identifier '$id': expected a registry-qualified <registry>:<name>; pass an id release-targets.toml declares, e.g. crate:llmlint or pypi:llmlint-cli"
+  unanswered "unrecognised identifier '$id': expected a registry-qualified <registry>:<name>; pass an id release-targets.toml declares, e.g. crate:llmlint, pypi:llmlint-cli or npm:@llmlint/cli"
 fi
 # Bash's own matching, not grep's: a name check that shelled out would report a
-# PATH missing `grep` as a malformed identifier, which is a different answer.
-if ! [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-  unanswered "unrecognised identifier '$id': '$name' is not a registry artifact name; pass an id release-targets.toml declares, e.g. crate:llmlint or pypi:llmlint-cli"
+# PATH missing `grep` as a malformed identifier, which is a different answer. A
+# name is plain, or npm's scoped `@scope/name`.
+if ! [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || $name =~ ^@[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  unanswered "unrecognised identifier '$id': '$name' is not a registry artifact name; pass an id release-targets.toml declares, e.g. crate:llmlint, pypi:llmlint-cli or npm:@llmlint/cli"
 fi
 
 case "$registry" in
   crate) base=${LLMLINT_RELEASE_PROBE_CRATES_URL:-https://crates.io} ;;
   pypi) base=${LLMLINT_RELEASE_PROBE_PYPI_URL:-https://pypi.org} ;;
-  *) unanswered "unrecognised identifier '$id': this repository publishes to crate: and pypi: only; pass an id release-targets.toml declares, e.g. crate:llmlint or pypi:llmlint-cli" ;;
+  npm) base=${LLMLINT_RELEASE_PROBE_NPM_URL:-https://registry.npmjs.org} ;;
+  *) unanswered "unrecognised identifier '$id': this repository publishes to crate:, pypi: and npm: only; pass an id release-targets.toml declares, e.g. crate:llmlint, pypi:llmlint-cli or npm:@llmlint/cli" ;;
 esac
 if ! [[ $base =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then
-  unanswered "registry base URL '$base' for '$id' is not a bare http(s)://host[:port] origin; fix or unset LLMLINT_RELEASE_PROBE_CRATES_URL / LLMLINT_RELEASE_PROBE_PYPI_URL"
+  unanswered "registry base URL '$base' for '$id' is not a bare http(s)://host[:port] origin; fix or unset LLMLINT_RELEASE_PROBE_CRATES_URL / LLMLINT_RELEASE_PROBE_PYPI_URL / LLMLINT_RELEASE_PROBE_NPM_URL"
 fi
 
 # Only what release-targets.toml declares. Another package's version is not an
@@ -77,7 +81,9 @@ fi
 case "$id" in
   crate:llmlint | crate:llmlint-test) url="${base%/}/api/v1/crates/$name" ;;
   pypi:llmlint-cli | pypi:llmlint-test-cli) url="${base%/}/pypi/$name/json" ;;
-  *) unanswered "unrecognised identifier '$id': not a release target of this repository; pass an id release-targets.toml declares, e.g. crate:llmlint or pypi:llmlint-cli" ;;
+  # The registry's own spelling of a scoped package path: the slash escaped.
+  npm:@llmlint/cli | npm:@llmlint/test) url="${base%/}/${name/\//%2f}" ;;
+  *) unanswered "unrecognised identifier '$id': not a release target of this repository; pass an id release-targets.toml declares, e.g. crate:llmlint, pypi:llmlint-cli or npm:@llmlint/cli" ;;
 esac
 
 for tool in curl mktemp python3; do
@@ -117,6 +123,9 @@ if sys.argv[2] == "crate":
     # only prereleases has none, and answering nothing there would read as "no
     # release yet" for a release that already happened.
     version = crate.get("max_stable_version") or crate["newest_version"]
+elif sys.argv[2] == "npm":
+    # The "latest" dist-tag is what npm install <name> resolves.
+    version = payload["dist-tags"]["latest"]
 else:
     version = payload["info"]["version"]
 # One line, one version: anything else is not an answer this probe can give.

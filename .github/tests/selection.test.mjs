@@ -22,15 +22,16 @@ test('a change only under llmlint-test/ selects exactly its own projects', () =>
 
 // llmlint-test's release PR changes the first three of these files. They select its own
 // projects and the release proofs that read its release configuration (with
-// shell-coverage, which merges their shell records), never llmlint, its
-// suites or its packaging: the release PR of one package does not re-test the
-// other.
+// shell-coverage, which merges their shell records, and the npm-packaging projects, whose tooling
+// stamps the npm packages' version and floor from the manifests), never
+// llmlint, its suites or its native packaging: the release PR of one package
+// does not re-test the other.
 const RELEASE_READERS = {
-  'llmlint-test/Cargo.toml': ['ci-workflows', 'release-plz', 'release-targets', 'shell-coverage'],
+  'llmlint-test/Cargo.toml': ['ci-workflows', 'npm-packaging', 'npm-packaging-e2e', 'release-plz', 'release-targets', 'shell-coverage'],
   'llmlint-test/Cargo.lock': ['release-plz'],
   'llmlint-test/CHANGELOG.md': ['ci-workflows', 'release-plz', 'shell-coverage'],
   'llmlint-test/release-plz.toml': ['ci-workflows', 'release-plz', 'release-targets', 'shell-coverage'],
-  'llmlint-test/pyproject.toml': ['release-targets', 'shell-coverage'],
+  'llmlint-test/pyproject.toml': ['npm-packaging', 'npm-packaging-e2e', 'release-targets', 'shell-coverage'],
 };
 test("llmlint-test's release files select its projects and the release proofs that read them, nothing of llmlint", () => {
   for (const [file, readers] of Object.entries(RELEASE_READERS)) {
@@ -61,6 +62,34 @@ test('the real release-plz journeys run only for the release files they read', (
     '.github/scripts/install-release-plz.sh', 'tools/shell/shell.sh', 'tools/coverage/shcov.sh']) {
     assert.ok(!selects(file).includes('release-plz'), `${file} selects release-plz`);
   }
+});
+
+// The npm journeys (tests/npm-packaging) drive the npm tooling, launchers and
+// package templates, and build real binaries only in their own e2e target: a
+// source edit to either crate never selects them, and an edit to what they
+// drive always does.
+test('npm packaging runs for its tooling, launcher and templates, never for crate source', () => {
+  for (const file of ['src/main.rs', 'src/domain/mod.rs', 'llmlint-test/src/lib.rs', 'llmlint-test/src/main.rs']) {
+    assert.ok(!selects(file).includes('npm-packaging'), `${file} selects npm-packaging`);
+  }
+  for (const file of ['npm/build.mjs', 'npm/publish.mjs', 'npm/verify.mjs', 'npm/pending.mjs', 'npm/packages.mjs', 'npm/launch.js',
+    'npm/cli/package.json', 'npm/test/package.json', 'npm/cli/bin/llmlint.js', 'npm/test/bin/llmlint-test.js',
+    'tests/npm-packaging/registry.mjs']) {
+    assert.ok(selects(file).includes('npm-packaging'), `${file} selects npm-packaging`);
+  }
+  // The real-binary journey is its own project, so the offline test never
+  // depends on it, and it too runs for the tooling and never for crate source.
+  for (const file of ['src/main.rs', 'src/domain/mod.rs', 'llmlint-test/src/lib.rs', 'llmlint-test/src/main.rs']) {
+    assert.ok(!selects(file).includes('npm-packaging-e2e'), `${file} selects npm-packaging-e2e`);
+  }
+  for (const file of ['npm/build.mjs', 'npm/launch.js', 'tests/npm-packaging/registry.mjs', 'tests/npm-packaging-e2e/real.test.mjs', 'llmlint-test/oneharness-version']) {
+    assert.ok(selects(file).includes('npm-packaging-e2e'), `${file} selects npm-packaging-e2e`);
+  }
+  assert.ok(!selects('tests/npm-packaging-e2e/real.test.mjs').includes('npm-packaging'), 'the real-binary journey selects the offline npm-packaging');
+  const test = JSON.parse(nx('show', 'project', 'npm-packaging', '--json')).targets.test;
+  assert.ok(test && !(test.dependsOn ?? []).length, 'npm-packaging:test stands alone, depending on no target');
+  assert.ok(JSON.parse(nx('show', 'project', 'npm-packaging-e2e', '--json')).targets.test, 'npm-packaging-e2e declares test');
+  for (const p of ['llmlint', 'llmlint-test', 'llmlint-e2e']) assert.ok(!selects('npm/build.mjs').includes(p), `npm/build.mjs selects ${p}`);
 });
 
 test('a docs change selects nothing, so neither llmlint-test project', () => {

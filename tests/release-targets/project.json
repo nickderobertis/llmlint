@@ -51,6 +51,8 @@
         "{workspaceRoot}/llmlint-test/pyproject.toml",
         "{workspaceRoot}/llmlint-test/release-plz.toml",
         "{workspaceRoot}/.github/workflows/*.yml",
+        "{workspaceRoot}/npm/packages.mjs",
+        "{workspaceRoot}/npm/*/package.json",
         "{workspaceRoot}/scripts/release-probe.sh",
         "{workspaceRoot}/.github/scripts/*.sh",
         "{workspaceRoot}/scripts/install.sh",

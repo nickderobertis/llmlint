@@ -1,0 +1,47 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "npm-packaging",
+  "//": "The offline npm packaging journeys: the npm tooling (npm/, the npm-tooling project: build, publish, verify, the release recovery, the shared launcher and the two package templates) driven with the real npm CLI against a stand-in registry on localhost. No network and no Cargo build: `test` packs stand-in executables in place of the compiled binaries, and has no edge to llmlint or llmlint-test, so a source change to either crate never selects it. The real-binary journey is its own project, npm-packaging-e2e. Its inputs are exactly what the tooling reads besides itself: the two crates' Cargo.toml (the version) and pyproject.toml (the dependency floor).",
+  "projectType": "application",
+  "tags": [
+    "type:external"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals"
+    ],
+    "npmTooling": [
+      "{workspaceRoot}/npm/**/*",
+      "{workspaceRoot}/Cargo.toml",
+      "{workspaceRoot}/pyproject.toml",
+      "{workspaceRoot}/llmlint-test/Cargo.toml",
+      "{workspaceRoot}/llmlint-test/pyproject.toml"
+    ]
+  },
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node npm/check-syntax.mjs tests/npm-packaging"
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "{workspaceRoot}/npm/check-syntax.mjs"
+      ]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node --test tests/npm-packaging/*.test.mjs"
+      },
+      "inputs": [
+        "default",
+        "npmTooling"
+      ],
+      "//": "The stand-in journeys (tests/npm-packaging/AGENTS.md): build, publish and its recovery, the launchers installed globally and as a dev dependency, and verify, all against the stand-in registry. Offline. Uncached: it drives the host's npm CLI, which is not an input."
+    }
+  }
+}
