@@ -84,20 +84,15 @@ retrigger release.yml); the workflow no-ops until the secret exists.
   `skip-existing`, so a re-run skips the wheels PyPI already holds. Version and
   metadata stay single-sourced from `Cargo.toml`; release-plz is the only version
   driver.
-- **npm** (`@llmlint/cli`, `@llmlint/test`): a Node launcher plus four
-  platform packages each, built by `npm/build.mjs` from the release's own
-  archives (`build-npm`, unconditioned) and published by `npm/publish.mjs` —
-  platform packages first, only versions npm lacks — with the `NPM_TOKEN`
-  secret for now (npm configures a Trusted Publisher only on an existing
-  package) and provenance (`id-token: write`). `publish-npm` self-activates on
-  that secret, like crates.io. Each launcher points the binary at its npm
-  dependency's command (`oneharness-cli`; `@llmlint/cli`) unless the user set
-  the override variable. `@llmlint/test`'s publish first waits, bounded, for an
-  `@llmlint/cli` satisfying its floor; if none comes it ends unpublished with a
-  notice, and release.yml's `dispatch-test-npm` (via `npm/pending.mjs`)
-  re-dispatches it once `@llmlint/cli` is published and verified.
-  `verify-npm` (`npm/verify.mjs`) installs globally on Linux and Windows and
-  runs the dependency chain with no model turn plus `npm audit signatures`.
+- **npm** (`@llmlint/cli`, `@llmlint/test`): authenticates with the
+  `NPM_TOKEN` secret, not Trusted Publishing, because npm configures a trusted
+  publisher only on a package that already exists; move once each has
+  released. `publish-npm` self-activates on that secret, like crates.io, and
+  publishes with provenance. `@llmlint/test` may release before a satisfying
+  `@llmlint/cli` exists (release-plz merges each release PR independently), so
+  its publish ends unpublished rather than failing, and release.yml's
+  `dispatch-test-npm` completes it after `@llmlint/cli` verifies; neither
+  workflow ever publishes the other's packages.
 - **llmlint-test** releases apart from llmlint, from the same repository: its
   own release-plz run, tags and workflow, never touching llmlint's. It has no
   sweep verdict: its release PR runs the affected tier, as nothing of

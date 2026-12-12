@@ -4,7 +4,9 @@
 // is not the one it was started with (401, as the public registry does) and a
 // version already published (403), and records every publish in order, so a
 // journey can say what reached it and when. `failNextPublish(name)` makes the
-// next publish of `name` fail as a registry outage does (503).
+// next publish of `name` fail as a registry outage does (503), and
+// `failRequests(request, { after, times })` answers 500 to `times` requests
+// that are exactly `request` ("GET <name>") once `after` of them have passed.
 
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -19,6 +21,7 @@ export async function startRegistry({ token = 'stand-in-token', attested = false
   const published = [];
   const requests = [];
   const failing = new Set();
+  const outages = [];
   let origin;
 
   function add(manifest, bytes) {
@@ -59,6 +62,13 @@ export async function startRegistry({ token = 'stand-in-token', attested = false
   function serve(request, response, body) {
     const path = decodeURIComponent(new URL(request.url, origin).pathname).slice(1);
     requests.push(`${request.method} ${path}`);
+    for (const outage of outages) {
+      if (outage.request !== `${request.method} ${path}`) continue;
+      outage.seen += 1;
+      if (outage.seen > outage.after && outage.seen <= outage.after + outage.times) {
+        return send(response, 500, { error: 'Internal Server Error (stand-in)' });
+      }
+    }
     if (path === '-/whoami') {
       if (!authorized(request)) return send(response, 401, { error: 'authentication required' });
       return send(response, 200, { username: 'stand-in' });
@@ -121,6 +131,7 @@ export async function startRegistry({ token = 'stand-in-token', attested = false
     add: (bytes) => add(tarballManifest(bytes), bytes),
     has: (name, version) => Boolean(packages.get(name)?.has(version)),
     failNextPublish: (name) => failing.add(name),
+    failRequests: (request, { after = 0, times = 1 } = {}) => outages.push({ request, after, times, seen: 0 }),
     close: () => new Promise((done) => { server.closeAllConnections?.(); server.close(done); }),
   };
 }

@@ -6,7 +6,7 @@ in-process stand-in registry.
 
 - **Why a stand-in registry, not a mock**: `npm` itself must resolve, install
   and publish, so wiring (bin links, optionalDependencies, `npx`) is what
-  npm really does. Add a registry behaviour (`failNextPublish`, …) rather than
+  npm really does. Add a registry behaviour (`failNextPublish`, `failRequests`, …) rather than
   calling the scripts' internals.
 - **Stand-in binaries and `gh` are Node scripts, not shell**, so they never
   enter the shell coverage floor.
