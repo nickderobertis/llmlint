@@ -15,7 +15,8 @@
 # under its own `llmlint-test-v*` tags, instead:
 #   curl -fsSL .../install.sh | sh -s -- --package llmlint-test
 # Its releases are never the repository's latest, so the newest one is the
-# highest `llmlint-test-vX.Y.Z` tag in the release list.
+# highest `llmlint-test-vX.Y.Z` tag `git ls-remote` lists; without git, pass
+# the release with --version llmlint-test-vX.Y.Z.
 #
 # Behind a release-proxy mirror (a network that can reach a mirror but not
 # github.com), point the archive download at it:
@@ -25,8 +26,9 @@
 #
 # Equivalent environment variables: LLMLINT_PACKAGE, LLMLINT_VERSION,
 # LLMLINT_INSTALL_DIR, LLMLINT_RELEASE_BASE_URL, LLMLINT_CHECKSUM_BASE_URL;
-# LLMLINT_API_URL replaces the GitHub API's repository URL the release is
-# resolved from.
+# LLMLINT_API_URL replaces the GitHub API's repository URL llmlint's latest
+# release is resolved from, and LLMLINT_GIT_URL the repository whose tags
+# llmlint-test's newest release is found among.
 # Set GITHUB_TOKEN to lift the GitHub API rate limit when resolving "latest".
 #
 # Covers Linux (x86_64, arm64), Apple Silicon macOS (arm64) and Windows x86_64
@@ -103,7 +105,7 @@ Usage: install.sh [--package <name>] [--version <tag>] [--to <dir>] [--base-url 
 
 Environment: LLMLINT_PACKAGE, LLMLINT_VERSION, LLMLINT_INSTALL_DIR,
 LLMLINT_RELEASE_BASE_URL, LLMLINT_CHECKSUM_BASE_URL, LLMLINT_API_URL,
-GITHUB_TOKEN.
+LLMLINT_GIT_URL, GITHUB_TOKEN.
 EOF
 }
 
@@ -231,66 +233,49 @@ EOF
 }
 
 # The newest release of a package whose releases are not the repository's
-# latest: the highest ${TAG_PREFIX}X.Y.Z "tag_name" in the release list, read
-# page by page until a page holds fewer than the 100 a page can. Every other
-# package's tags, and prereleases, are passed over. A short page ends the
-# list, so a page that is not a release list (an error object, a cut-off body,
-# an entry without a tag) is refused rather than read as the end of it.
+# latest: the highest ${TAG_PREFIX}X.Y.Z tag in the repository, as
+# `git ls-remote` lists them (one answer, no pages, no JSON). Every line must
+# be `<sha>TAB refs/tags/${TAG_PREFIX}<semver>`, or the whole listing is
+# refused rather than read in part; prereleases are valid and passed over.
 newest_tag() {
-  _best="" _page=1 _n=100
-  while [ "$_n" -eq 100 ]; do
-    _body="$(api_get "$API_URL/releases?per_page=100&page=$_page")" \
-      || err "could not query the release list (set GITHUB_TOKEN if rate-limited)"
-    _bad="the GitHub API's answer for page $_page of the release list is not a release list; pass the release with --version <tag>"
-    _list="${_body#"${_body%%[![:space:]]*}"}"
-    _list="${_list%"${_list##*[![:space:]]}"}"
-    case "$_list" in
-      '['*']') ;;
-      *) err "$_bad" ;;
-    esac
-    _inner="${_list#?}" && _inner="${_inner%?}"
-    _inner="${_inner#"${_inner%%[![:space:]]*}"}"
-    # One key per line however the answer is laid out: a comma ends each.
-    _flat="$(
-      tr ',' '\n' <<EOF
-$_body
+  have git || err "need git to find the newest $BIN release: install git (https://git-scm.com/downloads, or your package manager), or pass the release with --version ${TAG_PREFIX}X.Y.Z"
+  _refs="$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$GIT_URL" "refs/tags/${TAG_PREFIX}*")" \
+    || err "could not list the tags of $GIT_URL (above); pass the release with --version ${TAG_PREFIX}X.Y.Z"
+  _none="$GIT_URL has no ${TAG_PREFIX}X.Y.Z release tag; pass the release with --version ${TAG_PREFIX}X.Y.Z"
+  [ -n "$_refs" ] || err "$_none"
+  # TAG_PREFIX holds no ERE metacharacter, so it matches itself.
+  _n='(0|[1-9][0-9]*)'
+  _id='[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*'
+  _line="^[0-9a-f]{40}$(printf '\t')refs/tags/${TAG_PREFIX}${_n}\.${_n}\.${_n}(-${_id})?(\+${_id})?\$"
+  _bad="" _st=0
+  _bad="$(
+    grep -Ev "$_line" <<EOF
+$_refs
 EOF
-    )" || err "$_bad"
-    _keys="$(
-      grep -c '"tag_name"' <<EOF
-$_flat
-EOF
-    )" || [ "$_keys" = 0 ] || err "$_bad"
-    _tags="$(
-      sed -n -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/p' <<EOF
-$_flat
-EOF
-    )" || err "could not read the release tags from the GitHub API's answer; pass the release with --version <tag>"
-    _n=0
-    while IFS= read -r _tag; do
-      [ -n "$_tag" ] || continue
-      _n=$((_n + 1))
-      _v="${_tag#"$TAG_PREFIX"}"
-      [ "$_v" != "$_tag" ] || continue
-      expr "$_v" : '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' >/dev/null || continue
-      _x="${_v%%.*}" _z="${_v##*.}"
-      _y="${_v#*.}" && _y="${_y%.*}"
-      if [ -z "$_best" ] || [ "$_x" -gt "$_bx" ] \
-        || { [ "$_x" -eq "$_bx" ] && { [ "$_y" -gt "$_by" ] \
-          || { [ "$_y" -eq "$_by" ] && [ "$_z" -gt "$_bz" ]; }; }; }; then
-        _best="$_tag" _bx="$_x" _by="$_y" _bz="$_z"
-      fi
-    done <<EOF
-$_tags
-EOF
-    # Every release names its tag, so a page with entries names at least one,
-    # and every tag_name key read as one.
-    if [ "$_n" -ne "$_keys" ] || { [ -n "$_inner" ] && [ "$_n" -eq 0 ]; }; then
-      err "$_bad"
+  )" || _st=$?
+  case "$_st" in
+    0) err "git ls-remote listed a line that is not '<sha>TAB refs/tags/${TAG_PREFIX}<semver>': ${_bad%%
+*}; pass the release with --version ${TAG_PREFIX}X.Y.Z" ;;
+    1) ;;
+    *) err "grep could not check the tags git ls-remote listed (above); pass the release with --version ${TAG_PREFIX}X.Y.Z" ;;
+  esac
+  _best=""
+  while IFS= read -r _ref; do
+    [ -n "$_ref" ] || continue
+    _tag="${_ref#*refs/tags/}"
+    _v="${_tag#"$TAG_PREFIX"}"
+    case "$_v" in *[-+]*) continue ;; esac
+    _x="${_v%%.*}" _z="${_v##*.}"
+    _y="${_v#*.}" && _y="${_y%.*}"
+    if [ -z "$_best" ] || [ "$_x" -gt "$_bx" ] \
+      || { [ "$_x" -eq "$_bx" ] && { [ "$_y" -gt "$_by" ] \
+        || { [ "$_y" -eq "$_by" ] && [ "$_z" -gt "$_bz" ]; }; }; }; then
+      _best="$_tag" _bx="$_x" _by="$_y" _bz="$_z"
     fi
-    _page=$((_page + 1))
-  done
-  [ -n "$_best" ] || err "the release list names no ${TAG_PREFIX}X.Y.Z release; pass the release with --version <tag>"
+  done <<EOF
+$_refs
+EOF
+  [ -n "$_best" ] || err "$_none"
   printf '%s\n' "$_best"
 }
 
@@ -485,6 +470,7 @@ main() {
   select_package "$package"
   API_URL="${LLMLINT_API_URL:-https://api.github.com/repos/$REPO}"
   API_URL="${API_URL%/}"
+  GIT_URL="${LLMLINT_GIT_URL:-https://github.com/$REPO.git}"
 
   # Archive comes from the mirror when set, else canonical GitHub. Checksums
   # default to canonical GitHub so the integrity root is independent of the

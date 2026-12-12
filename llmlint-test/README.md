@@ -31,8 +31,8 @@ llmlint-test's own judge uses for `rationale` expectations. Pick one route:
 - **release archive**: download `llmlint-test-v<version>-<target>.tar.gz`
   (`.zip` on Windows) from a
   [`llmlint-test-v*` release](https://github.com/nickderobertis/llmlint/releases),
-  or let llmlint's install script pick the newest one, check it and put it on your
-  PATH:
+  or let llmlint's install script pick the newest one (it lists the
+  `llmlint-test-v*` tags with git), check it and put it on your PATH:
 
   ```sh
   curl -fsSL https://raw.githubusercontent.com/nickderobertis/llmlint/main/scripts/install.sh | sh -s -- --package llmlint-test
@@ -40,7 +40,7 @@ llmlint-test's own judge uses for `rationale` expectations. Pick one route:
 
   It verifies the archive against its Sigstore bundle (with `cosign`,
   `sigstore` or `gh`, when installed) or its published SHA-256, and takes
-  `--version llmlint-test-v<version>` and `--to <dir>`. The archive holds
+  `--version llmlint-test-v<version>` (which needs no git) and `--to <dir>`. The archive holds
   `llmlint-test` only: install llmlint and oneharness beside it with `pip
   install llmlint-cli`.
 

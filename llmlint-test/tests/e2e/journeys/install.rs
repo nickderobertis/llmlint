@@ -1,12 +1,11 @@
 //! `scripts/install.sh --package llmlint-test`, the release-archive installer,
-//! run for real (as `curl … | sh` runs it) against a release list and release
-//! assets served over HTTP from this process: the archive
-//! release-llmlint-test.yml publishes for this host, packed around the freshly
-//! built llmlint-test. The list holds a full first page of newer llmlint
-//! releases, then older llmlint-test ones, listed first, so only a script that
-//! reads every page and picks the newest llmlint-test release itself installs
-//! it. No Sigstore verifier is on PATH,
-//! so the checksum root decides.
+//! run for real (as `curl … | sh` runs it) against a served repository's tags,
+//! which the real `git ls-remote` lists, and release assets served over HTTP
+//! from this process: the archive release-llmlint-test.yml publishes for this
+//! host, packed around the freshly built llmlint-test. The repository holds
+//! newer llmlint releases and older llmlint-test ones, so only a script that
+//! picks the newest llmlint-test release itself installs it. No Sigstore
+//! verifier is on PATH, so the checksum root decides.
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
@@ -72,16 +71,15 @@ fn run(program: &str, args: &[&str], cwd: &Path) -> Output {
 
 /// The host tools the installer uses. No Sigstore verifier (cosign,
 /// sigstore, gh) is among them, so the checksum root decides.
-const TOOLS: [&str; 22] = [
+const TOOLS: [&str; 21] = [
     "sh",
     "uname",
     "sysctl",
     "curl",
+    "git",
     "sed",
     "awk",
     "grep",
-    "tr",
-    "expr",
     "mktemp",
     "mkdir",
     "rm",
@@ -97,12 +95,11 @@ const TOOLS: [&str; 22] = [
     "openssl",
 ];
 
-/// A directory linking each host tool in `TOOLS` the host has.
-fn tool_dir(dir: &Path) -> PathBuf {
-    let bin = dir.join("tools");
-    std::fs::create_dir_all(&bin).unwrap();
+/// A directory linking each host tool in `tools` the host has.
+fn tool_dir(bin: &Path, tools: &[&str]) -> PathBuf {
+    std::fs::create_dir_all(bin).unwrap();
     let path = std::env::var_os("PATH").unwrap_or_default();
-    for tool in TOOLS {
+    for tool in tools {
         if let Some(found) = std::env::split_paths(&path)
             .map(|d| d.join(tool))
             .find(|p| p.is_file())
@@ -110,37 +107,54 @@ fn tool_dir(dir: &Path) -> PathBuf {
             std::os::unix::fs::symlink(found, bin.join(tool)).unwrap();
         }
     }
-    bin
+    bin.to_path_buf()
 }
 
-/// The release list GitHub's API answers, as far as the installer reads it:
-/// pretty-printed objects with `tag_name` not first.
-fn release_list(tags: &[&str]) -> Vec<u8> {
-    let entries: Vec<String> = tags
-        .iter()
-        .map(|tag| {
-            format!(
-                "  {{\n    \"url\": \"https://api.github.com/x/{tag}\",\n    \"tag_name\": \"{tag}\",\n    \"name\": \"{tag}\"\n  }}"
-            )
-        })
-        .collect();
-    format!("[\n{}\n]\n", entries.join(",\n")).into_bytes()
+/// `git` in `dir`, with no inherited repository selection (a hook's
+/// `GIT_DIR`, say) leaking in.
+fn git(dir: &Path, args: &[&str]) {
+    let mut cmd = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            cmd.env_remove(&name);
+        }
+    }
+    let out = cmd
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"])
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
 }
 
-/// The paths the installer reads the release list's pages from, under its API
-/// URL.
-const LIST: &str = "/api/releases?per_page=100&page=1";
-const PAGE_2: &str = "/api/releases?per_page=100&page=2";
+/// A bare repository at `dir` whose tags are exactly `tags`, all on one
+/// commit, served to the installer as a `file://` URL.
+fn tagged_repo(dir: &Path, tags: &[&str]) -> String {
+    let work = dir.with_extension("work");
+    std::fs::create_dir_all(&work).unwrap();
+    git(&work, &["init", "-q"]);
+    git(&work, &["commit", "-q", "--allow-empty", "-m", "release"]);
+    for tag in tags {
+        git(&work, &["tag", tag]);
+    }
+    git(
+        &work,
+        &["clone", "-q", "--bare", ".", dir.to_str().unwrap()],
+    );
+    format!("file://{}", dir.display())
+}
 
 /// One forge serving the newest llmlint-test release for this host: the
-/// archive under `/mirror` on one origin, its checksum under `/sums` on
-/// another.
+/// repository its tags are listed from, the archive under `/mirror` on one
+/// origin, its checksum under `/sums` on another.
 struct Forge {
     dir: tempfile::TempDir,
     root: PathBuf,
     tag: String,
     stem: String,
     files: Files,
+    repo: String,
     mirror: String,
     sums: String,
     tools: PathBuf,
@@ -188,27 +202,25 @@ impl Forge {
             dir.path(),
         );
 
+        // Newer llmlint releases, older llmlint-test ones (0.0.10 above 0.0.9
+        // by number, not text) and a newer llmlint-test prerelease, which is
+        // passed over.
+        let repo = tagged_repo(
+            &dir.path().join("releases.git"),
+            &[
+                "v9.9.9",
+                "v11.0.0",
+                "v100.0.0",
+                "llmlint-test-v0.0.1",
+                "llmlint-test-v99.0.0-rc.1",
+                &tag,
+                "llmlint-test-v0.0.9",
+                "llmlint-test-v0.0.10",
+            ],
+        );
         let files: Files = Arc::default();
         {
             let mut served = files.lock().unwrap();
-            // A full page of newer llmlint releases, then more of them and
-            // older llmlint-test ones listed before the newest llmlint-test
-            // release; a prerelease is passed over.
-            let newer: Vec<String> = (0..100).map(|n| format!("v11.0.{n}")).collect();
-            let newer: Vec<&str> = newer.iter().map(String::as_str).collect();
-            served.insert(LIST.into(), release_list(&newer));
-            served.insert(
-                PAGE_2.into(),
-                release_list(&[
-                    "v9.9.9",
-                    "llmlint-test-v0.0.1",
-                    "llmlint-test-v99.0.0-rc.1",
-                    "v10.0.0",
-                    &tag,
-                    "llmlint-test-v0.0.9",
-                    "llmlint-test-v0.0.10",
-                ]),
-            );
             served.insert(
                 format!("/mirror/{tag}/{stem}.tar.gz"),
                 std::fs::read(&archive).unwrap(),
@@ -219,13 +231,14 @@ impl Forge {
         // the archive's mirror.
         let mirror = serve(files.clone());
         let sums = serve(files.clone());
-        let tools = tool_dir(dir.path());
+        let tools = tool_dir(&dir.path().join("tools"), &TOOLS);
         Forge {
             dir,
             root,
             tag,
             stem,
             files,
+            repo,
             mirror,
             sums,
             tools,
@@ -234,11 +247,6 @@ impl Forge {
 
     fn path(&self) -> &Path {
         self.dir.path()
-    }
-
-    /// Stop serving `path`: a request for it answers 404.
-    fn drop_path(&self, path: &str) -> Vec<u8> {
-        self.files.lock().unwrap().remove(path).unwrap()
     }
 
     fn put(&self, path: &str, body: &[u8]) {
@@ -251,15 +259,20 @@ impl Forge {
     /// install.sh with `args` into `to`, wired to this forge, on a PATH of
     /// only the host tools it uses.
     fn install(&self, to: &Path, args: &[&str]) -> Output {
+        self.install_from(&self.repo, &self.tools, to, args)
+    }
+
+    /// install.sh listing the tags of `repo`, on a PATH of only `tools`.
+    fn install_from(&self, repo: &str, tools: &Path, to: &Path, args: &[&str]) -> Output {
         Command::new("sh")
             .arg(self.root.join("scripts/install.sh"))
             .args(["--to", to.to_str().unwrap()])
             .args(args)
             .env_clear()
-            .env("PATH", &self.tools)
+            .env("PATH", tools)
             .env("HOME", self.path())
             .env("TMPDIR", self.path())
-            .env("LLMLINT_API_URL", format!("{}/api", self.mirror))
+            .env("LLMLINT_GIT_URL", repo)
             .env(
                 "LLMLINT_RELEASE_BASE_URL",
                 format!("{}/mirror", self.mirror),
@@ -329,75 +342,84 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
     );
     forge.put(&format!("/sums/{}/{}.sha256", forge.tag, forge.stem), &good);
 
-    // A release-list page that fails to download refuses the install,
-    // whether it is the first page or one after a page that was read.
-    for page in [PAGE_2, LIST] {
-        let body = forge.drop_path(page);
-        let to = forge.path().join("unlisted");
-        let said = refused(&forge.install(&to, &["--package", "llmlint-test"]), &to);
-        assert!(
-            said.contains("could not query the release list"),
-            "{page}: {said}"
+    // A listing with any line that is not `<sha>TAB refs/tags/llmlint-test-v
+    // <semver>` is refused whole, though it names a good release too.
+    for bad in [
+        "llmlint-test-v01.0.0",
+        "llmlint-test-v1.0",
+        "llmlint-test-vnext",
+    ] {
+        let repo = tagged_repo(
+            &forge.path().join(format!("{bad}.git")),
+            &[&forge.tag, "v99.0.0", bad],
         );
-        forge.put(page, &body);
+        let to = forge.path().join("malformed");
+        let said = refused(
+            &forge.install_from(&repo, &forge.tools, &to, &["--package", "llmlint-test"]),
+            &to,
+        );
+        assert!(
+            said.contains("git ls-remote listed a line that is not")
+                && said.contains(&format!("refs/tags/{bad};"))
+                && said.contains("--version llmlint-test-vX.Y.Z"),
+            "{bad}: {said}"
+        );
     }
 
-    // A page that answers but is not a release list (an error object, a
-    // cut-off body, an entry without a tag) is refused too, rather than read
-    // as a short last page that ends the list early.
-    for page in [PAGE_2, LIST] {
-        for bad in [
-            &b"{\"message\": \"API rate limit exceeded\"}\n"[..],
-            &release_list(&["v1.0.0", "llmlint-test-v0.0.1"])[..40],
-            &b"[\n  {\n    \"url\": \"https://api.github.com/x\"\n  }\n]\n"[..],
-        ] {
-            let body = forge.drop_path(page);
-            forge.put(page, bad);
-            let to = forge.path().join("malformed");
-            let said = refused(&forge.install(&to, &["--package", "llmlint-test"]), &to);
-            assert!(
-                said.contains(&format!(
-                    "page {} of the release list is not a release list",
-                    if page == LIST { 1 } else { 2 }
-                )) && said.contains("--version <tag>"),
-                "{page}: {said}"
-            );
-            forge.put(page, &body);
-        }
-    }
-
-    // A list printed on one line is read release by release, as a
-    // pretty-printed one is.
-    let body = forge.drop_path(LIST);
-    let one_line: Vec<u8> = body.iter().copied().filter(|b| *b != b'\n').collect();
-    forge.put(LIST, &one_line);
-    let to = forge.path().join("minified");
-    let out = forge.install(&to, &["--package", "llmlint-test"]);
-    assert!(
-        stderr_of(&out).contains(&format!("installed llmlint-test {}", forge.tag)),
-        "{out:?}"
+    // A repository that cannot be listed, or holds no llmlint-test release,
+    // says so, and how to pick one.
+    let missing = format!("file://{}", forge.path().join("missing.git").display());
+    let to = forge.path().join("unlisted");
+    let said = refused(
+        &forge.install_from(&missing, &forge.tools, &to, &["--package", "llmlint-test"]),
+        &to,
     );
-    forge.put(LIST, &body);
-
-    // A list with no llmlint-test release says so, and how to pick one.
-    forge.put(
-        LIST,
-        &release_list(&["v9.9.9", "v10.0.0", "llmlint-test-v1.0.0-rc.1"]),
+    assert!(
+        said.contains(&format!("could not list the tags of {missing}")),
+        "{said}"
+    );
+    let repo = tagged_repo(
+        &forge.path().join("llmlint-only.git"),
+        &["v9.9.9", "v10.0.0", "llmlint-test-v1.0.0-rc.1"],
     );
     let to = forge.path().join("none");
-    let said = refused(&forge.install(&to, &["--package", "llmlint-test"]), &to);
+    let said = refused(
+        &forge.install_from(&repo, &forge.tools, &to, &["--package", "llmlint-test"]),
+        &to,
+    );
     assert!(
-        said.contains("names no llmlint-test-vX.Y.Z release") && said.contains("--version <tag>"),
+        said.contains("has no llmlint-test-vX.Y.Z release tag")
+            && said.contains("--version llmlint-test-vX.Y.Z"),
         "{said}"
     );
 
-    // A pinned release needs no list; an unknown package is refused.
-    let to = forge.path().join("pinned");
-    let out = forge.install(&to, &["--package", "llmlint-test", "--version", &forge.tag]);
+    // Without git the newest release cannot be found: the refusal names how
+    // to install git or pin the release, and a pinned release installs
+    // without it.
+    let no_git: Vec<&str> = TOOLS.into_iter().filter(|t| *t != "git").collect();
+    let tools = tool_dir(&forge.path().join("no-git"), &no_git);
+    let to = forge.path().join("gitless");
+    let said = refused(
+        &forge.install_from(&forge.repo, &tools, &to, &["--package", "llmlint-test"]),
+        &to,
+    );
+    assert!(
+        said.contains("need git to find the newest llmlint-test release: install git")
+            && said.contains("--version llmlint-test-vX.Y.Z"),
+        "{said}"
+    );
+    let out = forge.install_from(
+        &forge.repo,
+        &tools,
+        &to,
+        &["--package", "llmlint-test", "--version", &forge.tag],
+    );
     assert!(
         out.status.success() && to.join("llmlint-test").is_file(),
         "{out:?}"
     );
+
+    // An unknown package is refused.
     let to = forge.path().join("unknown");
     let said = refused(&forge.install(&to, &["--package", "llmlint-tests"]), &to);
     assert!(
