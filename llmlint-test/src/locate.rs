@@ -301,7 +301,9 @@ mod tests {
 
     /// A program found at a path that is not UTF-8 cannot be handed on as a
     /// setting's text: the error names it and the setting to use instead.
-    #[cfg(unix)]
+    /// Not on macOS, whose filesystems refuse a name that is not UTF-8, so no
+    /// program can be found at one there.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_program_found_at_a_non_utf8_path_is_refused_naming_the_setting() {
         use std::os::unix::ffi::OsStrExt;

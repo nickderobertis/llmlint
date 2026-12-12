@@ -108,7 +108,8 @@ fn package_sh_refuses_what_it_cannot_build_naming_the_next_step() {
     );
 
     // OUT under a regular file cannot be created: the path, and what to check.
-    let file = dir.path().join("a-file");
+    // Canonical, as the script reports it (macOS's /var is /private/var).
+    let file = fs::canonicalize(dir.path()).unwrap().join("a-file");
     fs::write(&file, "").unwrap();
     let under_file = file.join("out");
     let said = refused(&package(

@@ -142,7 +142,13 @@ fn update(
             ],
         );
     }
+    let tmp = scratch.join("tmp");
+    fs::create_dir_all(&tmp).unwrap();
     clean(Command::new(plz))
+        // A canonical TMPDIR: release-plz compares packages it copies there,
+        // and through a symlinked one (macOS's /var is /private/var) it takes
+        // every package for changed.
+        .env("TMPDIR", &tmp)
         .args(["update", "--manifest-path", manifest, "--config", config])
         .arg("--registry-manifest-path")
         .arg(baseline.join(manifest))
@@ -161,8 +167,12 @@ fn update(
 #[test]
 fn release_plz_versions_each_package_from_its_own_configuration_and_changes() {
     let plz = release_plz();
-    let scratch = tempfile::tempdir().unwrap();
-    let repo = scratch_checkout(scratch.path());
+    let tmp = tempfile::tempdir().unwrap();
+    // Canonical, as release-plz resolves the paths it compares: through a
+    // symlinked temporary directory (macOS's /var is /private/var) it takes
+    // every package for changed and re-versions llmlint too.
+    let scratch = fs::canonicalize(tmp.path()).unwrap();
+    let repo = scratch_checkout(&scratch);
     let root_version = version_of(&repo, "Cargo.toml");
     let test_version = version_of(&repo, "llmlint-test/Cargo.toml");
     let root_tag = format!("v{root_version}");
@@ -171,7 +181,7 @@ fn release_plz_versions_each_package_from_its_own_configuration_and_changes() {
         update(
             &plz,
             repo,
-            scratch.path(),
+            &scratch,
             "Cargo.toml",
             "release-plz.toml",
             &root_tag,
@@ -181,7 +191,7 @@ fn release_plz_versions_each_package_from_its_own_configuration_and_changes() {
         update(
             &plz,
             repo,
-            scratch.path(),
+            &scratch,
             "llmlint-test/Cargo.toml",
             "llmlint-test/release-plz.toml",
             &test_tag,
