@@ -300,8 +300,9 @@ fn install_release_plz_installs_a_download_whose_digest_is_the_pin() {
 /// with exit 1 and the installer's own next step, after the failing command's
 /// message, and installs nothing and leaves no scratch directory: no
 /// scratch directory can be made, neither checksum tool can read the
-/// download, the archive cannot be unpacked, and the install directory
-/// cannot be created.
+/// download, the archive cannot be unpacked, the install directory cannot be
+/// created, or the binary cannot be moved into it (which a re-run then
+/// installs).
 #[test]
 fn install_release_plz_installs_nothing_when_a_step_after_the_download_fails() {
     let (version, hosts) = pins();
@@ -362,4 +363,41 @@ fn install_release_plz_installs_nothing_when_a_step_after_the_download_fails() {
         }
         assert_eq!(left(root.path()), expected, "{case}: {out:?}");
     }
+
+    // The final move into place fails: nothing is installed and the scratch
+    // directory is gone, and a re-run, as the refusal says, installs it.
+    let root = tempfile::tempdir().unwrap();
+    let curl = release_archive(root.path(), &version);
+    let failing_mv = [
+        ("uname", uname.as_str()),
+        ("curl", curl.as_str()),
+        ("sha256sum", sha256sum.as_str()),
+        ("mv", "echo 'mv: cannot move' >&2; exit 1"),
+    ];
+    let out = install_release_plz_with(root.path(), &failing_mv);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        said.contains("mv: cannot move")
+            && said.contains("install-release-plz: failed (above); nothing was installed")
+            && said.contains("re-run just bootstrap"),
+        "{out:?}"
+    );
+    let bin = root
+        .path()
+        .join(format!(".dev/release-plz-{version}/release-plz"));
+    assert!(!bin.exists() && out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        left(root.path()),
+        [".dev", ".github", "release-plz.tar.gz", "stage", "stubs"],
+        "{out:?}"
+    );
+    fs::remove_file(root.path().join("stubs/mv")).unwrap();
+    let out = install_release_plz_with(root.path(), &failing_mv[..3]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        bin.to_str().unwrap()
+    );
+    assert!(Command::new(&bin).output().unwrap().status.success());
 }

@@ -1,6 +1,6 @@
-# The pinned release-plz's journeys: its installer, and the binary run over a
-# scratch copy of this checkout for each package's release configuration. Its
-# own crate and project (`release-plz`) so only the release configuration,
+# The pinned release-plz run over a scratch copy of this checkout for each
+# package's release configuration (its installer's journeys are ci-workflows').
+# Its own crate and project (`release-plz`) so only the release configuration,
 # manifests, changelogs and the pin select it. Test-only; never published.
 [package]
 name = "llmlint-release-plz"
