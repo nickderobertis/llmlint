@@ -646,6 +646,14 @@ fn the_installer_reads_llmlint_tests_pin_from_its_file() {
     };
     let wanted = install("0.37.0");
     install("0.18.0");
+    // Its wheel is kept too, so the reuse stays offline.
+    let wheelhouse = root.path().join(".dev/oneharness-cli-0.37.0/wheelhouse");
+    fs::create_dir_all(&wheelhouse).unwrap();
+    fs::write(
+        wheelhouse.join("oneharness_cli-0.37.0-py3-none-any.whl"),
+        "",
+    )
+    .unwrap();
     let run = || {
         std::process::Command::new("bash")
             .arg(dir.join("install-oneharness.sh"))
@@ -700,4 +708,92 @@ fn the_installer_reads_llmlint_tests_pin_from_its_file() {
         );
     }
     fs::set_permissions(&pin, fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+/// llmlint-test's pin keeps its release's wheel beside the install, for the
+/// packaging journey's offline `pip install --no-index`: an install with no
+/// wheel downloads it once with the venv's own pip, then reuses it; a failed
+/// download is refused naming the next step, with nothing printed on stdout.
+/// The venv's python is a stand-in recording what pip was asked.
+#[cfg(unix)]
+#[test]
+fn the_installer_keeps_llmlint_tests_oneharness_wheel_beside_its_install() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("install-oneharness.sh");
+    let root = TempDir::new().unwrap();
+    let dir = root.path().join("tests/real-oneharness");
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy(&script, dir.join("install-oneharness.sh")).unwrap();
+    fs::create_dir_all(root.path().join("llmlint-test")).unwrap();
+    fs::write(
+        root.path().join("llmlint-test/oneharness-version"),
+        "0.37.0\n",
+    )
+    .unwrap();
+    let venv = root.path().join(".dev/oneharness-cli-0.37.0");
+    let executable = |path: &Path, body: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let bin = venv.join("bin/oneharness");
+    executable(&bin, "echo 'oneharness 0.37.0'");
+    let asked = root.path().join("pip-asked");
+    // pip download: record the arguments, write the wheel into --dest.
+    executable(
+        &venv.join("bin/python"),
+        &format!(
+            "echo \"$*\" >> '{}'\n\
+             [ -n \"${{PIP_FAILS:-}}\" ] && {{ echo 'pip: no network' >&2; exit 1; }}\n\
+             while [ $# -gt 0 ]; do [ \"$1\" = --dest ] && {{ mkdir -p \"$2\"; : > \"$2/oneharness_cli-0.37.0-py3-none-any.whl\"; }}; shift; done",
+            asked.display()
+        ),
+    );
+    let run = |fails: bool| {
+        let mut cmd = std::process::Command::new("bash");
+        cmd.arg(dir.join("install-oneharness.sh"))
+            .arg("llmlint-test-oneharness-version");
+        if fails {
+            cmd.env("PIP_FAILS", "1");
+        }
+        cmd.output().unwrap()
+    };
+
+    let out = run(true);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        err.contains("pip: no network")
+            && err.contains("could not download the oneharness-cli==0.37.0 wheel")
+            && err.contains("re-run just bootstrap"),
+        "{err}"
+    );
+    assert!(out.stdout.is_empty(), "{out:?}");
+
+    let out = run(false);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        bin.display().to_string()
+    );
+    assert!(venv
+        .join("wheelhouse/oneharness_cli-0.37.0-py3-none-any.whl")
+        .is_file());
+    let wheelhouse = venv.join("wheelhouse");
+    assert!(
+        fs::read_to_string(&asked).unwrap().lines().last().unwrap()
+            == format!(
+                "-m pip download --quiet --disable-pip-version-check --only-binary :all: \
+                 --dest {} oneharness-cli==0.37.0",
+                wheelhouse.display()
+            ),
+        "{}",
+        fs::read_to_string(&asked).unwrap()
+    );
+
+    // Kept: a later run neither downloads nor fails without the network.
+    fs::remove_file(&asked).unwrap();
+    let out = run(true);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(!asked.exists(), "pip was not asked again");
 }

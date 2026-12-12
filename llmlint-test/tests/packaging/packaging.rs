@@ -14,7 +14,9 @@
 //!   llmlint is tested is never left to an index). Its llmlint-cli is this
 //!   tree's, built natively with maturin, standing in for the floor release
 //!   (labelled the floor while the tree's version is below it, as it is until
-//!   that release's PR merges); oneharness-cli is the one PyPI serves.
+//!   that release's PR merges); oneharness-cli is the release whose wheel
+//!   `just bootstrap` keeps (`llmlint-test/oneharness-version`), so the
+//!   journey never reaches PyPI.
 //! - The archive: unpacked alone, it names the missing llmlint and how to
 //!   install it; after the README's install (`pip install llmlint-cli`) it
 //!   checks and runs the same case.
@@ -382,23 +384,18 @@ fn the_release_archive_and_wheel_install_cleanly_and_test_a_rule() {
         )
         .unwrap();
     }
-    let oneharness = read("pyproject.toml")
-        .split('"')
-        .find(|s| s.starts_with("oneharness-cli"))
-        .expect("pyproject.toml depends on oneharness-cli")
-        .to_string();
-    // Downloaded with the wheel environment's own pip, made first.
+    // oneharness-cli is the release `just bootstrap` keeps the wheel of
+    // (llmlint-test/oneharness-version), so this journey never reaches PyPI.
+    let oneharness = read("llmlint-test/oneharness-version").trim().to_string();
+    let kept = root.join(format!(".dev/oneharness-cli-{oneharness}/wheelhouse"));
+    assert!(
+        kept.is_dir(),
+        "no oneharness-cli {oneharness} wheel kept at {}: run `just bootstrap`",
+        kept.display()
+    );
+    let wheel = only(&kept, &format!("oneharness_cli-{oneharness}-"), ".whl");
+    fs::copy(&wheel, wheels.join(wheel.file_name().unwrap())).unwrap();
     let env = venv(&scratch.join("wheel-env"));
-    ok(Command::new(env.join("python"))
-        .args(["-I", "-m", "pip", "download", "--quiet"])
-        .args([
-            "--disable-pip-version-check",
-            "--only-binary",
-            ":all:",
-            "--dest",
-        ])
-        .arg(&wheels)
-        .arg(&oneharness));
 
     // The wheel: one pip install brings llmlint-test, llmlint and oneharness.
     let s = Scenario::new(&scratch.join("run"));
