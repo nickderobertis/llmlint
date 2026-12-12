@@ -18,14 +18,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { after, before, test } from 'node:test';
 
 import { startRegistry } from '../registry.mjs';
 import {
-  REPO_ROOT, binariesWith, build, crateVersion, hostTarget, installGlobal, releaseArchives, run, world,
+  REPO_ROOT, binariesWith, build, crateVersion, hostTarget, installGlobal, releaseArchives, run, tempDir, world,
 } from '../helpers.mjs';
 
 const SKIP = process.platform !== 'linux' || !hostTarget()
@@ -50,7 +49,7 @@ let dir;
 let registry;
 before(async () => {
   if (SKIP) return;
-  dir = mkdtempSync(join(tmpdir(), 'llmlint-npm-e2e-'));
+  dir = tempDir('llmlint-npm-e2e-');
   const llmlint = cargoBuild(['-p', 'llmlint', '--bin', 'llmlint']);
   const llmlintTest = cargoBuild(['--manifest-path', 'llmlint-test/Cargo.toml', '--bin', 'llmlint-test']);
   registry = await startRegistry();

@@ -9,8 +9,7 @@
 // verify.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { execFileSync } from 'node:child_process';
@@ -18,7 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { startRegistry } from './registry.mjs';
 import {
   SKIP, binariesWith, build, calls, crateVersion, llmlintStandIn, llmlintTestStandIn, node, oneharnessCli,
-  pyprojectFloor, releaseArchives, scratch, world,
+  pyprojectFloor, releaseArchives, scratch, tempDir, world,
 } from './helpers.mjs';
 
 const CLI = crateVersion('cli');
@@ -32,7 +31,7 @@ let cliTarballs;
 let harness;
 before(async () => {
   if (SKIP) return;
-  shared = mkdtempSync(join(tmpdir(), 'llmlint-npm-verify-'));
+  shared = tempDir('llmlint-npm-verify-');
   good = await startRegistry();
   lying = await startRegistry();
   attested = await startRegistry({ attested: true });

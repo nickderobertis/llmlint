@@ -39,8 +39,14 @@ export function pyprojectFloor(key) {
   return text.match(new RegExp(`"${dependency.wheel}>=([0-9.]+)"`))[1];
 }
 
+// Canonical, so expectations match the paths the launchers report: macOS's
+// temporary directory is a symlink into /private.
+export function tempDir(prefix) {
+  return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+}
+
 export function scratch(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'llmlint-npm-'));
+  const dir = tempDir('llmlint-npm-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }

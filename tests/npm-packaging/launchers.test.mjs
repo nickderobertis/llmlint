@@ -9,15 +9,14 @@
 // through the @llmlint/cli launcher, and through it `oneharness`.
 
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 
 import { startRegistry } from './registry.mjs';
 import {
   SKIP, binariesWith, build, calls, crateVersion, installGlobal, llmlintStandIn, llmlintTestStandIn, oneharnessCli,
-  pyprojectFloor, releaseArchives, run, scratch, world,
+  pyprojectFloor, releaseArchives, run, scratch, tempDir, world,
 } from './helpers.mjs';
 
 const CLI = crateVersion('cli');
@@ -28,7 +27,7 @@ let registry;
 let shared;
 before(async () => {
   if (SKIP) return;
-  shared = mkdtempSync(join(tmpdir(), 'llmlint-npm-launchers-'));
+  shared = tempDir('llmlint-npm-launchers-');
   registry = await startRegistry();
   const { env } = world(shared, registry);
   const cli = await build('cli', releaseArchives(join(shared, 'cli'), 'cli', CLI, binariesWith(llmlintStandIn(CLI), 'cli')), shared, env);

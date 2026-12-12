@@ -8,8 +8,7 @@
 // refused before any work.
 
 import assert from 'node:assert/strict';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -18,7 +17,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { startRegistry } from './registry.mjs';
 import {
   SKIP, binariesWith, build, crateVersion, ghStandIn, llmlintStandIn, llmlintTestStandIn, node, oneharnessCli,
-  pyprojectFloor, releaseArchives, scratch, world,
+  pyprojectFloor, releaseArchives, scratch, tempDir, world,
 } from './helpers.mjs';
 
 const CLI = crateVersion('cli');
@@ -36,7 +35,7 @@ async function registryFor(t, options) {
 let built;
 before(async () => {
   if (SKIP) return;
-  const dir = mkdtempSync(join(tmpdir(), 'llmlint-npm-dists-'));
+  const dir = tempDir('llmlint-npm-dists-');
   const { env } = world(dir, 'http://127.0.0.1:9/');
   const cli = releaseArchives(join(dir, 'cli-archives'), 'cli', CLI, binariesWith(llmlintStandIn(CLI), 'cli'));
   const tst = releaseArchives(join(dir, 'test-archives'), 'test', TEST, binariesWith(llmlintTestStandIn(TEST), 'test'));
