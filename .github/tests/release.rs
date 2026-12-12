@@ -482,9 +482,33 @@ fn clean(mut cmd: Command) -> Command {
     cmd
 }
 
+/// The bash a GitHub `run:` step runs under. On Windows that is Git's own
+/// (`<git>/bin/bash.exe`, found from `git --exec-path`, which is
+/// `<git>/mingw64/libexec/git-core`), never the WSL launcher in System32 that
+/// a bare `bash` resolves to first.
+fn bash() -> Command {
+    if cfg!(windows) {
+        let out = clean(Command::new("git"))
+            .arg("--exec-path")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git --exec-path: {out:?}");
+        let exec_path = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+        let bash = exec_path
+            .ancestors()
+            .nth(3)
+            .map(|git| git.join("bin").join("bash.exe"))
+            .filter(|bash| bash.is_file())
+            .unwrap_or_else(|| panic!("no Git Bash three levels above {exec_path:?}"));
+        clean(Command::new(bash))
+    } else {
+        clean(Command::new("bash"))
+    }
+}
+
 #[cfg(unix)]
 fn bash_step(step: &Value, dir: &Path, env: &[(&str, &Path)]) -> Output {
-    let mut cmd = clean(Command::new("bash"));
+    let mut cmd = bash();
     cmd.args(["-eo", "pipefail", "-c", step["run"].as_str().unwrap()])
         .current_dir(dir);
     for (k, v) in env {
@@ -632,7 +656,7 @@ fn each_auto_merge_step_merges_only_its_own_packages_release_pr() {
     let run_with = |step: &str, open: &str, merge_fails: &str| -> (Vec<String>, String) {
         fs::write(&open_prs, open).unwrap();
         let _ = fs::remove_file(&merged);
-        let out = clean(Command::new("bash"))
+        let out = bash()
             .args([
                 "-eo",
                 "pipefail",
@@ -841,7 +865,7 @@ fn llmlint_test_publishes_self_activate_and_are_each_verified() {
     let scratch = tempfile::tempdir().unwrap();
     for (token, publish) in [("", "false"), ("cio_token", "true")] {
         let output = scratch.path().join(format!("out-{publish}"));
-        let out = clean(Command::new("bash"))
+        let out = bash()
             .args(["-eo", "pipefail", "-c", check["run"].as_str().unwrap()])
             .env("TOKEN", token)
             .env("GITHUB_OUTPUT", &output)
