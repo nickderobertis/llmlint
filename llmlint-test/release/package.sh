@@ -53,6 +53,10 @@ def main():
         fail('no llmlint-test/Cargo.toml here; run from the repository root')
     version = tomllib.loads((package / 'Cargo.toml').read_text())['package']['version']
     project = tomllib.loads((package / 'pyproject.toml').read_text())['project']
+    # A release is X.Y.Z, as release-plz cuts them: its wheel's version is then
+    # the manifest's verbatim (a Cargo prerelease would be renamed by PEP 440).
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
+        fail(f'llmlint-test/Cargo.toml\'s version is {version}, not a release X.Y.Z; package a release version')
     tag = os.environ.get('GITHUB_REF_NAME', '')
     if tag != f'llmlint-test-v{version}':
         fail(f'GITHUB_REF_NAME is {tag!r}, not the release tag llmlint-test-v{version}; set it to that tag')
@@ -100,12 +104,8 @@ def main():
             fail(f'the wheel is {meta["Name"]}, not {project["name"]}; make [project] name in llmlint-test/pyproject.toml the published name')
         if normalize(wheel.name.split('-')[0]) != normalize(project['name']):
             fail(f'the wheel file {wheel.name} does not name {project["name"]}; make [project] name in llmlint-test/pyproject.toml the published name')
-        # maturin writes a Cargo prerelease (1.2.3-rc.1) in its PEP 440 form (1.2.3rc1).
-        core, _, pre = version.partition('-')
-        kind = re.fullmatch(r'(alpha|beta|rc)\.?(\d+)', pre)
-        expected = core + ({'alpha': 'a', 'beta': 'b', 'rc': 'rc'}[kind[1]] + kind[2] if kind else pre)
-        if meta['Version'] != expected or wheel.name.split('-')[1] != expected:
-            fail(f'the wheel {wheel.name} declares version {meta["Version"]}, not llmlint-test/Cargo.toml\'s {version} ({expected}); rebuild from a clean OUT and target directory, so the wheel is built from this manifest')
+        if meta['Version'] != version or wheel.name.split('-')[1] != version:
+            fail(f'the wheel {wheel.name} declares version {meta["Version"]}, not llmlint-test/Cargo.toml\'s {version}; rebuild from a clean OUT and target directory, so the wheel is built from this manifest')
         strip = lambda r: r.replace(' ', '').replace('(', '').replace(')', '')
         if sorted(map(strip, meta.get_all('Requires-Dist', []))) != sorted(map(strip, project['dependencies'])):
             fail(f'the wheel requires {meta.get_all("Requires-Dist", [])}, not pyproject.toml\'s {project["dependencies"]}; rebuild from a clean OUT and target directory, so the wheel is built from this pyproject.toml')

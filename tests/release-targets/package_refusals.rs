@@ -53,10 +53,15 @@ fn python_only(dir: &Path) -> PathBuf {
 
 /// package.sh with `args` and `tag`, from the repository root, on `path`.
 fn package(args: &[&str], tag: &str, path: &Path) -> Output {
+    package_in(&repo_root(), args, tag, path)
+}
+
+/// package.sh with `args` and `tag`, run from `root`, on `path`.
+fn package_in(root: &Path, args: &[&str], tag: &str, path: &Path) -> Output {
     Command::new(host_tool("bash"))
-        .arg("llmlint-test/release/package.sh")
+        .arg(repo_root().join("llmlint-test/release/package.sh"))
         .args(args)
-        .current_dir(repo_root())
+        .current_dir(root)
         .env_clear()
         .env("PATH", path)
         .env("GITHUB_REF_NAME", tag)
@@ -121,6 +126,37 @@ fn package_sh_refuses_what_it_cannot_build_naming_the_next_step() {
     let said = refused(&package(&[out, target], &tag, &path));
     assert!(
         said.contains("cargo is not installed; install the toolchain rust-toolchain.toml pins"),
+        "{said}"
+    );
+
+    // A manifest whose version is not a release X.Y.Z (a prerelease, which
+    // PEP 440 would rename in the wheel) is refused before any build.
+    let checkout = dir.path().join("prerelease");
+    fs::create_dir_all(checkout.join("llmlint-test")).unwrap();
+    let manifest = fs::read_to_string(repo_root().join("llmlint-test/Cargo.toml")).unwrap();
+    let released = tag.trim_start_matches("llmlint-test-v");
+    fs::write(
+        checkout.join("llmlint-test/Cargo.toml"),
+        manifest.replacen(
+            &format!("version = \"{released}\""),
+            "version = \"0.9.0-rc.1\"",
+            1,
+        ),
+    )
+    .unwrap();
+    fs::copy(
+        repo_root().join("llmlint-test/pyproject.toml"),
+        checkout.join("llmlint-test/pyproject.toml"),
+    )
+    .unwrap();
+    let said = refused(&package_in(
+        &checkout,
+        &[out, target],
+        "llmlint-test-v0.9.0-rc.1",
+        &path,
+    ));
+    assert!(
+        said.contains("llmlint-test/Cargo.toml's version is 0.9.0-rc.1, not a release X.Y.Z"),
         "{said}"
     );
 
