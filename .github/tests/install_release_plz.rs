@@ -173,41 +173,51 @@ fn install_release_plz_reuses_its_pin_and_refuses_what_it_cannot_install() {
     );
 }
 
-/// A download whose SHA-256 is the pin is unpacked and installed: the
-/// installer prints the installed binary's path, the binary there runs, and
-/// the download's scratch directory is gone. `sha256sum` answers the pin for
-/// the archive `curl` returns, since no archive built here can hash to the
-/// real release's pinned digest.
-#[test]
-fn install_release_plz_installs_a_download_whose_digest_is_the_pin() {
+/// The installer's pinned VERSION and, for each host it supports, the
+/// `uname -s`/`uname -m` answer and the SHA-256 it pins for that build.
+fn pins() -> (String, Vec<(String, String, String)>) {
     let installer = read(".github/scripts/install-release-plz.sh");
     let version = installer
         .lines()
         .find_map(|l| l.strip_prefix("readonly VERSION=\""))
         .and_then(|v| v.strip_suffix('"'))
-        .expect("the installer pins VERSION");
-    let pin = installer
+        .expect("the installer pins VERSION")
+        .to_string();
+    let hosts: Vec<_> = installer
         .lines()
-        .find_map(|l| {
-            l.trim()
-                .strip_prefix("Linux-x86_64) target=x86_64-unknown-linux-gnu sum=")
+        .filter_map(|l| {
+            let (host, rest) = l.trim().split_once(") target=")?;
+            let (os, arch) = host.split_once('-')?;
+            let sum = rest.split_once(" sum=")?.1.split_whitespace().next()?;
+            Some((os.to_string(), arch.to_string(), sum.to_string()))
         })
-        .and_then(|l| l.split_whitespace().next())
-        .expect("the installer pins the Linux x86_64 build");
+        .collect();
+    assert_eq!(
+        hosts.len(),
+        3,
+        "Linux x86_64 and aarch64, and Apple Silicon"
+    );
+    (version, hosts)
+}
 
-    let root = tempfile::tempdir().unwrap();
-    let stage = root.path().join("stage");
+/// A `uname` answering `os` and `arch`.
+fn uname(os: &str, arch: &str) -> String {
+    format!("case \"$1\" in -s) echo {os} ;; -m) echo {arch} ;; esac")
+}
+
+/// A gzipped tar holding `release-plz`, a script printing its version, as
+/// the release's archive does; and a `curl` that writes it to its `-o`.
+fn release_archive(root: &Path, version: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let stage = root.join("stage");
     fs::create_dir_all(&stage).unwrap();
     fs::write(
         stage.join("release-plz"),
         format!("#!/bin/sh\necho \"release-plz {version}\"\n"),
     )
     .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(stage.join("release-plz"), fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let archive = root.path().join("release-plz.tar.gz");
+    fs::set_permissions(stage.join("release-plz"), fs::Permissions::from_mode(0o755)).unwrap();
+    let archive = root.join("release-plz.tar.gz");
     let tar = Command::new("tar")
         .arg("-czf")
         .arg(&archive)
@@ -215,48 +225,141 @@ fn install_release_plz_installs_a_download_whose_digest_is_the_pin() {
         .output()
         .unwrap();
     assert!(tar.status.success(), "{tar:?}");
-
-    let curl = format!(
+    format!(
         "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && cp '{}' \"$2\"; shift; done",
         archive.display()
-    );
-    let sha256sum = format!("echo '{pin}  '\"$1\"");
-    let out = install_release_plz_with(
-        root.path(),
-        &[
-            (
-                "uname",
-                "case \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac",
-            ),
-            ("curl", &curl),
-            ("sha256sum", &sha256sum),
-        ],
-    );
-    assert!(out.status.success(), "{out:?}");
-    let bin = root
-        .path()
-        .join(format!(".dev/release-plz-{version}/release-plz"));
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
-        bin.to_str().unwrap(),
-        "{out:?}"
-    );
-    let ran = Command::new(&bin).output().unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&ran.stdout),
-        format!("release-plz {version}\n"),
-        "{ran:?}"
-    );
-    // Only the installed binary, the stand-ins and the fixture remain: the
-    // download's scratch directory is removed.
-    let mut left: Vec<String> = fs::read_dir(root.path())
+    )
+}
+
+/// What is left in a scratch root after a run, beside the fixtures.
+fn left(root: &Path) -> Vec<String> {
+    let mut left: Vec<String> = fs::read_dir(root)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     left.sort();
-    assert_eq!(
-        left,
-        [".dev", ".github", "release-plz.tar.gz", "stage", "stubs"],
-        "{out:?}"
-    );
+    left
+}
+
+/// On every host it pins a build for, a download whose SHA-256 is that
+/// host's pin is unpacked and installed: the installer prints the installed
+/// binary's path, the binary there runs, and the download's scratch
+/// directory is gone. `sha256sum` (or, where it cannot run, `shasum`)
+/// answers the pin for the archive `curl` returns, since no archive built
+/// here can hash to the real release's pinned digest.
+#[test]
+fn install_release_plz_installs_a_download_whose_digest_is_the_pin() {
+    let (version, hosts) = pins();
+    for (os, arch, pin) in &hosts {
+        for (checksums, via) in [
+            (
+                vec![("sha256sum", format!("echo '{pin}  '\"$1\""))],
+                "sha256sum",
+            ),
+            (
+                vec![
+                    ("sha256sum", "exit 127".to_string()),
+                    ("shasum", format!("echo '{pin}  '\"$3\"")),
+                ],
+                "shasum",
+            ),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let curl = release_archive(root.path(), &version);
+            let uname = uname(os, arch);
+            let mut stubs = vec![("uname", uname.as_str()), ("curl", curl.as_str())];
+            stubs.extend(checksums.iter().map(|(n, b)| (*n, b.as_str())));
+            let out = install_release_plz_with(root.path(), &stubs);
+            assert!(out.status.success(), "{os}-{arch} via {via}: {out:?}");
+            let bin = root
+                .path()
+                .join(format!(".dev/release-plz-{version}/release-plz"));
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                bin.to_str().unwrap(),
+                "{os}-{arch} via {via}: {out:?}"
+            );
+            let ran = Command::new(&bin).output().unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&ran.stdout),
+                format!("release-plz {version}\n"),
+                "{ran:?}"
+            );
+            // Only the installed binary, the stand-ins and the fixture
+            // remain: the download's scratch directory is removed.
+            assert_eq!(
+                left(root.path()),
+                [".dev", ".github", "release-plz.tar.gz", "stage", "stubs"],
+                "{os}-{arch} via {via}: {out:?}"
+            );
+        }
+    }
+}
+
+/// Every step between the download and the install that can fail does so
+/// with exit 1 and the installer's own next step, after the failing command's
+/// message, and installs nothing and leaves no scratch directory: no
+/// scratch directory can be made, neither checksum tool can read the
+/// download, the archive cannot be unpacked, and the install directory
+/// cannot be created.
+#[test]
+fn install_release_plz_installs_nothing_when_a_step_after_the_download_fails() {
+    let (version, hosts) = pins();
+    let (os, arch, pin) = &hosts[0];
+    let uname = uname(os, arch);
+    let sha256sum = format!("echo '{pin}  '\"$1\"");
+    for (case, extra) in [
+        (
+            "no scratch directory",
+            vec![("mktemp", "echo 'mktemp: read-only' >&2; exit 1")],
+        ),
+        (
+            "no checksum tool",
+            vec![
+                ("sha256sum", "echo 'sha256sum: cannot read' >&2; exit 1"),
+                ("shasum", "echo 'shasum: cannot read' >&2; exit 1"),
+            ],
+        ),
+        (
+            "a damaged archive",
+            vec![
+                ("sha256sum", sha256sum.as_str()),
+                ("tar", "echo 'tar: damaged' >&2; exit 2"),
+            ],
+        ),
+        (
+            "no install directory",
+            vec![("sha256sum", sha256sum.as_str())],
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let curl = release_archive(root.path(), &version);
+        if case == "no install directory" {
+            fs::write(root.path().join(".dev"), "a file, not a directory").unwrap();
+        }
+        let mut stubs = vec![("uname", uname.as_str()), ("curl", curl.as_str())];
+        stubs.extend(extra.iter().copied());
+        let out = install_release_plz_with(root.path(), &stubs);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{case}: {out:?}");
+        assert!(
+            said.contains("install-release-plz: failed (above); nothing was installed")
+                && said.contains("re-run just bootstrap"),
+            "{case}: {out:?}"
+        );
+        assert!(out.stdout.is_empty(), "{case}: {out:?}");
+        let mut expected = vec![".github", "release-plz.tar.gz", "stage", "stubs"];
+        if case == "no install directory" {
+            expected.insert(0, ".dev");
+        } else {
+            assert!(
+                !root
+                    .path()
+                    .join(format!(".dev/release-plz-{version}"))
+                    .exists(),
+                "{case}"
+            );
+        }
+        assert_eq!(left(root.path()), expected, "{case}: {out:?}");
+    }
 }
