@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.17](https://github.com/nickderobertis/llmlint/compare/v0.4.16...v0.4.17) - 2026-12-12
+
+### Added
+
+- *(fingerprint)* add a judgment-only fingerprint that ignores how the judge is routed ([#297](https://github.com/nickderobertis/llmlint/pull/297))
+
 ## [0.4.16](https://github.com/nickderobertis/llmlint/compare/v0.4.15...v0.4.16) - 2026-12-12
 
 ### Added
