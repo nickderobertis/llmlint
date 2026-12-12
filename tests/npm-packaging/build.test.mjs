@@ -1,0 +1,79 @@
+// npm/build.mjs, fed release archives holding distinguishable fixture binaries
+// for every target, packs each package's four platform packages and its
+// launcher: each platform tarball holds its target's binary byte for byte at
+// the path the launcher runs, executable where the platform needs it, with
+// `os`/`cpu` naming exactly that target; every version is the crate's; each
+// launcher names its four platform packages at exactly that version and its
+// dependency at the floor pyproject.toml gives the matching wheel.
+
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { gunzipSync } from 'node:zlib';
+
+import { untar } from '../../npm/packages.mjs';
+import {
+  PACKAGES, SKIP, TARGETS, build, crateVersion, node, pyprojectFloor, releaseArchives, scratch, world,
+} from './helpers.mjs';
+
+const contents = (tgz) => untar(gunzipSync(readFileSync(tgz)));
+const manifestOf = (tgz) => JSON.parse(contents(tgz).get('package/package.json').bytes.toString('utf8'));
+const LAUNCH = readFileSync(new URL('../../npm/launch.js', import.meta.url));
+
+for (const key of ['cli', 'test']) {
+  const pkg = PACKAGES[key];
+  test(`${pkg.name}: each target's platform package holds that target's binary, and the launcher names all four`, { skip: SKIP }, async (t) => {
+    const dir = scratch(t);
+    const w = world(dir, 'http://127.0.0.1:9/');
+    const version = crateVersion(key);
+    const binaries = Object.fromEntries(Object.keys(TARGETS).map((target) => [target, Buffer.from(`${key}:${target}:${Math.random()}\0\x7f`)]));
+    const { tarballs } = await build(key, releaseArchives(join(dir, 'archives'), key, version, binaries), dir, w.env);
+    assert.equal(tarballs.length, 5);
+
+    const byName = new Map(tarballs.map((tgz) => [manifestOf(tgz).name, tgz]));
+    for (const [target, { os, cpu, exe }] of Object.entries(TARGETS)) {
+      const name = `${pkg.name}-${os}-${cpu}`;
+      const tgz = byName.get(name);
+      assert.ok(tgz, `${name} was packed`);
+      const manifest = manifestOf(tgz);
+      assert.equal(manifest.version, version);
+      assert.deepEqual(manifest.os, [os]);
+      assert.deepEqual(manifest.cpu, [cpu]);
+      assert.equal(manifest.repository.url, 'git+https://github.com/nickderobertis/llmlint.git');
+      // The path npm/launch.js runs: <package>/bin/<bin>[.exe].
+      const binary = contents(tgz).get(`package/bin/${pkg.bin}${exe}`);
+      assert.ok(binary, `${name} holds bin/${pkg.bin}${exe}`);
+      assert.ok(binary.bytes.equals(binaries[target]), `${name}'s binary is ${target}'s byte for byte`);
+      if (!exe) assert.equal(binary.mode & 0o111, 0o111, `${name}'s binary is executable`);
+      assert.equal([...contents(tgz).keys()].filter((f) => f.startsWith('package/bin/')).length, 1);
+    }
+
+    const launcher = manifestOf(byName.get(pkg.name));
+    assert.equal(launcher.version, version);
+    assert.deepEqual(launcher.bin, { [pkg.bin]: `bin/${pkg.bin}.js` });
+    assert.equal(launcher.repository.url, 'git+https://github.com/nickderobertis/llmlint.git');
+    assert.deepEqual(launcher.optionalDependencies, Object.fromEntries(Object.values(TARGETS).map(({ os, cpu }) => [`${pkg.name}-${os}-${cpu}`, version])));
+    assert.deepEqual(launcher.dependencies, { [pkg.dependency.npm]: `>=${pyprojectFloor(key)}` });
+    const files = contents(byName.get(pkg.name));
+    assert.ok(files.get('package/lib/launch.js').bytes.equals(LAUNCH), 'the launcher carries npm/launch.js');
+    assert.ok(files.has(`package/bin/${pkg.bin}.js`));
+    assert.ok(![...files.keys()].some((f) => /\/bin\/[^/]+(\.exe)?$/.test(f) && !f.endsWith('.js')), 'the launcher carries no binary');
+  });
+}
+
+test('an archive that does not match its .sha256, or is missing, builds nothing', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const w = world(dir, 'http://127.0.0.1:9/');
+  const version = crateVersion('cli');
+  const archives = releaseArchives(join(dir, 'archives'), 'cli', version, Object.fromEntries(Object.keys(TARGETS).map((x) => [x, x])));
+  const linux = join(archives, `llmlint-v${version}-x86_64-unknown-linux-gnu.tar.gz.sha256`);
+  writeFileSync(linux, `${'0'.repeat(64)}  x\n`);
+  const tampered = await node('npm/build.mjs', ['cli', '--archives', archives, '--out', join(dir, 'out')], { env: w.env });
+  assert.equal(tampered.status, 1);
+  assert.match(tampered.stderr, /llmlint-v[\d.]+-x86_64-unknown-linux-gnu\.tar\.gz has sha256 [0-9a-f]+, but .* says 0+/);
+
+  const missing = await node('npm/build.mjs', ['test', '--archives', archives, '--out', join(dir, 'out2')], { env: w.env });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /llmlint-test-v[\d.]+-x86_64-unknown-linux-gnu\.tar\.gz is missing/);
+});

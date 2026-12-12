@@ -1,0 +1,62 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "npm-packaging",
+  "//": "The npm packaging journeys: the npm tooling (npm/: build, publish, verify, the release recovery, the shared launcher and the two package templates) driven with the real npm CLI against a stand-in registry on localhost. No edge to llmlint or llmlint-test: `test` packs stand-in executables in place of the compiled binaries, so a source change to either crate never selects it. Its inputs are exactly what the tooling reads besides itself: the two crates' Cargo.toml (the version) and pyproject.toml (the dependency floor).",
+  "projectType": "application",
+  "tags": [
+    "type:external"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals"
+    ],
+    "npmTooling": [
+      "{workspaceRoot}/npm/**/*",
+      "{workspaceRoot}/Cargo.toml",
+      "{workspaceRoot}/pyproject.toml",
+      "{workspaceRoot}/llmlint-test/Cargo.toml",
+      "{workspaceRoot}/llmlint-test/pyproject.toml"
+    ]
+  },
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "for f in npm/*.mjs npm/launch.js npm/cli/bin/*.js npm/test/bin/*.js tests/npm-packaging/*.mjs tests/npm-packaging/e2e/*.mjs; do node --check \"$f\" || exit 1; done"
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "npmTooling"
+      ]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "e2e"
+      ],
+      "cache": false,
+      "options": {
+        "command": "node --test tests/npm-packaging/*.test.mjs"
+      },
+      "inputs": [
+        "default",
+        "npmTooling"
+      ],
+      "//": "The stand-in journeys (tests/npm-packaging/AGENTS.md): build, publish and its recovery, the launchers installed globally and as a dev dependency, and verify, all against the stand-in registry. It depends on `e2e`, so the gate's affected tier runs the real-binary journey too whenever this project is selected, and never otherwise. Uncached: `e2e` is."
+    },
+    "e2e": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node --test tests/npm-packaging/e2e/*.test.mjs"
+      },
+      "inputs": [
+        "default",
+        "npmTooling"
+      ],
+      "//": "The real llmlint and llmlint-test, built for the host and packed with the npm tooling, installed with the real oneharness-cli from npm (network) into an isolated prefix. Reached only through this project's `test` (dependsOn), so only an edit to the npm tooling, the version and floor manifests, or this suite runs it. Uncached: it reads the crates' sources, which are deliberately not its inputs."
+    }
+  }
+}

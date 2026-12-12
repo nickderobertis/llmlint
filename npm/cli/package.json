@@ -1,0 +1,32 @@
+{
+  "name": "@llmlint/cli",
+  "version": "0.0.0-managed",
+  "description": "LLM-as-judge linter: enforce code-quality checks deterministic linters can't express, by driving real coding harnesses through oneharness.",
+  "keywords": ["cli", "linter", "llm", "code-review", "oneharness"],
+  "homepage": "https://github.com/nickderobertis/llmlint",
+  "bugs": "https://github.com/nickderobertis/llmlint/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nickderobertis/llmlint.git"
+  },
+  "license": "MIT",
+  "bin": {
+    "llmlint": "bin/llmlint.js"
+  },
+  "files": [
+    "bin/llmlint.js",
+    "lib/launch.js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "oneharness-cli": "0.0.0-managed"
+  },
+  "optionalDependencies": {
+    "@llmlint/cli-linux-x64": "0.0.0-managed",
+    "@llmlint/cli-linux-arm64": "0.0.0-managed",
+    "@llmlint/cli-darwin-arm64": "0.0.0-managed",
+    "@llmlint/cli-win32-x64": "0.0.0-managed"
+  }
+}

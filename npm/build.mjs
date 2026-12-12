@@ -1,0 +1,185 @@
+#!/usr/bin/env node
+// Build and pack one package's npm packages from its release archives:
+//
+//   node npm/build.mjs <cli|test> --archives <dir> --out <dir>
+//
+// <dir> holds the four release archives the release workflow attached to the
+// GitHub release (`<bin>-v<version>-<target>.tar.gz`, `.zip` for Windows), each
+// beside its `.sha256`. For each target this checks the archive against its
+// checksum, takes the binary out of it, and stages a platform package
+// (`@llmlint/cli-linux-x64`, …) holding it at bin/<bin>[.exe] with `os`/`cpu`
+// naming that target; then it stages the launcher from its template (npm/cli,
+// npm/test) with npm/launch.js, its version, its four platform packages at
+// exactly that version, and its dependency at the floor pyproject.toml gives
+// the matching wheel. Every package's version is the crate's Cargo.toml
+// version. Each is packed with `npm pack` into --out, and the tarballs' paths
+// are printed, platform packages first. Nothing here publishes (publish.mjs).
+
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
+import { gunzipSync, inflateRawSync } from 'node:zlib';
+
+import {
+  REPO_ROOT, Refusal, TARGETS, cargoVersion, dependencyFloor, fail, packageOf, platformName, untar,
+} from './packages.mjs';
+
+const SCRIPT = 'npm-build';
+const USAGE = 'usage: node npm/build.mjs <cli|test> --archives <dir> --out <dir>';
+
+// Every file of a zip archive (stored or deflated entries), by name.
+function unzip(buffer) {
+  let end = buffer.length - 22;
+  while (end >= 0 && buffer.readUInt32LE(end) !== 0x06054b50) end -= 1;
+  if (end < 0) throw new Refusal('it is not a zip archive (no end of central directory)');
+  const count = buffer.readUInt16LE(end + 10);
+  let offset = buffer.readUInt32LE(end + 16);
+  const files = new Map();
+  for (let i = 0; i < count; i += 1) {
+    if (buffer.readUInt32LE(offset) !== 0x02014b50) throw new Refusal('its central directory is damaged');
+    const method = buffer.readUInt16LE(offset + 10);
+    const size = buffer.readUInt32LE(offset + 20);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const extraLength = buffer.readUInt16LE(offset + 30);
+    const commentLength = buffer.readUInt16LE(offset + 32);
+    const local = buffer.readUInt32LE(offset + 42);
+    const name = buffer.subarray(offset + 46, offset + 46 + nameLength).toString('utf8');
+    const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
+    const data = buffer.subarray(start, start + size);
+    if (!name.endsWith('/')) {
+      if (method === 0) files.set(name, { bytes: Buffer.from(data), mode: 0 });
+      else if (method === 8) files.set(name, { bytes: inflateRawSync(data), mode: 0 });
+      else throw new Refusal(`its entry ${name} uses compression method ${method}, which is neither stored nor deflate`);
+    }
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return files;
+}
+
+// The binary in one release archive, checked against its `.sha256`.
+function binaryFrom(dir, base, file) {
+  const archive = join(dir, base);
+  if (!existsSync(archive)) throw new Refusal(`${archive} is missing; download every release archive into ${dir}`);
+  const bytes = readFileSync(archive);
+  const sumFile = `${archive}.sha256`;
+  if (!existsSync(sumFile)) throw new Refusal(`${sumFile} is missing; download each archive's .sha256 beside it`);
+  const expected = readFileSync(sumFile, 'utf8').trim().split(/\s+/)[0].toLowerCase();
+  const actual = createHash('sha256').update(bytes).digest('hex');
+  if (expected !== actual) throw new Refusal(`${archive} has sha256 ${actual}, but ${basename(sumFile)} says ${expected}; download it again`);
+  let files;
+  try {
+    files = base.endsWith('.zip') ? unzip(bytes) : untar(gunzipSync(bytes));
+  } catch (error) {
+    throw new Refusal(`cannot read ${archive}: ${error.message}`);
+  }
+  const named = [...files.keys()].filter((name) => name.split('/').pop() === file);
+  if (named.length !== 1) throw new Refusal(`${archive} holds ${named.length} files named ${file}, not one`);
+  return files.get(named[0]).bytes;
+}
+
+function writeJson(path, value) {
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function stagePlatform(pkg, target, version, bytes, stage) {
+  const { os, cpu, exe } = TARGETS[target];
+  const name = platformName(pkg, target);
+  const dir = join(stage, name.replace('/', '+'));
+  const binary = `bin/${pkg.bin}${exe}`;
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  writeFileSync(join(dir, binary), bytes);
+  if (!exe) chmodSync(join(dir, binary), 0o755);
+  cpSync(join(REPO_ROOT, 'LICENSE'), join(dir, 'LICENSE'));
+  writeFileSync(
+    join(dir, 'README.md'),
+    `# ${name}\n\nThe prebuilt \`${pkg.bin}\` binary for ${os} ${cpu} (\`${target}\`). ` +
+      `It is a platform dependency of [\`${pkg.name}\`](https://www.npmjs.com/package/${pkg.name}); install that instead.\n`,
+  );
+  writeJson(join(dir, 'package.json'), {
+    name,
+    version,
+    description: `The prebuilt ${pkg.bin} binary for ${os} ${cpu}; install ${pkg.name} instead.`,
+    homepage: 'https://github.com/nickderobertis/llmlint',
+    repository: { type: 'git', url: 'git+https://github.com/nickderobertis/llmlint.git' },
+    license: 'MIT',
+    // npm installs a package only where both match, so a launcher's four
+    // optional dependencies install exactly the host's one.
+    os: [os],
+    cpu: [cpu],
+    files: [binary],
+  });
+  return dir;
+}
+
+function stageLauncher(pkg, version, floor, stage) {
+  const template = join(REPO_ROOT, pkg.template);
+  const dir = join(stage, pkg.name.replace('/', '+'));
+  cpSync(template, dir, { recursive: true });
+  mkdirSync(join(dir, 'lib'), { recursive: true });
+  cpSync(join(REPO_ROOT, 'npm/launch.js'), join(dir, 'lib/launch.js'));
+  cpSync(join(REPO_ROOT, 'LICENSE'), join(dir, 'LICENSE'));
+  cpSync(join(REPO_ROOT, pkg.cargo.replace(/Cargo\.toml$/, 'README.md')), join(dir, 'README.md'));
+  const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+  const platforms = Object.keys(TARGETS).map((target) => platformName(pkg, target)).sort();
+  const declared = Object.keys(manifest.optionalDependencies ?? {}).sort();
+  if (manifest.name !== pkg.name || JSON.stringify(declared) !== JSON.stringify(platforms)) {
+    throw new Refusal(`${pkg.template}/package.json must be ${pkg.name} with optionalDependencies ${platforms.join(', ')}`);
+  }
+  if (Object.keys(manifest.dependencies ?? {}).join() !== pkg.dependency.npm) {
+    throw new Refusal(`${pkg.template}/package.json must depend on exactly ${pkg.dependency.npm}`);
+  }
+  manifest.version = version;
+  manifest.dependencies[pkg.dependency.npm] = `>=${floor}`;
+  for (const name of declared) manifest.optionalDependencies[name] = version;
+  writeJson(join(dir, 'package.json'), manifest);
+  return dir;
+}
+
+function pack(dir, out) {
+  let said;
+  try {
+    said = execFileSync('npm', ['pack', dir, '--pack-destination', out, '--json'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    throw new Refusal(`npm pack ${dir} failed: ${String(error.stderr || error.message).trim()}`);
+  }
+  return join(out, JSON.parse(said)[0].filename);
+}
+
+function main(argv) {
+  const [key, ...rest] = argv;
+  const args = {};
+  for (let i = 0; i < rest.length; i += 2) {
+    if (!['--archives', '--out'].includes(rest[i]) || rest[i + 1] === undefined) fail(SCRIPT, `unexpected argument '${rest[i]}'; ${USAGE}`);
+    args[rest[i].slice(2)] = rest[i + 1];
+  }
+  if (!key || !args.archives || !args.out) fail(SCRIPT, USAGE);
+  const pkg = packageOf(SCRIPT, key);
+  const out = resolve(args.out);
+  try {
+    const version = cargoVersion(pkg);
+    const floor = dependencyFloor(pkg);
+    mkdirSync(out, { recursive: true });
+    const stale = readdirSync(out).filter((f) => f.endsWith('.tgz'));
+    if (stale.length) throw new Refusal(`${out} already holds ${stale.join(', ')}; build into an empty directory`);
+    const stage = join(out, '.stage');
+    rmSync(stage, { recursive: true, force: true });
+    const dirs = [];
+    for (const [target, { exe }] of Object.entries(TARGETS)) {
+      const ext = exe ? 'zip' : 'tar.gz';
+      const bytes = binaryFrom(resolve(args.archives), `${pkg.bin}-v${version}-${target}.${ext}`, `${pkg.bin}${exe}`);
+      dirs.push(stagePlatform(pkg, target, version, bytes, stage));
+    }
+    dirs.push(stageLauncher(pkg, version, floor, stage));
+    const tarballs = dirs.map((dir) => pack(dir, out));
+    rmSync(stage, { recursive: true, force: true });
+    process.stdout.write(`${tarballs.join('\n')}\n`);
+  } catch (error) {
+    if (error instanceof Refusal) fail(SCRIPT, error.message);
+    throw error;
+  }
+}
+
+main(process.argv.slice(2));

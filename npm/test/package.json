@@ -1,0 +1,33 @@
+{
+  "name": "@llmlint/test",
+  "version": "0.0.0-managed",
+  "description": "Test llmlint rules against registered commits.",
+  "keywords": ["cli", "linter", "llm", "testing", "llmlint"],
+  "homepage": "https://github.com/nickderobertis/llmlint/tree/main/llmlint-test",
+  "bugs": "https://github.com/nickderobertis/llmlint/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nickderobertis/llmlint.git",
+    "directory": "llmlint-test"
+  },
+  "license": "MIT",
+  "bin": {
+    "llmlint-test": "bin/llmlint-test.js"
+  },
+  "files": [
+    "bin/llmlint-test.js",
+    "lib/launch.js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@llmlint/cli": "0.0.0-managed"
+  },
+  "optionalDependencies": {
+    "@llmlint/test-linux-x64": "0.0.0-managed",
+    "@llmlint/test-linux-arm64": "0.0.0-managed",
+    "@llmlint/test-darwin-arm64": "0.0.0-managed",
+    "@llmlint/test-win32-x64": "0.0.0-managed"
+  }
+}

@@ -1,0 +1,243 @@
+// The facts every npm script here shares: the two packages this repository
+// publishes to npm, the four release targets each ships a platform package for,
+// and the readers for the manifests they are stamped from. build.mjs,
+// publish.mjs, verify.mjs and pending.mjs import this module, so the two
+// packages are built, published and verified by one set of rules.
+//
+// Nothing here is a second source of a version or a dependency floor: the
+// version is each crate's Cargo.toml [package] version (release-plz drives it),
+// and each launcher's dependency floor is the one its pyproject.toml gives the
+// matching wheel, which the crates' own tests hold to oneharness::MIN_VERSION
+// and MIN_LLMLINT.
+
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
+
+export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+// Rust target triple (release.yml's and release-llmlint-test.yml's archives) ->
+// the npm `os`/`cpu` pair its platform package is installed on. The launcher's
+// PLATFORMS map (npm/launch.js) is keyed by the same pairs.
+export const TARGETS = {
+  'x86_64-unknown-linux-gnu': { os: 'linux', cpu: 'x64', exe: '' },
+  'aarch64-unknown-linux-gnu': { os: 'linux', cpu: 'arm64', exe: '' },
+  'aarch64-apple-darwin': { os: 'darwin', cpu: 'arm64', exe: '' },
+  'x86_64-pc-windows-msvc': { os: 'win32', cpu: 'x64', exe: '.exe' },
+};
+
+// The two packages. `dependency` is what the launcher depends on, by its npm
+// name, and the wheel whose floor in `pyproject` it takes.
+export const PACKAGES = {
+  cli: {
+    name: '@llmlint/cli',
+    bin: 'llmlint',
+    template: 'npm/cli',
+    cargo: 'Cargo.toml',
+    pyproject: 'pyproject.toml',
+    dependency: { npm: 'oneharness-cli', wheel: 'oneharness-cli' },
+    tagPrefix: 'v',
+  },
+  test: {
+    name: '@llmlint/test',
+    bin: 'llmlint-test',
+    template: 'npm/test',
+    cargo: 'llmlint-test/Cargo.toml',
+    pyproject: 'llmlint-test/pyproject.toml',
+    dependency: { npm: '@llmlint/cli', wheel: 'llmlint-cli' },
+    tagPrefix: 'llmlint-test-v',
+  },
+};
+
+export class Refusal extends Error {}
+
+// A script's refusal: one line naming what is wrong and the next action.
+export function fail(script, message) {
+  process.stderr.write(`${script}: ${message}\n`);
+  process.exit(1);
+}
+
+export function packageOf(script, key) {
+  const pkg = PACKAGES[key];
+  if (!pkg) fail(script, `unknown package '${key}'; pass one of: ${Object.keys(PACKAGES).join(', ')}`);
+  return { key, ...pkg };
+}
+
+export function platformName(pkg, target) {
+  const { os, cpu } = TARGETS[target];
+  return `${pkg.name}-${os}-${cpu}`;
+}
+
+// The lines of one TOML table, from its header to the next header.
+function table(text, header, origin) {
+  const start = text.split('\n').findIndex((line) => line.trim() === `[${header}]`);
+  if (start === -1) throw new Refusal(`${origin} has no [${header}] table`);
+  const lines = [];
+  for (const line of text.split('\n').slice(start + 1)) {
+    if (/^\s*\[/.test(line)) break;
+    lines.push(line);
+  }
+  return lines.join('\n');
+}
+
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+// The crate's [package] version: the version every npm package of it carries.
+export function cargoVersion(pkg, root = REPO_ROOT) {
+  const text = readFileSync(join(root, pkg.cargo), 'utf8');
+  const match = table(text, 'package', pkg.cargo).match(/^\s*version\s*=\s*"([^"]+)"\s*$/m);
+  if (!match) throw new Refusal(`${pkg.cargo} [package] carries no literal version`);
+  if (!SEMVER.test(match[1])) throw new Refusal(`${pkg.cargo} [package] version ${JSON.stringify(match[1])} is not semver`);
+  return match[1];
+}
+
+// The `>=X.Y.Z` floor pyproject.toml's [project] dependencies give the wheel
+// the launcher's npm dependency stands for. Anything but one plain floor is
+// refused: npm would read another specifier differently from pip.
+export function dependencyFloor(pkg, root = REPO_ROOT) {
+  const text = readFileSync(join(root, pkg.pyproject), 'utf8');
+  const project = table(text, 'project', pkg.pyproject);
+  const array = project.match(/^\s*dependencies\s*=\s*\[([^\]]*)\]/m);
+  if (!array) throw new Refusal(`${pkg.pyproject} [project] has no dependencies array`);
+  const entries = [...array[1].matchAll(/"([^"]*)"/g)].map((m) => m[1].replace(/\s+/g, ''));
+  const wheel = pkg.dependency.wheel;
+  const named = entries.filter((e) => e.split(/[<>=!~;[]/)[0] === wheel);
+  if (named.length !== 1) throw new Refusal(`${pkg.pyproject} names ${wheel} ${named.length} times in [project] dependencies, not once`);
+  const floor = named[0].slice(wheel.length).match(/^>=(\d+\.\d+\.\d+)$/);
+  if (!floor) throw new Refusal(`${pkg.pyproject} gives ${wheel} ${JSON.stringify(named[0].slice(wheel.length))}, not one >=X.Y.Z floor`);
+  return floor[1];
+}
+
+function parse(version) {
+  const m = SEMVER.exec(version);
+  return m && { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] };
+}
+
+// Whether a version npm serves satisfies `>=floor` as npm reads it: a
+// prerelease never does.
+export function satisfiesFloor(version, floor) {
+  const v = parse(version);
+  const f = parse(floor);
+  if (!v || !f || v.pre) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (v.core[i] !== f.core[i]) return v.core[i] > f.core[i];
+  }
+  return true;
+}
+
+// Sort key comparison for release versions, newest last.
+export function compareVersions(a, b) {
+  const x = parse(a);
+  const y = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    if (x.core[i] !== y.core[i]) return x.core[i] - y.core[i];
+  }
+  if (x.pre === y.pre) return 0;
+  if (!x.pre) return 1;
+  if (!y.pre) return -1;
+  return x.pre < y.pre ? -1 : 1;
+}
+
+export const isVersion = (v) => SEMVER.test(v);
+
+// Every regular file of a tar stream (ustar, with pax and GNU long-name
+// entries), by name without a leading `./`.
+export function untar(buffer) {
+  const files = new Map();
+  let longName;
+  let paxName;
+  for (let offset = 0; offset + 512 <= buffer.length; ) {
+    const header = buffer.subarray(offset, offset + 512);
+    if (header.every((b) => b === 0)) break;
+    const field = (start, length) => header.subarray(start, start + length).toString('utf8').replace(/\0.*$/s, '');
+    const size = Number.parseInt(field(124, 12).trim() || '0', 8);
+    if (!Number.isFinite(size)) throw new Refusal('a tar entry has a size that is not octal');
+    const type = field(156, 1) || '0';
+    const body = buffer.subarray(offset + 512, offset + 512 + size);
+    if (body.length !== size) throw new Refusal('a tar entry runs past the end of the archive');
+    const prefix = field(345, 155);
+    let name = longName ?? paxName ?? (prefix ? `${prefix}/${field(0, 100)}` : field(0, 100));
+    if (type === 'L') {
+      longName = body.toString('utf8').replace(/\0.*$/s, '');
+    } else if (type === 'x') {
+      const path = body.toString('utf8').match(/\d+ path=([^\n]*)\n/);
+      paxName = path ? path[1] : undefined;
+    } else {
+      if (type === '0' || type === '7') {
+        name = name.replace(/^\.\//, '');
+        files.set(name, { bytes: Buffer.from(body), mode: Number.parseInt(field(100, 8).trim() || '0', 8) });
+      }
+      longName = undefined;
+      paxName = undefined;
+    }
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  return files;
+}
+
+// The manifest an `npm pack` tarball carries at package/package.json.
+export function tarballManifest(tgz) {
+  const entry = untar(gunzipSync(tgz)).get('package/package.json');
+  if (!entry) throw new Refusal('it holds no package/package.json');
+  return JSON.parse(entry.bytes.toString('utf8'));
+}
+
+// Run the npm CLI on PATH. On Windows npm is a `.cmd` shim, which Node runs
+// only through a shell; every argument here is a package spec, a flag or a
+// path, each quoted for cmd.exe.
+export function npm(args, options = {}) {
+  const windows = process.platform === 'win32';
+  const result = spawnSync(windows ? 'npm.cmd' : 'npm', windows ? args.map((a) => `"${a}"`) : args, {
+    encoding: 'utf8',
+    shell: windows,
+    maxBuffer: 64 << 20,
+    ...options,
+  });
+  return {
+    status: result.error ? null : result.status,
+    stdout: result.stdout ?? '',
+    stderr: result.error ? result.error.message : (result.stderr ?? ''),
+  };
+}
+
+// Whether npm serves `spec` (a name, or name@version): true, false on a 404,
+// and a Refusal on anything else (authentication, network, the registry
+// failing), which is never read as "not published".
+export function served(spec) {
+  const result = npm(['view', spec, 'version', '--prefer-online']);
+  if (result.status === 0) return result.stdout.trim() !== '';
+  if (/\bE404\b/.test(result.stderr)) return false;
+  throw new Refusal(`cannot ask npm for ${spec}: ${lastLines(result.stderr)}`);
+}
+
+// Every version npm serves of `name`: [] on a 404, a Refusal otherwise.
+export function servedVersions(name) {
+  const result = npm(['view', name, 'versions', '--json', '--prefer-online']);
+  if (result.status === 0) {
+    const parsed = JSON.parse(result.stdout || '[]');
+    return Array.isArray(parsed) ? parsed : [parsed];
+  }
+  if (/\bE404\b/.test(result.stderr)) return [];
+  throw new Refusal(`cannot ask npm for the versions of ${name}: ${lastLines(result.stderr)}`);
+}
+
+// npm's own account of a failure: its first error lines (the code and the
+// request), without the log-file and proxy advice it appends.
+export function lastLines(text) {
+  const lines = text.split('\n')
+    .map((l) => l.replace(/^npm (error|ERR!)\s*/, '').trim())
+    .filter((l) => l && !/^[{}]$/.test(l) && !/complete log of this run|proxy|npm help config/.test(l));
+  return lines.slice(0, 2).join(' | ') || 'no output';
+}
+
+export const sleep = (seconds) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000);
+
+// A positive whole number from the environment, else `fallback`.
+export function envCount(name, fallback, script) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  if (!/^\d+$/.test(raw)) fail(script, `${name}=${JSON.stringify(raw)} is not a whole number; unset it or give a count`);
+  return Number(raw);
+}
