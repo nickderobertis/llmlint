@@ -10,7 +10,7 @@
 # rustfmt.toml, which cargo and rustup find by walking up from here.
 [package]
 name = "llmlint-test"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
