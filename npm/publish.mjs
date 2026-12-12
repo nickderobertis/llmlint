@@ -29,7 +29,7 @@ import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import {
-  PACKAGES, Refusal, TARGETS, cargoVersion, envCount, fail, npmError, npm, packageOf, platformName,
+  PACKAGES, Refusal, TARGETS, cargoVersion, dependencyFloor, envCount, fail, npmError, npm, packageOf, platformName,
   refuseUsage, served, servedVersions, sleep, tarballManifest,
 } from './packages.mjs';
 
@@ -63,6 +63,20 @@ function tarballs(pkg, dir, version) {
   }
   for (const { path, manifest } of found.values()) {
     if (manifest.version !== version) throw new Refusal(`${path} is ${manifest.name}@${manifest.version}, but ${pkg.cargo} is at ${version}`);
+  }
+  // The launcher must install as build.mjs stamps it: its four platform
+  // packages at exactly this version, and its dependency at pyproject.toml's floor.
+  const launcher = found.get(pkg.name);
+  const want = {
+    optionalDependencies: Object.fromEntries(platforms.map((name) => [name, version])),
+    dependencies: { [pkg.dependency.npm]: `>=${dependencyFloor(pkg)}` },
+  };
+  for (const [field, expectedMap] of Object.entries(want)) {
+    const actual = launcher.manifest[field] ?? {};
+    const sorted = (m) => JSON.stringify(Object.entries(m).sort());
+    if (sorted(actual) !== sorted(expectedMap)) {
+      throw new Refusal(`${launcher.path} has ${field} ${JSON.stringify(actual)}; expected ${JSON.stringify(expectedMap)} (npm/build.mjs ${pkg.key})`);
+    }
   }
   return expected.map((name) => found.get(name));
 }

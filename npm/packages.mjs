@@ -206,11 +206,12 @@ export function packageManifest(text, origin) {
   } catch (error) {
     throw new Refusal(`${origin} is not JSON: ${error.message}`);
   }
-  const isMap = (v) => v === undefined || (v !== null && typeof v === 'object' && !Array.isArray(v));
+  const isMap = (v) => v === undefined
+    || (v !== null && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((r) => typeof r === 'string'));
   if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)
     || typeof manifest.name !== 'string' || typeof manifest.version !== 'string'
     || !isMap(manifest.dependencies) || !isMap(manifest.optionalDependencies)) {
-    throw new Refusal(`${origin} is not a package manifest (an object with a string name and version)`);
+    throw new Refusal(`${origin} is not a package manifest (an object with a string name and version, and string dependency ranges)`);
   }
   return manifest;
 }

@@ -224,11 +224,15 @@ test('a distribution that is not exactly what build.mjs packs is refused before 
     return copy;
   };
   const platform = (d) => join(d, `llmlint-cli-linux-x64-${CLI}.tgz`);
+  const launcherOf = (d) => join(d, `llmlint-cli-${CLI}.tgz`);
   const cases = [
     ['missing', variant('missing', (d) => rmSync(platform(d))), /holds .*; expected exactly .*@llmlint\/cli-linux-x64/],
     ['unexpected', variant('unexpected', (d) => writeFileSync(join(d, 'other.tgz'), rewriteName(readFileSync(platform(d)), '@llmlint/cli-darwin-x64'))), /holds .*@llmlint\/cli-darwin-x64.*; expected exactly/],
     ['duplicate', variant('duplicate', (d) => cpSync(platform(d), join(d, 'again.tgz'))), /holds @llmlint\/cli-linux-x64 twice/],
     ['wrong version', variant('wrong-version', (d) => writeFileSync(platform(d), rewriteVersion(readFileSync(platform(d)), '0.0.1'))), /is @llmlint\/cli-linux-x64@0\.0\.1, but Cargo\.toml is at/],
+    ['launcher missing a platform package', variant('optional', (d) => writeFileSync(launcherOf(d), rewriteManifest(readFileSync(launcherOf(d)), (m) => ({ ...m, optionalDependencies: { ...m.optionalDependencies, '@llmlint/cli-win32-x64': undefined } })))), /has optionalDependencies .*; expected .*@llmlint\/cli-win32-x64/],
+    ['launcher at another floor', variant('floor', (d) => writeFileSync(launcherOf(d), rewriteManifest(readFileSync(launcherOf(d)), (m) => ({ ...m, dependencies: { 'oneharness-cli': '*' } })))), /has dependencies \{"oneharness-cli":"\*"\}; expected \{"oneharness-cli":">=/],
+    ['launcher with a non-string range', variant('range', (d) => writeFileSync(launcherOf(d), rewriteManifest(readFileSync(launcherOf(d)), (m) => ({ ...m, dependencies: { 'oneharness-cli': 1 } })))), /is not a package manifest/],
     ['corrupt', variant('corrupt', (d) => writeFileSync(platform(d), Buffer.from('not a tarball'))), /cannot read .*llmlint-cli-linux-x64-.*\.tgz: .*rebuild it with npm\/build\.mjs/],
   ];
   for (const [name, dist, message] of cases) {

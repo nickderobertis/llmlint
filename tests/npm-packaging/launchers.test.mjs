@@ -9,7 +9,7 @@
 // through the @llmlint/cli launcher, and through it `oneharness`.
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -182,6 +182,19 @@ test('as a dev dependency run through npx, both launchers reach their dependenci
   const exited = await run('npx', ['--no-install', 'llmlint', 'exit', '5', 'x'], { env: w.env, cwd: project });
   assert.equal(exited.status, 5);
   assert.deepEqual(calls(w)[0].args, ['exit', '5', 'x']);
+});
+
+test('a platform package whose binary cannot run fails with the launcher\'s own diagnostic', { skip: SKIP }, async (t) => {
+  const w = await globalWorld(t, [`@llmlint/cli@${CLI}`]);
+  const binary = join(globalRoot(w), '@llmlint', 'cli', 'node_modules', '@llmlint', `cli-${process.platform}-${process.arch}`, 'bin', 'llmlint');
+  chmodSync(binary, 0o644);
+  const unexecutable = await run('llmlint', ['--version'], { env: w.env });
+  assert.equal(unexecutable.status, 1);
+  assert.match(unexecutable.stderr, new RegExp(`^llmlint: could not run ${binary.replaceAll(/[.*+?^${}()|[\]\\/]/g, '\\$&')}: .*EACCES`));
+  rmSync(binary);
+  const missing = await run('llmlint', ['--version'], { env: w.env });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /^llmlint: could not run .*: .*ENOENT/);
 });
 
 test('on a platform with no package, or without its platform package, the launcher says how else to install', { skip: SKIP }, async (t) => {
