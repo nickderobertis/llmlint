@@ -7,14 +7,14 @@
 // dependency at the floor pyproject.toml gives the matching wheel.
 
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
 
-import { untar } from '../../npm/packages.mjs';
+import { dependencyFloor, untar } from '../../npm/packages.mjs';
 import {
   PACKAGES, SKIP, TARGETS, build, crateVersion, node, pyprojectFloor, releaseArchives, scratch, targz, world, zip,
 } from './helpers.mjs';
@@ -97,6 +97,20 @@ test('an archive holding its binary twice under one name builds nothing', { skip
     const result = await node('npm/build.mjs', ['cli', '--archives', archives, '--out', join(dir, `out-${target}`)], { env: w.env });
     assert.equal(result.status, 1, target);
     assert.match(result.stderr, message, target);
+  }
+});
+
+test('a dependency floor npm would read differently from pip is refused', (t) => {
+  const root = scratch(t);
+  const pkg = PACKAGES.cli;
+  const floorOf = (spec) => {
+    mkdirSync(join(root, pkg.pyproject, '..'), { recursive: true });
+    writeFileSync(join(root, pkg.pyproject), `[project]\ndependencies = ["${pkg.dependency.wheel}${spec}"]\n`);
+    return () => dependencyFloor(pkg, root);
+  };
+  assert.equal(floorOf('>=1.20.3')(), '1.20.3');
+  for (const spec of ['>=01.2.3', '>=1.02.3', '>=1.2', '>=1.2.3rc1', '~=1.2.3', '>=1.2.3,<2']) {
+    assert.throws(floorOf(spec), /not one >=X\.Y\.Z floor/, spec);
   }
 });
 

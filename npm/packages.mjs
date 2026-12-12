@@ -121,25 +121,28 @@ export function dependencyFloor(pkg, root = REPO_ROOT) {
   const wheel = pkg.dependency.wheel;
   const named = entries.filter((e) => e.split(/[<>=!~;[]/)[0] === wheel);
   if (named.length !== 1) throw new Refusal(`${pkg.pyproject} names ${wheel} ${named.length} times in [project] dependencies, not once`);
-  const floor = named[0].slice(wheel.length).match(/^>=(\d+\.\d+\.\d+)$/);
-  if (!floor) throw new Refusal(`${pkg.pyproject} gives ${wheel} ${JSON.stringify(named[0].slice(wheel.length))}, not one >=X.Y.Z floor`);
+  // pip reads 01.2.3 as 1.2.3 but npm refuses it, so the floor must be a
+  // release npm accepts as written.
+  const floor = named[0].slice(wheel.length).match(/^>=(.*)$/);
+  if (!floor || !RELEASE.test(floor[1])) throw new Refusal(`${pkg.pyproject} gives ${wheel} ${JSON.stringify(named[0].slice(wheel.length))}, not one >=X.Y.Z floor`);
   return floor[1];
 }
 
 // The [major, minor, patch] of a plain release version, else null. Release
 // tags carry only these, so ordering them needs nothing of npm's prerelease
 // precedence; whether a published version satisfies a range is asked of npm
-// itself (servedVersions with a range).
+// itself (servedVersions with a range). BigInt, because a tag's component
+// past 2^53 would round as a Number and tie with its neighbour.
 export function releaseCore(version) {
   const m = RELEASE.exec(version);
-  return m && [Number(m[1]), Number(m[2]), Number(m[3])];
+  return m && [BigInt(m[1]), BigInt(m[2]), BigInt(m[3])];
 }
 
 export function compareReleases(a, b) {
   const x = releaseCore(a);
   const y = releaseCore(b);
   for (let i = 0; i < 3; i += 1) {
-    if (x[i] !== y[i]) return x[i] - y[i];
+    if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
   }
   return 0;
 }

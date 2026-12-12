@@ -332,6 +332,15 @@ test('the recovery dispatches the newest plain llmlint-test release, and fails w
   assert.deepEqual(JSON.parse(readFileSync(dispatches, 'utf8').trim()), ['release-llmlint-test.yml', '--repo', 'owner/llmlint', '-f', 'tag=llmlint-test-v0.10.0']);
   rmSync(dispatches);
 
+  // Components past 2^53, which would tie as Numbers.
+  writeFileSync(releases, JSON.stringify([
+    { tagName: 'llmlint-test-v0.9007199254740993.0' }, { tagName: 'llmlint-test-v0.9007199254740992.0' },
+  ]));
+  const large = await pending();
+  assert.equal(large.status, 0, large.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(dispatches, 'utf8').trim()).at(-1), 'tag=llmlint-test-v0.9007199254740993.0');
+  rmSync(dispatches);
+
   for (const [what, extra, message] of [
     ['listing fails', { GH_FAIL: 'release' }, /gh release list .* failed: HTTP 502/],
     ['dispatch fails', { GH_FAIL: 'workflow' }, /gh workflow run release-llmlint-test\.yml .* failed: HTTP 502/],
@@ -391,12 +400,10 @@ test('an npm answer that is not versions fails the run before anything is publis
   assert.deepEqual(registry.published, []);
 });
 
-// A copy of an npm tarball with its manifest's name replaced.
 function rewriteName(tgz, name) {
   return rewriteManifest(tgz, (manifest) => ({ ...manifest, name }));
 }
 
-// A copy of an npm tarball with its manifest's version replaced.
 function rewriteVersion(tgz, version) {
   return rewriteManifest(tgz, (manifest) => ({ ...manifest, version }));
 }
