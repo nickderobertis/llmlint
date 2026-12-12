@@ -15,24 +15,43 @@ commit's own change is applied and llmlint judges that diff.
 
 ## Install
 
-From a clone of this repository:
+llmlint-test is released on its own, versioned and tagged `llmlint-test-v*`
+apart from llmlint. It runs two programs: **llmlint** (`llmlint-test` needs
+llmlint 0.4.15 or newer), and **oneharness**, which llmlint judges through and
+llmlint-test's own judge uses for `rationale` expectations. Pick one route:
 
-```sh
-cargo install --locked --path llmlint-test
-```
+- **pip** (a complete install): `pip install llmlint-test-cli` installs
+  `llmlint-test` with `llmlint-cli`, which brings `oneharness-cli`, so it can
+  run a suite as is. `pipx install llmlint-test-cli` or `uv tool install
+  llmlint-test-cli` do the same in a tool environment of their own.
+- **cargo**: `cargo install llmlint-test --locked`. This installs
+  `llmlint-test` only: also install llmlint and oneharness, for instance with
+  `pip install llmlint-cli` (which brings `oneharness-cli`), or `cargo install
+  llmlint --locked` plus `pip install oneharness-cli`.
+- **release archive**: download `llmlint-test-v<version>-<target>.tar.gz`
+  (`.zip` on Windows) from a
+  [`llmlint-test-v*` release](https://github.com/nickderobertis/llmlint/releases),
+  or let llmlint's install script pick the newest one (it lists the
+  `llmlint-test-v*` tags with git), check it and put it on your PATH:
 
-or straight from GitHub:
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/nickderobertis/llmlint/main/scripts/install.sh | sh -s -- --package llmlint-test
+  ```
 
-```sh
-cargo install --locked --git https://github.com/nickderobertis/llmlint llmlint-test
-```
+  It verifies the archive against its Sigstore bundle (with `cosign`,
+  `sigstore` or `gh`, when installed) or its published SHA-256, and takes
+  `--version llmlint-test-v<version>` (which needs no git) and `--to <dir>`. The archive holds
+  `llmlint-test` only: install llmlint and oneharness beside it with `pip
+  install llmlint-cli`.
 
-It drives two binaries it does not bundle:
+With no binary configured (`llmlint.bin`, `judge.oneharness_bin`),
+llmlint-test looks for `llmlint` and `oneharness` on PATH first, so the
+llmlint you have chosen is the one tested, then beside its own binary, where
+a tool environment puts them. A run that finds neither says which is missing
+and how to install it. An llmlint older than 0.4.15 is refused, naming its
+version and what it lacks.
 
-- **llmlint**, with `lint --unknown-rule-ignores` (the release after 0.4.14).
-  An older llmlint is refused, naming its version and what it lacks.
-- **oneharness**, which llmlint judges through. llmlint-test's own judge uses
-  it too, for `rationale` expectations.
+From a clone, `cargo install --locked --path llmlint-test` builds this tree.
 
 ## Usage
 
@@ -186,8 +205,8 @@ the diff, its base, config discovery or the report format are refused by name.
 
 ```yaml
 cases: ["llmlint-tests/**/*.yaml"]   # case-file globs, relative to this file
-llmlint: { bin: llmlint, args: [] }
-judge: { oneharness_bin: oneharness, harness: claude-code, model: null, timeout_secs: 300 }
+llmlint: { bin: null, args: [] }   # null: llmlint on PATH, else beside llmlint-test
+judge: { oneharness_bin: null, harness: claude-code, model: null, timeout_secs: 300 }
 max_parallel: 4
 instructions: { names: [AGENTS.md, CLAUDE.md], map: {}, ignore: [] }
 acknowledge: []

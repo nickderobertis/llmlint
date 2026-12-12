@@ -11,7 +11,8 @@
 //   gate       `just check` has a project to run
 //   portable   `just check-portable` has a project to run (cross, macOS lane)
 //   install    the llmlint package is affected: the end-user install jobs
-//   packaging  release-packaging is affected: the macOS lane's native packaging
+//   packaging  a project with a `packaging` target is affected (release-packaging,
+//              llmlint-test-packaging): the macOS lane's native packaging
 //   live       the live project is affected: the macOS lane's live tier
 //   deny       the `supply-chain` projects to audit, space-separated: each Cargo
 //              workspace whose owner or any member project is affected
@@ -113,7 +114,7 @@ export function route(cwd, tier, base) {
     gate: String(selected.length > 0),
     portable: String(portable),
     install: String(has('llmlint')),
-    packaging: String(has('release-packaging')),
+    packaging: String(selected.some((p) => nodes[p].data.targets.packaging)),
     live: String(has('live')),
     deny: deny.join(' '),
   };

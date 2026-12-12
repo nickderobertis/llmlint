@@ -29,7 +29,7 @@ pub fn run<S: AsRef<OsStr>>(
     program: &str,
     args: &[S],
     cwd: &Path,
-    env: &[(&str, &str)],
+    env: &[(&str, &OsStr)],
 ) -> Result<Output> {
     let mut command = Command::new(program);
     command

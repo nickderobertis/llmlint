@@ -85,6 +85,7 @@ bootstrap:
     bash tools/coverage/shcov.sh install
     bash pool-maintenance/install-pruner.sh
     bash tests/real-oneharness/install-oneharness.sh llmlint-test-oneharness-version >/dev/null
+    bash .github/scripts/install-release-plz.sh >/dev/null || [ $? -eq 3 ]
 
 # Remove superseded cargo builds older than 2 days from every target dir, keeping
 # each unit's newest build and every build from the last 2 days: the pass
@@ -137,16 +138,19 @@ budgets *flags:
 # (LLMLINT_COVERAGE=off). Coverage, shfmt, shellcheck (LLMLINT_SHELL_TOOLS=off)
 # and actionlint are platform-independent and run in `check` on Linux, and so do
 # coverage-driver's tests, which drive the instrumented toolchain (cargo-llvm-cov),
-# and shell-tools' tests, which drive the pinned shfmt and shellcheck and the
-# Unix tool installer: the cross jobs install none of them. Same tier flag as `check`.
+# shell-tools' tests, which drive the pinned shfmt and shellcheck and the Unix
+# tool installer, and release-plz's journeys, which drive the pinned release-plz
+# that release-plz.yml runs only on Linux (Windows has no pinned build, so
+# there they compile to no test at all): the cross jobs install none of them.
+# Same tier flag as `check`.
 [positional-arguments]
 check-portable *flags:
     @tier="$(bash scripts/nx-tier.sh "$@")"; \
     export LLMLINT_COVERAGE=off LLMLINT_SHELL_TOOLS=off; \
     if [ "$tier" = all ]; then \
-      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools; \
+      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools,release-plz; \
     else \
-      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools; \
+      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools,release-plz; \
     fi
     @echo "check-portable: ok"
 # llmlint: ignore-end[diagnostics_error_or_absent]
@@ -251,13 +255,22 @@ test-release-targets:
 test-fingerprint-version:
     @bash scripts/nx run fingerprint-version:version-proof
 
-# The native release-packaging journeys (the release-packaging project's
-# `packaging`): the release builder run for the host target with the real
-# compiler, maturin and pip, and, on an Apple Silicon Mac, release.yml's `darwin`
-# job (`scripts/release-darwin.sh`, staging, upload). Outside the gate tiers;
-# CI's `macos` lane runs it. Needs the pyproject.toml build backend installed.
-test-packaging:
-    @bash scripts/nx run release-packaging:packaging
+# The native release-packaging journeys, each project's `packaging` target:
+# release-packaging (llmlint's release builder run for the host target with the
+# real compiler, maturin and pip, and, on an Apple Silicon Mac, release.yml's
+# `darwin` job) and llmlint-test-packaging (llmlint-test's archive and wheel
+# built, installed and run). Tiered like `check`: the affected ones from
+# NX_BASE (else the merge base with origin/main), or every one with `--all`.
+# Outside the gate tiers; CI's `macos` lane runs it. Needs the pyproject.toml
+# build backend (maturin) installed.
+[positional-arguments]
+test-packaging *flags:
+    @tier="$(bash scripts/nx-tier.sh "$@")"; \
+    if [ "$tier" = all ]; then \
+      bash scripts/nx run-many --all -t packaging; \
+    else \
+      bash scripts/nx affected --base="$tier" -t packaging; \
+    fi
 
 # The real-oneharness tier: `tests/real-oneharness/`'s `#[ignore]`-d tests, which
 # feed the `--config` list llmlint forwards to the released oneharness's own

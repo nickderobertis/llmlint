@@ -1,5 +1,5 @@
 #!/bin/sh
-# llmlint installer.
+# llmlint installer, for llmlint and for llmlint-test.
 #
 # Detect the host platform, download the matching prebuilt binary, verify it
 # against a trust root independent of where it was downloaded, and install it
@@ -11,14 +11,24 @@
 # Pin a version or choose where it lands (flags win over the env vars):
 #   curl -fsSL .../install.sh | sh -s -- --version v0.1.0 --to ~/.local/bin
 #
+# Install llmlint-test, the rule-testing tool released from this repository
+# under its own `llmlint-test-v*` tags, instead:
+#   curl -fsSL .../install.sh | sh -s -- --package llmlint-test
+# Its releases are never the repository's latest, so the newest one is the
+# highest `llmlint-test-vX.Y.Z` tag `git ls-remote` lists; without git, pass
+# the release with --version llmlint-test-vX.Y.Z.
+#
 # Behind a release-proxy mirror (a network that can reach a mirror but not
 # github.com), point the archive download at it:
 #   LLMLINT_RELEASE_BASE_URL=https://mirror.example/llmlint sh install.sh
 # The archive comes from the mirror, but its integrity is still checked against
 # a trust root that the mirror does not control (see "Verification" below).
 #
-# Equivalent environment variables: LLMLINT_VERSION, LLMLINT_INSTALL_DIR,
-# LLMLINT_RELEASE_BASE_URL, LLMLINT_CHECKSUM_BASE_URL.
+# Equivalent environment variables: LLMLINT_PACKAGE, LLMLINT_VERSION,
+# LLMLINT_INSTALL_DIR, LLMLINT_RELEASE_BASE_URL, LLMLINT_CHECKSUM_BASE_URL;
+# LLMLINT_API_URL replaces the GitHub API's repository URL llmlint's latest
+# release is resolved from, and LLMLINT_GIT_URL the repository whose tags
+# llmlint-test's newest release is found among.
 # Set GITHUB_TOKEN to lift the GitHub API rate limit when resolving "latest".
 #
 # Covers Linux (x86_64, arm64), Apple Silicon macOS (arm64) and Windows x86_64
@@ -56,9 +66,6 @@
 set -eu
 
 REPO="nickderobertis/llmlint"
-BIN="llmlint"
-# Overridden to `llmlint.exe` on Windows targets by detect_target.
-BIN_FILE="$BIN"
 
 # Canonical release host. The archive may be fetched from a mirror (see
 # LLMLINT_RELEASE_BASE_URL), but checksums default to this host so the integrity
@@ -67,10 +74,9 @@ CANONICAL_BASE_URL="https://github.com/$REPO/releases/download"
 
 # Expected keyless identity of the release workflow that signs the archives.
 # A valid Sigstore bundle must carry this OIDC issuer and a signing-certificate
-# identity for this repo's release workflow, so a mirror cannot substitute its
-# own signed artifact.
+# identity for the package's release workflow (see select_package), so a
+# mirror cannot substitute its own signed artifact.
 OIDC_ISSUER="https://token.actions.githubusercontent.com"
-PROVENANCE_IDENTITY_RE="^https://github.com/${REPO}/\\.github/workflows/release\\.yml@"
 # actions/attest-build-provenance emits SLSA provenance v1; constrain cosign to
 # that predicate so it can't match some other attestation over the same digest.
 PROVENANCE_TYPE="https://slsa.dev/provenance/v1"
@@ -84,20 +90,79 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 usage() {
   cat >&2 <<EOF
-Install the prebuilt llmlint binary.
+Install the prebuilt llmlint (or llmlint-test) binary.
 
-Usage: install.sh [--version <tag>] [--to <dir>] [--base-url <url>]
+Usage: install.sh [--package <name>] [--version <tag>] [--to <dir>] [--base-url <url>]
 
-  --version <tag>   Release tag to install, e.g. v0.1.0 (default: latest).
+  --package <name>  llmlint (default) or llmlint-test.
+  --version <tag>   Release tag to install, e.g. v0.1.0 or llmlint-test-v0.1.0
+                    (default: the package's newest release).
   --to <dir>        Install directory (default: ~/.local/bin).
   --base-url <url>  Download the archive from this mirror instead of GitHub.
                     Integrity is still checked against a root the mirror does
                     not control (Sigstore attestation, or canonical checksum).
   -h, --help        Show this help.
 
-Environment: LLMLINT_VERSION, LLMLINT_INSTALL_DIR, LLMLINT_RELEASE_BASE_URL,
-LLMLINT_CHECKSUM_BASE_URL, GITHUB_TOKEN.
+Environment: LLMLINT_PACKAGE, LLMLINT_VERSION, LLMLINT_INSTALL_DIR,
+LLMLINT_RELEASE_BASE_URL, LLMLINT_CHECKSUM_BASE_URL, LLMLINT_API_URL,
+LLMLINT_GIT_URL, GITHUB_TOKEN.
 EOF
+}
+
+# The binary, tag prefix, asset-name prefix and signing workflow of the
+# package to install. The tag prefixes are release-plz's git_tag_name for each
+# package, and the workflows the ones that attest its archives;
+# tests/release-targets' asset_names.rs holds them to those.
+select_package() {
+  case "$1" in
+    llmlint)
+      BIN="llmlint"
+      TAG_PREFIX="v"
+      ASSET_PREFIX="llmlint-"
+      PROVENANCE_IDENTITY_RE="^https://github.com/${REPO}/\\.github/workflows/release\\.yml@"
+      NEXT_STEP="run 'llmlint doctor' to confirm oneharness is reachable."
+      ;;
+    llmlint-test)
+      BIN="llmlint-test"
+      TAG_PREFIX="llmlint-test-v"
+      # Its tag already names it: llmlint-test-v0.1.0-<target>.tar.gz.
+      ASSET_PREFIX=""
+      PROVENANCE_IDENTITY_RE="^https://github.com/${REPO}/\\.github/workflows/release-llmlint-test\\.yml@"
+      NEXT_STEP="llmlint-test runs llmlint and oneharness: install them with 'pip install llmlint-cli'."
+      ;;
+    *) err "unknown package: $1 (llmlint or llmlint-test)" ;;
+  esac
+  # Overridden to `<bin>.exe` on Windows targets by detect_target.
+  BIN_FILE="$BIN"
+}
+
+# Refuse a tag that is not the package's own ${TAG_PREFIX}X.Y.Z[-pre][+build],
+# each number at most 9 digits, wherever it came from (--version,
+# LLMLINT_VERSION, the API's answer): the tag is a directory of every download
+# URL and part of each temporary file name, so nothing else — no `/`, no `..`
+# — may reach them. Plain shell, so it needs no tool beyond the shell.
+check_tag() {
+  _v="${1#"$TAG_PREFIX"}"
+  _core="${_v%%[-+]*}"
+  _ok="yes"
+  case "$1" in "$TAG_PREFIX"?*) ;; *) _ok="" ;; esac
+  case "$_v" in *[!0-9A-Za-z.+-]*) _ok="" ;; esac
+  case "$_core" in *.*.*.*) _ok="" ;; *.*.*) ;; *) _ok="" ;; esac
+  _x="${_core%%.*}" _z="${_core##*.}"
+  _y="${_core#*.}" && _y="${_y%.*}"
+  for _num in "$_x" "$_y" "$_z"; do
+    case "$_num" in "" | *[!0-9]* | 0?* | ??????????*) _ok="" ;; esac
+  done
+  # Then an optional -<prerelease>, then an optional +<build>: each one or
+  # more dot-separated identifiers of [0-9A-Za-z-], none empty.
+  _rest="${_v#"$_core"}"
+  _pre="${_rest%%+*}"
+  _build="${_rest#"$_pre"}"
+  for _ids in "$_pre" "$_build"; do
+    [ -n "$_ids" ] || continue
+    case "${_ids#?}" in "" | .* | *. | *..* | *[!0-9A-Za-z.-]*) _ok="" ;; esac
+  done
+  [ -n "$_ok" ] || err "'$1' is not a $BIN release tag; pass the release with --version ${TAG_PREFIX}X.Y.Z (each number at most 9 digits)"
 }
 
 # Map `uname` output to a published Rust target triple, archive extension, and
@@ -185,7 +250,7 @@ download() {
 
 # Resolve the latest release tag by reading "tag_name" from the GitHub API.
 latest_tag() {
-  _body="$(api_get "https://api.github.com/repos/$REPO/releases/latest")" \
+  _body="$(api_get "$API_URL/releases/latest")" \
     || err "could not query the latest release (set GITHUB_TOKEN if rate-limited)"
   _tag="$(
     sed -n -E '/"tag_name"/{s/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/p;q;}' <<EOF
@@ -194,6 +259,55 @@ EOF
   )" || err "could not read the latest release tag from the GitHub API's answer; pass the release with --version <tag>"
   [ -n "$_tag" ] || err "could not parse the latest release tag from the GitHub API; pass the release with --version <tag>"
   printf '%s\n' "$_tag"
+}
+
+# The newest release of a package whose releases are not the repository's
+# latest: the highest ${TAG_PREFIX}X.Y.Z tag in the repository, as
+# `git ls-remote` lists them (one answer, no pages, no JSON). Every line must
+# be `<sha>TAB refs/tags/${TAG_PREFIX}<semver>`, or the whole listing is
+# refused rather than read in part; prereleases are valid and passed over.
+# Each version component is at most 9 digits, so the integer comparisons
+# below always stay in range: a longer one refuses the listing too.
+newest_tag() {
+  have git || err "need git to find the newest $BIN release: install git (https://git-scm.com/downloads, or your package manager), or pass the release with --version ${TAG_PREFIX}X.Y.Z"
+  _refs="$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$GIT_URL" "refs/tags/${TAG_PREFIX}*")" \
+    || err "could not list the tags of $GIT_URL (above); pass the release with --version ${TAG_PREFIX}X.Y.Z"
+  _none="$GIT_URL has no ${TAG_PREFIX}X.Y.Z release tag; pass the release with --version ${TAG_PREFIX}X.Y.Z"
+  [ -n "$_refs" ] || err "$_none"
+  # TAG_PREFIX holds no ERE metacharacter, so it matches itself.
+  _n='(0|[1-9][0-9]{0,8})'
+  _id='[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*'
+  _line="^[0-9a-f]{40}$(printf '\t')refs/tags/${TAG_PREFIX}${_n}\.${_n}\.${_n}(-${_id})?(\+${_id})?\$"
+  _bad="" _st=0
+  _bad="$(
+    grep -Ev "$_line" <<EOF
+$_refs
+EOF
+  )" || _st=$?
+  case "$_st" in
+    0) err "git ls-remote listed a line that is not '<sha>TAB refs/tags/${TAG_PREFIX}<semver>' (each number at most 9 digits): ${_bad%%
+*}; pass the release with --version ${TAG_PREFIX}X.Y.Z" ;;
+    1) ;;
+    *) err "grep could not check the tags git ls-remote listed (above); pass the release with --version ${TAG_PREFIX}X.Y.Z" ;;
+  esac
+  _best=""
+  while IFS= read -r _ref; do
+    [ -n "$_ref" ] || continue
+    _tag="${_ref#*refs/tags/}"
+    _v="${_tag#"$TAG_PREFIX"}"
+    case "$_v" in *[-+]*) continue ;; esac
+    _x="${_v%%.*}" _z="${_v##*.}"
+    _y="${_v#*.}" && _y="${_y%.*}"
+    if [ -z "$_best" ] || [ "$_x" -gt "$_bx" ] \
+      || { [ "$_x" -eq "$_bx" ] && { [ "$_y" -gt "$_by" ] \
+        || { [ "$_y" -eq "$_by" ] && [ "$_z" -gt "$_bz" ]; }; }; }; then
+      _best="$_tag" _bx="$_x" _by="$_y" _bz="$_z"
+    fi
+  done <<EOF
+$_refs
+EOF
+  [ -n "$_best" ] || err "$_none"
+  printf '%s\n' "$_best"
 }
 
 # Print the SHA-256 of a file using whichever tool is available. Aborts when
@@ -335,6 +449,7 @@ extract() {
 }
 
 main() {
+  package="${LLMLINT_PACKAGE:-llmlint}"
   version="${LLMLINT_VERSION:-}"
   bindir="${LLMLINT_INSTALL_DIR:-}"
   release_base="${LLMLINT_RELEASE_BASE_URL:-}"
@@ -342,6 +457,14 @@ main() {
 
   while [ $# -gt 0 ]; do
     case "$1" in
+      --package)
+        package="${2:?--package needs a value}"
+        shift 2
+        ;;
+      --package=*)
+        package="${1#*=}"
+        shift
+        ;;
       --version)
         version="${2:?--version needs a value}"
         shift 2
@@ -375,6 +498,10 @@ main() {
   done
 
   [ -n "$bindir" ] || bindir="${HOME}/.local/bin"
+  select_package "$package"
+  API_URL="${LLMLINT_API_URL:-https://api.github.com/repos/$REPO}"
+  API_URL="${API_URL%/}"
+  GIT_URL="${LLMLINT_GIT_URL:-https://github.com/$REPO.git}"
 
   # Archive comes from the mirror when set, else canonical GitHub. Checksums
   # default to canonical GitHub so the integrity root is independent of the
@@ -394,19 +521,22 @@ main() {
 
   detect_target
 
+  # llmlint: ignore-block[tool_output_is_signal] llmlint's established installer output, on main before this change and asserted by scripts/tests/tooling.rs: its resolve, download, checksum and PATH lines are what copies already in use print; this change adds no progress line (the llmlint-test next step shares the one result line), and quieting success for both packages is a tracked follow-up
   if [ -z "$version" ]; then
     say "resolving latest release..."
-    version="$(latest_tag)"
+    if [ "$BIN" = "llmlint" ]; then version="$(latest_tag)"; else version="$(newest_tag)"; fi
   fi
+  check_tag "$version"
 
-  # These names are release.yml's; tests/release-targets/asset_names.rs holds
-  # the two equal for every released target.
-  archive="${BIN}-${version}-${TARGET}.${EXT}"
+  # These names are release.yml's (and release-llmlint-test.yml's);
+  # tests/release-targets/asset_names.rs holds them equal for every released
+  # target.
+  archive="${ASSET_PREFIX}${version}-${TARGET}.${EXT}"
   # The release action names the checksum asset by replacing the archive
   # extension with `.sha256` (not appending), e.g. llmlint-v0.1.0-<t>.sha256.
-  sumfile="${BIN}-${version}-${TARGET}.sha256"
+  sumfile="${ASSET_PREFIX}${version}-${TARGET}.sha256"
   # The release workflow publishes the Sigstore bundle beside the archive.
-  bundlefile="${BIN}-${version}-${TARGET}.sigstore.json"
+  bundlefile="${ASSET_PREFIX}${version}-${TARGET}.sigstore.json"
   archive_url="${archive_base}/${version}/${archive}"
   bundle_url="${archive_base}/${version}/${bundlefile}"
   sum_url="${checksum_base}/${version}/${sumfile}"
@@ -456,7 +586,7 @@ main() {
     { cp "$src" "$dest" && chmod 0755 "$dest"; } || err "could not install to $dest; choose a writable directory with --to <dir>"
   fi
 
-  say "installed ${BIN} ${version} to ${dest}"
+  say "installed ${BIN} ${version} to ${dest}; ${NEXT_STEP}"
 
   case ":${PATH}:" in
     *":${bindir}:"*) ;;
@@ -466,8 +596,7 @@ main() {
       say "  export PATH=\"${bindir}:\$PATH\""
       ;;
   esac
-
-  say "run '${BIN} doctor' to confirm oneharness is reachable."
+  # llmlint: ignore-end[tool_output_is_signal]
 }
 
 main "$@"

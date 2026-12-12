@@ -7,7 +7,8 @@
 # multi-file floor) or `oneharness-cli-report-version` (the release whose config
 # report the mock reproduces) — or `llmlint-test-oneharness-version`, read from
 # `llmlint-test/oneharness-version` (the release llmlint-test's judge reader is
-# reconciled with; `just bootstrap` installs it). Idempotent: an existing install at the pin is
+# reconciled with; `just bootstrap` installs it, and keeps its wheel in the
+# venv's wheelhouse/ for llmlint-test's packaging journey). Idempotent: an existing install at the pin is
 # reused. Needs network (PyPI) the first time.
 set -euo pipefail
 
@@ -111,6 +112,20 @@ if ! bin="$(find_bin)" || ! "$bin" --version 2>/dev/null | grep -qF "oneharness 
   if ! bin="$(find_bin)"; then
     echo "install-oneharness: oneharness-cli==$version installed no oneharness binary in $venv" >&2
     echo "                    Check that PyPI has a wheel for this platform, then delete $venv and re-run just test-oneharness." >&2
+    exit 1
+  fi
+fi
+# llmlint-test's packaging journey installs this release's wheel with
+# `pip install --no-index`: it runs in the affected tier, where no suite
+# reaches PyPI, so this pin keeps the wheel beside its install, fetched once.
+if [ "$pin" = llmlint-test-oneharness-version ] \
+  && ! compgen -G "$venv/wheelhouse/oneharness_cli-$version-*.whl" >/dev/null; then
+  pip_py="$venv/bin/python"
+  [ -x "$pip_py" ] || pip_py="$venv/Scripts/python.exe"
+  if ! "$pip_py" -m pip download --quiet --disable-pip-version-check --only-binary :all: \
+    --dest "$venv/wheelhouse" "oneharness-cli==$version" >&2; then
+    echo "install-oneharness: pip could not download the oneharness-cli==$version wheel from PyPI into $venv/wheelhouse" >&2
+    echo "                    Check network access to pypi.org, then re-run just bootstrap." >&2
     exit 1
   fi
 fi

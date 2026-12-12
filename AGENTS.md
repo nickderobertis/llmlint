@@ -70,13 +70,17 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
 - `release-targets`, `release-packaging`, `real-oneharness` (`type:external`) —
   the release declaration (offline `test`, `network`), native packaging, and the
   PyPI-installed oneharness suite.
+- `release-plz` (`type:external`, `tests/release-plz/`) — the pinned release-plz
+  run over each package's release configuration; its inputs are only the release
+  files it reads, so no source or other workflow edit runs it.
 - `live` (`type:live`) — the paid live tier, plus its offline input checks.
 - `win-color` (`type:e2e`) — the Windows console rendering check.
 - `screenshots` (`type:capture`), `bench` (`type:bench`) — informational.
-- `llmlint-test` (`type:app`, `llmlint-test/`), `llmlint-test-e2e` (`type:e2e`)
-  and `llmlint-test-live` (`type:live`) — the rule-testing package, its binary
-  journeys (which drive the built llmlint and mock harness), and its paid tier
-  (`live`, reached by no gate tier) with an offline `test`.
+- `llmlint-test` (`type:app`, `llmlint-test/`), `llmlint-test-e2e` (`type:e2e`),
+  `llmlint-test-live` (`type:live`) and `llmlint-test-packaging`
+  (`type:external`) — the rule-testing package, its binary journeys (which
+  drive the built llmlint and mock harness), its paid tier (`live`, reached by
+  no gate tier) with an offline `test`, and its native packaging journey.
 - `repo-tooling` (`type:tooling`, `scripts/`), `ci-workflows` (`type:tooling`,
   `.github/`), `github-workflows` (`type:tooling`, `.github/tooling/`: the
   routing proofs), `shell-tools` (`type:tooling`, `tools/shell/`).
@@ -113,8 +117,9 @@ Deliberate decisions and deviations (so they aren't re-litigated):
   never enter the published crate's resolution, lockfile or wheel, and a change
   to them selects only its three projects. It shares the toolchain and
   `target/`. It has its own `llmlint-test/release-plz.toml` (release-plz
-  rejects overrides for packages outside the workspace it reads), with nothing
-  released and the PR branch prefix `llmlint-test-release-`, because CI reads
+  rejects overrides for packages outside the workspace it reads), releasing
+  it under its own `llmlint-test-v*` tags through `release-llmlint-test.yml`,
+  with the PR branch prefix `llmlint-test-release-`, because CI reads
   `release-plz-` as llmlint's own release PR.
 - **The root crate stays a root package, not a virtual manifest**: consumers fetch
   `assets/config_lint.yml` and `assets/llmlint.schema.json` from `main` by path,

@@ -91,5 +91,9 @@ name = "llmlint-ci-workflows"
 release = false
 
 [[package]]
+name = "llmlint-release-plz"
+release = false
+
+[[package]]
 name = "llmlint-bench"
 release = false

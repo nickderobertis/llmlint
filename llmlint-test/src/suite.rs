@@ -12,9 +12,11 @@ use onevcs::history::{Commit, Snapshot};
 
 use crate::carry::{self, CarrySet};
 use crate::cases::{self, Ask, Case, Loaded};
+use crate::error::Program;
 use crate::error::{Error, Result};
 use crate::judge;
 use crate::llmlint::{LintOutcome, LintReport, Llmlint, ReportWarning, RuleResult, Today};
+use crate::locate::{self, Located};
 use crate::names::{self, CaseName, CommitId, ExpectationId, Glob, NonBlank, WarningKey};
 use crate::place::{self, Plan, ResolvedInstructions};
 use crate::repo::Repo;
@@ -130,6 +132,9 @@ struct Shared<'a> {
     ctx: &'a Context,
     repo: Repo,
     llmlint: Llmlint,
+    /// The judge's oneharness, located when a selected case asks for a
+    /// rationale.
+    oneharness: Option<Located>,
     today: Today,
     carry: CarrySet,
     mode: Mode,
@@ -148,7 +153,7 @@ pub fn run_suite(
         cases::discover(&ctx.cases_root, &ctx.settings.cases)?,
         filters,
     )?;
-    let llmlint = Llmlint::probe(&ctx.settings.llmlint.bin, &repo.root)?;
+    let (llmlint, oneharness) = locate_programs(ctx, &loaded, &repo.root)?;
     let today = llmlint.today(&repo.root)?;
     let carry = carry::resolve(&repo.root, &ctx.settings.instructions.names, &today)?;
     prefetch_history(&repo, &loaded, ctx.settings.max_parallel.get())?;
@@ -156,6 +161,7 @@ pub fn run_suite(
         ctx,
         repo,
         llmlint,
+        oneharness,
         today,
         carry,
         mode,
@@ -189,6 +195,40 @@ pub fn run_suite(
         setup_seconds,
         started.elapsed().as_secs_f64(),
     ))
+}
+
+/// Find and probe llmlint, and find the oneharness the judge runs when a
+/// selected case asks for a rationale: each the binary its setting names,
+/// else the first on PATH, else the one beside llmlint-test. A missing one
+/// stops the command, naming it and how to install it. llmlint runs
+/// oneharness itself, so a oneharness found only beside llmlint-test is put
+/// on the PATH llmlint runs with.
+fn locate_programs(
+    ctx: &Context,
+    loaded: &[Loaded],
+    root: &Path,
+) -> Result<(Llmlint, Option<Located>)> {
+    let bin = locate::locate(Program::Llmlint, ctx.settings.llmlint.bin.as_ref())?;
+    let oneharness = locate::locate(
+        Program::Oneharness,
+        ctx.settings.judge.oneharness_bin.as_ref(),
+    );
+    let asks_rationale = loaded.iter().any(|l| {
+        l.case
+            .expect
+            .iter()
+            .any(|e| matches!(e.ask, Ask::Rationale(_)))
+    });
+    let path = match oneharness.as_ref().ok().and_then(Located::beside_dir) {
+        Some(dir) => Some(locate::path_with(std::env::var_os("PATH").as_deref(), dir)?),
+        None => None,
+    };
+    let oneharness = if asks_rationale {
+        Some(oneharness?)
+    } else {
+        oneharness.ok()
+    };
+    Ok((Llmlint::probe(&bin.program, path, root)?, oneharness))
 }
 
 /// Read, in parallel, the changes of every first-parent commit any case
@@ -546,7 +586,11 @@ fn decide(
     }
     if !items.is_empty() {
         let asked: Vec<judge::Item> = items.iter().map(|(_, item)| item.clone()).collect();
-        match judge::decide(&shared.ctx.settings.judge, tree, &asked)? {
+        let bin = shared
+            .oneharness
+            .as_ref()
+            .expect("a case asking for a rationale located oneharness");
+        match judge::decide(&shared.ctx.settings.judge, &bin.program, tree, &asked)? {
             Ok(answers) => {
                 for (index, item) in &items {
                     let answer = &answers[&item.id];

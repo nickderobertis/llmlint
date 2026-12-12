@@ -84,6 +84,10 @@ retrigger release.yml); the workflow no-ops until the secret exists.
   `skip-existing`, so a re-run skips the wheels PyPI already holds. Version and
   metadata stay single-sourced from `Cargo.toml`; release-plz is the only version
   driver.
+- **llmlint-test** releases apart from llmlint, from the same repository: its
+  own release-plz run, tags and workflow, never touching llmlint's. It has no
+  sweep verdict: its release PR runs the affected tier, as nothing of
+  llmlint's ships with it.
 - **Signing**: each archive's Sigstore bundle ships as a release asset, not only
   through GitHub's attestation API, because that is what lets `install.sh` verify
   a mirror's archive offline against a root the mirror does not control.

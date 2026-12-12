@@ -6,6 +6,7 @@
 //! version number, so a workspace-built llmlint passes before its release.
 
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
@@ -70,13 +71,24 @@ impl TryFrom<String> for Referrer {
     }
 }
 
+/// The first llmlint release with everything llmlint-test reads from it
+/// (`lint --unknown-rule-ignores` and the report's `warnings` array, `config
+/// --sources`, `fingerprint --format json`). Support is still detected by
+/// capability (a workspace-built llmlint passes before its release); this is
+/// the floor stated to users, and the one place it is stated: the
+/// `llmlint-test-cli` wheel's `llmlint-cli` dependency is held to it by a test.
+pub const MIN_LLMLINT: &str = "0.4.15";
+
 /// The llmlint the settings name, probed for what llmlint-test reads.
 #[derive(Debug, Clone)]
 pub struct Llmlint {
-    /// The binary as configured.
+    /// The binary, as configured or as found.
     pub bin: NonBlank,
     /// What `llmlint --version` printed.
     pub version: LlmlintVersion,
+    /// PATH for every llmlint run, when llmlint-test found oneharness beside
+    /// itself, where llmlint looking on PATH would not.
+    path: Option<OsString>,
 }
 
 /// One entry of `llmlint config --sources`'s `local_files`.
@@ -259,6 +271,16 @@ impl RuleResult {
     }
 }
 
+fn run<S: AsRef<OsStr>>(
+    bin: &str,
+    args: &[S],
+    cwd: &Path,
+    env: &[(&'static str, OsString)],
+) -> Result<process::Output> {
+    let env: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
+    process::run(Program::Llmlint, bin, args, cwd, &env)
+}
+
 fn command_line(args: &[&str]) -> String {
     args.join(" ")
 }
@@ -266,13 +288,18 @@ fn command_line(args: &[&str]) -> String {
 impl Llmlint {
     /// Probe the llmlint `bin` names, from `cwd`: its version, and that `lint`
     /// has `--unknown-rule-ignores`.
-    pub fn probe(bin: &NonBlank, cwd: &Path) -> Result<Llmlint> {
+    ///
+    /// `path`, when set, is the PATH every llmlint run gets.
+    pub fn probe(bin: &NonBlank, path: Option<OsString>, cwd: &Path) -> Result<Llmlint> {
         let failed = |command: &str, reason: String| Error::Llmlint {
             command: command.to_string(),
             cwd: cwd.to_path_buf(),
             reason,
         };
-        let out = process::run(Program::Llmlint, bin, &["--version"], cwd, &[])?;
+        let env = |path: &Option<OsString>| -> Vec<(&'static str, OsString)> {
+            path.iter().map(|p| ("PATH", p.clone())).collect()
+        };
+        let out = run(bin, &["--version"], cwd, &env(&path))?;
         if out.code != Some(0) {
             return Err(failed("--version", out.stderr.trim().to_string()));
         }
@@ -281,8 +308,9 @@ impl Llmlint {
         let llmlint = Llmlint {
             bin: bin.clone(),
             version,
+            path,
         };
-        let help = process::run(Program::Llmlint, bin, &["lint", "--help"], cwd, &[])?;
+        let help = run(bin, &["lint", "--help"], cwd, &env(&llmlint.path))?;
         if help.code != Some(0) {
             return Err(failed("lint --help", help.stderr.trim().to_string()));
         }
@@ -294,6 +322,11 @@ impl Llmlint {
         Ok(llmlint)
     }
 
+    fn run<S: AsRef<OsStr>>(&self, args: &[S], cwd: &Path) -> Result<process::Output> {
+        let env: Vec<(&str, OsString)> = self.path.iter().map(|p| ("PATH", p.clone())).collect();
+        run(&self.bin, args, cwd, &env)
+    }
+
     fn too_old(&self, missing: &str) -> Error {
         Error::LlmlintTooOld {
             version: self.version.clone(),
@@ -303,7 +336,7 @@ impl Llmlint {
     }
 
     fn json(&self, args: &[&str], cwd: &Path) -> Result<std::result::Result<Value, String>> {
-        let out = process::run(Program::Llmlint, &self.bin, args, cwd, &[])?;
+        let out = self.run(args, cwd)?;
         if out.code != Some(0) {
             return Ok(Err(out.stderr.trim().to_string()));
         }
@@ -398,7 +431,7 @@ impl Llmlint {
         .map(|s| s.to_string())
         .collect();
         args.extend(extra.iter().cloned());
-        let out = process::run(Program::Llmlint, &self.bin, &args, snapshot, &[])?;
+        let out = self.run(&args, snapshot)?;
         let exited = out
             .code
             .map_or("by a signal".to_string(), |c| format!("with {c}"));
@@ -443,5 +476,34 @@ impl Llmlint {
             )));
         }
         Ok(Ok(report))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MIN_LLMLINT;
+
+    /// The `llmlint-test-cli` wheel depends on `llmlint-cli` at exactly the
+    /// floor [`MIN_LLMLINT`] states, so `pip install llmlint-test-cli` never
+    /// resolves an llmlint too old to run a suite.
+    #[test]
+    fn the_wheel_depends_on_llmlint_cli_at_the_stated_floor() {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("pyproject.toml");
+        let text = std::fs::read_to_string(&manifest).expect("read llmlint-test/pyproject.toml");
+        let dependencies = regex::Regex::new(r#"(?m)^dependencies = \[([^\]]*)\]"#)
+            .unwrap()
+            .captures(&text)
+            .expect("pyproject.toml declares its dependencies on one line")[1]
+            .to_string();
+        let requirements: Vec<&str> = dependencies
+            .split(',')
+            .map(|r| r.trim().trim_matches('"'))
+            .filter(|r| !r.is_empty())
+            .collect();
+        assert_eq!(
+            requirements,
+            [format!("llmlint-cli>={MIN_LLMLINT}")],
+            "llmlint-test/pyproject.toml's dependencies drifted from llmlint::MIN_LLMLINT"
+        );
     }
 }

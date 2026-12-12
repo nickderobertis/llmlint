@@ -23,6 +23,15 @@ name: Release-plz
 # baseline to compute the next version from; `--registry-manifest-path` points it
 # at a checkout of the last release tag as the baseline, restoring
 # conventional-commit versioning from git history.
+#
+# Two packages release from this repository, each its own Cargo workspace with
+# its own release-plz configuration: llmlint (release-plz.toml: tags `v*`,
+# release PR branches `release-plz-*`, titled `chore: release v…`) and
+# llmlint-test (llmlint-test/release-plz.toml: tags `llmlint-test-v*`, branches
+# `llmlint-test-release-*`, titled `chore(llmlint-test): release v…`). Every
+# step below runs once per package and reads only that package's tags, branch
+# prefix and release-commit title, so neither package's release can open,
+# close, merge or skip the other's.
 
 on:
   push:
@@ -82,6 +91,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
         run: release-plz release --git-token "$GITHUB_TOKEN"
 
+      - name: Tag and publish a merged llmlint-test version bump
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+        run: release-plz release --manifest-path llmlint-test/Cargo.toml --config llmlint-test/release-plz.toml --git-token "$GITHUB_TOKEN"
+
       # Compute the baseline AFTER `release` so it reflects the tag that step
       # just created. Computing it earlier made `release-pr` compare against the
       # *previous* tag, so the just-merged release commit always looked like new
@@ -100,6 +114,21 @@ jobs:
             echo "No release tag yet; the first release uses the current version."
           fi
 
+      # llmlint-test's own baseline, from its own tags only (llmlint's `v*`
+      # glob above cannot match an `llmlint-test-v*` tag, nor this one a `v*`).
+      - name: Use the latest llmlint-test release tag as its version baseline
+        id: test-baseline
+        run: |
+          tag="$(git tag --list 'llmlint-test-v*' --sort=-version:refname | head -n1)"
+          if [ -n "$tag" ]; then
+            git worktree add --detach "${RUNNER_TEMP}/llmlint-test-release-baseline" "$tag"
+            echo "arg=--registry-manifest-path ${RUNNER_TEMP}/llmlint-test-release-baseline/llmlint-test/Cargo.toml" >> "$GITHUB_OUTPUT"
+            echo "llmlint-test baseline: $tag"
+          else
+            echo "arg=" >> "$GITHUB_OUTPUT"
+            echo "No llmlint-test release tag yet; its first release uses the current version."
+          fi
+
       # Belt to the baseline fix: never open/merge a release PR on a push that is
       # itself a merged release commit. The `release` step above already tagged
       # and cut the release for it; the next release PR opens on the next real
@@ -109,6 +138,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
         run: release-plz release-pr ${{ steps.baseline.outputs.arg }} --git-token "$GITHUB_TOKEN"
+
+      # llmlint-test's release PR, guarded by its own release-commit title: an
+      # llmlint release commit still opens or updates it, and its own does not.
+      - name: Open or update llmlint-test's release PR
+        if: "${{ !startsWith(github.event.head_commit.message, 'chore(llmlint-test): release') }}"
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+        run: release-plz release-pr --manifest-path llmlint-test/Cargo.toml --config llmlint-test/release-plz.toml ${{ steps.test-baseline.outputs.arg }} --git-token "$GITHUB_TOKEN"
 
       - name: Auto-merge the release PR when the gate is green
         if: "${{ !startsWith(github.event.head_commit.message, 'chore: release') }}"
@@ -123,4 +160,19 @@ jobs:
               || echo "::warning::could not enable auto-merge on #$pr (already enabled, or already merging)"
           else
             echo "No open release PR to auto-merge."
+          fi
+
+      - name: Auto-merge llmlint-test's release PR when the gate is green
+        if: "${{ !startsWith(github.event.head_commit.message, 'chore(llmlint-test): release') }}"
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+        run: |
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,headRefName \
+                 --jq 'map(select(.headRefName | startswith("llmlint-test-release-"))) | .[0].number // empty')
+          if [ -n "$pr" ]; then
+            echo "Enabling auto-merge on llmlint-test release PR #$pr"
+            gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --auto --squash --delete-branch \
+              || echo "::warning::could not enable auto-merge on #$pr (already enabled, or already merging)"
+          else
+            echo "No open llmlint-test release PR to auto-merge."
           fi

@@ -75,6 +75,7 @@ members = [
     "tests/e2e",
     "tests/fingerprint-version",
     "tests/release-targets",
+    "tests/release-plz",
     "tests/release-packaging",
     "tests/real-oneharness",
     "tests/live",

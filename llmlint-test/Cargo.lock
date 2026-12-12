@@ -1020,6 +1020,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "llmlint-test-packaging"
+version = "0.0.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"

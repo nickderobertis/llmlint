@@ -12,19 +12,55 @@ import { root } from '../workflow-graph.mjs';
 const repo = fileURLToPath(root);
 const nx = (...args) => execFileSync('bash', ['scripts/nx', ...args], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
 const selects = (file) => JSON.parse(nx('show', 'projects', '--affected', `--files=${file}`, '--json')).sort();
-const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-live'];
+const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-live', 'llmlint-test-packaging'];
 
-test('a change only under llmlint-test/ selects exactly its three projects', () => {
-  for (const file of ['llmlint-test/src/lib.rs', 'llmlint-test/src/main.rs', 'llmlint-test/Cargo.toml', 'llmlint-test/Cargo.lock']) {
+test('a change only under llmlint-test/ selects exactly its own projects', () => {
+  for (const file of ['llmlint-test/src/lib.rs', 'llmlint-test/src/main.rs']) {
     assert.deepEqual(selects(file), TEST_PROJECTS, file);
+  }
+});
+
+// llmlint-test's release PR changes the first three of these files. They select its own
+// projects and the release proofs that read its release configuration (with
+// shell-coverage, which merges their shell records), never llmlint, its
+// suites or its packaging: the release PR of one package does not re-test the
+// other.
+const RELEASE_READERS = {
+  'llmlint-test/Cargo.toml': ['ci-workflows', 'release-plz', 'release-targets', 'shell-coverage'],
+  'llmlint-test/Cargo.lock': ['release-plz'],
+  'llmlint-test/CHANGELOG.md': ['ci-workflows', 'release-plz', 'shell-coverage'],
+  'llmlint-test/release-plz.toml': ['ci-workflows', 'release-plz', 'release-targets', 'shell-coverage'],
+  'llmlint-test/pyproject.toml': ['release-targets', 'shell-coverage'],
+};
+test("llmlint-test's release files select its projects and the release proofs that read them, nothing of llmlint", () => {
+  for (const [file, readers] of Object.entries(RELEASE_READERS)) {
+    const selected = selects(file);
+    assert.deepEqual(selected, [...TEST_PROJECTS, ...readers].sort(), file);
+    for (const p of ['llmlint', 'llmlint-e2e', 'release-packaging', 'coverage']) assert.ok(!selected.includes(p), `${file} selects ${p}`);
   }
 });
 
 test('a src change selects llmlint and its dependents, the llmlint-test e2e suite among them, but not llmlint-test', () => {
   assert.deepEqual(selects('src/main.rs'), [
-    'bench', 'ci-workflows', 'coverage', 'fingerprint-version', 'live', 'llmlint', 'llmlint-e2e', 'llmlint-mock-oneharness',
+    'bench', 'coverage', 'fingerprint-version', 'live', 'llmlint', 'llmlint-e2e', 'llmlint-mock-oneharness',
     'llmlint-test-e2e', 'real-oneharness', 'release-packaging', 'release-targets', 'repo-tooling', 'screenshots', 'shell-coverage', 'win-color',
   ]);
+});
+
+// The real release-plz journeys sit behind their own inputs: the release
+// configuration, manifests, changelogs and the pin they run. Source, script
+// and other workflow edits never run them, nor does the installer, whose
+// journeys are ci-workflows': the shell coverage gate never reaches them.
+test('the real release-plz journeys run only for the release files they read', () => {
+  for (const file of ['release-plz.toml', 'llmlint-test/release-plz.toml', 'Cargo.lock', 'CHANGELOG.md',
+    '.github/workflows/release-plz.yml', 'tests/release-plz/release_plz.rs']) {
+    assert.ok(selects(file).includes('release-plz'), `${file} selects release-plz`);
+  }
+  for (const file of ['src/main.rs', 'llmlint-test/src/lib.rs', 'scripts/install.sh', 'scripts/setup-lib.sh',
+    '.github/workflows/ci.yml', '.github/workflows/release.yml', '.github/scripts/ci-gate.sh', '.github/tests/release.rs', 'justfile',
+    '.github/scripts/install-release-plz.sh', 'tools/shell/shell.sh', 'tools/coverage/shcov.sh']) {
+    assert.ok(!selects(file).includes('release-plz'), `${file} selects release-plz`);
+  }
 });
 
 test('a docs change selects nothing, so neither llmlint-test project', () => {

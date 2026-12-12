@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""The one stand-in of the llmlint-test packaging journey: Claude Code's CLI,
+as oneharness's claude-code harness runs it (`claude -p ... --json-schema
+SCHEMA`), answering every turn with an instance of the schema it is given
+(booleans true, strings a fixed text, arrays empty, a `const` its value) as
+Claude Code's stream-json result event. No model, no network. Each call's
+arguments are appended to $FAKE_CLAUDE_LOG as a JSON line."""
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+with open(os.environ["FAKE_CLAUDE_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\n")
+
+
+def instance(schema):
+    if "const" in schema:
+        return schema["const"]
+    if "enum" in schema:
+        return schema["enum"][0]
+    kind = schema.get("type")
+    if isinstance(kind, list):
+        kind = next(k for k in kind if k != "null")
+    if kind == "object" or "properties" in schema:
+        return {k: instance(v) for k, v in schema.get("properties", {}).items()}
+    if kind == "array":
+        return []
+    if kind == "boolean":
+        return True
+    if kind in ("integer", "number"):
+        return 0
+    return "the stand-in model's text"
+
+
+if "--json-schema" not in args:
+    sys.exit(f"fake claude: no --json-schema in {args}")
+answer = instance(json.loads(args[args.index("--json-schema") + 1]))
+sys.stdin.read()
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
+                  "result": json.dumps(answer), "structured_output": answer}))

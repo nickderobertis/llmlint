@@ -1,0 +1,348 @@
+name: Release llmlint-test
+
+# Build, archive, checksum, sign and publish llmlint-test for a published
+# `llmlint-test-v*` GitHub Release: its archives for the targets llmlint ships,
+# the `llmlint-test-cli` wheels, and the `llmlint-test` crate. release-plz
+# (release-plz.yml, under llmlint-test/release-plz.toml) cuts that Release with
+# a PAT, so the `release: published` event fires here — and in release.yml,
+# whose jobs skip any tag but llmlint's `v*`. This workflow is the mirror image:
+# its one job with no `needs` (`guard`) skips any tag but `llmlint-test-v*`, and
+# every other job needs it. Kept apart from release.yml so llmlint's proven
+# release path cannot be broken by this package's.
+#
+# Its job layout follows release.yml's, job for job, with the same
+# self-activation: the crate publishes when CARGO_REGISTRY_TOKEN is set, the
+# wheels when the LLMLINT_TEST_PYPI_PUBLISH repository variable is `true`
+# (Trusted Publishing from this workflow file, no environment). Until then
+# everything builds and the archives are attached to the GitHub release, but
+# nothing reaches crates.io or PyPI. There is no sweep `verdict`: an
+# llmlint-test release PR runs the affected tier, which selects llmlint-test's
+# own suites, so its required checks already gated the released tree.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-llmlint-test-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The tag guard, and whether crates.io publishing is active (the token's
+  # presence, which a job `if:` cannot read).
+  guard:
+    if: startsWith(github.event.release.tag_name, 'llmlint-test-v')
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - id: check
+        env:
+          TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "CARGO_REGISTRY_TOKEN not set; skipping crates.io publish." >&2
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The archives for every target but Darwin, as release.yml's `upload` builds
+  # llmlint's. They wait for the Mac job, so a Darwin packaging failure leaves
+  # the release with nothing published for any platform.
+  upload:
+    name: upload (${{ matrix.target }})
+    needs: [guard, darwin]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            ext: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            ext: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            ext: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # `$tag` is the release tag, so the archive is llmlint-test-v<version>-<target>.
+      - name: Build, archive, checksum, and upload
+        uses: taiki-e/upload-rust-binary-action@v1
+        with:
+          bin: llmlint-test
+          manifest-path: llmlint-test/Cargo.toml
+          target: ${{ matrix.target }}
+          archive: $tag-$target
+          checksum: sha256
+          include: llmlint-test/README.md,LICENSE,llmlint-test/CHANGELOG.md
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.ext }}
+      # The bundle ships beside the archive so scripts/install.sh --package
+      # llmlint-test can verify a mirror's download offline.
+      - name: Publish attestation bundle to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bundle="${GITHUB_REF_NAME}-${{ matrix.target }}.sigstore.json"
+          cp "${{ steps.attest.outputs.bundle-path }}" "$bundle"
+          gh release upload "$GITHUB_REF_NAME" "$bundle" --clobber
+
+  # The Apple Silicon archive and wheel, built and run natively, from one binary.
+  darwin:
+    needs: guard
+    runs-on: macos-latest
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the declared packaging backend
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          import tomllib
+          with open("llmlint-test/pyproject.toml", "rb") as manifest:
+              requirements = tomllib.load(manifest)["build-system"]["requires"]
+          subprocess.run(["python3", "-m", "pip", "install", *requirements], check=True)
+          PY
+      - name: Build the Darwin archive and wheel
+        run: bash llmlint-test/release/package.sh dist aarch64-apple-darwin
+      - name: Attest the Darwin archive
+        id: attest
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.tar.gz
+      - name: Stage attestation bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" "dist/${GITHUB_REF_NAME}-aarch64-apple-darwin.sigstore.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: darwin-archives
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+            dist/*.sigstore.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-darwin
+          path: dist/*.whl
+
+  upload-darwin:
+    needs: darwin
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: darwin-archives
+          path: dist
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+
+  # scripts/install.sh itself, installing the just-published release with each
+  # verifier it prefers installed alone, so a drift between what this workflow
+  # signs and what the installer checks (flags, issuer, predicate, identity)
+  # reddens the release instead of dropping installs to the checksum root. The
+  # verifier commands live only in install.sh.
+  verify-attestation:
+    needs: [upload, upload-darwin]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        verifier: [cosign, sigstore]
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.verifier == 'cosign'
+        uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: v2.4.1
+      - if: matrix.verifier == 'sigstore'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: matrix.verifier == 'sigstore'
+        run: pip install sigstore==4.3.0
+      - name: Install the release through scripts/install.sh
+        shell: bash
+        env:
+          VERIFIER: ${{ matrix.verifier }}
+        run: |
+          to="$RUNNER_TEMP/bin"
+          said="$(sh scripts/install.sh --package llmlint-test --version "$GITHUB_REF_NAME" --to "$to" 2>&1)" \
+            || { printf '%s\n' "$said"; exit 1; }
+          printf '%s\n' "$said"
+          grep -qF "release workflow (${VERIFIER})." <<<"$said" \
+            || { echo "::error::install.sh installed $GITHUB_REF_NAME without $VERIFIER vouching for it"; exit 1; }
+          "$to/llmlint-test" --version
+
+  # crates.io: active when CARGO_REGISTRY_TOKEN is set (`guard`). Waits for the
+  # Mac job, never for `upload`, as release.yml's does. The step publishes
+  # only a version crates.io lacks, so a re-run succeeds.
+  publish-crate:
+    needs: [guard, darwin]
+    if: ${{ needs.guard.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Publish to crates.io
+        working-directory: llmlint-test
+        run: bash ../.github/scripts/publish-crate.sh
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  # The just-published crate, installed from crates.io on a stock toolchain as
+  # a user would, and run. A failure here is a broken release (the crate is
+  # already public), not a blocked publish.
+  verify-crate:
+    needs: [guard, publish-crate]
+    if: ${{ needs.guard.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Wait for the version to land on crates.io
+        run: |
+          ver="${GITHUB_REF_NAME#llmlint-test-v}"
+          index="https://index.crates.io/ll/ml/llmlint-test"
+          echo "Waiting for llmlint-test $ver in the crates.io index..."
+          for i in $(seq 1 30); do
+            if curl -fsSL "$index" 2>/dev/null | grep -q "\"vers\":\"$ver\""; then
+              echo "llmlint-test $ver is available in the index."
+              exit 0
+            fi
+            echo "  attempt $i: not indexed yet; sleeping 10s..."
+            sleep 10
+          done
+          echo "::error::llmlint-test $ver did not appear on crates.io within ~5 minutes"
+          exit 1
+      - name: Install from crates.io and smoke-test
+        run: |
+          ver="${GITHUB_REF_NAME#llmlint-test-v}"
+          cargo install llmlint-test --version "$ver" --locked --root "$RUNNER_TEMP/cargo-install"
+          export PATH="$RUNNER_TEMP/cargo-install/bin:$PATH"
+          installed="$(llmlint-test --version)"
+          echo "installed: $installed"
+          [ "$installed" = "llmlint-test $ver" ] || { echo "::error::installed version mismatch: '$installed', expected 'llmlint-test $ver'"; exit 1; }
+          llmlint-test --help >/dev/null
+          llmlint-test schema config >/dev/null
+          echo "crates.io install + smoke test passed for llmlint-test $ver"
+
+  # The llmlint-test-cli wheels for every target but Darwin, in manylinux
+  # containers on Linux, as release.yml's `build-wheels` builds llmlint's.
+  # Unconditioned, so a packaging break reddens a release before publishing
+  # is activated.
+  build-wheels:
+    name: build-wheels (${{ matrix.target }})
+    needs: guard
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          working-directory: llmlint-test
+          args: --release --locked --out dist
+          manylinux: auto
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.target }}
+          path: llmlint-test/dist
+
+  # PyPI: active when the LLMLINT_TEST_PYPI_PUBLISH repository variable is
+  # `true`. Trusted Publishing is keyless, so a variable, not a secret, gates
+  # it; the PyPI project's Trusted Publisher names this workflow file, with no
+  # environment.
+  publish-pypi:
+    needs: [build-wheels, darwin]
+    if: ${{ vars.LLMLINT_TEST_PYPI_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          skip-existing: true
+
+  # The just-published wheel, pip-installed and run: `pip install
+  # llmlint-test-cli` must bring llmlint and oneharness with it.
+  verify-pypi:
+    needs: publish-pypi
+    if: ${{ vars.LLMLINT_TEST_PYPI_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Wait for the version to land on PyPI
+        run: |
+          ver="${GITHUB_REF_NAME#llmlint-test-v}"
+          url="https://pypi.org/pypi/llmlint-test-cli/${ver}/json"
+          echo "Waiting for llmlint-test-cli $ver on PyPI..."
+          for i in $(seq 1 30); do
+            if curl -fsSL -o /dev/null "$url" 2>/dev/null; then
+              echo "llmlint-test-cli $ver is available on PyPI."
+              exit 0
+            fi
+            echo "  attempt $i: not indexed yet; sleeping 10s..."
+            sleep 10
+          done
+          echo "::error::llmlint-test-cli $ver did not appear on PyPI within ~5 minutes"
+          exit 1
+      - name: Install from PyPI and smoke-test
+        run: |
+          ver="${GITHUB_REF_NAME#llmlint-test-v}"
+          pip install "llmlint-test-cli==${ver}"
+          installed="$(llmlint-test --version)"
+          echo "installed: $installed"
+          [ "$installed" = "llmlint-test $ver" ] || { echo "::error::installed version mismatch: '$installed', expected 'llmlint-test $ver'"; exit 1; }
+          llmlint --version
+          oneharness --version
+          llmlint-test schema config >/dev/null
+          echo "PyPI install + smoke test passed for llmlint-test $ver"

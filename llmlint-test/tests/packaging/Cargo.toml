@@ -1,0 +1,19 @@
+# llmlint-test's native packaging journey: its release archive and wheel built
+# for the host with the real compiler and maturin
+# (llmlint-test/release/package.sh), installed into clean environments and run
+# against a real repository, with only the paid model stood in. It needs those
+# host tools, pip and minutes of release builds, so it is this project's
+# `packaging` target, never a gate tier. Test-only; never published.
+[package]
+name = "llmlint-test-packaging"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[test]]
+name = "packaging"
+path = "packaging.rs"
+
+[dev-dependencies]
+tempfile = "3"

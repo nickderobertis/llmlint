@@ -122,6 +122,11 @@ const reusable = source.call;
 // the Mac budgets measure — computed by the real router over this checkout.
 let fullRoute;
 const sweep = () => (fullRoute ??= { tier: { tier: 'all', base: '', head: '' }, route: route(fileURLToPath(root), 'all') });
+// A published release's payload names its tag; a scenario names it once, as `tag`.
+function releaseEvent(scenario) {
+  if (scenario.eventName !== 'release') return scenario.event;
+  return { ...scenario.event, release: { tag_name: scenario.tag, ...scenario.event?.release } };
+}
 export function graph(scenario, docs = workflows()) {
   const rows = [];
   function jobs(doc, workflow, prefix = '', inputs = {}, stack = []) {
@@ -136,7 +141,7 @@ export function graph(scenario, docs = workflows()) {
         if (names.some(n => !outcomes[n])) continue;
         progressed = true; pending.delete(id);
         const needs = Object.fromEntries(names.map(n => [n,outcomes[n]]));
-        const context = { github: { event_name: scenario.eventName, event: scenario.event, repository: 'nickderobertis/llmlint', ref: scenario.tag ? `refs/tags/${scenario.tag}` : 'refs/heads/main', ref_name: scenario.tag ?? 'main', sha: 'exact-head' }, needs, inputs, vars: { PYPI_PUBLISH: (scenario.publishPypi ?? scenario.publish) ? 'true' : 'false' }, matrix: {} };
+        const context = { github: { event_name: scenario.eventName, event: releaseEvent(scenario), repository: 'nickderobertis/llmlint', ref: scenario.tag ? `refs/tags/${scenario.tag}` : 'refs/heads/main', ref_name: scenario.tag ?? 'main', sha: 'exact-head' }, needs, inputs, vars: { PYPI_PUBLISH: (scenario.publishPypi ?? scenario.publish) ? 'true' : 'false', LLMLINT_TEST_PYPI_PUBLISH: (scenario.publishPypi ?? scenario.publish) ? 'true' : 'false' }, matrix: {} };
         const condition = job.if ?? 'success()';
         const enabled = !!expression(condition, context) && (/\b(always|success|failure|cancelled)\(/.test(condition) || expression('success()', context));
         const result = enabled ? scenario.conclusions?.[workflow]?.[id] ?? 'success' : 'skipped';
@@ -145,7 +150,7 @@ export function graph(scenario, docs = workflows()) {
         if (id === 'policy' && enabled) outputs = scenario.policyOutputs ?? policyOutputs(doc, scenario, scenario.cwd);
         if (id === 'guard' && enabled) {
           const step=job.steps.find(s => s.id === 'check');
-          const binding=workflow==='release.yml'?'${{ secrets.CARGO_REGISTRY_TOKEN }}':workflow==='release-plz.yml'?'${{ secrets.RELEASE_PLZ_TOKEN }}':null;
+          const binding=['release.yml','release-llmlint-test.yml'].includes(workflow)?'${{ secrets.CARGO_REGISTRY_TOKEN }}':workflow==='release-plz.yml'?'${{ secrets.RELEASE_PLZ_TOKEN }}':null;
           if(!binding || step?.env?.TOKEN !== binding) throw new Error('unsupported release guard secret binding');
           const present=workflow==='release-plz.yml'?(scenario.releaseAutomation??true):(scenario.publishCrate??scenario.publish);
           outputs=stepOutputs(step, { TOKEN: present ? 'fixture-secret' : '' }, root);

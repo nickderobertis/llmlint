@@ -1,7 +1,7 @@
 {
   "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "name": "llmlint-test-e2e",
-  "//": "llmlint-test's binary journeys: the freshly built llmlint-test, and the llmlint binary and mock-oneharness fixture it drives, run as subprocesses. Depends on exactly those three, so an edit to llmlint's sources selects it (the binary it runs changed) while an edit to llmlint-test selects it through its own package.",
+  "//": "llmlint-test's binary journeys: the freshly built llmlint-test, and the llmlint binary and mock-oneharness fixture it drives, run as subprocesses. Depends on exactly those three, so an edit to llmlint's sources selects it (the binary it runs changed) while an edit to llmlint-test selects it through its own package. It reads scripts/install.sh, whose llmlint-test install it drives.",
   "projectType": "application",
   "tags": [
     "type:e2e"
@@ -14,6 +14,7 @@
   "namedInputs": {
     "default": [
       "{projectRoot}/**/*",
+      "{workspaceRoot}/scripts/install.sh",
       "sharedGlobals",
       "rustToolchain"
     ]

@@ -18,6 +18,10 @@ path = "release_targets.rs"
 name = "asset_names"
 path = "asset_names.rs"
 
+[[test]]
+name = "package_refusals"
+path = "package_refusals.rs"
+
 [dev-dependencies]
 serde.workspace = true
 serde-saphyr.workspace = true

@@ -1,15 +1,11 @@
 {
   "$schema": "../node_modules/nx/schemas/project-schema.json",
   "name": "ci-workflows",
-  "//": "The GitHub Actions workflows and the CI-only script beside them (scripts/ci-gate.sh: tier routing and the release's sweep verdict), with their drift gates. Its own project so a workflow edit selects only what reads workflows, not the root crate's dependents. It depends on repo-tooling for the workflow lint script and on llmlint for the repo-root files its tests read (AGENTS.md, screencomp.toml).",
+  "//": "The GitHub Actions workflows and the CI-only script beside them (scripts/ci-gate.sh: tier routing and the release's sweep verdict), with their drift gates. Its own project so a workflow edit selects only what reads workflows, not the root crate's dependents. No implicitDependencies: the scripts and repo-root files it reads are named as its targets' inputs instead, so a source-only edit does not select it.",
   "projectType": "library",
   "tags": [
     "type:tooling",
     "coverage:shell"
-  ],
-  "implicitDependencies": [
-    "repo-tooling",
-    "llmlint"
   ],
   "namedInputs": {
     "default": [
@@ -70,6 +66,7 @@
       "inputs": [
         "default",
         "{workspaceRoot}/scripts/lint-workflows.sh",
+        "{workspaceRoot}/scripts/setup-lib.sh",
         "{workspaceRoot}/justfile",
         {
           "runtime": "actionlint --version"
@@ -91,9 +88,17 @@
         {
           "runtime": "jq --version"
         },
+        "{workspaceRoot}/release-plz.toml",
+        "{workspaceRoot}/Cargo.toml",
+        "{workspaceRoot}/CHANGELOG.md",
+        "{workspaceRoot}/scripts/install.sh",
+        "{workspaceRoot}/scripts/release-darwin.sh",
+        "{workspaceRoot}/llmlint-test/Cargo.toml",
+        "{workspaceRoot}/llmlint-test/release-plz.toml",
+        "{workspaceRoot}/llmlint-test/CHANGELOG.md",
         "shellCoverage"
       ],
-      "//": "The workflow drift gates and the CI routing and release-verdict journeys (.github/scripts/ci-gate.sh driven with synthetic events and a stand-in gh). Cached: its inputs are every file they read or run.",
+      "//": "The workflow drift gates and the CI routing and release-verdict journeys (.github/scripts/ci-gate.sh driven with synthetic events and a stand-in gh), and the two packages' release paths as the workflows and release configurations declare them (tests/release.rs). The release-plz installer's journeys are here (tests/install_release_plz.rs), measured by the shell gate; the pinned release-plz run for real is the release-plz project's (tests/release-plz/), so it runs only when what it reads changes. Cached: its inputs are every file they read or run.",
       "outputs": [
         "{workspaceRoot}/target/shcov/ci-workflows.json"
       ]

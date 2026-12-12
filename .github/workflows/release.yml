@@ -11,6 +11,12 @@ name: Release
 # target: the sweep already gated that tree on the release PR (AGENTS.md
 # "Commits, releases, and merging"). Creating a Release by hand in the GitHub UI
 # is the supported manual fallback — it triggers the same event.
+#
+# Only llmlint's own `v*` releases: llmlint-test's `llmlint-test-v*` releases
+# fire the same event and are release-llmlint-test.yml's. A release event
+# cannot be filtered by tag in `on:`, so the two jobs with no `needs` (`guard`,
+# `verdict`) carry the tag guard, and every other job, needing one of them, is
+# skipped with them.
 
 on:
   release:
@@ -33,6 +39,7 @@ jobs:
   # an env var and exposes whether it is present as an output the publish jobs
   # gate on. Until the secret is added, publishing stays dormant.
   guard:
+    if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.check.outputs.publish }}
@@ -53,6 +60,7 @@ jobs:
   # the commit) — and stop on a red, missing, or different-tree verdict. Every
   # build and publish job below needs this one, so a refusal ships nothing.
   verdict:
+    if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     permissions:
       contents: read

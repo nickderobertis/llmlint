@@ -4,6 +4,7 @@
 # script as its `probe`.
 #
 #   scripts/release-probe.sh crate:llmlint      -> 0.4.2   (exit 0)
+#   scripts/release-probe.sh crate:llmlint-test -> 0.1.0   (exit 0)
 #   scripts/release-probe.sh pypi:llmlint-cli   -> 0.4.2   (exit 0)
 #
 # Exactly three answers, and a caller must be able to tell them apart:
@@ -15,14 +16,14 @@
 # "Not answered" and "no release yet" are different answers all the way out. A
 # caller holds indefinitely on the first and must never read it as evidence that
 # a release has not happened — collapsing the two launches dependent work whose
-# dependency never landed. Any identifier other than the two declared ids (no
+# dependency never landed. Any identifier other than the declared ids (no
 # registry qualification, an unsupported registry, a malformed name, or a
 # well-formed id for a package this repository does not publish) is therefore
 # NOT ANSWERED, never empty output.
 #
 # It assumes nothing beyond PATH (curl, mktemp, python3) and HOME: spawned as a
 # direct subprocess from the repository root, with no credential of any kind.
-# Both targets are on public registries, so an unauthenticated read is all it
+# Every target is on a public registry, so an unauthenticated read is all it
 # needs; curl runs with `-q` so no ~/.curlrc can add a header or a netrc lookup,
 # and nothing from the environment is ever put on the request. Each answer is
 # bounded well inside sixty seconds.
@@ -47,25 +48,25 @@ unanswered() {
 }
 
 if [ "$#" -ne 1 ]; then
-  unanswered "usage: release-probe.sh <id> takes exactly one argument, got $#; pass crate:llmlint or pypi:llmlint-cli"
+  unanswered "usage: release-probe.sh <id> takes exactly one argument, got $#; pass an id release-targets.toml declares, e.g. crate:llmlint or pypi:llmlint-cli"
 fi
 
 id=$1
 registry=${id%%:*}
 name=${id#*:}
 if [ "$registry" = "$id" ]; then
-  unanswered "unrecognised identifier '$id': expected a registry-qualified <registry>:<name>; pass crate:llmlint or pypi:llmlint-cli"
+  unanswered "unrecognised identifier '$id': expected a registry-qualified <registry>:<name>; pass an id release-targets.toml declares, e.g. crate:llmlint or pypi:llmlint-cli"
 fi
 # Bash's own matching, not grep's: a name check that shelled out would report a
 # PATH missing `grep` as a malformed identifier, which is a different answer.
 if ! [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-  unanswered "unrecognised identifier '$id': '$name' is not a registry artifact name; pass crate:llmlint or pypi:llmlint-cli"
+  unanswered "unrecognised identifier '$id': '$name' is not a registry artifact name; pass an id release-targets.toml declares, e.g. crate:llmlint or pypi:llmlint-cli"
 fi
 
 case "$registry" in
   crate) base=${LLMLINT_RELEASE_PROBE_CRATES_URL:-https://crates.io} ;;
   pypi) base=${LLMLINT_RELEASE_PROBE_PYPI_URL:-https://pypi.org} ;;
-  *) unanswered "unrecognised identifier '$id': this repository publishes to crate: and pypi: only; pass crate:llmlint or pypi:llmlint-cli" ;;
+  *) unanswered "unrecognised identifier '$id': this repository publishes to crate: and pypi: only; pass an id release-targets.toml declares, e.g. crate:llmlint or pypi:llmlint-cli" ;;
 esac
 if ! [[ $base =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then
   unanswered "registry base URL '$base' for '$id' is not a bare http(s)://host[:port] origin; fix or unset LLMLINT_RELEASE_PROBE_CRATES_URL / LLMLINT_RELEASE_PROBE_PYPI_URL"
@@ -74,9 +75,9 @@ fi
 # Only what release-targets.toml declares. Another package's version is not an
 # answer about this repository's releases.
 case "$id" in
-  crate:llmlint) url="${base%/}/api/v1/crates/$name" ;;
-  pypi:llmlint-cli) url="${base%/}/pypi/$name/json" ;;
-  *) unanswered "unrecognised identifier '$id': not a release target of this repository; pass crate:llmlint or pypi:llmlint-cli (see release-targets.toml)" ;;
+  crate:llmlint | crate:llmlint-test) url="${base%/}/api/v1/crates/$name" ;;
+  pypi:llmlint-cli | pypi:llmlint-test-cli) url="${base%/}/pypi/$name/json" ;;
+  *) unanswered "unrecognised identifier '$id': not a release target of this repository; pass an id release-targets.toml declares, e.g. crate:llmlint or pypi:llmlint-cli" ;;
 esac
 
 for tool in curl mktemp python3; do

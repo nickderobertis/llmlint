@@ -26,5 +26,5 @@ test('workflow output adapters reject changed production environment bindings',a
   assert.throws(()=>policyOutputs(changed,{event:{},eventName:'push'}),/unsupported CI classifier environment/);
   const release=structuredClone(docs['release.yml']);
   release.jobs.guard.steps.find(s=>s.id==='check').env.TOKEN='';
-  assert.throws(()=>graph({id:'bad-binding',eventName:'release',event:{action:'published'},paths:[]},{'release.yml':release}),/unsupported release guard secret binding/);
+  assert.throws(()=>graph({id:'bad-binding',eventName:'release',event:{action:'published'},paths:[],tag:'v1.0.0'},{'release.yml':release}),/unsupported release guard secret binding/);
 });

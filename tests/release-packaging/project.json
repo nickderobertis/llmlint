@@ -43,6 +43,7 @@
       "//": "Outside the gate tiers: a release build, a maturin wheel and a pip install for the host target, plus the Darwin release job on Apple Silicon. Run with `just test-packaging`; CI's macos lane runs it.",
       "inputs": [
         "default",
+        "^default",
         "{workspaceRoot}/pyproject.toml",
         "{workspaceRoot}/scripts/release-packages.sh",
         "{workspaceRoot}/scripts/release-verify.sh",

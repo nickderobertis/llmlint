@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-test-packaging",
+  "//": "llmlint-test's native packaging journey: llmlint-test/release/package.sh's archive and wheel, built with the real compiler and maturin, installed into clean environments and run against a real repository through the real llmlint and oneharness, with only the paid model stood in. Its own project, apart from release-packaging, so a change to llmlint-test runs it and never llmlint's packaging journeys, and a change to llmlint runs neither of llmlint-test's: the llmlint wheel it builds stands in for the released llmlint-cli it depends on, and is not what it proves.",
+  "projectType": "application",
+  "tags": [
+    "type:external"
+  ],
+  "implicitDependencies": [
+    "llmlint-test"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rustToolchain"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-packaging -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-packaging"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test-packaging --all-targets --locked -- -D warnings"
+      }
+    },
+    "packaging": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test-packaging --locked"
+      },
+      "//": "Outside the gate tiers: two release builds (llmlint-test's packages and an llmlint wheel), offline pip installs (`--no-index`) with the oneharness-cli wheel `just bootstrap` keeps for llmlint-test/oneharness-version, and the packages run; nothing reaches PyPI. Run with `just test-packaging`; CI's macos lane runs it when affected.",
+      "inputs": [
+        "default",
+        "^default"
+      ]
+    }
+  }
+}

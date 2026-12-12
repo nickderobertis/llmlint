@@ -318,3 +318,64 @@ fn skipped_and_ignored_rules_are_not_relevant_and_fail_a_result() {
         );
     }
 }
+
+// llmlint: ignore-block[e2e_not_mocked] the oneharness placed beside llmlint-test is the repository's mock-oneharness fixture, the double AGENTS.md makes the one thing the e2e suites stand in (the paid model boundary); what this journey proves is where the real built llmlint-test and llmlint look for it, which holds for any binary of that name, and the llmlint-test-packaging journey runs the real oneharness a wheel install brings
+#[test]
+fn a_oneharness_found_only_beside_llmlint_test_is_the_one_llmlint_runs() {
+    let s = with_cases("      - { rule: r, rationale: \"says b is too long\" }\n");
+    s.verdicts(
+        r#"{"r": {"holds": true, "rationale": "b is too long"},
+            "e1": {"reason": "it does", "met": true}}"#,
+    );
+    // A tool environment's layout: llmlint-test with oneharness beside it, and
+    // a PATH (git's directory alone) holding neither. llmlint is named, so the
+    // only oneharness either program can reach is the one beside llmlint-test.
+    let exe = std::env::consts::EXE_SUFFIX;
+    let git_only = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .find(|dir| dir.join(format!("git{exe}")).is_file())
+        .expect("git is on PATH");
+    let oneharness = format!("oneharness{exe}");
+    for dir in [&git_only, built("llmlint").parent().unwrap()] {
+        assert!(
+            !dir.join(&oneharness).exists(),
+            "{} holds a oneharness, so this journey cannot keep one out of reach",
+            dir.display()
+        );
+    }
+    let env = s.base().join("env");
+    std::fs::create_dir_all(&env).unwrap();
+    let copy = env.join(format!("llmlint-test{exe}"));
+    std::fs::copy(built("llmlint-test"), &copy).unwrap();
+    let run = || {
+        let mut cmd = std::process::Command::new(&copy);
+        cmd.args(["run", "--format", "json"]).current_dir(s.root());
+        s.wire(&mut cmd);
+        cmd.env_remove(llmlint_test::settings::env_name("judge.oneharness_bin"))
+            .env_remove("LLMLINT_ONEHARNESS_BIN")
+            .env("PATH", &git_only)
+            .output()
+            .unwrap()
+    };
+    let out = run();
+    assert_eq!(code_of(&out), 2, "{out:?}");
+    assert!(
+        stderr(&out).contains("cannot find oneharness"),
+        "a run with no oneharness names it: {out:?}"
+    );
+
+    std::fs::copy(built("llmlint-mock-oneharness"), env.join(&oneharness)).unwrap();
+    s.clear_logs();
+    let out = run();
+    assert_eq!(code_of(&out), 0, "{out:?}");
+    let report = parse(&out);
+    let e = &case(&report, "add-b")["expectations"];
+    assert_eq!(e[0]["outcome"], "met", "{report:#}");
+    // llmlint judged the rule through it, and the rationale judge ran after.
+    let calls = s.judge_calls();
+    assert!(
+        calls.len() >= 2,
+        "llmlint's and the judge's calls: {calls:?}"
+    );
+    assert_eq!(s.rationale_judge_calls(), 1, "{calls:?}");
+}
+// llmlint: ignore-end[e2e_not_mocked]

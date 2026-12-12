@@ -107,9 +107,11 @@ test("an edit to a sourced shell library selects the project of every script sou
   // setup-lib.sh is sourced only by repo-tooling's scripts and live-lib.sh only
   // by live's, so each library's own project is every consumer's (gate.test.mjs
   // holds that); the edit must also re-run the merged shell coverage verdict.
-  for (const [lib, project] of [["scripts/setup-lib.sh", "repo-tooling"], ["tests/live/live-lib.sh", "live"]]) {
+  // ci-workflows runs repo-tooling's workflow lint, so names the library as an
+  // input rather than taking an edge.
+  for (const [lib, project, readers] of [["scripts/setup-lib.sh", "repo-tooling", ["ci-workflows"]], ["tests/live/live-lib.sh", "live", []]]) {
     const got = selected(lib);
-    expect(got, lib).toEqual(andWorkspace(dependents(project)));
+    expect(got, lib).toEqual(andWorkspace([...dependents(project), ...readers]));
     expect(got, lib).toContain("shell-coverage");
   }
   // The toolchain wrapper has no consumers by edge (bench and live may depend on

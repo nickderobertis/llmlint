@@ -1031,7 +1031,7 @@ fn every_gate_recipe_takes_the_same_tier() {
         ("budgets", BUDGET_TARGETS),
         (
             "check-portable",
-            "-t format lint test --exclude=coverage-driver,shell-tools",
+            "-t format lint test --exclude=coverage-driver,shell-tools,release-plz",
         ),
     ] {
         let (out, calls) = repo.just(&[recipe], None);
@@ -3476,6 +3476,11 @@ impl Forge {
 
     /// Run the installer for `version`, or for the latest release when `None`.
     fn install_as(&self, version: Option<&str>) -> std::process::Output {
+        self.install_with(version, &[])
+    }
+
+    /// [`Forge::install_as`] with `env` set too.
+    fn install_with(&self, version: Option<&str>, env: &[(&str, &str)]) -> std::process::Output {
         let url = |dir: &str| format!("file://{}", self.p.path().join(dir).display());
         let mut cmd = std::process::Command::new("/bin/sh");
         cmd.arg(repo_root().join("scripts/install.sh"))
@@ -3488,6 +3493,7 @@ impl Forge {
         if let Some(version) = version {
             cmd.env("LLMLINT_VERSION", version);
         }
+        cmd.envs(env.iter().copied());
         cmd.output().unwrap()
     }
 
@@ -3527,6 +3533,64 @@ impl Forge {
     }
 }
 
+/// llmlint-test's newest release is found by checking every tag `git
+/// ls-remote` lists with grep: a grep that cannot check them (here one that
+/// fails as on a read error) is a refusal naming grep's own reason and how to
+/// pin the release, never a listing read as valid, and installs nothing.
+#[cfg(unix)]
+#[test]
+fn install_sh_refuses_a_tag_listing_grep_cannot_check() {
+    let forge = Forge::new();
+    forge.replace("git", Some(&on_path("git").unwrap()));
+    let repo = forge.p.path().join("releases");
+    fs::create_dir_all(&repo).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t.t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "release",
+        ],
+        &["tag", "llmlint-test-v0.1.0"],
+    ] {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
+    write_exe(
+        &forge.bin.join("grep"),
+        "#!/bin/sh\necho 'grep: read error' >&2\nexit 2\n",
+    );
+    let out = forge.install_with(
+        None,
+        &[
+            ("LLMLINT_PACKAGE", "llmlint-test"),
+            ("LLMLINT_GIT_URL", &format!("file://{}", repo.display())),
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr.contains("grep: read error")
+            && stderr.contains("grep could not check the tags git ls-remote listed")
+            && stderr.contains("--version llmlint-test-vX.Y.Z"),
+        "{stderr}"
+    );
+    assert!(!forge.p.path().join("installed/llmlint-test").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn install_sh_resolves_the_latest_release_from_the_github_api() {
@@ -3554,6 +3618,36 @@ for a; do case \"$a\" in https://api.github.com/repos/nickderobertis/llmlint/rel
     let out = forge.install_as(None);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(forge.says(), "latest release");
+
+    // LLMLINT_API_URL (a trailing slash aside) replaces the API origin: the
+    // latest release is resolved there, and GitHub's is never asked.
+    fs::write(&answer, "{\n  \"tag_name\": \"v9.9.9\"\n}\n").unwrap();
+    forge.replace("curl", None);
+    write_exe(
+        &forge.bin.join("curl"),
+        &format!(
+            "#!/bin/sh
+for a; do case \"$a\" in https://releases.example/api/repos/llmlint/releases/latest) cat '{}'; exit 0 ;; https://api.github.com/*) echo 'curl: asked GitHub' >&2; exit 22 ;; esac; done\nexec '{}' \"$@\"\n",
+            answer.display(),
+            real_curl.display()
+        ),
+    );
+    let out = forge.install_with(
+        None,
+        &[(
+            "LLMLINT_API_URL",
+            "https://releases.example/api/repos/llmlint/",
+        )],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(forge.says(), "latest release");
+    let out = forge.install_as(None);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("curl: asked GitHub"),
+        "{out:?}"
+    );
+    wrap("{\n  \"tag_name\": \"v9.9.9\"\n}\n");
 
     // A sed that cannot read the answer is named, with sed's own reason.
     let real_sed = on_path("sed").unwrap();
