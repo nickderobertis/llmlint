@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.16](https://github.com/nickderobertis/llmlint/compare/v0.4.15...v0.4.16) - 2026-12-12
+
+### Added
+
+- *(llmlint-test)* publish llmlint-test as its own crate, wheel and release archives ([#284](https://github.com/nickderobertis/llmlint/pull/284))
+
 ## [0.4.15](https://github.com/nickderobertis/llmlint/compare/v0.4.14...v0.4.15) - 2026-12-11
 
 ### Added
