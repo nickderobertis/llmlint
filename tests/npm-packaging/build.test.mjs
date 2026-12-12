@@ -131,6 +131,39 @@ test('a release archive naming its binary by a GNU long name or a pax path packs
   assert.match(result.stderr, new RegExp(`cannot read .*${name}: a tar header at byte 0 fails its checksum`));
 });
 
+// The release job's Windows zip is deflated; a stored one must pack the same.
+test('a Windows release zip of deflated or stored entries packs its binary byte for byte, and a deflated entry that disagrees with its directory packs nothing', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const w = world(dir, 'http://127.0.0.1:9/');
+  const version = crateVersion('cli');
+  const target = 'x86_64-pc-windows-msvc';
+  const name = `llmlint-v${version}-${target}.zip`;
+  const archiveOf = (variant, bytes) => {
+    const archives = releaseArchives(join(dir, variant), 'cli', version, Object.fromEntries(Object.keys(TARGETS).map((x) => [x, x])));
+    writeFileSync(join(archives, name), bytes);
+    writeFileSync(join(archives, `${name}.sha256`), `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`);
+    return archives;
+  };
+  // Long and repetitive, so deflate genuinely compresses it.
+  const binary = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(4096, 0x90), Buffer.from(`windows ${Math.random()}\0\xff`)]);
+  const files = [{ name: 'README.md', bytes: Buffer.from('# readme\n') }, { name: 'llmlint.exe', bytes: binary }];
+  for (const deflate of [true, false]) {
+    const bytes = zip(files, { deflate });
+    if (deflate) assert.ok(bytes.length < binary.length, 'the deflated archive is compressed');
+    const { tarballs } = await build('cli', archiveOf(`zip-${deflate}`, bytes), join(dir, `built-${deflate}`), w.env);
+    const tgz = tarballs.find((f) => manifestOf(f).name === '@llmlint/cli-win32-x64');
+    assert.ok(contents(tgz).get('package/bin/llmlint.exe').bytes.equals(binary), `deflate: ${deflate}`);
+  }
+
+  const damaged = zip([{ name: 'llmlint.exe', bytes: binary }], { deflate: true });
+  // The central directory's uncompressed size, one byte short of what inflates.
+  const central = damaged.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  damaged.writeUInt32LE(binary.length - 1, central + 24);
+  const result = await node('npm/build.mjs', ['cli', '--archives', archiveOf('short', damaged), '--out', join(dir, 'out-short')], { env: w.env });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, new RegExp(`cannot read .*${name}: its entry llmlint\\.exe holds ${binary.length} bytes, but its directory says ${binary.length - 1}`));
+});
+
 test('a dependency floor npm would read differently from pip is refused', (t) => {
   const root = scratch(t);
   const pkg = PACKAGES.cli;

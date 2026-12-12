@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { deflateRawSync, gzipSync } from 'node:zlib';
 
 import { PACKAGES, REPO_ROOT, TARGETS } from '../../npm/packages.mjs';
 
@@ -165,32 +165,36 @@ function crc32(bytes) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-// A zip of stored entries, as a Windows release archive.
-export function zip(files) {
+// A zip as a Windows release archive: stored entries, or deflated ones (method
+// 8) with `deflate`, as the release job's archiver writes them.
+export function zip(files, { deflate = false } = {}) {
   const locals = [];
   const centrals = [];
   let offset = 0;
   for (const { name, bytes } of files) {
     const n = Buffer.from(name);
+    const data = deflate ? deflateRawSync(bytes) : bytes;
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(deflate ? 8 : 0, 8);
     local.writeUInt32LE(crc32(bytes), 14);
-    local.writeUInt32LE(bytes.length, 18);
+    local.writeUInt32LE(data.length, 18);
     local.writeUInt32LE(bytes.length, 22);
     local.writeUInt16LE(n.length, 26);
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0);
     central.writeUInt16LE(20, 4);
     central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(deflate ? 8 : 0, 10);
     central.writeUInt32LE(crc32(bytes), 16);
-    central.writeUInt32LE(bytes.length, 20);
+    central.writeUInt32LE(data.length, 20);
     central.writeUInt32LE(bytes.length, 24);
     central.writeUInt16LE(n.length, 28);
     central.writeUInt32LE(offset, 42);
-    locals.push(local, n, bytes);
+    locals.push(local, n, data);
     centrals.push(central, n);
-    offset += 30 + n.length + bytes.length;
+    offset += 30 + n.length + data.length;
   }
   const directory = Buffer.concat(centrals);
   const end = Buffer.alloc(22);
@@ -204,7 +208,8 @@ export function zip(files) {
 
 // The four release archives of `key` at `version` in `dir`, each beside its
 // .sha256, holding `binaries[target]` as the release's binary plus the
-// companions the real archives carry.
+// companions the real archives carry; the Windows zip is deflated, as 7-Zip
+// writes it in the release job.
 export function releaseArchives(dir, key, version, binaries) {
   mkdirSync(dir, { recursive: true });
   const { bin } = PACKAGES[key];
@@ -215,7 +220,7 @@ export function releaseArchives(dir, key, version, binaries) {
       { name: 'LICENSE', bytes: Buffer.from('MIT\n') },
     ];
     const name = `${bin}-v${version}-${target}.${exe ? 'zip' : 'tar.gz'}`;
-    const bytes = exe ? zip(files) : targz(files);
+    const bytes = exe ? zip(files, { deflate: true }) : targz(files);
     writeFileSync(join(dir, name), bytes);
     writeFileSync(join(dir, `${name}.sha256`), `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`);
   }
