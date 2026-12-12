@@ -64,14 +64,12 @@ export function tools(dir) {
 
 // A clean npm world in `dir` talking to `registry` with `token`: nothing of
 // this process's environment but what is set here.
-export function world(dir, registry, { token = registry?.token, path = [], scoped } = {}) {
+export function world(dir, registry, { token = registry?.token, path = [] } = {}) {
   const home = join(dir, 'home');
   mkdirSync(home, { recursive: true });
   const npmrc = join(dir, 'npmrc');
   const url = typeof registry === 'string' ? registry : registry.url;
-  const lines = scoped
-    ? [`registry=https://registry.npmjs.org/`, `@llmlint:registry=${url}`]
-    : [`registry=${url}`];
+  const lines = [`registry=${url}`];
   if (token) lines.push(`${url.replace(/^https?:/, '')}:_authToken=${token}`);
   writeFileSync(npmrc, `${lines.join('\n')}\n`);
   writeFileSync(join(dir, 'globalnpmrc'), '');

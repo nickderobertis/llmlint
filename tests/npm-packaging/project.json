@@ -54,9 +54,10 @@
       },
       "inputs": [
         "default",
-        "npmTooling"
+        "npmTooling",
+        "{workspaceRoot}/llmlint-test/oneharness-version"
       ],
-      "//": "The real llmlint and llmlint-test, built for the host and packed with the npm tooling, installed with the real oneharness-cli from npm (network) into an isolated prefix. Reached only through this project's `test` (dependsOn), so only an edit to the npm tooling, the version and floor manifests, or this suite runs it. Uncached: it reads the crates' sources, which are deliberately not its inputs."
+      "//": "The real llmlint and llmlint-test, built for the host and packed with the npm tooling, installed with the real oneharness-cli (the release llmlint-test/oneharness-version keeps, fetched from npm: network) into an isolated prefix. Reached only through this project's `test` (dependsOn), so only an edit to the npm tooling, the version and floor manifests, or this suite runs it. Uncached: it reads the crates' sources, which are deliberately not its inputs."
     }
   }
 }
