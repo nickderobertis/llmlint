@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.18](https://github.com/nickderobertis/llmlint/compare/v0.4.17...v0.4.18) - 2026-12-12
+
+### Fixed
+
+- *(oneharness)* accept oneharness 0.38.2's configuration report ([#300](https://github.com/nickderobertis/llmlint/pull/300))
+
 ## [0.4.17](https://github.com/nickderobertis/llmlint/compare/v0.4.16...v0.4.17) - 2026-12-12
 
 ### Added
