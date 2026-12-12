@@ -22,6 +22,10 @@ name = "publish"
 path = "tests/publish.rs"
 
 [[test]]
+name = "install_release_plz"
+path = "tests/install_release_plz.rs"
+
+[[test]]
 name = "release"
 path = "tests/release.rs"
 

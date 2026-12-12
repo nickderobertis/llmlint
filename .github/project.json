@@ -98,7 +98,7 @@
         "{workspaceRoot}/llmlint-test/CHANGELOG.md",
         "shellCoverage"
       ],
-      "//": "The workflow drift gates and the CI routing and release-verdict journeys (.github/scripts/ci-gate.sh driven with synthetic events and a stand-in gh), and the two packages' release paths as the workflows and release configurations declare them (tests/release.rs). The pinned release-plz run for real is the release-plz project's (tests/release-plz/), so it runs only when what it reads changes. Cached: its inputs are every file they read or run.",
+      "//": "The workflow drift gates and the CI routing and release-verdict journeys (.github/scripts/ci-gate.sh driven with synthetic events and a stand-in gh), and the two packages' release paths as the workflows and release configurations declare them (tests/release.rs). The release-plz installer's journeys are here (tests/install_release_plz.rs), measured by the shell gate; the pinned release-plz run for real is the release-plz project's (tests/release-plz/), so it runs only when what it reads changes. Cached: its inputs are every file they read or run.",
       "outputs": [
         "{workspaceRoot}/target/shcov/ci-workflows.json"
       ]

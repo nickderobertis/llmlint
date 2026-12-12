@@ -27,7 +27,7 @@ test('a change only under llmlint-test/ selects exactly its own projects', () =>
 // other.
 const RELEASE_READERS = {
   'llmlint-test/Cargo.toml': ['ci-workflows', 'release-plz', 'release-targets', 'shell-coverage'],
-  'llmlint-test/Cargo.lock': ['release-plz', 'shell-coverage'],
+  'llmlint-test/Cargo.lock': ['release-plz'],
   'llmlint-test/CHANGELOG.md': ['ci-workflows', 'release-plz', 'shell-coverage'],
   'llmlint-test/release-plz.toml': ['ci-workflows', 'release-plz', 'release-targets', 'shell-coverage'],
   'llmlint-test/pyproject.toml': ['release-targets', 'shell-coverage'],
@@ -48,15 +48,17 @@ test('a src change selects llmlint and its dependents, the llmlint-test e2e suit
 });
 
 // The real release-plz journeys sit behind their own inputs: the release
-// configuration, manifests, changelogs and the pin and installer they run.
-// Source, script and other workflow edits never run them.
+// configuration, manifests, changelogs and the pin they run. Source, script
+// and other workflow edits never run them, nor does the installer, whose
+// journeys are ci-workflows': the shell coverage gate never reaches them.
 test('the real release-plz journeys run only for the release files they read', () => {
   for (const file of ['release-plz.toml', 'llmlint-test/release-plz.toml', 'Cargo.lock', 'CHANGELOG.md',
-    '.github/workflows/release-plz.yml', '.github/scripts/install-release-plz.sh', 'tests/release-plz/release_plz.rs']) {
+    '.github/workflows/release-plz.yml', 'tests/release-plz/release_plz.rs']) {
     assert.ok(selects(file).includes('release-plz'), `${file} selects release-plz`);
   }
   for (const file of ['src/main.rs', 'llmlint-test/src/lib.rs', 'scripts/install.sh', 'scripts/setup-lib.sh',
-    '.github/workflows/ci.yml', '.github/workflows/release.yml', '.github/scripts/ci-gate.sh', '.github/tests/release.rs', 'justfile']) {
+    '.github/workflows/ci.yml', '.github/workflows/release.yml', '.github/scripts/ci-gate.sh', '.github/tests/release.rs', 'justfile',
+    '.github/scripts/install-release-plz.sh', 'tools/shell/shell.sh', 'tools/coverage/shcov.sh']) {
     assert.ok(!selects(file).includes('release-plz'), `${file} selects release-plz`);
   }
 });
