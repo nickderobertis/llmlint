@@ -457,16 +457,20 @@ fn canonical(value: Value) -> Value {
     }
 }
 
-/// The plain strings of the list setting at `path`, if it is set.
-fn string_list(merged: &Value, path: &[&str]) -> Option<Vec<String>> {
-    let items = setting(merged, path)?.as_array()?;
-    Some(
-        items
-            .iter()
-            .filter_map(Value::as_str)
-            .map(String::from)
-            .collect(),
-    )
+/// The list-of-strings setting at `path`, if it is set. Any other shape is the
+/// refusal oneharness gives an invalid config, never a shorter selection.
+fn string_list(merged: &Value, path: &[&str]) -> Result<Option<Vec<String>>, String> {
+    let Some(value) = setting(merged, path) else {
+        return Ok(None);
+    };
+    let invalid = || format!("`{}` is not a list of strings", path.join("."));
+    value
+        .as_array()
+        .ok_or_else(invalid)?
+        .iter()
+        .map(|item| item.as_str().map(String::from).ok_or_else(invalid))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 /// oneharness 0.38.2's `answer_settings`: one candidate per distinct harness
@@ -475,23 +479,25 @@ fn string_list(merged: &Value, path: &[&str]) -> Option<Vec<String>> {
 /// effective `model` (variant, then harness, then top level) and the settings
 /// that can change an answer, their unset values read as their built-in effect;
 /// deduplicated and sorted by canonical JSON. Routing settings (`env`,
-/// `unset_env`, `billing`, `bin`, `timeout`, ...) never appear.
-fn answer_settings(merged: &Value) -> Value {
-    let entries = string_list(merged, &["harnesses"])
-        .filter(|chain| !chain.is_empty())
-        .unwrap_or_else(|| {
-            let exclude = string_list(merged, &["exclude"]).unwrap_or_default();
+/// `unset_env`, `billing`, `bin`, `timeout`, ...) never appear. `Err` is the
+/// message oneharness would refuse a malformed selection with.
+fn answer_settings(merged: &Value) -> Result<Value, String> {
+    let entries = match string_list(merged, &["harnesses"])? {
+        Some(chain) if !chain.is_empty() => chain,
+        _ => {
+            let exclude = string_list(merged, &["exclude"])?.unwrap_or_default();
             REGISTRY
                 .iter()
                 .filter(|h| !exclude.iter().any(|e| e == *h))
                 .map(|h| h.to_string())
                 .collect()
-        });
-    let models: Vec<Value> = setting(merged, &["models"])
-        .and_then(Value::as_array)
-        .filter(|m| !m.is_empty())
-        .cloned()
-        .unwrap_or_default();
+        }
+    };
+    let models: Vec<Value> = string_list(merged, &["models"])?
+        .unwrap_or_default()
+        .into_iter()
+        .map(Value::String)
+        .collect();
     let mut candidates = std::collections::BTreeMap::new();
     for entry in entries {
         let (harness, variant) = match entry.split_once(':') {
@@ -555,7 +561,7 @@ fn answer_settings(merged: &Value) -> Value {
             candidates.insert(candidate.to_string(), candidate);
         }
     }
-    json!({"candidates": candidates.into_values().collect::<Vec<_>>()})
+    Ok(json!({"candidates": candidates.into_values().collect::<Vec<_>>()}))
 }
 
 /// The version `--version` reports: `LLMLINT_MOCK_VERSION`, else llmlint's
@@ -665,7 +671,15 @@ fn config_command(args: &[String]) -> i32 {
     let replacements = resolve_domain(&mut merged);
     let mut report = Map::new();
     if reports_answer_settings() {
-        report.insert(ANSWER_SETTINGS.into(), answer_settings(&merged));
+        match answer_settings(&merged) {
+            Ok(answer) => {
+                report.insert(ANSWER_SETTINGS.into(), answer);
+            }
+            Err(message) => {
+                eprintln!("error: {message}");
+                return 2;
+            }
+        }
     }
     report.insert("domains".into(), Value::Object(domains));
     report.insert("domain_replacements".into(), Value::Array(replacements));

@@ -365,12 +365,30 @@ fn a_oneharness_without_answer_settings_fails_naming_the_release_needed() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
+}
 
-    // A report whose `answer_settings` is not a list of candidates is refused
-    // by name, never hashed.
-    let msg = failure(judgment(&p).env(
-        "LLMLINT_MOCK_CONFIG_REPLY",
-        r#"{"config_files": [], "answer_settings": {"candidates": [{"harness": "codex"}]}}"#,
-    ));
-    assert!(msg.contains("`answer_settings`"), "{msg}");
+#[test]
+fn a_malformed_answer_settings_report_is_refused_by_name() {
+    let p = project(HARNESS);
+    // Each is not a list of `{harness, model, settings}` candidates, so it is
+    // refused naming the entry rather than hashed as a judge.
+    for answer in [
+        r#"[]"#,
+        r#"{}"#,
+        r#"{"candidates": {}}"#,
+        r#"{"candidates": [{"harness": 1, "model": null, "settings": {}}]}"#,
+        r#"{"candidates": [{"harness": "codex", "model": 5, "settings": {}}]}"#,
+        r#"{"candidates": [{"harness": "codex", "model": "m"}]}"#,
+        r#"{"candidates": [{"harness": "codex", "model": "m", "settings": []}]}"#,
+    ] {
+        let reply = format!(r#"{{"config_files": [], "answer_settings": {answer}}}"#);
+        let msg = failure(judgment(&p).env("LLMLINT_MOCK_CONFIG_REPLY", &reply));
+        assert!(msg.contains("`answer_settings`"), "{answer}: {msg}");
+        // The default digest reads the same report and refuses it too.
+        let msg = failure(full(&p).env("LLMLINT_MOCK_CONFIG_REPLY", &reply));
+        assert!(msg.contains("`answer_settings`"), "{answer}: {msg}");
+    }
+    // A well-formed one with a `null` model is admitted.
+    let reply = r#"{"config_files": [], "answer_settings": {"candidates": [{"harness": "codex", "model": null, "settings": {}}]}}"#;
+    digest(judgment(&p).env("LLMLINT_MOCK_CONFIG_REPLY", reply));
 }
