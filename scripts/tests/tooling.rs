@@ -1031,7 +1031,7 @@ fn every_gate_recipe_takes_the_same_tier() {
         ("budgets", BUDGET_TARGETS),
         (
             "check-portable",
-            "-t format lint test --exclude=coverage-driver,shell-tools",
+            "-t format lint test --exclude=coverage-driver,shell-tools,release-plz",
         ),
     ] {
         let (out, calls) = repo.just(&[recipe], None);

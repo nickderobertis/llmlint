@@ -13,14 +13,14 @@ import { portableTier } from '../ci-route.mjs';
 const repo = fileURLToPath(root);
 
 test('the route reads check-portable\'s targets and exclusions from the recipe', () => {
-  assert.deepEqual(portableTier(repo), { targets: ['format', 'lint', 'test'], excluded: ['coverage-driver', 'shell-tools'] });
+  assert.deepEqual(portableTier(repo), { targets: ['format', 'lint', 'test'], excluded: ['coverage-driver', 'shell-tools', 'release-plz'] });
 });
 
 test('a check-portable recipe whose sweep and affected lines disagree is refused', () => {
   const dir = mkdtempSync(join(process.env.ONEPIPELINE_NODE_SCRATCH_DIR ?? tmpdir(), 'portable-'));
   try {
     const justfile = readFileSync(join(repo, 'justfile'), 'utf8');
-    const drifted = justfile.replace(/(affected --base="\$tier" -t format lint test --exclude=coverage-driver,shell-tools)/, '$1,bench');
+    const drifted = justfile.replace(/(affected --base="\$tier" -t format lint test --exclude=coverage-driver,shell-tools,release-plz)/, '$1,bench');
     assert.notEqual(drifted, justfile, 'the fixture edits the affected line');
     writeFileSync(join(dir, 'justfile'), drifted);
     assert.throws(() => portableTier(dir), /justfile check-portable: expected one/);

@@ -138,16 +138,19 @@ budgets *flags:
 # (LLMLINT_COVERAGE=off). Coverage, shfmt, shellcheck (LLMLINT_SHELL_TOOLS=off)
 # and actionlint are platform-independent and run in `check` on Linux, and so do
 # coverage-driver's tests, which drive the instrumented toolchain (cargo-llvm-cov),
-# and shell-tools' tests, which drive the pinned shfmt and shellcheck and the
-# Unix tool installer: the cross jobs install none of them. Same tier flag as `check`.
+# shell-tools' tests, which drive the pinned shfmt and shellcheck and the Unix
+# tool installer, and release-plz's journeys, which drive the pinned release-plz
+# that release-plz.yml runs only on Linux (Windows has no pinned build, so
+# there they compile to no test at all): the cross jobs install none of them.
+# Same tier flag as `check`.
 [positional-arguments]
 check-portable *flags:
     @tier="$(bash scripts/nx-tier.sh "$@")"; \
     export LLMLINT_COVERAGE=off LLMLINT_SHELL_TOOLS=off; \
     if [ "$tier" = all ]; then \
-      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools; \
+      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools,release-plz; \
     else \
-      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools; \
+      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools,release-plz; \
     fi
     @echo "check-portable: ok"
 # llmlint: ignore-end[diagnostics_error_or_absent]
