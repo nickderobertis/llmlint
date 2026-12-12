@@ -32,16 +32,20 @@ use std::path::{Path, PathBuf};
 use schema::Declaration;
 
 // llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] the schema is onevcs's, so its only authoritative copy is upstream; reconciling against it reads onevcs over the network, which AGENTS.md and this project keep in the `network` target (the Release targets workflow, on a change to what it reads and weekly) rather than the offline gate
-/// The canonical release-target schema (`schema_version = 1`), as a reader that
-/// refuses. Deliberately narrow: the keys, alphabets, and document-level refusals
-/// the canonical contract fixes, and nothing beside them.
+/// The canonical release-target schema (`schema_version = 2`, the npm scoped form),
+/// as a reader that refuses. Deliberately narrow: the keys, alphabets, and
+/// document-level refusals the canonical contract fixes, and nothing beside them.
 mod schema {
     use std::collections::BTreeSet;
 
     use serde::Deserialize;
 
-    /// The schema version this gate reads, and the oldest it accepts.
-    pub const SCHEMA_VERSION: i64 = 1;
+    /// The schema version release-targets.toml declares, the newest whose keys
+    /// this gate knows. Version 2 moved which names an identifier can spell (npm's
+    /// `@scope/name`) and no key, so versions 1 and 2 share one key set.
+    pub const SCHEMA_VERSION: i64 = 2;
+    /// The oldest schema version this gate reads.
+    pub const OLDEST_SCHEMA_VERSION: i64 = 1;
     pub const MAX_PROSE: usize = 400;
     pub const MAX_IDENTIFIER: usize = 128;
     pub const MAX_TARGET_NAME: usize = 64;
@@ -97,21 +101,21 @@ mod schema {
                 "the release declaration at {origin} declares no schema_version"
             ));
         };
-        if declared < SCHEMA_VERSION {
+        if declared < OLDEST_SCHEMA_VERSION {
             return Err(format!(
                 "the release declaration at {origin} declares schema_version {declared}; this \
-                 gate reads schema_version {SCHEMA_VERSION} and newer"
+                 gate reads schema_version {OLDEST_SCHEMA_VERSION} and newer"
             ));
         }
-        // A later schema's keys are read leniently; at the version this gate knows,
+        // A later schema's keys are read leniently; at a version this gate knows,
         // a misspelled key is refused rather than read as an absent one.
-        if declared == SCHEMA_VERSION {
-            refuse_unknown_keys(&value, origin)?;
+        if declared <= SCHEMA_VERSION {
+            refuse_unknown_keys(&value, origin, declared)?;
         }
         let declaration: Declaration = toml::from_str(document).map_err(|e| {
             format!(
                 "the release declaration at {origin} is not the shape schema_version \
-                 {SCHEMA_VERSION} declares: {e}"
+                 {declared} declares: {e}"
             )
         })?;
         validate(&declaration)
@@ -119,11 +123,15 @@ mod schema {
         Ok(declaration)
     }
 
-    fn refuse_unknown_keys(document: &toml::Value, origin: &str) -> Result<(), String> {
+    fn refuse_unknown_keys(
+        document: &toml::Value,
+        origin: &str,
+        declared: i64,
+    ) -> Result<(), String> {
         let unknown = |table: &str, key: &str| {
             format!(
                 "the release declaration at {origin} names {key:?} in {table}, which \
-                 schema_version {SCHEMA_VERSION} does not declare"
+                 schema_version {declared} does not declare"
             )
         };
         let top = document
@@ -147,8 +155,8 @@ mod schema {
         Ok(())
     }
 
-    /// `<registry>:<name>`: one colon, a lowercase registry word, and a name in
-    /// the alphabet every registry serves.
+    /// `<registry>:<name>`: one colon, a lowercase registry word, and a name a
+    /// registry serves (see [`is_served_name`]).
     fn registry_id(value: &str) -> Result<(), String> {
         if value.len() > MAX_IDENTIFIER {
             return Err(format!("the identifier {value:?} is too long"));
@@ -168,16 +176,37 @@ mod schema {
                  word of lowercase letters, digits, and '-'"
             ));
         }
-        if !name.starts_with(|c: char| c.is_ascii_alphanumeric())
-            || !name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | '/'))
-        {
+        if !is_served_name(name) {
             return Err(format!(
                 "the identifier {value:?} names {name:?}, which is not a name a registry serves"
             ));
         }
         Ok(())
+    }
+
+    /// Two forms, because npm serves two: the scoped `@scope/name`, decided in
+    /// full once a name opens with `@` (so `@`, `@/cli`, `@scope/` and a second
+    /// slash are refused), and a plain name in the alphabet every registry serves.
+    fn is_served_name(name: &str) -> bool {
+        match name.strip_prefix('@') {
+            Some(scoped) => scoped
+                .split_once('/')
+                .is_some_and(|(scope, package)| is_name_segment(scope) && is_name_segment(package)),
+            None => {
+                name.starts_with(|c: char| c.is_ascii_alphanumeric())
+                    && name.chars().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | '/')
+                    })
+            }
+        }
+    }
+
+    /// One half of a scoped name: the plain alphabet less `@` and `/`.
+    fn is_name_segment(segment: &str) -> bool {
+        segment.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && segment
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     }
 
     fn target_name(value: &str) -> Result<(), String> {
@@ -374,6 +403,48 @@ struct Publisher {
     workflow: String,
     job: String,
     manifest: String,
+    /// The registry-qualified artifacts published with it under its version (an
+    /// npm launcher's platform packages), sorted.
+    covers: Vec<String>,
+}
+
+/// One field of the `<key>: { ... }` entry of npm/packages.mjs's `PACKAGES`,
+/// written as `field: '<value>',` on a line of its own.
+fn npm_package_field(source: &str, key: &str, field: &str) -> Result<String, String> {
+    let origin = "npm/packages.mjs";
+    let start = source
+        .find(&format!("\n  {key}: {{\n"))
+        .ok_or_else(|| format!("{origin} declares no package `{key}` in PACKAGES"))?;
+    let entry = &source[start + 1..];
+    let entry = &entry[..entry.find("\n  },").unwrap_or(entry.len())];
+    entry
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix(&format!("{field}: '"))?
+                .strip_suffix("',")
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| format!("{origin}'s `{key}` package has no `{field}: '...'`"))
+}
+
+/// The npm package a package.json names, and the platform packages its
+/// `optionalDependencies` publish beside it, all registry-qualified.
+fn npm_package(config: &ReleaseConfig, manifest: &str) -> Result<(String, Vec<String>), String> {
+    let text = config.file(manifest)?;
+    let json: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{manifest} is not JSON: {e}"))?;
+    let name = json["name"]
+        .as_str()
+        .ok_or_else(|| format!("{manifest} has no \"name\""))?;
+    let mut covers: Vec<String> = json["optionalDependencies"]
+        .as_object()
+        .into_iter()
+        .flat_map(|deps| deps.keys())
+        .map(|dep| format!("npm:{dep}"))
+        .collect();
+    covers.sort();
+    Ok((format!("npm:{name}"), covers))
 }
 
 fn toml_field(document: &str, origin: &str, table: &str, key: &str) -> Option<String> {
@@ -413,6 +484,11 @@ fn flag_value<'a>(words: &[&'a str], flag: &str) -> Option<&'a str> {
 /// * PyPI — a `pypa/gh-action-pypi-publish` step publishes the `[project] name`
 ///   of the pyproject.toml its workflow builds wheels from (the directory of
 ///   its `PyO3/maturin-action` steps; one per workflow).
+/// * npm — a `node npm/publish.mjs <key>` step publishes the package
+///   npm/packages.mjs's `PACKAGES.<key>` stamps from its `template`'s
+///   package.json, versioned from its `cargo` manifest, with the platform
+///   packages that package.json's `optionalDependencies` name; a bare `npm
+///   publish` step publishes the package.json in the directory it runs in.
 ///
 /// Any other registry-publishing command is an error: a kind of artifact this
 /// gate does not derive has to be derived and declared, not shipped unseen.
@@ -475,11 +551,12 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                     }
                 }
                 let has = |a: &str, b: &str| words.windows(2).any(|w| w[0] == a && w[1] == b);
-                let mut publish = |id: String, manifest: String| {
+                let mut publish = |id: String, manifest: String, covers: Vec<String>| {
                     out.entry(id).or_default().push(Publisher {
                         workflow: path.clone(),
                         job: job.to_owned(),
                         manifest,
+                        covers,
                     });
                 };
                 if has("cargo", "publish") && !words.contains(&"--dry-run") {
@@ -487,7 +564,25 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                     publish(
                         format!("crate:{}", field(&manifest, "package", "name")?),
                         manifest,
+                        Vec::new(),
                     );
+                }
+                let npm_keys: Vec<&str> = words
+                    .windows(3)
+                    .filter(|w| w[0] == "node" && joined(&dir, w[1]) == "npm/publish.mjs")
+                    .map(|w| w[2])
+                    .collect();
+                for key in npm_keys {
+                    let packages = config.file("npm/packages.mjs")?;
+                    let template = npm_package_field(&packages, key, "template")?;
+                    let cargo = npm_package_field(&packages, key, "cargo")?;
+                    let (id, covers) = npm_package(config, &joined(&template, "package.json"))?;
+                    publish(id, cargo, covers);
+                }
+                if has("npm", "publish") && !words.contains(&"--dry-run") {
+                    let manifest = joined(&dir, "package.json");
+                    let (id, covers) = npm_package(config, &manifest)?;
+                    publish(id, manifest, covers);
                 }
                 if has("release-plz", "release") {
                     let manifest = joined(
@@ -504,6 +599,7 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                         publish(
                             format!("crate:{}", field(&manifest, "package", "name")?),
                             manifest,
+                            Vec::new(),
                         );
                     }
                 }
@@ -518,10 +614,10 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                     publish(
                         format!("pypi:{}", field(&manifest, "project", "name")?),
                         manifest,
+                        Vec::new(),
                     );
                 }
                 for (a, b) in [
-                    ("npm", "publish"),
                     ("pnpm", "publish"),
                     ("yarn", "publish"),
                     ("twine", "upload"),
@@ -601,6 +697,14 @@ fn drift(declaration: &Declaration, config: &ReleaseConfig) -> Vec<String> {
                 problems.push(format!(
                     "{}'s manifest is {:?}, but it is published from {}",
                     target.id, target.manifest, p.manifest
+                ));
+            }
+            let mut covers = target.covers.clone();
+            covers.sort();
+            if covers != p.covers {
+                problems.push(format!(
+                    "{}'s covers are {:?}, but {} job `{}` publishes {:?} with it",
+                    target.id, target.covers, p.workflow, p.job, p.covers
                 ));
             }
         }
@@ -781,9 +885,9 @@ fn nothing_of_llmlint_test_ships_in_the_crate_or_the_wheel() {
     assert!(!read(&root.join("pyproject.toml")).contains("llmlint-test"));
 }
 
-/// The document conforms to the canonical schema and names exactly the four
-/// targets consumers wait on (llmlint's and llmlint-test's crate and wheel), by
-/// the short names they wait on them by.
+/// The document conforms to the canonical schema and names exactly the six
+/// targets consumers wait on (llmlint's and llmlint-test's crate, wheel and npm
+/// package), by the short names they wait on them by.
 #[test]
 fn the_declaration_conforms_to_the_canonical_schema() {
     let declaration = schema::parse(&declaration_text(), "release-targets.toml").unwrap();
@@ -803,6 +907,7 @@ fn the_declaration_conforms_to_the_canonical_schema() {
         [
             ("crate:llmlint", "crate", Some("Cargo.toml")),
             ("pypi:llmlint-cli", "cli", Some("pyproject.toml")),
+            ("npm:@llmlint/cli", "npm", Some("Cargo.toml")),
             (
                 "crate:llmlint-test",
                 "test-crate",
@@ -813,8 +918,25 @@ fn the_declaration_conforms_to_the_canonical_schema() {
                 "test-cli",
                 Some("llmlint-test/pyproject.toml")
             ),
+            (
+                "npm:@llmlint/test",
+                "test-npm",
+                Some("llmlint-test/Cargo.toml")
+            ),
         ]
     );
+    // Each npm launcher covers its four platform packages, one per release target.
+    for (id, package) in [
+        ("npm:@llmlint/cli", "@llmlint/cli"),
+        ("npm:@llmlint/test", "@llmlint/test"),
+    ] {
+        let target = declaration.targets.iter().find(|t| t.id == id).unwrap();
+        let expected: Vec<String> = ["linux-x64", "linux-arm64", "darwin-arm64", "win32-x64"]
+            .iter()
+            .map(|platform| format!("npm:{package}-{platform}"))
+            .collect();
+        assert_eq!(target.covers, expected, "{id}");
+    }
     for target in &declaration.targets {
         let manifest = target.manifest.as_deref().unwrap();
         assert!(
@@ -840,6 +962,7 @@ fn the_declaration_matches_the_real_release_configuration() {
             workflow: ".github/workflows/release.yml".into(),
             job: "publish-crate".into(),
             manifest: "Cargo.toml".into(),
+            covers: vec![],
         }]
     );
     assert_eq!(
@@ -848,6 +971,7 @@ fn the_declaration_matches_the_real_release_configuration() {
             workflow: ".github/workflows/release.yml".into(),
             job: "publish-pypi".into(),
             manifest: "pyproject.toml".into(),
+            covers: vec![],
         }]
     );
     let test_release = ".github/workflows/release-llmlint-test.yml";
@@ -857,6 +981,7 @@ fn the_declaration_matches_the_real_release_configuration() {
             workflow: test_release.into(),
             job: "publish-crate".into(),
             manifest: "llmlint-test/Cargo.toml".into(),
+            covers: vec![],
         }]
     );
     assert_eq!(
@@ -865,9 +990,36 @@ fn the_declaration_matches_the_real_release_configuration() {
             workflow: test_release.into(),
             job: "publish-pypi".into(),
             manifest: "llmlint-test/pyproject.toml".into(),
+            covers: vec![],
         }]
     );
-    assert_eq!(published.len(), 4, "{published:#?}");
+    let platforms = |package: &str| -> Vec<String> {
+        let mut covers: Vec<String> = ["linux-x64", "linux-arm64", "darwin-arm64", "win32-x64"]
+            .iter()
+            .map(|platform| format!("npm:{package}-{platform}"))
+            .collect();
+        covers.sort();
+        covers
+    };
+    assert_eq!(
+        published["npm:@llmlint/cli"],
+        [Publisher {
+            workflow: ".github/workflows/release.yml".into(),
+            job: "publish-npm".into(),
+            manifest: "Cargo.toml".into(),
+            covers: platforms("@llmlint/cli"),
+        }]
+    );
+    assert_eq!(
+        published["npm:@llmlint/test"],
+        [Publisher {
+            workflow: test_release.into(),
+            job: "publish-npm".into(),
+            manifest: "llmlint-test/Cargo.toml".into(),
+            covers: platforms("@llmlint/test"),
+        }]
+    );
+    assert_eq!(published.len(), 6, "{published:#?}");
 }
 
 /// The drift check fails in both directions, driven over the real release
@@ -911,15 +1063,91 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
         }),
         "pypi:llmlint-cli is declared but nothing in the workflows publishes it",
     );
-    // release.yml publishes an artifact the declaration does not name.
+    // release.yml publishes to a registry this gate does not derive.
     expect(
         ReleaseConfig::real().with_workflow(release, |t| {
             t.replace(
                 "        run: bash .github/scripts/publish-crate.sh\n",
-                "        run: bash .github/scripts/publish-crate.sh\n      - run: npm publish\n",
+                "        run: bash .github/scripts/publish-crate.sh\n      - run: twine upload dist/*\n",
             )
         }),
-        "runs `npm publish`",
+        "runs `twine upload`",
+    );
+    // A bare `npm publish` is derived from the package.json it runs beside:
+    // here llmlint-test's launcher template, published by the wrong workflow.
+    expect(
+        ReleaseConfig::real().with_workflow(release, |t| {
+            t.replace(
+                "        run: node npm/publish.mjs cli --dist npm-dist\n",
+                "        run: node npm/publish.mjs cli --dist npm-dist\n      - run: npm publish\n        working-directory: npm/test\n",
+            )
+        }),
+        "npm:@llmlint/test's published_by",
+    );
+    // The npm launcher renamed in its template: both directions.
+    expect(
+        ReleaseConfig::real().with_file("npm/cli/package.json", |t| {
+            t.replacen(
+                "\"name\": \"@llmlint/cli\"",
+                "\"name\": \"@llmlint/llmlint\"",
+                1,
+            )
+        }),
+        "npm:@llmlint/llmlint is published by .github/workflows/release.yml job `publish-npm`",
+    );
+    expect(
+        ReleaseConfig::real().with_file("npm/cli/package.json", |t| {
+            t.replacen(
+                "\"name\": \"@llmlint/cli\"",
+                "\"name\": \"@llmlint/llmlint\"",
+                1,
+            )
+        }),
+        "npm:@llmlint/cli is declared but nothing in the workflows publishes it",
+    );
+    // A platform package added to the launcher but not to `covers`.
+    expect(
+        ReleaseConfig::real().with_file("npm/cli/package.json", |t| {
+            t.replacen(
+                "\"optionalDependencies\": {\n",
+                "\"optionalDependencies\": {\n    \"@llmlint/cli-darwin-x64\": \"0.0.0-managed\",\n",
+                1,
+            )
+        }),
+        "npm:@llmlint/cli's covers are",
+    );
+    // Its version stamped from another manifest.
+    expect(
+        ReleaseConfig::real().with_file("npm/packages.mjs", |t| {
+            t.replacen("    cargo: 'Cargo.toml',\n", "    cargo: 'llmlint-test/Cargo.toml',\n", 1)
+        }),
+        "npm:@llmlint/cli's manifest is Some(\"Cargo.toml\"), but it is published from llmlint-test/Cargo.toml",
+    );
+    // Its publishing job renamed, and its step removed.
+    expect(
+        ReleaseConfig::real().with_workflow(release, |t| {
+            t.replace("\n  publish-npm:\n", "\n  ship-npm:\n")
+        }),
+        "does not name its publisher: .github/workflows/release.yml job `ship-npm`",
+    );
+    expect(
+        ReleaseConfig::real().with_workflow(release, |t| {
+            t.replace(
+                "        run: node npm/publish.mjs cli --dist npm-dist\n",
+                "        run: true\n",
+            )
+        }),
+        "npm:@llmlint/cli is declared but nothing in the workflows publishes it",
+    );
+    // A workflow publishing the other package's npm name.
+    expect(
+        ReleaseConfig::real().with_workflow(release, |t| {
+            t.replace(
+                "node npm/publish.mjs cli --dist",
+                "node npm/publish.mjs test --dist",
+            )
+        }),
+        "npm:@llmlint/test's published_by",
     );
     // release-plz turned into a second crate publisher.
     expect(
@@ -975,6 +1203,13 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
         }),
         "pypi:llmlint-cli's published_by",
     );
+    // Its npm publishing job renamed.
+    expect(
+        ReleaseConfig::real().with_workflow(test_release, |t| {
+            t.replace("\n  publish-npm:\n", "\n  ship-npm:\n")
+        }),
+        "does not name its publisher: .github/workflows/release-llmlint-test.yml job `ship-npm`",
+    );
     // llmlint-test's release-plz configuration turned into a crate publisher.
     expect(
         ReleaseConfig::real().with_file("llmlint-test/release-plz.toml", |t| {
@@ -989,8 +1224,8 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
 /// The restatement is of a contract this repository does not own, so it is the
 /// one thing here that can drift silently. It is reconciled against the
 /// *implementation* a consumer's reader enforces — its constants, its version-1
-/// key lists, and the expressions its rules are made of — and against the
-/// readable range, so the day onevcs stops reading `schema_version = 1` this
+/// and version-2 key lists, and the expressions its rules are made of — and against the
+/// readable range, so the day onevcs stops reading `schema_version = 2` this
 /// fails rather than a consumer refusing what this repository publishes.
 /// `#[ignore]`-d like the other network test; run via `just test-release-targets`.
 #[test]
@@ -1108,6 +1343,12 @@ fn the_restated_schema_matches_the_canonical_definition() {
             releases_rs,
             "c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')",
         ),
+        (&declaration, declaration_rs, "match name.strip_prefix('@')"),
+        (
+            &declaration,
+            declaration_rs,
+            ".is_some_and(|(scope, package)| is_name_segment(scope) && is_name_segment(package))",
+        ),
         (&declaration, declaration_rs, "value.trim().is_empty()"),
         (
             &declaration,
@@ -1139,21 +1380,50 @@ fn the_restated_schema_matches_the_canonical_definition() {
 #[test]
 fn a_document_that_does_not_conform_is_refused() {
     let good = declaration_text();
-    let cases: [(&str, String, &str); 8] = [
+    let cases: [(&str, String, &str); 13] = [
         (
             "no version",
-            good.replace("schema_version = 1\n", ""),
+            good.replace("schema_version = 2\n", ""),
             "declares no schema_version",
         ),
         (
             "older version",
-            good.replace("schema_version = 1", "schema_version = 0"),
+            good.replace("schema_version = 2", "schema_version = 0"),
             "reads schema_version 1 and newer",
         ),
         (
             "misspelled key",
             good.replacen("manifest =", "manifset =", 1),
             "\"manifset\"",
+        ),
+        (
+            "misspelled key at version 1",
+            good.replace("schema_version = 2", "schema_version = 1")
+                .replacen("manifest =", "manifset =", 1),
+            "which schema_version 1 does not declare",
+        ),
+        (
+            "bare scope",
+            good.replace("\"npm:@llmlint/cli\"", "\"npm:@\""),
+            "not a name a registry serves",
+        ),
+        (
+            "scope with no name",
+            good.replace("\"npm:@llmlint/cli\"", "\"npm:@llmlint/\""),
+            "not a name a registry serves",
+        ),
+        (
+            "name with no scope",
+            good.replace("\"npm:@llmlint/cli\"", "\"npm:@/cli\""),
+            "not a name a registry serves",
+        ),
+        (
+            "second slash in a scoped name",
+            good.replace(
+                "\"npm:@llmlint/cli-linux-x64\"",
+                "\"npm:@llmlint/cli/linux-x64\"",
+            ),
+            "not a name a registry serves",
         ),
         (
             "unqualified id",
@@ -1177,7 +1447,7 @@ fn a_document_that_does_not_conform_is_refused() {
         ),
         (
             "no targets",
-            "schema_version = 1\n".to_owned(),
+            "schema_version = 2\n".to_owned(),
             "declares no [[target]]",
         ),
     ];
@@ -1186,9 +1456,12 @@ fn a_document_that_does_not_conform_is_refused() {
         let error = schema::parse(&document, "fixture").expect_err(case);
         assert!(error.contains(needle), "{case}: {error}");
     }
+    // Version 1 is still read, scoped names included, as onevcs reads it.
+    let first = good.replace("schema_version = 2", "schema_version = 1");
+    schema::parse(&first, "fixture").expect("version 1 is still read");
     // A later schema's unknown keys are read leniently.
     let later = good
-        .replace("schema_version = 1", "schema_version = 2")
+        .replace("schema_version = 2", "schema_version = 3")
         .replacen("manifest =", "channel = \"stable\"\nmanifest =", 1);
     schema::parse(&later, "fixture").expect("a later schema is read leniently");
 }
@@ -1213,6 +1486,7 @@ mod probe {
 
     const CRATES_URL: &str = "LLMLINT_RELEASE_PROBE_CRATES_URL";
     const PYPI_URL: &str = "LLMLINT_RELEASE_PROBE_PYPI_URL";
+    const NPM_URL: &str = "LLMLINT_RELEASE_PROBE_NPM_URL";
     /// A probe still running after this has hung: it is stopped and the test
     /// fails. Only a guard; no test asserts how long an answer took.
     const HANG_GUARD: Duration = Duration::from_secs(60);
@@ -1314,7 +1588,11 @@ mod probe {
     fn against(registry: &Registry, id: &str) -> Output {
         let (output, _home) = run(
             &[id],
-            &[(CRATES_URL, &registry.url), (PYPI_URL, &registry.url)],
+            &[
+                (CRATES_URL, &registry.url),
+                (PYPI_URL, &registry.url),
+                (NPM_URL, &registry.url),
+            ],
         );
         output
     }
@@ -1349,6 +1627,7 @@ mod probe {
 
     const CRATE_BODY: &str = r#"{"crate":{"name":"llmlint","max_stable_version":"0.4.2","newest_version":"0.5.0-rc.1"}}"#;
     const PYPI_BODY: &str = r#"{"info":{"name":"llmlint-cli","version":"0.4.2"}}"#;
+    const NPM_BODY: &str = r#"{"name":"@llmlint/cli","dist-tags":{"latest":"0.4.2","next":"0.5.0-rc.1"},"versions":{"0.4.2":{},"0.5.0-rc.1":{}}}"#;
 
     /// The probe answers exactly what release-targets.toml declares: every
     /// declared id is looked up at its registry's path for its name.
@@ -1356,12 +1635,13 @@ mod probe {
     fn every_declared_target_is_looked_up_at_its_registry() {
         let declaration =
             super::schema::parse(&super::declaration_text(), "release-targets.toml").unwrap();
-        assert_eq!(declaration.targets.len(), 4);
+        assert_eq!(declaration.targets.len(), 6);
         for target in &declaration.targets {
             let (kind, name) = target.id.split_once(':').unwrap();
             let (body, path) = match kind {
                 "crate" => (CRATE_BODY, format!("/api/v1/crates/{name}")),
                 "pypi" => (PYPI_BODY, format!("/pypi/{name}/json")),
+                "npm" => (NPM_BODY, format!("/{}", name.replace('/', "%2f"))),
                 other => panic!("{other}: a registry the probe does not read"),
             };
             let registry = registry(Reply::Status(200, body));
@@ -1409,9 +1689,23 @@ mod probe {
         );
     }
 
+    /// npm answers the version its `latest` dist-tag points at, which is what
+    /// `npm install` resolves, at the registry's escaped scoped-package path.
+    #[test]
+    fn the_npm_package_answers_the_latest_version_npm_serves() {
+        let registry = registry(Reply::Status(200, NPM_BODY));
+        let output = against(&registry, "npm:@llmlint/test");
+        assert_version(&output, "0.4.2");
+        let requests = registry.requests.lock().unwrap();
+        assert!(
+            requests[0].starts_with("GET /@llmlint%2ftest HTTP/1.1\r\n"),
+            "{requests:?}"
+        );
+    }
+
     #[test]
     fn a_registry_with_no_release_answers_no_release_yet() {
-        for id in ["crate:llmlint", "pypi:llmlint-cli"] {
+        for id in ["crate:llmlint", "pypi:llmlint-cli", "npm:@llmlint/cli"] {
             let registry = registry(Reply::Status(404, r#"{"errors":[{"detail":"Not Found"}]}"#));
             let output = against(&registry, id);
             assert_no_release_yet(&output);
@@ -1437,6 +1731,16 @@ mod probe {
         ] {
             let registry = registry(Reply::Status(200, body));
             let output = against(&registry, "pypi:llmlint-cli");
+            assert_not_answered(&output, "with no version this probe could read");
+        }
+        // A packument with no `latest` (every version unpublished) names no
+        // version npm would install, which is not evidence of no release.
+        for body in [
+            r#"{"name":"@llmlint/cli","time":{"unpublished":{}}}"#,
+            r#"{"dist-tags":{"latest":null}}"#,
+        ] {
+            let registry = registry(Reply::Status(200, body));
+            let output = against(&registry, "npm:@llmlint/cli");
             assert_not_answered(&output, "with no version this probe could read");
         }
     }
@@ -1471,6 +1775,7 @@ mod probe {
     /// reach the registry.
     #[test]
     fn it_answers_with_no_credential_and_sends_none_it_finds() {
+        let npm_registry = registry(Reply::Status(200, NPM_BODY));
         let registry = registry(Reply::Status(200, CRATE_BODY));
         let (output, _home) = run(&["crate:llmlint"], &[(CRATES_URL, &registry.url)]);
         assert_version(&output, "0.4.2");
@@ -1487,6 +1792,11 @@ mod probe {
             format!("machine 127.0.0.1 login user password {SECRET}\n"),
         )
         .unwrap();
+        std::fs::write(
+            home.path().join(".npmrc"),
+            format!("//127.0.0.1/:_authToken={SECRET}\n"),
+        )
+        .unwrap();
         let home_path = home.path().to_str().unwrap().to_owned();
         let mut env = vec![
             (CRATES_URL, registry.url.as_str()),
@@ -1497,6 +1807,9 @@ mod probe {
             "CARGO_REGISTRIES_CRATES_IO_TOKEN",
             "PYPI_TOKEN",
             "PYPI_API_TOKEN",
+            "NPM_TOKEN",
+            "NODE_AUTH_TOKEN",
+            "NPM_CONFIG__AUTHTOKEN",
             "TWINE_USERNAME",
             "TWINE_PASSWORD",
             "GITHUB_TOKEN",
@@ -1507,8 +1820,16 @@ mod probe {
         }
         let (output, _scratch) = run(&["crate:llmlint"], &env);
         assert_version(&output, "0.4.2");
-        let requests = registry.requests.lock().unwrap();
+        // The same credentials around an npm lookup.
+        let npm = npm_registry;
+        env.retain(|(key, _)| *key != CRATES_URL);
+        env.push((NPM_URL, npm.url.as_str()));
+        let (output, _scratch) = run(&["npm:@llmlint/cli"], &env);
+        assert_version(&output, "0.4.2");
+        let mut requests = registry.requests.lock().unwrap().clone();
         assert_eq!(requests.len(), 2);
+        requests.extend(npm.requests.lock().unwrap().iter().cloned());
+        assert_eq!(requests.len(), 3);
         for request in requests.iter() {
             assert!(
                 !request.contains(SECRET),
@@ -1529,7 +1850,24 @@ mod probe {
         let registry = registry(Reply::Status(200, CRATE_BODY));
         for (id, reason) in [
             ("llmlint", "expected a registry-qualified"),
-            ("npm:llmlint", "publishes to crate: and pypi: only"),
+            ("gem:llmlint", "publishes to crate:, pypi: and npm: only"),
+            ("npm:llmlint", "not a release target of this repository"),
+            ("npm:@llmlint", "is not a registry artifact name"),
+            ("npm:@/cli", "is not a registry artifact name"),
+            ("npm:@llmlint/", "is not a registry artifact name"),
+            ("npm:@llmlint/cli/x", "is not a registry artifact name"),
+            (
+                "npm:@llmlint/cli-linux-x64",
+                "not a release target of this repository",
+            ),
+            (
+                "npm:oneharness-cli",
+                "not a release target of this repository",
+            ),
+            (
+                "crate:@llmlint/cli",
+                "not a release target of this repository",
+            ),
             ("crate:", "is not a registry artifact name"),
             ("crate:../llmlint", "is not a registry artifact name"),
             ("pypi:llm lint", "is not a registry artifact name"),
@@ -1574,6 +1912,8 @@ mod probe {
         ] {
             let (output, _home) = run(&["crate:llmlint"], &[(CRATES_URL, base)]);
             assert_not_answered(&output, "is not a bare http(s)://host[:port] origin");
+            let (output, _home) = run(&["npm:@llmlint/cli"], &[(NPM_URL, base)]);
+            assert_not_answered(&output, "is not a bare http(s)://host[:port] origin");
         }
     }
 
@@ -1601,13 +1941,15 @@ mod probe {
     /// Network tier: the real public registries answer a version or no release
     /// yet for every declared target, never not answered.
     #[test]
-    #[ignore = "network: reads crates.io and PyPI; run via `just test-release-targets`"]
+    #[ignore = "network: reads crates.io, PyPI and npm; run via `just test-release-targets`"]
     fn the_public_registries_answer_every_declared_target() {
         for id in [
             "crate:llmlint",
             "pypi:llmlint-cli",
+            "npm:@llmlint/cli",
             "crate:llmlint-test",
             "pypi:llmlint-test-cli",
+            "npm:@llmlint/test",
         ] {
             let (output, _home) = run(&[id], &[]);
             assert!(output.status.success(), "{id}: {}", stderr(&output));
@@ -1693,7 +2035,7 @@ fn darwin_release_stages_archives_and_wheels_before_linux_publication() {
     }
 }
 
-/// No publication reaches the release, crates.io or PyPI for any platform until the
+/// No publication reaches the release, crates.io, PyPI or npm for any platform until the
 /// one Mac release job has succeeded: every job whose steps publish (found by what
 /// they run, so a new publishing job is held to this too) needs `darwin`, directly
 /// or through the jobs it needs.
@@ -1731,6 +2073,7 @@ fn every_publishing_job_waits_for_the_mac_release_job() {
             run.contains("gh release upload")
                 || run.contains("cargo publish")
                 || run.contains("publish-crate.sh")
+                || run.contains("npm/publish.mjs")
                 || uses.starts_with("taiki-e/upload-rust-binary-action")
                 || uses.starts_with("pypa/gh-action-pypi-publish")
         })
@@ -1742,7 +2085,13 @@ fn every_publishing_job_waits_for_the_mac_release_job() {
         .collect();
     assert_eq!(
         publishing,
-        BTreeSet::from(["upload", "upload-darwin", "publish-crate", "publish-pypi"])
+        BTreeSet::from([
+            "upload",
+            "upload-darwin",
+            "publish-crate",
+            "publish-pypi",
+            "publish-npm"
+        ])
     );
     for job in publishing {
         assert!(

@@ -1,21 +1,23 @@
 # What this repository publishes: the artifacts a dependent names in order to
 # depend on llmlint or llmlint-test. Written against the canonical release-target schema
-# (`schema_version = 1`), which is defined once, in `docs/contract.md` of
+# (`schema_version = 2`, the version that spells npm's scoped `@scope/name`), which
+# is defined once, in `docs/contract.md` of
 # github.com/nickderobertis/onevcs, and read across repositories by machinery
 # that does not know this one.
 #
 # The registry qualification in every `id` is load-bearing: the crate is
 # `llmlint` but the PyPI distribution is `llmlint-cli` (PyPI rejected `llmlint`
-# as too similar to an existing project), and the two are published by two
-# different jobs, so a consumer waiting on a release has to say which one it
-# means. Each target also carries the short `name` a consumer's plan waits on.
+# as too similar to an existing project) and the npm package `@llmlint/cli`,
+# and each is published by a different job, so a consumer waiting on a release
+# has to say which one it means. Each target also carries the short `name` a
+# consumer's plan waits on.
 #
 # `tests/release_targets.rs` holds this document to the schema and to the real
 # release configuration (the release workflows and the manifests they
 # publish from), in both directions, so an artifact the workflow publishes
 # without a target here fails the gate rather than going silently undeclared.
 
-schema_version = 1
+schema_version = 2
 
 # Ask what a registry serves for one `id` below with
 # `scripts/release-probe.sh <id>`. Its three answers — a version, no release yet,
@@ -36,6 +38,19 @@ what = "The prebuilt `llmlint` binary as a wheel, installed with `pip install ll
 published_by = ".github/workflows/release.yml — the `publish-pypi` job's `pypa/gh-action-pypi-publish` step, from pyproject.toml (maturin wraps the crate's binary)."
 manifest = "pyproject.toml"
 
+[[target]]
+id = "npm:@llmlint/cli"
+name = "npm"
+what = "The `llmlint` command as an npm package, installed with `npm install -g @llmlint/cli` (which brings oneharness-cli); a Node launcher running its platform package's binary."
+published_by = ".github/workflows/release.yml — the `publish-npm` job's `node npm/publish.mjs cli` step, from the packages npm/build.mjs stamps at Cargo.toml's version."
+manifest = "Cargo.toml"
+covers = [
+  "npm:@llmlint/cli-linux-x64",
+  "npm:@llmlint/cli-linux-arm64",
+  "npm:@llmlint/cli-darwin-arm64",
+  "npm:@llmlint/cli-win32-x64",
+]
+
 # llmlint-test, the rule-testing package beside llmlint: its own Cargo workspace,
 # versioned and tagged on its own (`llmlint-test-v<version>`) and released by its
 # own workflow.
@@ -53,6 +68,19 @@ what = "The prebuilt `llmlint-test` binary as a wheel, installed with `pip insta
 published_by = ".github/workflows/release-llmlint-test.yml — the `publish-pypi` job's `pypa/gh-action-pypi-publish` step, from llmlint-test/pyproject.toml (maturin wraps the crate's binary)."
 manifest = "llmlint-test/pyproject.toml"
 
+[[target]]
+id = "npm:@llmlint/test"
+name = "test-npm"
+what = "The `llmlint-test` command as an npm package, installed with `npm install -g @llmlint/test` (which brings @llmlint/cli, and so llmlint and oneharness)."
+published_by = ".github/workflows/release-llmlint-test.yml — the `publish-npm` job's `node npm/publish.mjs test` step, from the packages npm/build.mjs stamps at llmlint-test/Cargo.toml's version."
+manifest = "llmlint-test/Cargo.toml"
+covers = [
+  "npm:@llmlint/test-linux-x64",
+  "npm:@llmlint/test-linux-arm64",
+  "npm:@llmlint/test-darwin-arm64",
+  "npm:@llmlint/test-win32-x64",
+]
+
 # Named artifacts that are deliberately NOT targets of their own, and are not
 # `covers` entries either, because `covers` names registry-qualified identifiers
 # and none of these is one:
@@ -68,8 +96,11 @@ manifest = "llmlint-test/pyproject.toml"
 #     matrix) are download artifacts for `scripts/install.sh`, not a name a
 #     dependent resolves from a registry; so are llmlint-test's
 #     `llmlint-test-v<version>-<target>` archives and companions
-#     (release-llmlint-test.yml), downloaded by `scripts/install.sh --package llmlint-test`;
-#   * this repository publishes nothing to npm.
+#     (release-llmlint-test.yml), downloaded by `scripts/install.sh --package llmlint-test`.
+#
+# The per-platform npm packages ARE separate names npm serves, so each launcher
+# lists its four in `covers`: they are published by the same job at the same
+# version, before the launcher that names them as optionalDependencies.
 #
 # No `[[retired]]` entry: this repository has never published an artifact it does
 # not publish today.
