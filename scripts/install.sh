@@ -492,6 +492,7 @@ main() {
 
   detect_target
 
+  # llmlint: ignore-block[tool_output_is_signal] llmlint's established installer output, on main before this change and asserted by scripts/tests/tooling.rs: its resolve, download, checksum and PATH lines are what copies already in use print; this change adds no progress line (the llmlint-test next step shares the one result line), and quieting success for both packages is a tracked follow-up
   if [ -z "$version" ]; then
     say "resolving latest release..."
     if [ "$BIN" = "llmlint" ]; then version="$(latest_tag)"; else version="$(newest_tag)"; fi
@@ -565,6 +566,7 @@ main() {
       say "  export PATH=\"${bindir}:\$PATH\""
       ;;
   esac
+  # llmlint: ignore-end[tool_output_is_signal]
 }
 
 main "$@"
