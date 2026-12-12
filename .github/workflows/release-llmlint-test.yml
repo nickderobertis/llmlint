@@ -23,7 +23,7 @@ name: Release llmlint-test
 on:
   release:
     types: [published]
-  # The npm recovery alone (manager ruling m-bootstrap): release.yml dispatches
+  # The npm recovery alone: release.yml dispatches
   # this, once @llmlint/cli is on npm, for the newest llmlint-test release whose
   # npm publish waited on it. Only `guard` and the npm jobs run for a dispatch.
   workflow_dispatch:

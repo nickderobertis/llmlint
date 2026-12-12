@@ -129,7 +129,7 @@ export function dependencyFloor(pkg, root = REPO_ROOT) {
 // The [major, minor, patch] of a plain release version, else null. Release
 // tags carry only these, so ordering them needs nothing of npm's prerelease
 // precedence; whether a published version satisfies a range is asked of npm
-// itself (servesRange).
+// itself (servedVersions with a range).
 export function releaseCore(version) {
   const m = RELEASE.exec(version);
   return m && [Number(m[1]), Number(m[2]), Number(m[3])];

@@ -16,7 +16,7 @@ in-process stand-in registry.
   roots. The offline journeys prove a missing attestation and a failing
   `npm audit signatures` fail verify; the passing path is `verify-npm` on a
   real release.
-- **`e2e` touches the network on purpose** (ruling in the project.json
+- **`e2e` touches the network on purpose** (reason in the project.json
   suppression): oneharness-cli is mirrored at the pinned
   `llmlint-test/oneharness-version` and checked against npm's published
   integrity. It must stay behind its own inputs, never an edge to either

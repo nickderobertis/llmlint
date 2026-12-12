@@ -530,7 +530,7 @@ jobs:
         shell: bash
         run: node npm/verify.mjs cli "${GITHUB_REF_NAME#v}"
 
-  # The first-release ordering (manager ruling m-bootstrap): an llmlint-test
+  # The first-release ordering: an llmlint-test
   # release that came out before npm served an @llmlint/cli satisfying its
   # floor ended its npm publish without publishing. Now that @llmlint/cli is on
   # npm and verified, npm/pending.mjs dispatches release-llmlint-test.yml's npm

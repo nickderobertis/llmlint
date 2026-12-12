@@ -31,7 +31,7 @@
       ]
     },
     "test": {
-      "//suppression": "llmlint: ignore-block[external_service_suite_stays_out_of_the_affected_tier] the task's acceptance criteria put npm-packaging:e2e on the merge path (manager ruling a1), and its only external contact is an unauthenticated read of the public npm registry: oneharness-cli and its host platform package at the version llmlint-test/oneharness-version pins, each checked against the sha512 integrity npm publishes before the stand-in serves it, with no credential and no model turn; it stays behind its own inputs (no edge to either crate), so only an npm packaging edit runs it. Precedent: .github/workflows/ci.yml's Mac live proof",
+      "//suppression": "llmlint: ignore-block[external_service_suite_stays_out_of_the_affected_tier] the real-binary npm journey must gate every npm packaging change before it can ship, and its only external contact is an unauthenticated read of the public npm registry: oneharness-cli and its host platform package at the version llmlint-test/oneharness-version pins, each checked against the sha512 integrity npm publishes before the stand-in serves it, with no credential and no model turn; it stays behind its own inputs (no edge to either crate), so only an npm packaging edit runs it. Precedent: .github/workflows/ci.yml's Mac live proof",
       "executor": "nx:run-commands",
       "dependsOn": [
         "e2e"
