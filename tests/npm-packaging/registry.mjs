@@ -72,10 +72,22 @@ export async function startRegistry({ token = 'stand-in-token', attested = false
     if (request.method === 'PUT') {
       if (!authorized(request)) return send(response, 401, { error: 'You must be logged in to publish packages.' });
       if (failing.delete(path)) return send(response, 503, { error: 'Service Unavailable (stand-in)' });
-      const document = JSON.parse(body.toString('utf8'));
-      const [attachment] = Object.values(document._attachments ?? {});
+      let document;
+      try {
+        document = JSON.parse(body.toString('utf8'));
+      } catch {
+        return send(response, 400, { error: 'the publish body is not JSON' });
+      }
+      const attachments = document?._attachments;
+      const [attachment] = attachments && typeof attachments === 'object' ? Object.values(attachments) : [];
+      if (typeof attachment?.data !== 'string') return send(response, 400, { error: 'the publish carries no tarball attachment' });
       const bytes = Buffer.from(attachment.data, 'base64');
-      const manifest = tarballManifest(bytes);
+      let manifest;
+      try {
+        manifest = tarballManifest(bytes);
+      } catch (error) {
+        return send(response, 400, { error: `the tarball is not a package: ${error.message}` });
+      }
       if (manifest.name !== path) return send(response, 400, { error: `tarball names ${manifest.name}, not ${path}` });
       if (packages.get(path)?.has(manifest.version)) {
         return send(response, 403, { error: `You cannot publish over the previously published versions: ${manifest.version}.` });

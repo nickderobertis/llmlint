@@ -151,6 +151,14 @@ test('@llmlint/test installed globally reaches llmlint through the @llmlint/cli 
   assert.equal(own.status, 0, own.stderr);
   assert.equal(calls(w)[0].env.LLMLINT_TEST_LLMLINT__BIN, '');
   assert.equal(calls(w)[1].program, 'llmlint', 'found on the PATH the launcher prepended');
+
+  // So does its own judge harness, while llmlint is still wired.
+  rmSync(w.log);
+  const judge = join(w.dir, 'judge-oneharness');
+  const judged = await run('llmlint-test', ['check'], { env: { ...w.env, LLMLINT_TEST_JUDGE__ONEHARNESS_BIN: judge } });
+  assert.equal(judged.status, 0, judged.stderr);
+  assert.equal(calls(w)[0].env.LLMLINT_TEST_JUDGE__ONEHARNESS_BIN, judge);
+  assert.equal(calls(w)[0].env.LLMLINT_TEST_LLMLINT__BIN, join(testDir, 'node_modules', '.bin', 'llmlint'));
 });
 
 test('as a dev dependency run through npx, both launchers reach their dependencies', { skip: SKIP }, async (t) => {

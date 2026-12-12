@@ -8,7 +8,7 @@
 // refused before any work.
 
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -348,6 +348,43 @@ test('the recovery dispatches the newest plain llmlint-test release, and fails w
     assert.match(result.stderr, message, body);
   }
   assert.throws(() => readFileSync(dispatches), /ENOENT/, 'no failing run dispatched anything');
+});
+
+// An `npm` ahead of the real one on PATH whose `npm view` answers
+// $NPM_VIEW_ANSWER, as a broken registry or npm release could; every other
+// command is the real npm's.
+function npmWithViewAnswer(dir, real) {
+  const bin = join(dir, 'npm-view-bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'npm'), `#!/usr/bin/env node
+'use strict';
+const args = process.argv.slice(2);
+if (args[0] === 'view') { process.stdout.write(process.env.NPM_VIEW_ANSWER); process.exit(0); }
+const result = require('node:child_process').spawnSync(${JSON.stringify(real)}, args, { stdio: 'inherit' });
+process.exit(result.status === null ? 1 : result.status);
+`);
+  chmodSync(join(bin, 'npm'), 0o755);
+  return bin;
+}
+
+test('an npm answer that is not versions fails the run before anything is published', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const registry = await registryFor(t);
+  const plain = world(join(dir, 'plain'), registry);
+  const real = join(plain.env.PATH.split(':').at(-1), 'npm');
+  const w = world(dir, registry, { path: [npmWithViewAnswer(dir, real)] });
+  const { cli } = await dists();
+  for (const [answer, message] of [
+    ['not json', /npm-publish: npm answered @llmlint\/cli-linux-x64@[\d.]+ with something that is not JSON/],
+    ['{"version":"1.0.0"}', /npm-publish: npm answered @llmlint\/cli-linux-x64@[\d.]+ with \{"version":"1\.0\.0"\}, not versions/],
+    ['["1.0.0", "latest"]', /not versions/],
+    ['null', /not versions/],
+  ]) {
+    const result = await publish('cli', cli, w.env, { NPM_VIEW_ANSWER: answer });
+    assert.equal(result.status, 1, answer);
+    assert.match(result.stderr, message, answer);
+  }
+  assert.deepEqual(registry.published, []);
 });
 
 // A copy of an npm tarball with its manifest's name replaced.

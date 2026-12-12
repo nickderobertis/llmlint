@@ -22,7 +22,7 @@ import { basename, join, resolve } from 'node:path';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 
 import {
-  REPO_ROOT, Refusal, TARGETS, cargoVersion, dependencyFloor, fail, packageOf, platformName, refuseUsage, untar,
+  REPO_ROOT, Refusal, TARGETS, cargoVersion, dependencyFloor, fail, packageManifest, packageOf, platformName, refuseUsage, untar,
 } from './packages.mjs';
 
 const SCRIPT = 'npm-build';
@@ -134,7 +134,7 @@ function stageLauncher(pkg, version, floor, stage) {
   cpSync(join(REPO_ROOT, 'npm/launch.js'), join(dir, 'lib/launch.js'));
   cpSync(join(REPO_ROOT, 'LICENSE'), join(dir, 'LICENSE'));
   cpSync(join(REPO_ROOT, pkg.cargo.replace(/Cargo\.toml$/, 'README.md')), join(dir, 'README.md'));
-  const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+  const manifest = packageManifest(readFileSync(join(dir, 'package.json'), 'utf8'), `${pkg.template}/package.json`);
   const platforms = Object.keys(TARGETS).map((target) => platformName(pkg, target)).sort();
   const declared = Object.keys(manifest.optionalDependencies ?? {}).sort();
   if (manifest.name !== pkg.name || JSON.stringify(declared) !== JSON.stringify(platforms)) {
@@ -159,7 +159,17 @@ function pack(dir, out) {
   } catch (error) {
     throw new Refusal(`npm pack ${dir} failed: ${String(error.stderr || error.message).trim()}`);
   }
-  return join(out, JSON.parse(said)[0].filename);
+  let packed;
+  try {
+    packed = JSON.parse(said);
+  } catch {
+    throw new Refusal(`npm pack ${dir} answered something that is not JSON: ${JSON.stringify(said.slice(0, 200))}`);
+  }
+  const filename = Array.isArray(packed) && packed.length === 1 ? packed[0]?.filename : undefined;
+  if (typeof filename !== 'string' || !/^[\w.@+-]+\.tgz$/.test(filename) || !existsSync(join(out, filename))) {
+    throw new Refusal(`npm pack ${dir} did not report the one tarball it wrote into ${out}: ${JSON.stringify(packed).slice(0, 200)}`);
+  }
+  return join(out, filename);
 }
 
 function main(argv) {

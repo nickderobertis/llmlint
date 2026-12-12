@@ -194,7 +194,25 @@ export function untar(buffer) {
 export function tarballManifest(tgz) {
   const entry = untar(gunzipSync(tgz)).get('package/package.json');
   if (!entry) throw new Refusal('it holds no package/package.json');
-  return JSON.parse(entry.bytes.toString('utf8'));
+  return packageManifest(entry.bytes.toString('utf8'), 'its package/package.json');
+}
+
+// A package.json's text, held to what every reader here relies on: an object
+// with a string name and version, and object-valued dependency maps.
+export function packageManifest(text, origin) {
+  let manifest;
+  try {
+    manifest = JSON.parse(text);
+  } catch (error) {
+    throw new Refusal(`${origin} is not JSON: ${error.message}`);
+  }
+  const isMap = (v) => v === undefined || (v !== null && typeof v === 'object' && !Array.isArray(v));
+  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)
+    || typeof manifest.name !== 'string' || typeof manifest.version !== 'string'
+    || !isMap(manifest.dependencies) || !isMap(manifest.optionalDependencies)) {
+    throw new Refusal(`${origin} is not a package manifest (an object with a string name and version)`);
+  }
+  return manifest;
 }
 
 // Run the npm CLI on PATH. On Windows npm is a `.cmd` shim, which Node runs
