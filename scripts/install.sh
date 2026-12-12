@@ -153,6 +153,15 @@ check_tag() {
   for _num in "$_x" "$_y" "$_z"; do
     case "$_num" in "" | *[!0-9]* | 0?* | ??????????*) _ok="" ;; esac
   done
+  # Then an optional -<prerelease>, then an optional +<build>: each one or
+  # more dot-separated identifiers of [0-9A-Za-z-], none empty.
+  _rest="${_v#"$_core"}"
+  _pre="${_rest%%+*}"
+  _build="${_rest#"$_pre"}"
+  for _ids in "$_pre" "$_build"; do
+    [ -n "$_ids" ] || continue
+    case "${_ids#?}" in "" | .* | *. | *..* | *[!0-9A-Za-z.-]*) _ok="" ;; esac
+  done
   [ -n "$_ok" ] || err "'$1' is not a $BIN release tag; pass the release with --version ${TAG_PREFIX}X.Y.Z (each number at most 9 digits)"
 }
 
