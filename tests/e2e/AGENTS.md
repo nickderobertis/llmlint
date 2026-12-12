@@ -730,7 +730,11 @@ resolves the oneharness the test put on PATH.
   `--model`, a candidate's model, reasoning, mode or args, an `ONEHARNESS_MODE`
   override, and a `@1` plugin resolving to a newer version. A oneharness without
   `answer_settings` exits 2 with nothing on stdout, naming the release needed; a
-  malformed `answer_settings` is refused by name. llmlint's version is held out
+  malformed `answer_settings` is refused by name. A report entry llmlint does
+  not know (a newer oneharness's addition) is read, not refused: the default
+  digest hashes a plain one as reported (moving with its content only) and a
+  `{value, source}`-shaped one by its value, `--judgment` ignores both, and a
+  known setting of the wrong shape is still refused by name. llmlint's version is held out
   (and the default digest pinned) by the `fingerprint-version` project.
 - **Prompt-size-bounded batching** (`prompt_size.rs`). With every prompt logged
   (`LLMLINT_MOCK_PROMPTLOG`) and read back from its target-file list and `Scope:`

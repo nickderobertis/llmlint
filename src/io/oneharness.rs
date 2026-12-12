@@ -760,7 +760,7 @@ fn fallback_chain_error(report: &Report, harness: &str) -> Error {
     ))
 }
 
-// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] the other side of this shape is the released oneharness's `config --format json` report, which publishes no schema to derive from or reconcile against offline; the reconciliation is `fingerprint_reads_the_real_harness_configuration` and `the_mock_reports_the_real_domain_entries` in the real-oneharness tier (`just test-oneharness`), which run this exact check against the released binary at the `oneharness-cli-report-version` pin, the same out-of-gate real-tool gate the mock-oneharness wire double relies on
+// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] the other side of this shape is the released oneharness's `config --format json` report, which publishes no schema to derive from or reconcile against offline; the reconciliation is `fingerprint_reads_the_real_harness_configuration` and `the_mock_reports_the_real_domain_entries` in the real-oneharness tier (`just test-oneharness`), which run this exact check against the released binary at the `oneharness-cli-report-version` pin, the same out-of-gate real-tool gate the mock-oneharness wire double relies on; in every gate, the oneharness-report project's `fingerprint_reads_the_report_release` runs it against that release's bootstrap install and `every_released_report_within_the_floor_resolves_the_same_judge` against reports captured from the floor, 0.38.0 and 0.38.2 (tests/fixtures/oneharness_config/)
 /// The report's confidentiality-domain entries (oneharness >= 0.35.0): plain
 /// values, not `{value, source}` settings — `domains` maps each declared domain's
 /// name to its declaration, and `domain_replacements` lists each chain entry a
@@ -780,15 +780,95 @@ pub const ANSWER_SETTINGS: &str = "answer_settings";
 /// here, and the real-oneharness tier holds the released oneharness to it.
 pub const ENVIRONMENT_ENTRY: &str = "environment";
 
+/// The settings oneharness has reported, from the multi-file floor through
+/// 0.38.2: each must be a well-formed `{value, source}` setting (a leaf, or a
+/// table of them). Any other entry is one a newer oneharness added (see
+/// [`is_plain_entry`]), so a report is never refused for a field llmlint has not
+/// met. `every_released_report_within_the_floor_resolves_the_same_judge` holds
+/// this list to the captured reports.
+pub const KNOWN_SETTINGS: [&str; 34] = [
+    "all",
+    "allowed_tools",
+    "auto_compact_tokens",
+    "bypass",
+    "denied_tools",
+    "domain",
+    "env",
+    "exclude",
+    "harness",
+    "harnesses",
+    "history",
+    "history_dir",
+    "history_labels",
+    "history_pointer_file",
+    "hooks",
+    "load_mcp",
+    "load_skills",
+    "max_parallel",
+    "mode",
+    "model",
+    "models",
+    "output_format",
+    "reasoning",
+    "replace_system",
+    "require_available",
+    "run_mode",
+    "schema_file",
+    "schema_max_retries",
+    "server_overloaded_max_retries",
+    "stream",
+    "sync",
+    "system",
+    "timeout",
+    "tool_set",
+];
+
+/// The report's metadata entries: what oneharness read and the report's shape
+/// version, not settings of the run.
+pub const METADATA_ENTRIES: [&str; 2] = ["config_files", "schema_version"];
+
+/// Why `value` at `path` is not a `{value, source}` setting: a leaf whose
+/// `source` is a path, label or `null`, or a table of settings nested to any
+/// depth (e.g. `harness.<id>.model`, `history_labels.<key>`).
+fn setting_problem(path: &str, value: &Value) -> std::result::Result<(), String> {
+    let Some(map) = value.as_object() else {
+        return Err(format!("`{path}` is not a {{value, source}} setting"));
+    };
+    let leaf = map.len() == 2 && map.contains_key("value") && map.contains_key("source");
+    if leaf {
+        return match &map["source"] {
+            Value::String(_) | Value::Null => Ok(()),
+            _ => Err(format!("`{path}.source` is not a source")),
+        };
+    }
+    map.iter()
+        .try_for_each(|(k, v)| setting_problem(&format!("{path}.{k}"), v))
+}
+
+/// Whether the report's top-level `key` is a plain value, hashed as reported,
+/// rather than a `{value, source}` setting collapsed to its values: the
+/// [`DOMAIN_ENTRIES`], [`ANSWER_SETTINGS`], and any entry a newer oneharness
+/// added that is not shaped as a setting. A new field oneharness ships beside an
+/// unchanged report (as 0.38.2 shipped `answer_settings`) is read this way
+/// rather than refused, so no installed llmlint breaks on it.
+pub fn is_plain_entry(key: &str, value: &Value) -> bool {
+    DOMAIN_ENTRIES.contains(&key)
+        || key == ANSWER_SETTINGS
+        || (!KNOWN_SETTINGS.contains(&key)
+            && !METADATA_ENTRIES.contains(&key)
+            && setting_problem(key, value).is_err())
+}
+
 /// Why `report` is not a `oneharness config` report, if it is not one: it must
 /// be an object with a `config_files` list of strings, the [`DOMAIN_ENTRIES`]
 /// (when present) a table of declarations and a list of replacements, the
 /// [`ANSWER_SETTINGS`] (when present) a list of `candidates`, each naming its
-/// `harness`, its `model` (a name, or `null`) and its `settings` object, and every
-/// other setting beside them a `{value, source}` leaf or a table of them (nested
-/// to any depth, e.g. `harness.<id>.model`, `history_labels.<key>`). A setting
-/// that is anything else would be hashed as a configuration nothing resolved.
-fn config_report_problem(report: &Value) -> std::result::Result<(), String> {
+/// `harness`, its `model` (a name, or `null`) and its `settings` object, and
+/// each of the [`KNOWN_SETTINGS`] a `{value, source}` setting. A known entry of
+/// any other shape would be hashed as a configuration nothing resolved, so it
+/// is refused by name. An entry llmlint does not know is admitted whatever its
+/// shape ([`is_plain_entry`]): a newer oneharness's addition, not a defect.
+pub(crate) fn config_report_problem(report: &Value) -> std::result::Result<(), String> {
     let Some(fields) = report.as_object() else {
         return Err("expected a JSON object".into());
     };
@@ -798,20 +878,6 @@ fn config_report_problem(report: &Value) -> std::result::Result<(), String> {
         .is_some_and(|files| files.iter().all(Value::is_string));
     if !listed {
         return Err("expected a `config_files` list of paths".into());
-    }
-    fn settings(path: &str, value: &Value) -> std::result::Result<(), String> {
-        let Some(map) = value.as_object() else {
-            return Err(format!("`{path}` is not a {{value, source}} setting"));
-        };
-        let leaf = map.len() == 2 && map.contains_key("value") && map.contains_key("source");
-        if leaf {
-            return match &map["source"] {
-                Value::String(_) | Value::Null => Ok(()),
-                _ => Err(format!("`{path}.source` is not a source")),
-            };
-        }
-        map.iter()
-            .try_for_each(|(k, v)| settings(&format!("{path}.{k}"), v))
     }
     if let Some(domains) = fields.get("domains") {
         let declared = domains
@@ -847,13 +913,8 @@ fn config_report_problem(report: &Value) -> std::result::Result<(), String> {
     }
     fields
         .iter()
-        .filter(|(k, _)| {
-            !matches!(
-                k.as_str(),
-                "config_files" | "schema_version" | ANSWER_SETTINGS
-            ) && !DOMAIN_ENTRIES.contains(&k.as_str())
-        })
-        .try_for_each(|(k, v)| settings(k, v))
+        .filter(|(k, _)| KNOWN_SETTINGS.contains(&k.as_str()))
+        .try_for_each(|(k, v)| setting_problem(k, v))
 }
 // llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
 
@@ -1456,15 +1517,10 @@ mod tests {
                 json!({"config_files": [], "model": {"value": "m", "source": 7}}),
                 "`model.source`",
             ),
-            // An entry that is neither a setting nor one of the known
-            // non-setting entries is still refused, by name — whatever its shape.
+            // A known setting of the wrong shape is refused by name, at any depth.
             (
-                json!({"config_files": [], "domains": {}, "domain_replacements": [], "seals": []}),
-                "`seals`",
-            ),
-            (
-                json!({"config_files": [], "domains": {}, "sealed": {"alpha": {"root": "/r"}}}),
-                "`sealed.alpha.root`",
+                json!({"config_files": [], "sync": {"hooks": []}}),
+                "`sync.hooks`",
             ),
             (json!({"config_files": [], "domains": []}), "`domains`"),
             (
@@ -1483,5 +1539,41 @@ mod tests {
             let problem = config_report_problem(&bad).unwrap_err();
             assert!(problem.contains(why), "{bad}: {problem}");
         }
+    }
+
+    #[test]
+    fn an_entry_a_newer_oneharness_adds_is_admitted_whatever_its_shape() {
+        // oneharness ships additive fields beside an unchanged report (0.38.2's
+        // `answer_settings` kept `schema_version` 0.20), so an entry llmlint
+        // does not know is a newer release's, never a reason to refuse the
+        // report: a plain one is read as reported, a setting-shaped one as a
+        // setting.
+        for (key, entry, plain) in [
+            ("seals", json!([]), true),
+            ("sealed", json!({"alpha": {"root": "/r"}}), true),
+            ("report_kind", json!("judge"), true),
+            ("retries", json!(3), true),
+            (
+                "new_flag",
+                json!({"value": true, "source": "default"}),
+                false,
+            ),
+            (
+                "new_table",
+                json!({"a": {"value": 1, "source": null}}),
+                false,
+            ),
+        ] {
+            let report =
+                json!({"config_files": [], "model": {"value": "m", "source": null}, key: entry});
+            assert_eq!(config_report_problem(&report), Ok(()), "{report}");
+            assert_eq!(is_plain_entry(key, &entry), plain, "{key}: {entry}");
+        }
+        // The known entries keep their class whatever they hold.
+        assert!(is_plain_entry("domains", &json!({})));
+        assert!(is_plain_entry(ANSWER_SETTINGS, &json!({"candidates": []})));
+        assert!(!is_plain_entry("model", &json!(42)));
+        assert!(!is_plain_entry("config_files", &json!([])));
+        assert!(!is_plain_entry("schema_version", &json!("0.20")));
     }
 }

@@ -392,3 +392,80 @@ fn a_malformed_answer_settings_report_is_refused_by_name() {
     let reply = r#"{"config_files": [], "answer_settings": {"candidates": [{"harness": "codex", "model": null, "settings": {}}]}}"#;
     digest(judgment(&p).env("LLMLINT_MOCK_CONFIG_REPLY", reply));
 }
+
+/// The stand-in's `config` report for `p` at the first answering release,
+/// changed by `edit` before llmlint reads it.
+fn answering_report(p: &Project, edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let out = std::process::Command::new(mock_path())
+        .args(["config", "--format", "json", "--cwd"])
+        .arg(p.path())
+        .env_remove("ONEHARNESS_CONFIG")
+        .env("LLMLINT_MOCK_VERSION", answering_release())
+        .output()
+        .unwrap();
+    let mut report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    edit(&mut report);
+    report.to_string()
+}
+
+/// oneharness ships new report fields in patch releases beside an unchanged
+/// report (0.38.2's `answer_settings` kept its `schema_version`), so an entry
+/// llmlint does not know is read, not refused: both digests print, the default
+/// one hashes a plain entry as reported (so it moves when that entry does, and
+/// only then), and `--judgment`, which reads only `answer_settings`, ignores
+/// it. A setting llmlint knows of the wrong shape is still refused by name.
+#[test]
+fn a_report_entry_a_newer_oneharness_adds_is_read_not_refused() {
+    let p = project(HARNESS);
+    let with = |cmd: fn(&Project) -> Command, edit: fn(&mut serde_json::Value)| {
+        digest(cmd(&p).env("LLMLINT_MOCK_CONFIG_REPLY", answering_report(&p, edit)))
+    };
+    let full_base = with(full, |_| {});
+    let judgment_base = with(judgment, |_| {});
+
+    let added = with(full, |r| {
+        r["run_policy"] = serde_json::json!({"retries": 3})
+    });
+    assert_ne!(added, full_base, "an unknown plain entry is hashed");
+    assert_eq!(
+        with(full, |r| r["run_policy"] =
+            serde_json::json!({"retries": 3})),
+        added,
+        "one report is one digest"
+    );
+    assert_ne!(
+        with(full, |r| r["run_policy"] =
+            serde_json::json!({"retries": 4})),
+        added,
+        "the entry's content is hashed as reported"
+    );
+    // A setting-shaped one is a setting: its value counts, its source does not.
+    let flag =
+        with(
+            full,
+            |r| r["new_flag"] = serde_json::json!({"value": true, "source": "/a/oneharness.toml"}),
+        );
+    assert_ne!(flag, full_base);
+    assert_eq!(
+        with(full, |r| {
+            r["new_flag"] = serde_json::json!({"value": true, "source": "/b/oneharness.toml"})
+        }),
+        flag
+    );
+    assert_eq!(
+        with(judgment, |r| {
+            r["run_policy"] = serde_json::json!({"retries": 3});
+            r["new_flag"] = serde_json::json!({"value": true, "source": "default"});
+        }),
+        judgment_base,
+        "--judgment reads only answer_settings"
+    );
+
+    // A known setting is still held to its shape.
+    let reply = answering_report(&p, |r| r["mode"] = serde_json::json!("read-only"));
+    let msg = failure(full(&p).env("LLMLINT_MOCK_CONFIG_REPLY", &reply));
+    assert!(
+        msg.contains("did not report a configuration") && msg.contains("`mode`"),
+        "{msg}"
+    );
+}

@@ -692,6 +692,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "llmlint-oneharness-report"
+version = "0.0.0"
+dependencies = [
+ "assert_cmd",
+ "tempfile",
+]
+
+[[package]]
 name = "llmlint-real-oneharness"
 version = "0.0.0"
 dependencies = [
