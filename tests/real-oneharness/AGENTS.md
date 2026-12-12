@@ -36,8 +36,12 @@ host's own oneharness user config never joins the files they lay out. The report
 pin, `oneharness-cli-report-version` (the release whose report the mock
 reproduces, passed as `LLMLINT_REAL_ONEHARNESS_REPORT`), since the floor predates
 the domain entries and `answer_settings`; raise it when the mock follows a newer report. The tests are `#[ignore]`-d; run without the recipe's
-`LLMLINT_REAL_ONEHARNESS` they fail rather than skip. The one non-ignored test,
-`the_tier_pins_the_multi_file_floor`, holds the pin to the constant in every run.
+`LLMLINT_REAL_ONEHARNESS` they fail rather than skip. Two run in every gate
+(this project's `test`): `the_tier_pins_the_multi_file_floor` holds the pin to
+the constant, and `fingerprint_reads_the_report_release_in_the_gate` runs the
+built `llmlint fingerprint` (and `--judgment`) against the report pin, which
+`just bootstrap` installs under `.dev/`, so a report a fresh install resolves
+cannot break every lint unseen (0.38.2's `answer_settings` once did).
 <!-- llmlint: ignore-end[agents_md_durable_and_terse] -->
 
 `install-oneharness.sh` also installs a third pin, `llmlint-test-oneharness-version`
@@ -47,5 +51,6 @@ llmlint-test's judge-report reconciliation (`llmlint-test/AGENTS.md`).
 ## Running
 
 `just test-oneharness` runs this project's `network` target (`network.sh`).
-Free and model-free but networked, so it is outside the gate tiers;
-`the_tier_pins_the_multi_file_floor` is this project's `test` target, in them.
+Free and model-free but networked, so it is outside the gate tiers; the two
+non-ignored tests above are this project's `test` target, in them (it builds
+llmlint first, and needs `just bootstrap`'s report-pin install).

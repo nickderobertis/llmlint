@@ -73,8 +73,10 @@ setup-check:
 # CI calls this directly after installing the toolchain + tools its own way.
 # Fetch deps, add toolchain components, install the pinned bun + the locked Nx,
 # the pinned shfmt + shellcheck, the locked bashcov (Ruby is a prerequisite), and
-# the released oneharness llmlint-test's judge reader is reconciled with (pinned
-# in llmlint-test/oneharness-version; Python 3 is a prerequisite).
+# two released oneharness builds (Python 3 is a prerequisite): the one
+# llmlint-test's judge reader is reconciled with (pinned in
+# llmlint-test/oneharness-version) and the report release `real-oneharness:test`
+# runs `llmlint fingerprint` against (`oneharness-cli-report-version`).
 bootstrap:
     rustup show active-toolchain
     rustup component add rustfmt clippy llvm-tools
@@ -85,6 +87,7 @@ bootstrap:
     bash tools/coverage/shcov.sh install
     bash pool-maintenance/install-pruner.sh
     bash tests/real-oneharness/install-oneharness.sh llmlint-test-oneharness-version >/dev/null
+    bash tests/real-oneharness/install-oneharness.sh oneharness-cli-report-version >/dev/null
     bash .github/scripts/install-release-plz.sh >/dev/null || [ $? -eq 3 ]
 
 # Remove superseded cargo builds older than 2 days from every target dir, keeping
@@ -280,7 +283,9 @@ test-packaging *flags:
 oneharness-cli-version := "0.18.0"
 # The release whose `oneharness config` report shape (its domain entries and
 # `answer_settings`) the mock oneharness reproduces; the tier's report journeys,
-# `fingerprint --judgment` among them, run against it.
+# `fingerprint --judgment` among them, run against it, and `just bootstrap`
+# installs it so the gate's `real-oneharness:test` runs `llmlint fingerprint` on
+# it too.
 oneharness-cli-report-version := "0.38.2"
 
 test-oneharness:

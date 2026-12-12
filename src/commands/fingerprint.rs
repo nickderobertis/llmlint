@@ -198,25 +198,7 @@ fn compute(args: crate::cli::LintArgs, digest_kind: Digest) -> Result<(String, V
     config.oneharness.bin = None;
     let mut config_value =
         serde_json::to_value(&config).map_err(|e| Error::Io(format!("serializing config: {e}")))?;
-    // The domain entries and the answer settings are plain values, not
-    // `{value, source}` settings, so they are hashed as reported rather than
-    // collapsed: a changed domain declaration or replacement changes what a run
-    // does.
-    let mut oh_config = oh_config;
-    let plain_entries: Vec<(&str, Value)> = oneharness::DOMAIN_ENTRIES
-        .iter()
-        .chain([&oneharness::ANSWER_SETTINGS])
-        .filter_map(|k| Some((*k, oh_config.as_object_mut()?.remove(*k)?)))
-        .collect();
-    let answer_settings = plain_entries
-        .iter()
-        .find(|(k, _)| *k == oneharness::ANSWER_SETTINGS)
-        .map(|(_, v)| v.clone());
-    let mut oh_value = without_sources(oh_config);
-    if let Value::Object(map) = &mut oh_value {
-        map.remove("config_files");
-        map.extend(plain_entries.into_iter().map(|(k, v)| (k.to_string(), v)));
-    }
+    let (mut oh_value, answer_settings) = judge_settings(oh_config);
     for (owner, path) in RECORDING_ONLY {
         match owner {
             Owner::Llmlint => remove_path(&mut config_value, path),
@@ -281,6 +263,31 @@ fn compute(args: crate::cli::LintArgs, digest_kind: Digest) -> Result<(String, V
         hex(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref()),
         oneharness_files,
     ))
+}
+
+/// The judge a `oneharness config` report resolves, as the digests hold it:
+/// every `{value, source}` setting collapsed to its value, without the
+/// `config_files` it read, and oneharness's `answer_settings` (reported from
+/// 0.38.2; `None` before) beside it. The domain entries and the answer settings
+/// are plain values, not `{value, source}` settings, so they are hashed as
+/// reported rather than collapsed: a changed domain declaration or replacement
+/// changes what a run does.
+fn judge_settings(mut report: Value) -> (Value, Option<Value>) {
+    let plain_entries: Vec<(&str, Value)> = oneharness::DOMAIN_ENTRIES
+        .iter()
+        .chain([&oneharness::ANSWER_SETTINGS])
+        .filter_map(|k| Some((*k, report.as_object_mut()?.remove(*k)?)))
+        .collect();
+    let answer_settings = plain_entries
+        .iter()
+        .find(|(k, _)| *k == oneharness::ANSWER_SETTINGS)
+        .map(|(_, v)| v.clone());
+    let mut settings = without_sources(report);
+    if let Value::Object(map) = &mut settings {
+        map.remove("config_files");
+        map.extend(plain_entries.into_iter().map(|(k, v)| (k.to_string(), v)));
+    }
+    (settings, answer_settings)
 }
 
 /// oneharness's `answer_settings` as the `--judgment` digest holds it: as
@@ -450,6 +457,98 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `oneharness config --cwd <dir> --format json`, captured verbatim from
+    /// each released oneharness for one judge directory
+    /// (`tests/fixtures/oneharness_config/README.md`): the multi-file floor,
+    /// the last release before `answer_settings`, and the first with it.
+    const REPORTS: [(&str, &str); 3] = [
+        (
+            "0.18.0",
+            include_str!("../../tests/fixtures/oneharness_config/0.18.0.json"),
+        ),
+        (
+            "0.38.0",
+            include_str!("../../tests/fixtures/oneharness_config/0.38.0.json"),
+        ),
+        (
+            "0.38.2",
+            include_str!("../../tests/fixtures/oneharness_config/0.38.2.json"),
+        ),
+    ];
+
+    /// Each release's report, admitted as `Client::resolved_config` admits it
+    /// and read into the judge the digests hash.
+    fn read(version: &str, raw: &str) -> (Vec<String>, Value, Option<Value>) {
+        let report: Value = serde_json::from_str(raw).unwrap();
+        if let Err(problem) = oneharness::config_report_problem(&report) {
+            panic!("oneharness {version}'s report was refused: {problem}");
+        }
+        // Captured on Linux, so its paths are absolute only on Unix, where
+        // `oneharness_files` is held to them; elsewhere they are read as listed.
+        let files = if cfg!(unix) {
+            oneharness_files(&report).unwrap()
+        } else {
+            serde_json::from_value(report["config_files"].clone()).unwrap()
+        };
+        let (settings, answer) = judge_settings(report);
+        (files, settings, answer)
+    }
+
+    #[test]
+    fn every_released_report_within_the_floor_resolves_the_same_judge() {
+        let dir = "/tmp/ohcmp/judge";
+        for (version, raw) in REPORTS {
+            let (files, settings, _) = read(version, raw);
+            assert_eq!(
+                files,
+                [
+                    format!("{dir}/harness/base.toml"),
+                    format!("{dir}/oneharness.toml")
+                ],
+                "{version}"
+            );
+            assert_eq!(settings["model"], "base-model", "{version}");
+            assert_eq!(settings["mode"], "read-only", "{version}");
+            assert_eq!(
+                settings["harnesses"],
+                json!(["claude-code", "codex"]),
+                "{version}"
+            );
+        }
+
+        // 0.38.2 added `answer_settings` beside an unchanged report (its
+        // `schema_version` stayed 0.20): every setting llmlint hashes reads as
+        // 0.38.0's did, and the new entry agrees with them.
+        let (_, before, none) = read(REPORTS[1].0, REPORTS[1].1);
+        let (_, mut after, answer) = read(REPORTS[2].0, REPORTS[2].1);
+        assert_eq!(none, None);
+        after
+            .as_object_mut()
+            .unwrap()
+            .remove(oneharness::ANSWER_SETTINGS);
+        assert_eq!(after, before);
+        let candidates = answer.expect("0.38.2 reports answer_settings")["candidates"].clone();
+        let reached: Vec<(&str, &str, &str)> = candidates
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["harness"].as_str().unwrap(),
+                    c["model"].as_str().unwrap(),
+                    c["settings"]["mode"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            reached,
+            [
+                ("claude-code", "base-model", "read-only"),
+                ("codex", "base-model", "read-only")
+            ]
+        );
+    }
 
     #[test]
     fn sources_collapse_to_values_at_any_depth() {

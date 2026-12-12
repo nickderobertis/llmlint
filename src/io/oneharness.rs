@@ -760,7 +760,7 @@ fn fallback_chain_error(report: &Report, harness: &str) -> Error {
     ))
 }
 
-// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] the other side of this shape is the released oneharness's `config --format json` report, which publishes no schema to derive from or reconcile against offline; the reconciliation is `fingerprint_reads_the_real_harness_configuration` and `the_mock_reports_the_real_domain_entries` in the real-oneharness tier (`just test-oneharness`), which run this exact check against the released binary at the `oneharness-cli-report-version` pin, the same out-of-gate real-tool gate the mock-oneharness wire double relies on
+// llmlint: ignore-block[contracts_have_one_source_or_a_drift_gate] the other side of this shape is the released oneharness's `config --format json` report, which publishes no schema to derive from or reconcile against offline; the reconciliation is `fingerprint_reads_the_real_harness_configuration` and `the_mock_reports_the_real_domain_entries` in the real-oneharness tier (`just test-oneharness`), which run this exact check against the released binary at the `oneharness-cli-report-version` pin, the same out-of-gate real-tool gate the mock-oneharness wire double relies on; in every gate, `fingerprint_reads_the_report_release_in_the_gate` runs it against that release's bootstrap install and `every_released_report_within_the_floor_resolves_the_same_judge` against reports captured from the floor, 0.38.0 and 0.38.2 (tests/fixtures/oneharness_config/)
 /// The report's confidentiality-domain entries (oneharness >= 0.35.0): plain
 /// values, not `{value, source}` settings — `domains` maps each declared domain's
 /// name to its declaration, and `domain_replacements` lists each chain entry a
@@ -788,7 +788,7 @@ pub const ENVIRONMENT_ENTRY: &str = "environment";
 /// other setting beside them a `{value, source}` leaf or a table of them (nested
 /// to any depth, e.g. `harness.<id>.model`, `history_labels.<key>`). A setting
 /// that is anything else would be hashed as a configuration nothing resolved.
-fn config_report_problem(report: &Value) -> std::result::Result<(), String> {
+pub(crate) fn config_report_problem(report: &Value) -> std::result::Result<(), String> {
     let Some(fields) = report.as_object() else {
         return Err("expected a JSON object".into());
     };

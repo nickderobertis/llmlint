@@ -21,7 +21,9 @@
 //! domain entries and `answer_settings` the mock reproduces) run instead
 //! against the `oneharness-cli-report-version` pin,
 //! passed as `LLMLINT_REAL_ONEHARNESS_REPORT`: the release whose `config` report
-//! shape the hermetic double assumes.
+//! shape the hermetic double assumes. One of them,
+//! [`fingerprint_reads_the_report_release_in_the_gate`], is not ignored: it runs
+//! in every gate against the install of that pin `just bootstrap` makes.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -94,19 +96,38 @@ fn justfile_pin(name: &str) -> String {
 }
 
 /// The released oneharness at the `oneharness-cli-report-version` pin, whose
-/// `config` report the mock reproduces. Like [`real_oneharness`], a hard
-/// failure when absent.
+/// `config` report the mock reproduces: `LLMLINT_REAL_ONEHARNESS_REPORT` (set
+/// by `just test-oneharness`), else the install `just bootstrap` makes under
+/// `.dev/`. Like [`real_oneharness`], a hard failure when absent.
 fn report_oneharness() -> PathBuf {
-    let bin = std::env::var_os("LLMLINT_REAL_ONEHARNESS_REPORT").unwrap_or_else(|| {
-        panic!("LLMLINT_REAL_ONEHARNESS_REPORT is unset; run this tier via `just test-oneharness`")
-    });
-    let bin = PathBuf::from(bin);
+    let pin = justfile_pin("oneharness-cli-report-version");
+    let bin = std::env::var_os("LLMLINT_REAL_ONEHARNESS_REPORT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let venv = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../.dev")
+                .join(format!("oneharness-cli-{pin}"));
+            [
+                venv.join("bin").join("oneharness"),
+                venv.join("Scripts").join("oneharness.exe"),
+            ]
+            .into_iter()
+            .find(|b| b.is_file())
+            .unwrap_or_else(|| {
+                panic!(
+                    "the released oneharness {pin} is not installed at {}: run `just \
+                     bootstrap` (or `bash tests/real-oneharness/install-oneharness.sh \
+                     oneharness-cli-report-version`), or point \
+                     LLMLINT_REAL_ONEHARNESS_REPORT at it",
+                    venv.display()
+                )
+            })
+        });
     let out = std::process::Command::new(&bin)
         .arg("--version")
         .output()
         .unwrap_or_else(|e| panic!("running {} --version: {e}", bin.display()));
     let version = String::from_utf8_lossy(&out.stdout);
-    let pin = justfile_pin("oneharness-cli-report-version");
     assert_eq!(
         version.trim(),
         format!("oneharness {pin}"),
@@ -468,6 +489,20 @@ fn fingerprint_reads_the_real_harness_configuration() {
         named,
         "the named file's extends parent's model"
     );
+}
+
+/// The gate's proof that every install works with the newest oneharness its
+/// floor resolves: the real `llmlint fingerprint`, and `fingerprint
+/// --judgment`, exit 0 against the released `oneharness-cli-report-version`
+/// pin (0.38.2, the first release whose report carries `answer_settings`).
+/// Not ignored: it runs in `real-oneharness:test` against the install `just
+/// bootstrap` makes, so no gate run reaches PyPI.
+#[test]
+fn fingerprint_reads_the_report_release_in_the_gate() {
+    let p = fingerprint_project();
+    let full = fingerprint(&p, &[], &[]);
+    let judgment = fingerprint(&p, &["--judgment"], &[]);
+    assert_ne!(full, judgment, "the two digests hash different material");
 }
 
 /// A oneharness config sealing a two-harness chain in `alpha`: two declared

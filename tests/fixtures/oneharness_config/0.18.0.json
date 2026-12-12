@@ -1,0 +1,109 @@
+{
+  "schema_version": "0.11",
+  "config_files": [
+    "/tmp/ohcmp/judge/harness/base.toml",
+    "/tmp/ohcmp/judge/oneharness.toml"
+  ],
+  "all": {
+    "value": null,
+    "source": null
+  },
+  "harnesses": {
+    "value": [
+      "claude-code",
+      "codex"
+    ],
+    "source": "/tmp/ohcmp/judge/oneharness.toml"
+  },
+  "exclude": {
+    "value": null,
+    "source": null
+  },
+  "model": {
+    "value": "base-model",
+    "source": "/tmp/ohcmp/judge/harness/base.toml"
+  },
+  "models": {
+    "value": null,
+    "source": null
+  },
+  "system": {
+    "value": null,
+    "source": null
+  },
+  "reasoning": {
+    "value": null,
+    "source": null
+  },
+  "bypass": {
+    "value": false,
+    "source": "default"
+  },
+  "mode": {
+    "value": "read-only",
+    "source": "/tmp/ohcmp/judge/oneharness.toml"
+  },
+  "timeout": {
+    "value": null,
+    "source": null
+  },
+  "output_format": {
+    "value": null,
+    "source": null
+  },
+  "stream": {
+    "value": false,
+    "source": "default"
+  },
+  "schema_file": {
+    "value": null,
+    "source": null
+  },
+  "schema_max_retries": {
+    "value": null,
+    "source": null
+  },
+  "server_overloaded_max_retries": {
+    "value": 2,
+    "source": "default"
+  },
+  "max_parallel": {
+    "value": null,
+    "source": null
+  },
+  "run_mode": {
+    "value": "fallback",
+    "source": "default"
+  },
+  "require_available": {
+    "value": false,
+    "source": "default"
+  },
+  "history": {
+    "value": false,
+    "source": "default"
+  },
+  "history_dir": {
+    "value": null,
+    "source": null
+  },
+  "history_pointer_file": {
+    "value": null,
+    "source": null
+  },
+  "history_labels": {},
+  "allowed_tools": {
+    "value": null,
+    "source": null
+  },
+  "denied_tools": {
+    "value": null,
+    "source": null
+  },
+  "hooks": {
+    "value": null,
+    "source": null
+  },
+  "env": {},
+  "harness": {}
+}

@@ -55,6 +55,9 @@
     },
     "test": {
       "executor": "nx:run-commands",
+      "dependsOn": [
+        "llmlint:build"
+      ],
       "options": {
         "command": "bash tools/coverage/shcov.sh run real-oneharness -- cargo nextest run -p llmlint-real-oneharness --locked"
       },
@@ -65,7 +68,7 @@
         "{workspaceRoot}/justfile",
         "shellCoverage"
       ],
-      "//": "Offline: the_tier_pins_the_multi_file_floor, which holds the justfile's oneharness-cli-version pin to LAYERED_CONFIG_MIN_VERSION, and the installer's refusal of a malformed pin or a pin name it does not install. The suite itself is the network target.",
+      "//": "Offline: the_tier_pins_the_multi_file_floor, which holds the justfile's oneharness-cli-version pin to LAYERED_CONFIG_MIN_VERSION; the installer's refusal of a malformed pin or a pin name it does not install; and fingerprint_reads_the_report_release_in_the_gate, the built llmlint fingerprint against the oneharness-cli-report-version release `just bootstrap` installs under .dev/. The rest of the suite is the network target.",
       "outputs": [
         "{workspaceRoot}/target/shcov/real-oneharness.json"
       ]
