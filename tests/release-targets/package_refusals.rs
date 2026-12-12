@@ -151,3 +151,239 @@ fn package_sh_refuses_what_it_cannot_build_naming_the_next_step() {
         "{said}"
     );
 }
+
+/// The maturin stand-in: writes the wheels `scenario.json` beside it lists
+/// into its `--out`, each a zip of the named entries (`@compiled` the cargo
+/// stand-in's binary, `@other` some other bytes), then exits `exit`.
+const MATURIN: &str = r#"
+import json, pathlib, sys, zipfile
+here = pathlib.Path(sys.argv[0]).resolve().parent
+scenario = json.loads((here / 'scenario.json').read_text())
+out = pathlib.Path(sys.argv[sys.argv.index('--out') + 1])
+out.mkdir(parents=True, exist_ok=True)
+for wheel in scenario['wheels']:
+    with zipfile.ZipFile(out / wheel['file'], 'w') as z:
+        for name, body in wheel['entries'].items():
+            if body == '@compiled':
+                body = pathlib.Path(scenario['compiled']).read_bytes()
+            elif body == '@other':
+                body = b'another build'
+            z.writestr(name, body)
+if scenario['exit']:
+    print('maturin: build failed', file=sys.stderr)
+sys.exit(scenario['exit'])
+"#;
+
+/// A PATH of python3, a cargo whose metadata names a target directory holding
+/// a compiled llmlint-test, and a maturin writing `wheels` and exiting
+/// `exit`: what package.sh reads, with the build itself stood in.
+fn stood_in_build(dir: &Path, wheels: &serde_json::Value, exit: i32) -> PathBuf {
+    let bin = python_only(dir);
+    let target_dir = dir.join("target");
+    let compiled = target_dir.join("x86_64-unknown-linux-gnu/release/llmlint-test");
+    fs::create_dir_all(compiled.parent().unwrap()).unwrap();
+    fs::write(&compiled, "the compiled llmlint-test").unwrap();
+    let cargo = bin.join("cargo");
+    fs::write(
+        &cargo,
+        format!(
+            "#!/bin/sh\necho '{}'\n",
+            serde_json::json!({ "target_directory": target_dir })
+        ),
+    )
+    .unwrap();
+    let maturin = bin.join("maturin");
+    fs::write(
+        &maturin,
+        format!("#!{}\n{MATURIN}", host_tool("python3").display()),
+    )
+    .unwrap();
+    for tool in [&cargo, &maturin] {
+        fs::set_permissions(tool, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fs::write(
+        bin.join("scenario.json"),
+        serde_json::json!({ "wheels": wheels, "exit": exit, "compiled": compiled }).to_string(),
+    )
+    .unwrap();
+    bin
+}
+
+/// The wheel maturin builds from llmlint-test's manifests: its file name and
+/// entries, which each case below changes one thing in.
+fn good_wheel() -> (String, serde_json::Map<String, serde_json::Value>) {
+    let tag = release_tag();
+    let version = tag.trim_start_matches("llmlint-test-v").to_string();
+    let pyproject: toml::Value = toml::from_str(
+        &fs::read_to_string(repo_root().join("llmlint-test/pyproject.toml")).unwrap(),
+    )
+    .unwrap();
+    let requires: String = pyproject["project"]["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| format!("Requires-Dist: {}\n", d.as_str().unwrap()))
+        .collect();
+    let mut entries = serde_json::Map::new();
+    entries.insert(
+        format!("llmlint_test_cli-{version}.data/scripts/llmlint-test"),
+        "@compiled".into(),
+    );
+    entries.insert(
+        format!("llmlint_test_cli-{version}.dist-info/METADATA"),
+        format!("Metadata-Version: 2.1\nName: llmlint-test-cli\nVersion: {version}\n{requires}")
+            .into(),
+    );
+    (
+        format!("llmlint_test_cli-{version}-py3-none-linux_x86_64.whl"),
+        entries,
+    )
+}
+
+/// What maturin built is checked before anything is published: a wheel
+/// matching the manifests is copied to OUT beside the archive, and each way a
+/// wheel can differ from them (how many wheels, its executable, METADATA,
+/// name, file name, version, dependencies or binary) is refused in one line
+/// naming the next step, with nothing copied. A failed maturin build stops
+/// with its own output and the step that failed.
+#[test]
+fn package_sh_refuses_a_wheel_that_is_not_the_manifests() {
+    let tag = release_tag();
+    let version = tag.trim_start_matches("llmlint-test-v").to_string();
+    let target = "x86_64-unknown-linux-gnu";
+    let (file, entries) = good_wheel();
+    let wheel = |file: &str, entries: &serde_json::Map<String, serde_json::Value>| serde_json::json!({ "file": file, "entries": entries });
+    let edited = |find: &str, replace: &str| {
+        let mut e = entries.clone();
+        for v in e.values_mut() {
+            if let Some(s) = v.as_str() {
+                *v = s.replace(find, replace).into();
+            }
+        }
+        e
+    };
+    let without = |suffix: &str| {
+        let mut e = entries.clone();
+        e.retain(|k, _| !k.ends_with(suffix));
+        e
+    };
+    let mut other_binary = entries.clone();
+    for v in other_binary.values_mut() {
+        if v == "@compiled" {
+            *v = "@other".into();
+        }
+    }
+    let other_file = file.replace("llmlint_test_cli-", "other_cli-");
+    let other_version = file.replace(&version, "9.9.9");
+
+    // The manifests' wheel is checked, then copied beside the archive.
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let path = stood_in_build(dir.path(), &serde_json::json!([wheel(&file, &entries)]), 0);
+    let built = package(&[out.to_str().unwrap(), target], &tag, &path);
+    assert!(built.status.success(), "{built:?}");
+    let stem = format!("{tag}-{target}");
+    let mut wrote: Vec<String> = fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    wrote.sort();
+    let mut expected = [
+        file.clone(),
+        format!("{stem}.sha256"),
+        format!("{stem}.tar.gz"),
+    ];
+    expected.sort();
+    assert_eq!(wrote, expected);
+
+    for (case, wheels, says) in [
+        (
+            "no wheel",
+            serde_json::json!([]),
+            "maturin left 0 wheels, not one".to_string(),
+        ),
+        (
+            "two wheels",
+            serde_json::json!([wheel(&file, &entries), wheel(&other_file, &entries)]),
+            "maturin left 2 wheels, not one".to_string(),
+        ),
+        (
+            "no executable",
+            serde_json::json!([wheel(&file, &without("/scripts/llmlint-test"))]),
+            "the wheel must install exactly one llmlint-test executable, found []".to_string(),
+        ),
+        (
+            "no METADATA",
+            serde_json::json!([wheel(&file, &without("/METADATA"))]),
+            "the wheel must hold one METADATA, found []".to_string(),
+        ),
+        (
+            "another name",
+            serde_json::json!([wheel(
+                &file,
+                &edited("Name: llmlint-test-cli", "Name: other-cli")
+            )]),
+            "the wheel is other-cli, not llmlint-test-cli".to_string(),
+        ),
+        (
+            "another file name",
+            serde_json::json!([wheel(&other_file, &entries)]),
+            format!("the wheel file {other_file} does not name llmlint-test-cli"),
+        ),
+        (
+            "another version in METADATA",
+            serde_json::json!([wheel(
+                &file,
+                &edited(&format!("Version: {version}"), "Version: 9.9.9")
+            )]),
+            format!("declares version 9.9.9, not llmlint-test/Cargo.toml's {version}"),
+        ),
+        (
+            "another version in its file name",
+            serde_json::json!([wheel(&other_version, &entries)]),
+            format!("the wheel {other_version} declares version {version}, not"),
+        ),
+        (
+            "other dependencies",
+            serde_json::json!([wheel(
+                &file,
+                &edited("Requires-Dist: llmlint-cli", "Requires-Dist: other")
+            )]),
+            "the wheel requires ['other".to_string(),
+        ),
+        (
+            "another binary",
+            serde_json::json!([wheel(&file, &other_binary)]),
+            "the archive and the wheel do not carry the one compiled binary".to_string(),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let path = stood_in_build(dir.path(), &wheels, 0);
+        let said = refused(&package(&[out.to_str().unwrap(), target], &tag, &path));
+        assert!(said.contains(&says), "{case}: {said}");
+        assert!(
+            !fs::read_dir(&out).unwrap().any(|e| e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".whl")),
+            "{case}: no wheel is copied to OUT"
+        );
+    }
+
+    // A failed build: maturin's own output, then which step failed.
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let path = stood_in_build(dir.path(), &serde_json::json!([]), 1);
+    let failed = package(&[out.to_str().unwrap(), target], &tag, &path);
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    let said = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        said.starts_with("maturin: build failed\n")
+            && said.ends_with(&format!(
+                "llmlint-test package: maturin build for {target} failed (above); fix it and rerun\n"
+            )),
+        "{said}"
+    );
+}
