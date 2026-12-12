@@ -169,6 +169,11 @@ export function untar(buffer) {
     const header = buffer.subarray(offset, offset + 512);
     if (header.every((b) => b === 0)) break;
     const field = (start, length) => header.subarray(start, start + length).toString('utf8').replace(/\0.*$/s, '');
+    // The header's own checksum: the byte sum with the checksum field read as
+    // spaces. A header failing it is not one to trust a name or size from.
+    let sum = 8 * 0x20;
+    for (let i = 0; i < 512; i += 1) if (i < 148 || i >= 156) sum += header[i];
+    if (octal(field(148, 8), 'checksum') !== sum) throw new Refusal(`a tar header at byte ${offset} fails its checksum`);
     const size = octal(field(124, 12), 'size');
     const type = field(156, 1) || '0';
     const body = buffer.subarray(offset + 512, offset + 512 + size);
@@ -194,12 +199,16 @@ export function untar(buffer) {
   return files;
 }
 
-// The manifest an `npm pack` tarball carries at package/package.json.
-export function tarballManifest(tgz) {
-  const entry = untar(gunzipSync(tgz)).get('package/package.json');
+// The manifest an `npm pack` tarball carries at package/package.json, and
+// every file it holds.
+export function tarballContents(tgz) {
+  const files = untar(gunzipSync(tgz));
+  const entry = files.get('package/package.json');
   if (!entry) throw new Refusal('it holds no package/package.json');
-  return packageManifest(entry.bytes.toString('utf8'), 'its package/package.json');
+  return { manifest: packageManifest(entry.bytes.toString('utf8'), 'its package/package.json'), files };
 }
+
+export const tarballManifest = (tgz) => tarballContents(tgz).manifest;
 
 // A package.json's text, held to what every reader here relies on: an object
 // with a string name and version, and object-valued dependency maps.

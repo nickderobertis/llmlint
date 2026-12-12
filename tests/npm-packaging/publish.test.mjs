@@ -233,6 +233,10 @@ test('a distribution that is not exactly what build.mjs packs is refused before 
     ['launcher missing a platform package', variant('optional', (d) => writeFileSync(launcherOf(d), rewriteManifest(readFileSync(launcherOf(d)), (m) => ({ ...m, optionalDependencies: { ...m.optionalDependencies, '@llmlint/cli-win32-x64': undefined } })))), /has optionalDependencies .*; expected .*@llmlint\/cli-win32-x64/],
     ['launcher at another floor', variant('floor', (d) => writeFileSync(launcherOf(d), rewriteManifest(readFileSync(launcherOf(d)), (m) => ({ ...m, dependencies: { 'oneharness-cli': '*' } })))), /has dependencies \{"oneharness-cli":"\*"\}; expected \{"oneharness-cli":">=/],
     ['launcher with a non-string range', variant('range', (d) => writeFileSync(launcherOf(d), rewriteManifest(readFileSync(launcherOf(d)), (m) => ({ ...m, dependencies: { 'oneharness-cli': 1 } })))), /is not a package manifest/],
+    ['platform package for another os', variant('os', (d) => writeFileSync(platform(d), rewriteManifest(readFileSync(platform(d)), (m) => ({ ...m, os: ['darwin'] })))), /llmlint-cli-linux-x64-.*\.tgz has os \["darwin"\]; expected \["linux"\]/],
+    ['platform package for every cpu', variant('cpu', (d) => writeFileSync(platform(d), rewriteManifest(readFileSync(platform(d)), (m) => ({ ...m, cpu: undefined })))), /llmlint-cli-linux-x64-.*\.tgz has cpu undefined; expected \["x64"\]/],
+    ['platform package without its binary', variant('binary', (d) => writeFileSync(platform(d), rewriteEntry(readFileSync(platform(d)), 'package/bin/llmlint', () => null))), /llmlint-cli-linux-x64-.*\.tgz holds no package\/bin\/llmlint/],
+    ['platform package with a binary not executable', variant('mode', (d) => writeFileSync(platform(d), rewriteEntry(readFileSync(platform(d)), 'package/bin/llmlint', ({ body }) => ({ body, mode: 0o644 })))), /llmlint-cli-linux-x64-.*\.tgz's package\/bin\/llmlint is not executable/],
     ['corrupt', variant('corrupt', (d) => writeFileSync(platform(d), Buffer.from('not a tarball'))), /cannot read .*llmlint-cli-linux-x64-.*\.tgz: .*rebuild it with npm\/build\.mjs/],
   ];
   for (const [name, dist, message] of cases) {
@@ -410,25 +414,35 @@ function rewriteVersion(tgz, version) {
 
 // A copy of an npm tarball with its package.json passed through `edit`.
 function rewriteManifest(tgz, edit) {
-  const tar = gunzipSync(tgz);
-  const out = Buffer.from(tar);
+  return rewriteEntry(tgz, 'package/package.json', ({ body }) => ({ body: Buffer.from(JSON.stringify(edit(JSON.parse(body.toString('utf8'))))) }));
+}
+
+// A copy of an npm tarball whose entry `name` is replaced by what `edit`
+// returns ({ body, mode? }), or dropped when it returns null; each rewritten
+// header carries a checksum that holds.
+function rewriteEntry(tgz, name, edit) {
+  const out = gunzipSync(tgz);
   for (let offset = 0; offset + 512 <= out.length;) {
-    const name = out.subarray(offset, offset + 100).toString('utf8').replace(/\0.*$/s, '');
-    if (!name) break;
+    const entry = out.subarray(offset, offset + 100).toString('utf8').replace(/\0.*$/s, '');
+    if (!entry) break;
     const size = Number.parseInt(out.subarray(offset + 124, offset + 136).toString('utf8').replace(/\0.*$/s, '').trim(), 8);
-    if (name === 'package/package.json') {
-      const manifest = JSON.parse(out.subarray(offset + 512, offset + 512 + size).toString('utf8'));
-      const body = Buffer.from(JSON.stringify(edit(manifest)));
+    const next = offset + 512 + Math.ceil(size / 512) * 512;
+    if (entry === name) {
       const header = Buffer.from(out.subarray(offset, offset + 512));
+      const mode = Number.parseInt(header.subarray(100, 108).toString('utf8').replace(/\0.*$/s, '').trim(), 8);
+      const edited = edit({ body: out.subarray(offset + 512, offset + 512 + size), mode });
+      if (!edited) return gzipSync(Buffer.concat([out.subarray(0, offset), out.subarray(next)]));
+      const { body, mode: newMode = mode } = edited;
+      header.write(`${newMode.toString(8).padStart(6, '0')} \0`, 100);
       header.write(`${body.length.toString(8).padStart(11, '0')}\0`, 124);
       header.write('        ', 148);
       let sum = 0;
       for (const b of header) sum += b;
       header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148);
       const pad = Buffer.alloc((512 - (body.length % 512)) % 512);
-      return gzipSync(Buffer.concat([out.subarray(0, offset), header, body, pad, out.subarray(offset + 512 + Math.ceil(size / 512) * 512)]));
+      return gzipSync(Buffer.concat([out.subarray(0, offset), header, body, pad, out.subarray(next)]));
     }
-    offset += 512 + Math.ceil(size / 512) * 512;
+    offset = next;
   }
-  throw new Error('no package/package.json');
+  throw new Error(`no ${name}`);
 }

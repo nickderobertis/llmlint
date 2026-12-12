@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { dependencyFloor, untar } from '../../npm/packages.mjs';
 import {
@@ -98,6 +98,37 @@ test('an archive holding its binary twice under one name builds nothing', { skip
     assert.equal(result.status, 1, target);
     assert.match(result.stderr, message, target);
   }
+});
+
+// Real release tars name a file past ustar's 100 bytes through a GNU long-name
+// or a pax path header; the binary under such a path is still the one packed.
+test('a release archive naming its binary by a GNU long name or a pax path packs that binary, and one failing its header checksum packs nothing', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const w = world(dir, 'http://127.0.0.1:9/');
+  const version = crateVersion('cli');
+  const target = 'x86_64-unknown-linux-gnu';
+  const name = `llmlint-v${version}-${target}.tar.gz`;
+  // The first 100 bytes are all directory: the ustar name field alone holds no `llmlint`.
+  const path = `${'nested-directory/'.repeat(8)}llmlint`;
+  const archiveOf = (variant, bytes) => {
+    const archives = releaseArchives(join(dir, variant), 'cli', version, Object.fromEntries(Object.keys(TARGETS).map((x) => [x, x])));
+    writeFileSync(join(archives, name), bytes);
+    writeFileSync(join(archives, `${name}.sha256`), `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`);
+    return archives;
+  };
+  for (const long of ['gnu', 'pax']) {
+    const binary = Buffer.from(`${long} binary ${Math.random()}`);
+    const archives = archiveOf(long, targz([{ name: 'README.md', bytes: Buffer.from('# readme\n') }, { name: path, bytes: binary, mode: 0o755, long }]));
+    const { tarballs } = await build('cli', archives, join(dir, `built-${long}`), w.env);
+    const tgz = tarballs.find((f) => manifestOf(f).name === '@llmlint/cli-linux-x64');
+    assert.ok(contents(tgz).get('package/bin/llmlint').bytes.equals(binary), long);
+  }
+
+  const tar = gunzipSync(targz([{ name: 'llmlint', bytes: Buffer.from('binary'), mode: 0o755 }]));
+  tar[0] = 'L'.charCodeAt(0);
+  const result = await node('npm/build.mjs', ['cli', '--archives', archiveOf('checksum', gzipSync(tar)), '--out', join(dir, 'out-checksum')], { env: w.env });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, new RegExp(`cannot read .*${name}: a tar header at byte 0 fails its checksum`));
 });
 
 test('a dependency floor npm would read differently from pip is refused', (t) => {

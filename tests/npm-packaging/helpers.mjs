@@ -118,16 +118,16 @@ export function calls(w) {
   return readFileSync(w.log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
 }
 
-function tarEntry(name, bytes, mode) {
+function tarEntry(name, bytes, mode, type = '0') {
   const header = Buffer.alloc(512);
-  header.write(name, 0, 'utf8');
+  header.write(name, 0, 100, 'utf8');
   header.write(`${mode.toString(8).padStart(7, '0')}\0`, 100);
   header.write('0000000\0', 108);
   header.write('0000000\0', 116);
   header.write(`${bytes.length.toString(8).padStart(11, '0')}\0`, 124);
   header.write('00000000000\0', 136);
   header.write('        ', 148);
-  header.write('0', 156);
+  header.write(type, 156);
   header.write('ustar\0', 257);
   header.write('00', 263);
   let sum = 0;
@@ -137,8 +137,20 @@ function tarEntry(name, bytes, mode) {
   return Buffer.concat([header, bytes, pad]);
 }
 
+// A tar.gz of `files`. A name past ustar's 100 bytes needs `long`: 'gnu'
+// writes GNU tar's ././@LongLink entry ahead of it, 'pax' a pax extended
+// header with its path, each as those tars write one.
 export function targz(files) {
-  const entries = files.map(({ name, bytes, mode = 0o644 }) => tarEntry(name, bytes, mode));
+  const entries = files.flatMap(({ name, bytes, mode = 0o644, long }) => {
+    if (long === 'gnu') return [tarEntry('././@LongLink', Buffer.from(`${name}\0`), 0o644, 'L'), tarEntry(name, bytes, mode)];
+    if (long === 'pax') {
+      const record = (n) => `${n} path=${name}\n`;
+      let length = record(0).length;
+      while (record(length).length !== length) length = record(length).length;
+      return [tarEntry('PaxHeaders/entry', Buffer.from(record(length)), 0o644, 'x'), tarEntry(name, bytes, mode)];
+    }
+    return [tarEntry(name, bytes, mode)];
+  });
   return gzipSync(Buffer.concat([...entries, Buffer.alloc(1024)]));
 }
 

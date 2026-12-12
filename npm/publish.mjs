@@ -30,7 +30,7 @@ import { join, resolve } from 'node:path';
 
 import {
   PACKAGES, Refusal, TARGETS, cargoVersion, dependencyFloor, envCount, fail, npmError, npm, packageOf, platformName,
-  refuseUsage, served, servedVersions, sleep, tarballManifest,
+  refuseUsage, served, servedVersions, sleep, tarballContents,
 } from './packages.mjs';
 
 const SCRIPT = 'npm-publish';
@@ -46,14 +46,15 @@ function tarballs(pkg, dir, version) {
   const found = new Map();
   for (const file of readdirSync(dir).filter((f) => f.endsWith('.tgz'))) {
     const path = join(dir, file);
-    let manifest;
+    let contents;
     try {
-      manifest = tarballManifest(readFileSync(path));
+      contents = tarballContents(readFileSync(path));
     } catch (error) {
       throw new Refusal(`cannot read ${path}: ${error.message}; rebuild it with npm/build.mjs`);
     }
+    const { manifest } = contents;
     if (found.has(manifest.name)) throw new Refusal(`${dir} holds ${manifest.name} twice`);
-    found.set(manifest.name, { path, manifest });
+    found.set(manifest.name, { path, manifest, files: contents.files });
   }
   const platforms = Object.keys(TARGETS).map((target) => platformName(pkg, target));
   const expected = [...platforms, pkg.name];
@@ -63,6 +64,20 @@ function tarballs(pkg, dir, version) {
   }
   for (const { path, manifest } of found.values()) {
     if (manifest.version !== version) throw new Refusal(`${path} is ${manifest.name}@${manifest.version}, but ${pkg.cargo} is at ${version}`);
+  }
+  // A platform package must install only on its own platform and hold the
+  // binary where the launcher runs it, or npm would publish one that installs
+  // nowhere, everywhere, or with nothing to run.
+  for (const [target, { os, cpu, exe }] of Object.entries(TARGETS)) {
+    const { path, manifest, files } = found.get(platformName(pkg, target));
+    for (const [field, want] of [['os', os], ['cpu', cpu]]) {
+      if (JSON.stringify(manifest[field]) !== JSON.stringify([want])) {
+        throw new Refusal(`${path} has ${field} ${JSON.stringify(manifest[field])}; expected ${JSON.stringify([want])} (npm/build.mjs ${pkg.key})`);
+      }
+    }
+    const binary = files.get(`package/bin/${pkg.bin}${exe}`);
+    if (!binary?.bytes.length) throw new Refusal(`${path} holds no package/bin/${pkg.bin}${exe} (npm/build.mjs ${pkg.key})`);
+    if (!exe && !(binary.mode & 0o111)) throw new Refusal(`${path}'s package/bin/${pkg.bin} is not executable (npm/build.mjs ${pkg.key})`);
   }
   // The launcher must install as build.mjs stamps it: its four platform
   // packages at exactly this version, and its dependency at pyproject.toml's floor.
