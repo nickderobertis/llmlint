@@ -136,6 +136,26 @@ select_package() {
   BIN_FILE="$BIN"
 }
 
+# Refuse a tag that is not the package's own ${TAG_PREFIX}X.Y.Z[-pre][+build],
+# each number at most 9 digits, wherever it came from (--version,
+# LLMLINT_VERSION, the API's answer): the tag is a directory of every download
+# URL and part of each temporary file name, so nothing else — no `/`, no `..`
+# — may reach them. Plain shell, so it needs no tool beyond the shell.
+check_tag() {
+  _v="${1#"$TAG_PREFIX"}"
+  _core="${_v%%[-+]*}"
+  _ok="yes"
+  case "$1" in "$TAG_PREFIX"?*) ;; *) _ok="" ;; esac
+  case "$_v" in *[!0-9A-Za-z.+-]*) _ok="" ;; esac
+  case "$_core" in *.*.*.*) _ok="" ;; *.*.*) ;; *) _ok="" ;; esac
+  _x="${_core%%.*}" _z="${_core##*.}"
+  _y="${_core#*.}" && _y="${_y%.*}"
+  for _num in "$_x" "$_y" "$_z"; do
+    case "$_num" in "" | *[!0-9]* | 0?* | ??????????*) _ok="" ;; esac
+  done
+  [ -n "$_ok" ] || err "'$1' is not a $BIN release tag; pass the release with --version ${TAG_PREFIX}X.Y.Z (each number at most 9 digits)"
+}
+
 # Map `uname` output to a published Rust target triple, archive extension, and
 # (on Windows) the `.exe` binary name. The triples must match the targets the
 # release workflow builds (.github/workflows/release.yml). Unsupported pairs
@@ -497,6 +517,7 @@ main() {
     say "resolving latest release..."
     if [ "$BIN" = "llmlint" ]; then version="$(latest_tag)"; else version="$(newest_tag)"; fi
   fi
+  check_tag "$version"
 
   # These names are release.yml's (and release-llmlint-test.yml's);
   # tests/release-targets/asset_names.rs holds them equal for every released

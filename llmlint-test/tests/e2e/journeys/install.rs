@@ -440,6 +440,29 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
         "{out:?}"
     );
 
+    // A pinned release that is not the package's own tag is refused before
+    // anything is downloaded: it would name the download URLs and the
+    // temporary files, so a path in it must never reach them.
+    for bad in [
+        "../../escape",
+        "llmlint-test-v1.0.0/../../escape",
+        &format!("{}/..", forge.tag),
+        "v1.0.0",
+        "llmlint-test-v1.0.1000000000",
+    ] {
+        let to = forge.path().join("pinned");
+        let said = refused(
+            &forge.install(&to, &["--package", "llmlint-test", "--version", bad]),
+            &to,
+        );
+        assert!(
+            said.contains(&format!("'{bad}' is not a llmlint-test release tag"))
+                && said.contains("--version llmlint-test-vX.Y.Z")
+                && !said.contains("downloading"),
+            "{bad}: {said}"
+        );
+    }
+
     // An unknown package is refused.
     let to = forge.path().join("unknown");
     let said = refused(&forge.install(&to, &["--package", "llmlint-tests"]), &to);
