@@ -34,7 +34,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
 import {
-  PACKAGES, Refusal, envCount, fail, isVersion, npmError, npm, packageOf, refuseUsage, served, sleep,
+  PACKAGES, Refusal, cmdArg, envCount, fail, isVersion, npmError, npm, packageOf, refuseUsage, served, sleep,
 } from './packages.mjs';
 
 const SCRIPT = 'npm-verify';
@@ -94,7 +94,9 @@ function main(argv) {
     env.PATH = [bin, dirname(process.execPath), ...(git ? [git] : [])].join(delimiter);
     const run = (args, cwd = scratch) => {
       const command = join(bin, windows ? `${pkg.bin}.cmd` : pkg.bin);
-      const result = spawnSync(command, windows ? args.map((a) => `"${a}"`) : args, {
+      // The installed `.cmd` shim runs only through cmd.exe: its path and
+      // arguments are quoted, and refused if cmd.exe would change them.
+      const result = spawnSync(windows ? cmdArg(command) : command, windows ? args.map(cmdArg) : args, {
         cwd, env, encoding: 'utf8', shell: windows, maxBuffer: 64 << 20,
       });
       const said = `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? result.error.message : ''}`.trim();

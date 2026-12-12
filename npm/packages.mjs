@@ -229,12 +229,25 @@ export function packageManifest(text, origin) {
   return manifest;
 }
 
+// One argument of a command line cmd.exe parses (Windows runs a `.cmd` shim,
+// npm's own or an installed package's, only through a shell): double-quoted,
+// which keeps spaces, &, |, <, > and ^ literal. Inside double quotes cmd.exe
+// still expands %NAME% and a `"` ends the quote, and neither has a reliable
+// escape, so an argument holding either, or a line break, is refused rather
+// than passed on changed.
+export function cmdArg(arg) {
+  if (/[%"\r\n]/.test(arg)) {
+    throw new Refusal(`cannot pass ${JSON.stringify(arg)} through cmd.exe, which would expand or split it: it holds %, " or a line break`);
+  }
+  return `"${arg}"`;
+}
+
 // Run the npm CLI on PATH. On Windows npm is a `.cmd` shim, which Node runs
-// only through a shell; every argument here is a package spec, a flag or a
-// path, each quoted for cmd.exe.
+// only through a shell, so every argument (a package spec, a flag or a path)
+// goes through cmdArg.
 export function npm(args, options = {}) {
   const windows = process.platform === 'win32';
-  const result = spawnSync(windows ? 'npm.cmd' : 'npm', windows ? args.map((a) => `"${a}"`) : args, {
+  const result = spawnSync(windows ? 'npm.cmd' : 'npm', windows ? args.map(cmdArg) : args, {
     encoding: 'utf8',
     shell: windows,
     maxBuffer: 64 << 20,

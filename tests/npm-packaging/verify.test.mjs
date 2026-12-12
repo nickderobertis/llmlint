@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 
+import { Refusal, cmdArg } from '../../npm/packages.mjs';
 import { startRegistry } from './registry.mjs';
 import {
   SKIP, binariesWith, build, calls, crateVersion, llmlintStandIn, llmlintTestStandIn, node, oneharnessCli,
@@ -179,4 +180,16 @@ test('a package with no provenance attestation, or whose signatures npm cannot v
   const audit = await node('npm/verify.mjs', ['cli', CLI], { env: { ...unverifiable.env, LLMLINT_NPM_VERIFY_PROVENANCE: '1' } });
   assert.equal(audit.status, 1, audit.stdout);
   assert.match(audit.stderr, new RegExp(`npm-verify: @llmlint/cli@${CLI}: npm audit signatures failed: `));
+});
+
+// On Windows npm and the installed launcher are `.cmd` shims run through
+// cmd.exe, so every argument the tooling hands one is quoted, and one cmd.exe
+// would expand (%NAME%) or split (a quote, a line break) is refused rather
+// than passed on changed. Pure, so it runs on every host.
+test('a cmd.exe argument is quoted, and one cmd.exe would change is refused', () => {
+  assert.equal(cmdArg('C:\\Users\\a b\\prefix'), '"C:\\Users\\a b\\prefix"');
+  assert.equal(cmdArg('@llmlint/cli@1.2.3 & ^|<>'), '"@llmlint/cli@1.2.3 & ^|<>"');
+  for (const bad of ['C:\\Temp\\%USERPROFILE%\\x', 'say "hi"', 'a\nb', 'a\rb']) {
+    assert.throws(() => cmdArg(bad), (error) => error instanceof Refusal && /cannot pass .* through cmd\.exe/.test(error.message), bad);
+  }
 });

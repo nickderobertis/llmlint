@@ -1227,7 +1227,8 @@ fn llmlint_test_publishes_self_activate_and_are_each_verified() {
     }
 }
 
-/// Each workflow's npm package and the tag its npm jobs read.
+/// Each workflow, the key of the npm package it builds, publishes and
+/// verifies, and the key of the other package, whose npm names it must never touch.
 const NPM: [(&str, &str, &str); 2] = [
     ("release.yml", "cli", "test"),
     ("release-llmlint-test.yml", "test", "cli"),
