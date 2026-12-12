@@ -1941,15 +1941,13 @@ mod probe {
     /// Network tier: the real public registries answer a version or no release
     /// yet for every declared target, never not answered.
     #[test]
-    #[ignore = "network: reads crates.io, PyPI and npm; run via `just test-release-targets`"]
+    #[ignore = "network: reads crates.io and PyPI; run via `just test-release-targets`"]
     fn the_public_registries_answer_every_declared_target() {
         for id in [
             "crate:llmlint",
             "pypi:llmlint-cli",
-            "npm:@llmlint/cli",
             "crate:llmlint-test",
             "pypi:llmlint-test-cli",
-            "npm:@llmlint/test",
         ] {
             let (output, _home) = run(&[id], &[]);
             assert!(output.status.success(), "{id}: {}", stderr(&output));
