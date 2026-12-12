@@ -49,6 +49,13 @@ pub const MIN_VERSION: (u64, u64, u64) = (0, 14, 0);
 // llmlint: ignore[invalid_states_unrepresentable] every u64 (major, minor, patch) triple is a valid semver core, and tuple order is semver-core order
 pub const LAYERED_CONFIG_MIN_VERSION: (u64, u64, u64) = (0, 18, 0);
 
+/// The first oneharness release whose `config --format json` report carries
+/// [`ANSWER_SETTINGS`], which `llmlint fingerprint --judgment` digests. Only that
+/// mode needs it: it is checked by the report holding the entry, and this release
+/// is the one the refusal names.
+// llmlint: ignore[invalid_states_unrepresentable] every u64 (major, minor, patch) triple is a valid semver core, and tuple order is semver-core order
+pub const ANSWER_SETTINGS_MIN_VERSION: (u64, u64, u64) = (0, 38, 2);
+
 const HISTORY_LABELS_ENV: &str = "ONEHARNESS_HISTORY_LABELS";
 
 /// Add llmlint's role to oneharness's comma-separated `key=value` environment
@@ -76,7 +83,7 @@ fn llmlint_history_labels(inherited: Option<String>) -> String {
 }
 
 /// Render a `(major, minor, patch)` version as `major.minor.patch`.
-fn format_version((major, minor, patch): (u64, u64, u64)) -> String {
+pub fn format_version((major, minor, patch): (u64, u64, u64)) -> String {
     format!("{major}.{minor}.{patch}")
 }
 
@@ -761,6 +768,13 @@ fn fallback_chain_error(report: &Report, harness: &str) -> Error {
 /// ordinary setting.
 pub const DOMAIN_ENTRIES: [&str; 2] = ["domains", "domain_replacements"];
 
+/// The report's `answer_settings` entry (oneharness >= 0.38.2): a plain object,
+/// not a `{value, source}` setting — `{"candidates": [{"harness", "model",
+/// "settings"}, ...]}`, one per distinct candidate the selection reaches, each
+/// holding only the settings that can change what the model is asked or how it
+/// answers, deduplicated and sorted by oneharness.
+pub const ANSWER_SETTINGS: &str = "answer_settings";
+
 /// The `config_files` entry `oneharness config` lists for its `ONEHARNESS_*`
 /// environment overrides, which are no file. The mock harness lists it from
 /// here, and the real-oneharness tier holds the released oneharness to it.
@@ -768,7 +782,9 @@ pub const ENVIRONMENT_ENTRY: &str = "environment";
 
 /// Why `report` is not a `oneharness config` report, if it is not one: it must
 /// be an object with a `config_files` list of strings, the [`DOMAIN_ENTRIES`]
-/// (when present) a table of declarations and a list of replacements, and every
+/// (when present) a table of declarations and a list of replacements, the
+/// [`ANSWER_SETTINGS`] (when present) a list of `candidates`, each naming its
+/// `harness`, its `model` (a name, or `null`) and its `settings` object, and every
 /// other setting beside them a `{value, source}` leaf or a table of them (nested
 /// to any depth, e.g. `harness.<id>.model`, `history_labels.<key>`). A setting
 /// that is anything else would be hashed as a configuration nothing resolved.
@@ -813,11 +829,29 @@ fn config_report_problem(report: &Value) -> std::result::Result<(), String> {
             return Err("`domain_replacements` is not a list of replacements".into());
         }
     }
+    if let Some(answer) = fields.get(ANSWER_SETTINGS) {
+        let candidate = |c: &Value| {
+            c.get("harness").is_some_and(Value::is_string)
+                && c.get("model").is_some_and(|m| m.is_string() || m.is_null())
+                && c.get("settings").is_some_and(Value::is_object)
+        };
+        let listed = answer
+            .get("candidates")
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.iter().all(candidate));
+        if !listed {
+            return Err(
+                "`answer_settings` is not a list of `{harness, model, settings}` candidates".into(),
+            );
+        }
+    }
     fields
         .iter()
         .filter(|(k, _)| {
-            !matches!(k.as_str(), "config_files" | "schema_version")
-                && !DOMAIN_ENTRIES.contains(&k.as_str())
+            !matches!(
+                k.as_str(),
+                "config_files" | "schema_version" | ANSWER_SETTINGS
+            ) && !DOMAIN_ENTRIES.contains(&k.as_str())
         })
         .try_for_each(|(k, v)| settings(k, v))
 }
@@ -1387,6 +1421,25 @@ mod tests {
         with_domains["domains"] = json!({"alpha": {}, "beta": {}});
         with_domains["domain_replacements"] = json!([{}, {}]);
         assert_eq!(config_report_problem(&with_domains), Ok(()));
+        // oneharness 0.38.2's answer settings: plain candidates, a model or null.
+        let mut with_answers = ok.clone();
+        with_answers["answer_settings"] = json!({"candidates": [
+            {"harness": "codex", "model": "gpt", "settings": {"mode": "plan"}},
+            {"harness": "claude-code", "model": null, "settings": {}},
+        ]});
+        assert_eq!(config_report_problem(&with_answers), Ok(()));
+        for bad in [
+            json!([]),
+            json!({}),
+            json!({"candidates": [{"harness": "codex", "model": null}]}),
+            json!({"candidates": [{"harness": 1, "model": null, "settings": {}}]}),
+            json!({"candidates": [{"harness": "codex", "model": 2, "settings": {}}]}),
+            json!({"candidates": [{"harness": "codex", "model": null, "settings": []}]}),
+        ] {
+            with_answers["answer_settings"] = bad.clone();
+            let problem = config_report_problem(&with_answers).unwrap_err();
+            assert!(problem.contains("`answer_settings`"), "{bad}: {problem}");
+        }
         for (bad, why) in [
             (json!(null), "JSON object"),
             (

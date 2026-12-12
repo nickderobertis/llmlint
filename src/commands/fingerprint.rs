@@ -13,6 +13,15 @@
 //! and are hashed as reported, beside the collapsed settings. The
 //! oneharness configuration comes from `oneharness config` itself; llmlint never
 //! re-implements oneharness's resolution.
+//!
+//! `--judgment` digests a narrower material from the same resolution: the
+//! llmlint side as above less llmlint's version and the oneharness config layers,
+//! and on the oneharness side only the `answer_settings` it reports — the
+//! settings that can change what the judge is asked or how it answers — so a
+//! routing-only change (an account, a credential mask, an unreached variant, a
+//! reordered chain, a moved file) or a new release leaves it unchanged. What it
+//! keeps that the user may yet rule out is decided in [`JUDGMENT_COUNTS_MODEL`]
+//! and [`JUDGMENT_COUNTS_VERSIONS`].
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -50,9 +59,34 @@ pub const RECORDING_ONLY: &[(Owner, &str)] = &[
     (Owner::Oneharness, "history_labels"),
 ];
 
+/// Whether a candidate's `model` in oneharness's `answer_settings` is part of the
+/// `--judgment` digest: the one place that choice is made, so a ruling that a
+/// model change keeps a past verdict standing flips only this. (llmlint's own
+/// `--model` and `oneharness.model` stay in its configuration either way.)
+pub const JUDGMENT_COUNTS_MODEL: bool = true;
+
+/// Whether llmlint's own version and the oneharness binary's version are part of
+/// the `--judgment` digest: the one place that choice is made. Left out, a release
+/// of either that changes no setting and no prompt keeps a past verdict standing.
+pub const JUDGMENT_COUNTS_VERSIONS: bool = false;
+
+/// Which digest `llmlint fingerprint` prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Digest {
+    /// The replay key: everything that decides a verdict, routing included.
+    Full,
+    /// `--judgment`: what the judge is asked and what can change its answer.
+    Judgment,
+}
+
 pub fn run(args: FingerprintArgs) -> Result<i32> {
     let format = args.format;
-    let (digest, oneharness_files) = compute(args.into_lint_args())?;
+    let digest_kind = if args.judgment {
+        Digest::Judgment
+    } else {
+        Digest::Full
+    };
+    let (digest, oneharness_files) = compute(args.into_lint_args(), digest_kind)?;
     match format {
         OutputFormat::Human => println!("{digest}"),
         OutputFormat::Json => println!(
@@ -105,7 +139,7 @@ fn oneharness_files(report: &Value) -> Result<Vec<String>> {
 }
 
 /// Resolve the judge a `lint` with `args` would run and digest it.
-fn compute(args: crate::cli::LintArgs) -> Result<(String, Vec<String>)> {
+fn compute(args: crate::cli::LintArgs, digest_kind: Digest) -> Result<(String, Vec<String>)> {
     let cwd = lint::resolve_cwd(&args.cwd)?;
     let loaded = configfs::load_with_targets(&args.config, &cwd, &[])?;
     let mut scopes = loaded.scopes;
@@ -164,18 +198,24 @@ fn compute(args: crate::cli::LintArgs) -> Result<(String, Vec<String>)> {
     config.oneharness.bin = None;
     let mut config_value =
         serde_json::to_value(&config).map_err(|e| Error::Io(format!("serializing config: {e}")))?;
-    // The domain entries are plain values, not `{value, source}` settings, so
-    // they are hashed as reported rather than collapsed: a changed domain
-    // declaration or replacement changes what a run does.
+    // The domain entries and the answer settings are plain values, not
+    // `{value, source}` settings, so they are hashed as reported rather than
+    // collapsed: a changed domain declaration or replacement changes what a run
+    // does.
     let mut oh_config = oh_config;
-    let domain_entries: Vec<(&str, Value)> = oneharness::DOMAIN_ENTRIES
+    let plain_entries: Vec<(&str, Value)> = oneharness::DOMAIN_ENTRIES
         .iter()
+        .chain([&oneharness::ANSWER_SETTINGS])
         .filter_map(|k| Some((*k, oh_config.as_object_mut()?.remove(*k)?)))
         .collect();
+    let answer_settings = plain_entries
+        .iter()
+        .find(|(k, _)| *k == oneharness::ANSWER_SETTINGS)
+        .map(|(_, v)| v.clone());
     let mut oh_value = without_sources(oh_config);
     if let Value::Object(map) = &mut oh_value {
         map.remove("config_files");
-        map.extend(domain_entries.into_iter().map(|(k, v)| (k.to_string(), v)));
+        map.extend(plain_entries.into_iter().map(|(k, v)| (k.to_string(), v)));
     }
     for (owner, path) in RECORDING_ONLY {
         match owner {
@@ -208,13 +248,32 @@ fn compute(args: crate::cli::LintArgs) -> Result<(String, Vec<String>)> {
         })
         .collect();
 
-    let mut material = json!({
-        "llmlint": env!("CARGO_PKG_VERSION"),
-        "config": config_value,
-        "scopes": scopes,
-        "plugins": plugins,
-        "oneharness": { "version": oh_version, "layers": layers, "config": oh_value },
-    });
+    let mut material = match digest_kind {
+        Digest::Full => json!({
+            "llmlint": env!("CARGO_PKG_VERSION"),
+            "config": config_value,
+            "scopes": scopes,
+            "plugins": plugins,
+            "oneharness": { "version": oh_version, "layers": layers, "config": oh_value },
+        }),
+        Digest::Judgment => {
+            let answer = answer_settings.ok_or_else(|| Error::OneharnessLacksAnswerSettings {
+                found: oh_version.clone(),
+                required: oneharness::format_version(oneharness::ANSWER_SETTINGS_MIN_VERSION),
+            })?;
+            let mut material = json!({
+                "config": config_value,
+                "scopes": scopes,
+                "plugins": plugins,
+                "answer_settings": judged_answer_settings(answer, JUDGMENT_COUNTS_MODEL),
+            });
+            if JUDGMENT_COUNTS_VERSIONS {
+                material["llmlint"] = json!(env!("CARGO_PKG_VERSION"));
+                material["oneharness"] = json!(oh_version);
+            }
+            material
+        }
+    };
     relativize(&mut material, &replacements(&cwd));
     let bytes = serde_json::to_vec(&canonical(material))
         .map_err(|e| Error::Io(format!("serializing fingerprint material: {e}")))?;
@@ -222,6 +281,29 @@ fn compute(args: crate::cli::LintArgs) -> Result<(String, Vec<String>)> {
         hex(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref()),
         oneharness_files,
     ))
+}
+
+/// oneharness's `answer_settings` as the `--judgment` digest holds it: as
+/// reported (oneharness has already deduplicated and ordered the candidates),
+/// or, without `counts_model` ([`JUDGMENT_COUNTS_MODEL`]), with each candidate's
+/// `model` dropped and the candidates that leaves alike collapsed to one, so a
+/// chain over two models of one harness hashes as the one harness it is then.
+fn judged_answer_settings(mut answer: Value, counts_model: bool) -> Value {
+    if counts_model {
+        return answer;
+    }
+    if let Some(candidates) = answer.get_mut("candidates").and_then(Value::as_array_mut) {
+        let mut kept: BTreeMap<String, Value> = BTreeMap::new();
+        for mut candidate in candidates.drain(..) {
+            if let Some(fields) = candidate.as_object_mut() {
+                fields.remove("model");
+            }
+            let candidate = canonical(candidate);
+            kept.insert(candidate.to_string(), candidate);
+        }
+        candidates.extend(kept.into_values());
+    }
+    answer
 }
 
 /// Collapse oneharness's `{value, source}` annotations to their values: where a
@@ -429,6 +511,23 @@ mod tests {
         let b = canonical(json!({"a": {"x": 0, "y": [{"p": 2, "q": 1}]}, "b": 1}));
         assert_eq!(a.to_string(), b.to_string());
         assert_eq!(a.to_string(), r#"{"a":{"x":0,"y":[{"p":2,"q":1}]},"b":1}"#);
+    }
+
+    #[test]
+    fn a_model_ruled_out_of_the_judgment_drops_and_merges_candidates() {
+        let answer = json!({"candidates": [
+            {"harness": "codex", "model": "a", "settings": {"mode": "plan"}},
+            {"harness": "codex", "model": "b", "settings": {"mode": "plan"}},
+            {"harness": "claude-code", "model": null, "settings": {"mode": "plan"}},
+        ]});
+        assert_eq!(judged_answer_settings(answer.clone(), true), answer);
+        assert_eq!(
+            judged_answer_settings(answer, false),
+            json!({"candidates": [
+                {"harness": "claude-code", "settings": {"mode": "plan"}},
+                {"harness": "codex", "settings": {"mode": "plan"}},
+            ]})
+        );
     }
 
     #[test]

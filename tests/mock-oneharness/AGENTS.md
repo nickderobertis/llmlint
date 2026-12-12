@@ -15,7 +15,11 @@ only; it never reimplements llmlint's own logic.
   `domains` (each `[domains.NAME]` declaration, a later layer replacing it whole)
   and `domain_replacements` (with `domain` set, each `harnesses` entry with a
   variant whose `cleared_domains` names it, rewritten to `<harness>:<variant>`).
-  An unreadable or invalid file exits 2.
+  An unreadable or invalid file exits 2. Reporting 0.38.2 or later
+  (`LLMLINT_MOCK_VERSION`), it adds the plain `answer_settings`: a candidate per
+  harness the selection reaches (`harnesses`, else `claude-code` and `codex` less
+  `exclude` — real oneharness's registry is larger), with its effective `model`
+  and answer-changing settings; the real-oneharness tier holds it to the release.
   It is what `llmlint fingerprint` queries; it never counts as a judge call.
   `LLMLINT_MOCK_CONFIG_REPLY=<text>` prints that text instead, to drive a
   malformed report.

@@ -717,6 +717,21 @@ resolves the oneharness the test put on PATH.
   version is proven by the separate `fingerprint-version` project's
   `version-proof` target, which builds a second binary and so runs outside the
   gate tiers, in the `Fingerprint version` workflow (`just test-fingerprint-version`).
+- **`llmlint fingerprint --judgment`** (`fingerprint_judgment.rs`), against the
+  stand-in reporting `answer_settings` (version 0.38.2+): one digest across
+  routing-only harness edits each of which moves the default digest (an added
+  `unset_env`, a changed `billing`, an unreached variant, a reordered chain, an
+  unselected domain declaration, an `ONEHARNESS_TIMEOUT` override) and across
+  reported oneharness versions; one digest whether the same settings come from a
+  discovered file, an `extends` layering, `oneharness.config`,
+  `--oneharness-config` or `LLMLINT_ONEHARNESS_CONFIG`, at any path, while
+  `--format json` lists the differing files; a new digest for a changed rule,
+  effective config, prompt template, `--max-prompt-chars`, `--no-rationales`,
+  `--model`, a candidate's model, reasoning, mode or args, an `ONEHARNESS_MODE`
+  override, and a `@1` plugin resolving to a newer version. A oneharness without
+  `answer_settings` exits 2 with nothing on stdout, naming the release needed; a
+  malformed `answer_settings` is refused by name. llmlint's version is held out
+  (and the default digest pinned) by the `fingerprint-version` project.
 - **Prompt-size-bounded batching** (`prompt_size.rs`). With every prompt logged
   (`LLMLINT_MOCK_PROMPTLOG`) and read back from its target-file list and `Scope:`
   lines: a `--diff` over the bound is judged in several calls, each at most the
