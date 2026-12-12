@@ -237,6 +237,8 @@ EOF
 # `git ls-remote` lists them (one answer, no pages, no JSON). Every line must
 # be `<sha>TAB refs/tags/${TAG_PREFIX}<semver>`, or the whole listing is
 # refused rather than read in part; prereleases are valid and passed over.
+# Each version component is at most 9 digits, so the integer comparisons
+# below always stay in range: a longer one refuses the listing too.
 newest_tag() {
   have git || err "need git to find the newest $BIN release: install git (https://git-scm.com/downloads, or your package manager), or pass the release with --version ${TAG_PREFIX}X.Y.Z"
   _refs="$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$GIT_URL" "refs/tags/${TAG_PREFIX}*")" \
@@ -244,7 +246,7 @@ newest_tag() {
   _none="$GIT_URL has no ${TAG_PREFIX}X.Y.Z release tag; pass the release with --version ${TAG_PREFIX}X.Y.Z"
   [ -n "$_refs" ] || err "$_none"
   # TAG_PREFIX holds no ERE metacharacter, so it matches itself.
-  _n='(0|[1-9][0-9]*)'
+  _n='(0|[1-9][0-9]{0,8})'
   _id='[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*'
   _line="^[0-9a-f]{40}$(printf '\t')refs/tags/${TAG_PREFIX}${_n}\.${_n}\.${_n}(-${_id})?(\+${_id})?\$"
   _bad="" _st=0
@@ -254,7 +256,7 @@ $_refs
 EOF
   )" || _st=$?
   case "$_st" in
-    0) err "git ls-remote listed a line that is not '<sha>TAB refs/tags/${TAG_PREFIX}<semver>': ${_bad%%
+    0) err "git ls-remote listed a line that is not '<sha>TAB refs/tags/${TAG_PREFIX}<semver>' (each number at most 9 digits): ${_bad%%
 *}; pass the release with --version ${TAG_PREFIX}X.Y.Z" ;;
     1) ;;
     *) err "grep could not check the tags git ls-remote listed (above); pass the release with --version ${TAG_PREFIX}X.Y.Z" ;;

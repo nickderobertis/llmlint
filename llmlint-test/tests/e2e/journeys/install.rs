@@ -343,11 +343,16 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
     forge.put(&format!("/sums/{}/{}.sha256", forge.tag, forge.stem), &good);
 
     // A listing with any line that is not `<sha>TAB refs/tags/llmlint-test-v
-    // <semver>` is refused whole, though it names a good release too.
+    // <semver>` is refused whole, though it names a good release too. That
+    // includes a number longer than 9 digits, which the shell's integer
+    // comparison could not order: refusing it keeps an older release from
+    // being chosen over it.
     for bad in [
         "llmlint-test-v01.0.0",
         "llmlint-test-v1.0",
         "llmlint-test-vnext",
+        "llmlint-test-v99999999999999999999.0.0",
+        "llmlint-test-v1.0.1000000000",
     ] {
         let repo = tagged_repo(
             &forge.path().join(format!("{bad}.git")),
