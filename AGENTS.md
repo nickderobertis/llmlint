@@ -75,10 +75,11 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
   files it reads, so no source or other workflow edit runs it.
 - `npm-tooling` (`type:tooling`, `npm/`) — the npm build, publish, verify and
   recovery scripts, the launcher and the two package templates.
-- `npm-packaging` (`type:external`, `tests/npm-packaging/`) — their journeys
-  against a stand-in registry (`test`), and real built binaries with the real
-  `oneharness-cli` (`e2e`); it reads `npm/` as inputs, with no edge to either
-  crate, so their source never selects it.
+- `npm-packaging` (`type:external`, `tests/npm-packaging/`) — their offline
+  journeys against a stand-in registry; `npm-packaging-e2e` (`type:external`,
+  `tests/npm-packaging-e2e/`) — real built binaries with the real
+  `oneharness-cli` (network). Both read `npm/` as inputs, with no edge to
+  either crate, so their source never selects them.
 - `live` (`type:live`) — the paid live tier, plus its offline input checks.
 - `win-color` (`type:e2e`) — the Windows console rendering check.
 - `screenshots` (`type:capture`), `bench` (`type:bench`) — informational.

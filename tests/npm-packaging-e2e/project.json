@@ -1,0 +1,52 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "npm-packaging-e2e",
+  "//": "The real-binary npm journey: llmlint and llmlint-test built for the host, packed by the npm tooling, and installed with the real oneharness-cli into an isolated prefix (tests/npm-packaging/AGENTS.md). Its own project so the offline npm-packaging:test never pays for its Cargo builds or registry access. No edge to llmlint or llmlint-test: its inputs are the npm tooling, the stand-in registry and helpers it shares with npm-packaging, and the version and floor manifests, so a crate source change never selects it.",
+  "projectType": "application",
+  "tags": [
+    "type:external"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals"
+    ],
+    "npmTooling": [
+      "{workspaceRoot}/npm/**/*",
+      "{workspaceRoot}/tests/npm-packaging/registry.mjs",
+      "{workspaceRoot}/tests/npm-packaging/helpers.mjs",
+      "{workspaceRoot}/Cargo.toml",
+      "{workspaceRoot}/pyproject.toml",
+      "{workspaceRoot}/llmlint-test/Cargo.toml",
+      "{workspaceRoot}/llmlint-test/pyproject.toml",
+      "{workspaceRoot}/llmlint-test/oneharness-version"
+    ]
+  },
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node npm/check-syntax.mjs tests/npm-packaging-e2e"
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "{workspaceRoot}/npm/check-syntax.mjs"
+      ]
+    },
+    "test": {
+      "//suppression": "llmlint: ignore-block[external_service_suite_stays_out_of_the_affected_tier] the real-binary npm journey must gate every npm packaging change before it can ship, and its only external contact is an unauthenticated read of the public npm registry: oneharness-cli and its host platform package at the version llmlint-test/oneharness-version pins, each checked against the sha512 integrity npm publishes before the stand-in serves it, with no credential and no model turn; it stays behind its own inputs (no edge to either crate), so only an npm packaging edit runs it. Precedent: .github/workflows/ci.yml's Mac live proof",
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node --test tests/npm-packaging-e2e/*.test.mjs"
+      },
+      "inputs": [
+        "default",
+        "npmTooling"
+      ],
+      "//": "Uncached: it builds the crates, whose sources are deliberately not its inputs. Linux-only (the release verify jobs install on Windows and macOS); it skips elsewhere.",
+      "//suppression-end": "llmlint: ignore-end[external_service_suite_stays_out_of_the_affected_tier]"
+    }
+  }
+}

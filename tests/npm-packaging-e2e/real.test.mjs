@@ -12,7 +12,7 @@
 // (no model turn) runs the installed llmlint, which runs the installed
 // oneharness (`llmlint doctor` names the one it ran).
 //
-// The `e2e` target, reached through npm-packaging's `test` (dependsOn): only
+// The npm-packaging-e2e project's `test`, behind its own inputs: only
 // an edit to the npm tooling or this suite runs it, never a source change.
 
 import assert from 'node:assert/strict';
@@ -22,10 +22,10 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSyn
 import { delimiter, join } from 'node:path';
 import { after, before, test } from 'node:test';
 
-import { startRegistry } from '../registry.mjs';
+import { startRegistry } from '../npm-packaging/registry.mjs';
 import {
   REPO_ROOT, binariesWith, build, crateVersion, hostTarget, installGlobal, releaseArchives, run, tempDir, world,
-} from '../helpers.mjs';
+} from '../npm-packaging/helpers.mjs';
 
 const SKIP = process.platform !== 'linux' || !hostTarget()
   ? 'the Linux gate runs the real-binary journey; Windows and macOS installs are the release verify jobs\''
