@@ -78,6 +78,11 @@ fn release_plz() -> PathBuf {
 /// `.dev/`. `uname` and `curl` are stand-ins first on PATH: the host it names
 /// and the bytes the download returns are the inputs under test.
 fn install_release_plz(root: &Path, uname: &str, curl: &str) -> Output {
+    install_release_plz_with(root, &[("uname", uname), ("curl", curl)])
+}
+
+/// [`install_release_plz`] with `stubs` (name, body) first on PATH.
+fn install_release_plz_with(root: &Path, stubs_: &[(&str, &str)]) -> Output {
     use std::os::unix::fs::PermissionsExt;
     let scripts = root.join(".github/scripts");
     let stubs = root.join("stubs");
@@ -86,7 +91,7 @@ fn install_release_plz(root: &Path, uname: &str, curl: &str) -> Output {
     }
     let script = scripts.join("install-release-plz.sh");
     fs::write(&script, read(".github/scripts/install-release-plz.sh")).unwrap();
-    for (name, body) in [("uname", uname), ("curl", curl)] {
+    for (name, body) in stubs_ {
         let stub = stubs.join(name);
         fs::write(&stub, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
@@ -102,9 +107,8 @@ fn install_release_plz(root: &Path, uname: &str, curl: &str) -> Output {
         .unwrap()
 }
 
-/// Every path of the release-plz installer but a real download, whose
-/// success the release-plz journey proves by running what it installed: an
-/// install at the pin is reused, a host with no pinned build exits 3 (which
+/// Every refusal of the release-plz installer, and its reuse: an install at
+/// the pin is reused, a host with no pinned build exits 3 (which
 /// `just bootstrap` accepts), and a failed command or a download whose
 /// SHA-256 is not the pin exits 1, naming the next step, and installs
 /// nothing.
@@ -189,6 +193,94 @@ fn install_release_plz_reuses_its_pin_and_refuses_what_it_cannot_install() {
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
         bin(root.path()).to_str().unwrap()
+    );
+}
+
+/// A download whose SHA-256 is the pin is unpacked and installed: the
+/// installer prints the installed binary's path, the binary there runs, and
+/// the download's scratch directory is gone. `sha256sum` answers the pin for
+/// the archive `curl` returns, since no archive built here can hash to the
+/// real release's pinned digest.
+#[test]
+fn install_release_plz_installs_a_download_whose_digest_is_the_pin() {
+    let installer = read(".github/scripts/install-release-plz.sh");
+    let version = installer
+        .lines()
+        .find_map(|l| l.strip_prefix("readonly VERSION=\""))
+        .and_then(|v| v.strip_suffix('"'))
+        .expect("the installer pins VERSION");
+    let pin = installer
+        .lines()
+        .find_map(|l| {
+            l.trim()
+                .strip_prefix("Linux-x86_64) target=x86_64-unknown-linux-gnu sum=")
+        })
+        .and_then(|l| l.split_whitespace().next())
+        .expect("the installer pins the Linux x86_64 build");
+
+    let root = tempfile::tempdir().unwrap();
+    let stage = root.path().join("stage");
+    fs::create_dir_all(&stage).unwrap();
+    fs::write(
+        stage.join("release-plz"),
+        format!("#!/bin/sh\necho \"release-plz {version}\"\n"),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(stage.join("release-plz"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let archive = root.path().join("release-plz.tar.gz");
+    let tar = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .args(["-C", stage.to_str().unwrap(), "release-plz"])
+        .output()
+        .unwrap();
+    assert!(tar.status.success(), "{tar:?}");
+
+    let curl = format!(
+        "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && cp '{}' \"$2\"; shift; done",
+        archive.display()
+    );
+    let sha256sum = format!("echo '{pin}  '\"$1\"");
+    let out = install_release_plz_with(
+        root.path(),
+        &[
+            (
+                "uname",
+                "case \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac",
+            ),
+            ("curl", &curl),
+            ("sha256sum", &sha256sum),
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let bin = root
+        .path()
+        .join(format!(".dev/release-plz-{version}/release-plz"));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        bin.to_str().unwrap(),
+        "{out:?}"
+    );
+    let ran = Command::new(&bin).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        format!("release-plz {version}\n"),
+        "{ran:?}"
+    );
+    // Only the installed binary, the stand-ins and the fixture remain: the
+    // download's scratch directory is removed.
+    let mut left: Vec<String> = fs::read_dir(root.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [".dev", ".github", "release-plz.tar.gz", "stage", "stubs"],
+        "{out:?}"
     );
 }
 
