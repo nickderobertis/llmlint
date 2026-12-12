@@ -1254,6 +1254,10 @@ demoted below it). The JSON is declared once as `RulesDocument`
   so does a changed confidentiality-domain declaration or chain replacement (the
   `domains` and `domain_replacements` entries oneharness 0.35.0 and later report,
   hashed as reported, as is the `answer_settings` entry 0.38.2 and later report).
+  An entry a newer oneharness adds to that report, which this llmlint does not
+  know, never fails it: it is hashed as reported (or by its value, if it is
+  shaped as a `{value, source}` setting), so it changes this digest but not the
+  `--judgment` one below.
 
   `llmlint fingerprint --judgment` prints a second, narrower digest, in the same
   shapes (one line of 64 lowercase hex; with `--format json`, the same
