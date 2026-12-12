@@ -414,31 +414,6 @@ fn install_sh_installs_the_newest_llmlint_test_release_and_refuses_a_bad_checksu
         "{said}"
     );
 
-    // A grep that cannot check the listing is a refusal, never a pass.
-    let failing_grep: Vec<&str> = TOOLS.into_iter().filter(|t| *t != "grep").collect();
-    let tools = tool_dir(&forge.path().join("failing-grep"), &failing_grep);
-    std::fs::write(
-        tools.join("grep"),
-        "#!/bin/sh\necho 'grep: out of memory' >&2\nexit 2\n",
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(tools.join("grep"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
-    }
-    let to = forge.path().join("grepless");
-    let said = refused(
-        &forge.install_from(&forge.repo, &tools, &to, &["--package", "llmlint-test"]),
-        &to,
-    );
-    assert!(
-        said.contains("grep: out of memory")
-            && said.contains("grep could not check the tags git ls-remote listed")
-            && said.contains("--version llmlint-test-vX.Y.Z"),
-        "{said}"
-    );
-
     // Without git the newest release cannot be found: the refusal names how
     // to install git or pin the release, and a pinned release installs
     // without it.

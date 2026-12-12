@@ -3533,6 +3533,64 @@ impl Forge {
     }
 }
 
+/// llmlint-test's newest release is found by checking every tag `git
+/// ls-remote` lists with grep: a grep that cannot check them (here one that
+/// fails as on a read error) is a refusal naming grep's own reason and how to
+/// pin the release, never a listing read as valid, and installs nothing.
+#[cfg(unix)]
+#[test]
+fn install_sh_refuses_a_tag_listing_grep_cannot_check() {
+    let forge = Forge::new();
+    forge.replace("git", Some(&on_path("git").unwrap()));
+    let repo = forge.p.path().join("releases");
+    fs::create_dir_all(&repo).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t.t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "release",
+        ],
+        &["tag", "llmlint-test-v0.1.0"],
+    ] {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
+    write_exe(
+        &forge.bin.join("grep"),
+        "#!/bin/sh\necho 'grep: read error' >&2\nexit 2\n",
+    );
+    let out = forge.install_with(
+        None,
+        &[
+            ("LLMLINT_PACKAGE", "llmlint-test"),
+            ("LLMLINT_GIT_URL", &format!("file://{}", repo.display())),
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr.contains("grep: read error")
+            && stderr.contains("grep could not check the tags git ls-remote listed")
+            && stderr.contains("--version llmlint-test-vX.Y.Z"),
+        "{stderr}"
+    );
+    assert!(!forge.p.path().join("installed/llmlint-test").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn install_sh_resolves_the_latest_release_from_the_github_api() {
