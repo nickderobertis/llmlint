@@ -237,6 +237,9 @@ test('a distribution that is not exactly what build.mjs packs is refused before 
     ['platform package for every cpu', variant('cpu', (d) => writeFileSync(platform(d), rewriteManifest(readFileSync(platform(d)), (m) => ({ ...m, cpu: undefined })))), /llmlint-cli-linux-x64-.*\.tgz has cpu undefined; expected \["x64"\]/],
     ['platform package without its binary', variant('binary', (d) => writeFileSync(platform(d), rewriteEntry(readFileSync(platform(d)), 'package/bin/llmlint', () => null))), /llmlint-cli-linux-x64-.*\.tgz holds no package\/bin\/llmlint/],
     ['platform package with a binary not executable', variant('mode', (d) => writeFileSync(platform(d), rewriteEntry(readFileSync(platform(d)), 'package/bin/llmlint', ({ body }) => ({ body, mode: 0o644 })))), /llmlint-cli-linux-x64-.*\.tgz's package\/bin\/llmlint is not executable/],
+    ['launcher naming another command', variant('bin', (d) => writeFileSync(launcherOf(d), rewriteManifest(readFileSync(launcherOf(d)), (m) => ({ ...m, bin: { other: 'bin/llmlint.js' } })))), /has bin \{"other":"bin\/llmlint\.js"\}; expected \{"llmlint":"bin\/llmlint\.js"\}/],
+    ['launcher without its command script', variant('script', (d) => writeFileSync(launcherOf(d), rewriteEntry(readFileSync(launcherOf(d)), 'package/bin/llmlint.js', () => null))), /llmlint-cli-[\d.]+\.tgz holds no package\/bin\/llmlint\.js/],
+    ['launcher without launch.js', variant('launch', (d) => writeFileSync(launcherOf(d), rewriteEntry(readFileSync(launcherOf(d)), 'package/lib/launch.js', () => null))), /llmlint-cli-[\d.]+\.tgz holds no package\/lib\/launch\.js/],
     ['corrupt', variant('corrupt', (d) => writeFileSync(platform(d), Buffer.from('not a tarball'))), /cannot read .*llmlint-cli-linux-x64-.*\.tgz: .*rebuild it with npm\/build\.mjs/],
   ];
   for (const [name, dist, message] of cases) {

@@ -79,10 +79,12 @@ function tarballs(pkg, dir, version) {
     if (!binary?.bytes.length) throw new Refusal(`${path} holds no package/bin/${pkg.bin}${exe} (npm/build.mjs ${pkg.key})`);
     if (!exe && !(binary.mode & 0o111)) throw new Refusal(`${path}'s package/bin/${pkg.bin} is not executable (npm/build.mjs ${pkg.key})`);
   }
-  // The launcher must install as build.mjs stamps it: its four platform
-  // packages at exactly this version, and its dependency at pyproject.toml's floor.
+  // The launcher must install as build.mjs stamps it: its one command, its four
+  // platform packages at exactly this version, and its dependency at
+  // pyproject.toml's floor.
   const launcher = found.get(pkg.name);
   const want = {
+    bin: { [pkg.bin]: `bin/${pkg.bin}.js` },
     optionalDependencies: Object.fromEntries(platforms.map((name) => [name, version])),
     dependencies: { [pkg.dependency.npm]: `>=${dependencyFloor(pkg)}` },
   };
@@ -92,6 +94,9 @@ function tarballs(pkg, dir, version) {
     if (sorted(actual) !== sorted(expectedMap)) {
       throw new Refusal(`${launcher.path} has ${field} ${JSON.stringify(actual)}; expected ${JSON.stringify(expectedMap)} (npm/build.mjs ${pkg.key})`);
     }
+  }
+  for (const file of [`package/bin/${pkg.bin}.js`, 'package/lib/launch.js']) {
+    if (!launcher.files.get(file)?.bytes.length) throw new Refusal(`${launcher.path} holds no ${file} (npm/build.mjs ${pkg.key})`);
   }
   return expected.map((name) => found.get(name));
 }
