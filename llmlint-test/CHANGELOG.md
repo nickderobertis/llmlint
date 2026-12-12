@@ -9,6 +9,12 @@ root `CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.1.1...llmlint-test-v0.1.2) - 2026-12-12
+
+### Added
+
+- publish llmlint and llmlint-test to npm as @llmlint/cli and @llmlint/test ([#301](https://github.com/nickderobertis/llmlint/pull/301))
+
 ## [0.1.0](https://github.com/nickderobertis/llmlint/releases/tag/llmlint-test-v0.1.0) - 2026-12-12
 
 ### Added
