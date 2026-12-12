@@ -59,6 +59,7 @@ function unzip(buffer) {
     within(start, compressed, `entry ${name}`);
     const data = buffer.subarray(start, start + compressed);
     if (!name.endsWith('/')) {
+      if (files.has(name)) throw new Refusal(`it holds ${name} twice`);
       let bytes;
       if (method === 0) bytes = Buffer.from(data);
       else if (method === 8) bytes = inflateRawSync(data);

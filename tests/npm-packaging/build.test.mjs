@@ -8,6 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,7 +16,7 @@ import { gunzipSync } from 'node:zlib';
 
 import { untar } from '../../npm/packages.mjs';
 import {
-  PACKAGES, SKIP, TARGETS, build, crateVersion, node, pyprojectFloor, releaseArchives, scratch, world,
+  PACKAGES, SKIP, TARGETS, build, crateVersion, node, pyprojectFloor, releaseArchives, scratch, targz, world, zip,
 } from './helpers.mjs';
 
 const contents = (tgz) => untar(gunzipSync(readFileSync(tgz)));
@@ -77,6 +78,26 @@ test('an archive that does not match its .sha256, or is missing, builds nothing'
   const missing = await node('npm/build.mjs', ['test', '--archives', archives, '--out', join(dir, 'out2')], { env: w.env });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /llmlint-test-v[\d.]+-x86_64-unknown-linux-gnu\.tar\.gz is missing/);
+});
+
+test('an archive holding its binary twice under one name builds nothing', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const w = world(dir, 'http://127.0.0.1:9/');
+  const version = crateVersion('cli');
+  for (const [target, pack, message] of [
+    ['x86_64-unknown-linux-gnu', targz, /x86_64-unknown-linux-gnu\.tar\.gz: it holds llmlint twice/],
+    ['x86_64-pc-windows-msvc', zip, /x86_64-pc-windows-msvc\.zip: it holds llmlint\.exe twice/],
+  ]) {
+    const archives = releaseArchives(join(dir, target), 'cli', version, Object.fromEntries(Object.keys(TARGETS).map((x) => [x, x])));
+    const exe = TARGETS[target].exe;
+    const name = `llmlint-v${version}-${target}.${exe ? 'zip' : 'tar.gz'}`;
+    const bytes = pack([{ name: `llmlint${exe}`, bytes: Buffer.from('one') }, { name: `llmlint${exe}`, bytes: Buffer.from('two') }]);
+    writeFileSync(join(archives, name), bytes);
+    writeFileSync(join(archives, `${name}.sha256`), `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`);
+    const result = await node('npm/build.mjs', ['cli', '--archives', archives, '--out', join(dir, `out-${target}`)], { env: w.env });
+    assert.equal(result.status, 1, target);
+    assert.match(result.stderr, message, target);
+  }
 });
 
 // The launcher's supported platforms and the targets build.mjs packs are one

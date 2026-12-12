@@ -180,6 +180,7 @@ export function untar(buffer) {
     } else {
       if (type === '0' || type === '7') {
         name = name.replace(/^\.\//, '');
+        if (files.has(name)) throw new Refusal(`it holds ${name} twice`);
         files.set(name, { bytes: Buffer.from(body), mode: octal(field(100, 8), 'mode') });
       }
       longName = undefined;

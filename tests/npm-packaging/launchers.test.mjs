@@ -184,6 +184,33 @@ test('as a dev dependency run through npx, both launchers reach their dependenci
   assert.deepEqual(calls(w)[0].args, ['exit', '5', 'x']);
 });
 
+test('with its dependency or its command link gone, the launcher wires nothing and the executable finds the caller\'s own', { skip: SKIP }, async (t) => {
+  const w = await globalWorld(t, [`@llmlint/cli@${CLI}`]);
+  const cli = join(globalRoot(w), '@llmlint', 'cli');
+  const own = join(w.dir, 'own-bin');
+  mkdirSync(own);
+  writeFileSync(join(own, 'oneharness'), '#!/usr/bin/env node\nrequire("node:fs").appendFileSync(process.env.NPM_STANDIN_LOG, JSON.stringify({ program: "own" }) + "\\n");\n', { mode: 0o755 });
+  const env = { ...w.env, PATH: `${w.env.PATH}${delimiter}${own}` };
+  for (const [what, remove] of [
+    ['the .bin link', join(cli, 'node_modules', '.bin', 'oneharness')],
+    ['the oneharness-cli package', join(cli, 'node_modules', 'oneharness-cli')],
+  ]) {
+    rmSync(remove, { recursive: true });
+    rmSync(w.log, { force: true });
+    const doctor = await run('llmlint', ['doctor'], { env });
+    assert.equal(doctor.status, 0, `${what}: ${doctor.stderr}`);
+    const [llmlint, reached] = calls(w);
+    assert.equal(llmlint.env.LLMLINT_ONEHARNESS_BIN, null, `${what}: no override is set`);
+    assert.ok(!llmlint.path.includes(join(cli, 'node_modules', '.bin')), `${what}: nothing is prepended`);
+    assert.deepEqual(reached, { program: 'own' }, `${what}: the caller's oneharness ran`);
+  }
+
+  // With none on the caller's PATH either, the executable's own error stands.
+  const none = await run('llmlint', ['doctor'], { env: w.env });
+  assert.equal(none.status, 3);
+  assert.match(none.stderr, /llmlint: oneharness not found/);
+});
+
 test('a platform package whose binary cannot run fails with the launcher\'s own diagnostic', { skip: SKIP }, async (t) => {
   const w = await globalWorld(t, [`@llmlint/cli@${CLI}`]);
   const binary = join(globalRoot(w), '@llmlint', 'cli', 'node_modules', '@llmlint', `cli-${process.platform}-${process.arch}`, 'bin', 'llmlint');
