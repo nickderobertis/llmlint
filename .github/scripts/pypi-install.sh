@@ -13,43 +13,41 @@
 # PYPI_WAIT_ATTEMPTS (default 60) and PYPI_WAIT_DELAY (seconds, default 10)
 # bound the wait. pip reads its index from its own configuration
 # (PIP_INDEX_URL), which the ci-workflows journeys point at a stand-in index.
+#
+# Exit status: 0 installed; 1 pip never resolved the version within the bound,
+# or could not install it; 2 the invocation was refused before pip ran (the
+# arguments or a PYPI_WAIT_* value).
 set -euo pipefail
 
 fail() {
-  echo "::error::pypi-install: $*" >&2
-  exit 1
+  echo "::error::pypi-install: $1" >&2
+  exit "${2:-1}"
 }
+refuse() { fail "$1" 2; }
 
-[ "$#" -eq 2 ] || fail "usage: bash .github/scripts/pypi-install.sh DIST VERSION"
+[ "$#" -eq 2 ] || refuse "usage: bash .github/scripts/pypi-install.sh DIST VERSION"
 dist="$1" version="$2"
 [[ $dist =~ ^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$ ]] \
-  || fail "'$dist' is not a distribution name; pass the PyPI project name"
+  || refuse "'$dist' is not a distribution name; pass the PyPI project name"
 [[ $version =~ ^[0-9]+(\.[0-9]+)*([A-Za-z0-9.+-]*)$ ]] \
-  || fail "'$version' is not a release version; pass the version the release tag names"
+  || refuse "'$version' is not a release version; pass the version the release tag names"
 attempts="${PYPI_WAIT_ATTEMPTS:-60}" delay="${PYPI_WAIT_DELAY:-10}"
-[[ $attempts =~ ^[1-9][0-9]{0,3}$ ]] || fail "PYPI_WAIT_ATTEMPTS='$attempts' is not a whole number from 1 to 9999; unset it or give one"
-[[ $delay =~ ^[0-9]{1,4}$ ]] || fail "PYPI_WAIT_DELAY='$delay' is not a whole number of seconds up to 9999; unset it or give one"
-
-log="$(mktemp "${TMPDIR:-/tmp}/pypi-install.XXXXXX")" || fail "mktemp failed; check that TMPDIR is writable"
-trap 'rm -f "$log" || echo "pypi-install: could not remove $log; delete it by hand" >&2' EXIT
-# pip's own account of a failure, or a note that it cannot be read.
-show_log() {
-  cat "$log" >&2 || echo "pypi-install: pip's output in $log could not be read" >&2
-}
+[[ $attempts =~ ^[1-9][0-9]{0,3}$ ]] || refuse "PYPI_WAIT_ATTEMPTS='$attempts' is not a whole number from 1 to 9999; unset it or give one"
+[[ $delay =~ ^[0-9]{1,4}$ ]] || refuse "PYPI_WAIT_DELAY='$delay' is not a whole number of seconds up to 9999; unset it or give one"
 
 spec="$dist==$version"
 attempt=1
-until pip install --dry-run --no-deps --no-cache-dir --disable-pip-version-check --quiet "$spec" >"$log" 2>&1; do
+until said="$(pip install --dry-run --no-deps --no-cache-dir --disable-pip-version-check --quiet "$spec" 2>&1)"; do
   if [ "$attempt" -ge "$attempts" ]; then
-    show_log
+    echo "$said" >&2
     fail "pip could not resolve $spec after $attempts attempts ${delay}s apart (its last answer above); check that PyPI published $dist $version, then re-run the job"
   fi
   attempt=$((attempt + 1))
   sleep "$delay"
 done
 
-pip install --no-cache-dir --disable-pip-version-check "$spec" >"$log" 2>&1 || {
-  show_log
+said="$(pip install --no-cache-dir --disable-pip-version-check "$spec" 2>&1)" || {
+  echo "$said" >&2
   fail "pip resolved $spec but could not install it (above); fix the cause, then re-run the job"
 }
 echo "installed $spec from PyPI (pip resolved it on attempt $attempt)"

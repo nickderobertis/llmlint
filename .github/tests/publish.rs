@@ -362,8 +362,6 @@ fn the_pypi_publish_skips_files_pypi_already_holds() {
     );
 }
 
-// --- verify-pypi: a bounded wait on pip itself, then install and smoke-test ---
-
 // llmlint: ignore-block[shell_test_tiers_stay_split] these journeys are offline (the index is a stand-in on 127.0.0.1) and run the runner's own python3 and the pip its venv bundles, as the crate journeys above run the host's curl; the task's merge-path check for the shared verify-pypi step is this file under ci-workflows' test, beside the workflows whose steps it reads
 
 const PYPI_VERSION: &str = "9.9.9";
@@ -492,16 +490,24 @@ fn venv(dir: &Path) -> PathBuf {
 /// A wheel of `dist` at `PYPI_VERSION` installing `executables`, each a
 /// stand-in that records its call in $STANDIN_LOG and prints
 /// `<name> PYPI_VERSION` for `--version`. Built by the venv's own Python, as a
-/// wheel is a zip of the dist-info and its scripts.
-fn wheel(python_bin: &Path, dir: &Path, dist: &str, executables: &[&str]) -> (String, Vec<u8>) {
+/// wheel is a zip of the dist-info and its scripts. `requires` names one
+/// dependency it declares, if any.
+fn wheel(
+    python_bin: &Path,
+    dir: &Path,
+    dist: &str,
+    executables: &[&str],
+    requires: Option<&str>,
+) -> (String, Vec<u8>) {
     let name = dist.replace('-', "_");
     let file = format!("{name}-{PYPI_VERSION}-py3-none-any.whl");
     let script = r##"
 import sys, zipfile
-out, name, dist, version, *executables = sys.argv[1:]
+out, name, dist, version, requires, *executables = sys.argv[1:]
 info = f"{name}-{version}.dist-info"
+requirement = f"Requires-Dist: {requires}\n" if requires else ""
 files = {
-    f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n",
+    f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n{requirement}",
     f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: publish.rs\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
 }
 for exe in executables:
@@ -524,7 +530,7 @@ with zipfile.ZipFile(out, "w") as whl:
         .arg("-c")
         .arg(script)
         .arg(&path)
-        .args([&name, dist, PYPI_VERSION])
+        .args([&name, dist, PYPI_VERSION, requires.unwrap_or_default()])
         .args(executables)
         .output()
         .unwrap();
@@ -615,7 +621,7 @@ fn both_verify_pypi_jobs_wait_for_pip_to_resolve_a_version_the_json_api_already_
     for verify in verifies() {
         let dir = TempDir::new().unwrap();
         let bin = venv(dir.path());
-        let wheel = wheel(&bin, dir.path(), verify.dist, verify.executables);
+        let wheel = wheel(&bin, dir.path(), verify.dist, verify.executables, None);
         // Hidden from pip's index for two resolutions: the old JSON-API wait
         // would have gone straight on, and pip would have failed.
         let index = index(verify.dist, wheel, 2);
@@ -657,7 +663,6 @@ fn both_verify_pypi_jobs_wait_for_pip_to_resolve_a_version_the_json_api_already_
             "{}: the wait asks pip, never the JSON API",
             verify.workflow
         );
-        // The smoke test ran the installed version of every executable.
         for exe in verify.executables {
             assert!(
                 run.ran.contains(&format!("{exe} --version\n")),
@@ -674,7 +679,7 @@ fn a_version_pip_never_resolves_fails_after_the_bound_naming_it() {
     let verify = verifies().into_iter().next().unwrap();
     let dir = TempDir::new().unwrap();
     let bin = venv(dir.path());
-    let wheel = wheel(&bin, dir.path(), verify.dist, verify.executables);
+    let wheel = wheel(&bin, dir.path(), verify.dist, verify.executables, None);
     let index = index(verify.dist, wheel, usize::MAX);
     let run = verify_pypi(
         &verify,
@@ -719,10 +724,87 @@ fn an_unbounded_or_malformed_wait_is_refused_before_pip_is_asked() {
         ),
     ] {
         let run = verify_pypi(&verify, &index, dir.path(), dir.path(), &[(name, value)]);
-        assert!(!run.output.status.success(), "{name}={value}");
+        assert_eq!(run.output.status.code(), Some(2), "{name}={value}");
         let stderr = String::from_utf8_lossy(&run.output.stderr);
         assert!(stderr.contains(message), "{name}={value}: {stderr}");
     }
     assert!(index.requests.lock().unwrap().is_empty());
+}
+
+#[test]
+fn malformed_arguments_are_refused_before_pip_is_asked() {
+    let dir = TempDir::new().unwrap();
+    let script = repo_root().join(".github/scripts/pypi-install.sh");
+    for (args, message) in [
+        (
+            &[][..],
+            "usage: bash .github/scripts/pypi-install.sh DIST VERSION",
+        ),
+        (&["llmlint-cli"][..], "usage: bash"),
+        (
+            &["../owners", PYPI_VERSION][..],
+            "'../owners' is not a distribution name",
+        ),
+        (
+            &["llmlint-cli", "latest"][..],
+            "'latest' is not a release version",
+        ),
+    ] {
+        // A `pip` that records any call, so a refusal is seen to precede it.
+        let bin = dir.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let calls = dir.path().join("pip-calls");
+        fs::write(
+            bin.join("pip"),
+            format!("#!/bin/sh\necho \"pip $*\" >> '{}'\n", calls.display()),
+        )
+        .unwrap();
+        fs::set_permissions(bin.join("pip"), fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cmd = Command::new("bash");
+        cmd.arg(&script).args(args).env_clear().env(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        );
+        if let Some(snippet) = std::env::var_os("SHCOV_BASH_ENV") {
+            cmd.env("BASH_ENV", snippet);
+        }
+        let run = cmd.output().unwrap();
+        assert_eq!(run.status.code(), Some(2), "{args:?}: {run:?}");
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
+        assert!(!calls.exists(), "{args:?}: pip ran");
+    }
+}
+
+#[test]
+fn a_resolved_version_pip_cannot_install_fails_naming_it() {
+    let verify = verifies().into_iter().next().unwrap();
+    let dir = TempDir::new().unwrap();
+    let bin = venv(dir.path());
+    // The wait resolves the version alone (--no-deps); the install then needs a
+    // dependency the index does not have.
+    let wheel = wheel(
+        &bin,
+        dir.path(),
+        verify.dist,
+        verify.executables,
+        Some("llmlint-missing-dependency"),
+    );
+    let index = index(verify.dist, wheel, 0);
+    let run = verify_pypi(&verify, &index, dir.path(), &bin, &[]);
+    assert_eq!(run.output.status.code(), Some(1), "{:?}", run.output);
+    let stderr = String::from_utf8_lossy(&run.output.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "pip resolved llmlint-cli=={PYPI_VERSION} but could not install it"
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains("llmlint-missing-dependency"), "{stderr}");
+    assert_eq!(run.ran, "", "nothing was smoke-tested");
 }
 // llmlint: ignore-end[shell_test_tiers_stay_split]
