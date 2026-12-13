@@ -747,7 +747,19 @@ fn malformed_arguments_are_refused_before_pip_is_asked() {
         ),
         (
             &["llmlint-cli", "latest"][..],
-            "'latest' is not a release version",
+            "'latest' is not a MAJOR.MINOR.PATCH release version",
+        ),
+        (
+            &["llmlint-cli", "1..2"][..],
+            "'1..2' is not a MAJOR.MINOR.PATCH release version",
+        ),
+        (
+            &["llmlint-cli", "1.2.3garbage"][..],
+            "'1.2.3garbage' is not a MAJOR.MINOR.PATCH release version",
+        ),
+        (
+            &["llmlint-cli", "01.2.3"][..],
+            "'01.2.3' is not a MAJOR.MINOR.PATCH release version",
         ),
     ] {
         // A `pip` that records any call, so a refusal is seen to precede it.

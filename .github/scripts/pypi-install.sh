@@ -29,8 +29,10 @@ refuse() { fail "$1" 2; }
 dist="$1" version="$2"
 [[ $dist =~ ^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$ ]] \
   || refuse "'$dist' is not a distribution name; pass the PyPI project name"
-[[ $version =~ ^[0-9]+(\.[0-9]+)*([A-Za-z0-9.+-]*)$ ]] \
-  || refuse "'$version' is not a release version; pass the version the release tag names"
+# A plain MAJOR.MINOR.PATCH, as every release tag both workflows publish names.
+num='(0|[1-9][0-9]*)'
+[[ $version =~ ^$num\.$num\.$num$ ]] \
+  || refuse "'$version' is not a MAJOR.MINOR.PATCH release version; pass the version the release tag names"
 attempts="${PYPI_WAIT_ATTEMPTS:-60}" delay="${PYPI_WAIT_DELAY:-10}"
 [[ $attempts =~ ^[1-9][0-9]{0,3}$ ]] || refuse "PYPI_WAIT_ATTEMPTS='$attempts' is not a whole number from 1 to 9999; unset it or give one"
 [[ $delay =~ ^[0-9]{1,4}$ ]] || refuse "PYPI_WAIT_DELAY='$delay' is not a whole number of seconds up to 9999; unset it or give one"
