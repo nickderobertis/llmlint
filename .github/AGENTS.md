@@ -83,7 +83,9 @@ retrigger release.yml); the workflow no-ops until the secret exists.
   variable, not a secret, because Trusted Publishing is keyless. It uploads with
   `skip-existing`, so a re-run skips the wheels PyPI already holds. Version and
   metadata stay single-sourced from `Cargo.toml`; release-plz is the only version
-  driver.
+  driver. Both workflows' `verify-pypi` wait on pip itself resolving the version
+  (`scripts/pypi-install.sh`), never on PyPI's JSON API, which can list a
+  version before the simple index pip reads does.
 - **npm** (`@llmlint/cli`, `@llmlint/test`): authenticates with the
   `NPM_TOKEN` secret, not Trusted Publishing, because npm configures a trusted
   publisher only on a package that already exists; move once each has
@@ -92,7 +94,9 @@ retrigger release.yml); the workflow no-ops until the secret exists.
   `@llmlint/cli` exists (release-plz merges each release PR independently), so
   its publish ends unpublished rather than failing, and release.yml's
   `dispatch-test-npm` completes it after `@llmlint/cli` verifies; neither
-  workflow ever publishes the other's packages.
+  workflow ever publishes the other's packages. A dispatched run builds from
+  its tag's own `npm/`, so the recovery skips any llmlint-test release older
+  than `firstNpmRelease` (`npm/packages.mjs`), whose tooling cannot build it.
 - **llmlint-test** releases apart from llmlint, from the same repository: its
   own release-plz run, tags and workflow, never touching llmlint's. It has no
   sweep verdict: its release PR runs the affected tier, as nothing of
