@@ -13,6 +13,40 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+mod build_lock;
+use build_lock::packaging_build_lock;
+
+#[cfg(unix)]
+#[test]
+fn packaging_build_lock_excludes_other_processes_and_releases_on_drop() {
+    let root = tempfile::tempdir().unwrap();
+    let lock = packaging_build_lock(root.path());
+    let probe = |expected| {
+        let output = std::process::Command::new("python3")
+            .args([
+                "-c",
+                r#"
+import fcntl, sys
+with open(sys.argv[1], 'r+') as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = 'available'
+    except BlockingIOError:
+        state = 'blocked'
+    assert state == sys.argv[2], (state, sys.argv[2])
+"#,
+            ])
+            .arg(root.path().join("target/release-packaging.lock"))
+            .arg(expected)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    probe("blocked");
+    drop(lock);
+    probe("available");
+}
+
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()))
 }
@@ -49,6 +83,7 @@ finally: checksum.write_bytes(original)
 #[test]
 fn native_release_packages_install_and_run() {
     let root = repo_root();
+    let _build_lock = packaging_build_lock(&root);
     let temp = tempfile::tempdir().unwrap();
     let manifest: toml::Value = toml::from_str(&read(&root.join("Cargo.toml"))).unwrap();
     let version = manifest["package"]["version"].as_str().unwrap();
@@ -450,6 +485,7 @@ fn names_in(dir: &Path) -> std::collections::BTreeSet<String> {
 )]
 fn darwin_release_job_packs_and_ships_exactly_the_arm64_set() {
     let root = repo_root();
+    let _build_lock = packaging_build_lock(&root);
     let manifest: toml::Value = toml::from_str(&read(&root.join("Cargo.toml"))).unwrap();
     let version = manifest["package"]["version"].as_str().unwrap();
     let tag = format!("v{version}");
