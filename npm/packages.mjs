@@ -28,6 +28,18 @@ export const TARGETS = {
   'x86_64-pc-windows-msvc': { os: 'win32', cpu: 'x64', exe: '.exe' },
 };
 
+// The two assets a release uploads for one target: the archive (`.zip` where
+// the binary is a Windows `.exe`, else `.tar.gz`) and its checksum, named by
+// replacing the archive's extension with `.sha256` rather than appending it.
+// That is the name upload-rust-binary-action (`checksum: sha256`),
+// scripts/release-packages.sh and llmlint-test/release/package.sh write and
+// scripts/install.sh reads; tests/npm-packaging/build.test.mjs fails when they
+// and this part ways.
+export function releaseAssets(pkg, version, target) {
+  const stem = `${pkg.bin}-v${version}-${target}`;
+  return { archive: `${stem}.${TARGETS[target].exe ? 'zip' : 'tar.gz'}`, checksum: `${stem}.sha256` };
+}
+
 // The two packages. `dependency` is what the launcher depends on, by its npm
 // name, and the wheel whose floor in `pyproject` it takes.
 export const PACKAGES = {

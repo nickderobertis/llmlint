@@ -5,7 +5,8 @@
 //
 // <dir> holds the four release archives the release workflow attached to the
 // GitHub release (`<bin>-v<version>-<target>.tar.gz`, `.zip` for Windows), each
-// beside its `.sha256`. For each target this checks the archive against its
+// beside its `<bin>-v<version>-<target>.sha256` (packages.mjs's releaseAssets).
+// For each target this checks the archive against its
 // checksum, takes the binary out of it, and stages a platform package
 // (`@llmlint/cli-linux-x64`, …) holding it at bin/<bin>[.exe] with `os`/`cpu`
 // naming that target; then it stages the launcher from its template (npm/cli,
@@ -18,11 +19,11 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 
 import {
-  REPO_ROOT, Refusal, TARGETS, cargoVersion, dependencyFloor, fail, packageManifest, packageOf, platformName, refuseUsage, untar,
+  REPO_ROOT, Refusal, TARGETS, cargoVersion, dependencyFloor, fail, packageManifest, packageOf, platformName, refuseUsage, releaseAssets, untar,
 } from './packages.mjs';
 
 const SCRIPT = 'npm-build';
@@ -72,16 +73,16 @@ function unzip(buffer) {
   return files;
 }
 
-// The binary in one release archive, checked against its `.sha256`.
-function binaryFrom(dir, base, file) {
+// The binary in one release archive, checked against its checksum asset.
+function binaryFrom(dir, { archive: base, checksum }, file) {
   const archive = join(dir, base);
   if (!existsSync(archive)) throw new Refusal(`${archive} is missing; download every release archive into ${dir}`);
   const bytes = readFileSync(archive);
-  const sumFile = `${archive}.sha256`;
-  if (!existsSync(sumFile)) throw new Refusal(`${sumFile} is missing; download each archive's .sha256 beside it`);
+  const sumFile = join(dir, checksum);
+  if (!existsSync(sumFile)) throw new Refusal(`${sumFile} is missing; download the release's .sha256 assets beside its archives`);
   const expected = readFileSync(sumFile, 'utf8').trim().split(/\s+/)[0].toLowerCase();
   const actual = createHash('sha256').update(bytes).digest('hex');
-  if (expected !== actual) throw new Refusal(`${archive} has sha256 ${actual}, but ${basename(sumFile)} says ${expected}; download it again`);
+  if (expected !== actual) throw new Refusal(`${archive} has sha256 ${actual}, but ${checksum} says ${expected}; download it again`);
   let files;
   try {
     files = base.endsWith('.zip') ? unzip(bytes) : untar(gunzipSync(bytes));
@@ -193,8 +194,7 @@ function main(argv) {
     rmSync(stage, { recursive: true, force: true });
     const dirs = [];
     for (const [target, { exe }] of Object.entries(TARGETS)) {
-      const ext = exe ? 'zip' : 'tar.gz';
-      const bytes = binaryFrom(resolve(args.archives), `${pkg.bin}-v${version}-${target}.${ext}`, `${pkg.bin}${exe}`);
+      const bytes = binaryFrom(resolve(args.archives), releaseAssets(pkg, version, target), `${pkg.bin}${exe}`);
       dirs.push(stagePlatform(pkg, target, version, bytes, stage));
     }
     dirs.push(stageLauncher(pkg, version, floor, stage));

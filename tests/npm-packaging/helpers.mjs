@@ -212,8 +212,20 @@ export function zip(files, { deflate = false } = {}) {
   return Buffer.concat([...locals, directory, end]);
 }
 
+// Write the checksum of release archive `name` (holding `bytes`) into `dir` as
+// a release uploads it: the archive's extension replaced by `.sha256`
+// (llmlint-v1.2.3-<target>.sha256), never appended to it. Spelled here, apart
+// from npm/packages.mjs, so a wrong name there fails these journeys.
+export function writeChecksum(dir, name, bytes) {
+  const stem = name.replace(/\.(tar\.gz|zip)$/, '');
+  if (stem === name) throw new Error(`${name} is not a release archive name`);
+  const file = join(dir, `${stem}.sha256`);
+  writeFileSync(file, `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`);
+  return file;
+}
+
 // The four release archives of `key` at `version` in `dir`, each beside its
-// .sha256, holding `binaries[target]` as the release's binary plus the
+// checksum, holding `binaries[target]` as the release's binary plus the
 // companions the real archives carry; the Windows zip is deflated, as 7-Zip
 // writes it in the release job.
 export function releaseArchives(dir, key, version, binaries) {
@@ -228,7 +240,7 @@ export function releaseArchives(dir, key, version, binaries) {
     const name = `${bin}-v${version}-${target}.${exe ? 'zip' : 'tar.gz'}`;
     const bytes = exe ? zip(files, { deflate: true }) : targz(files);
     writeFileSync(join(dir, name), bytes);
-    writeFileSync(join(dir, `${name}.sha256`), `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`);
+    writeChecksum(dir, name, bytes);
   }
   return dir;
 }

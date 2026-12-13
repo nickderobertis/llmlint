@@ -17,6 +17,14 @@
       "{workspaceRoot}/pyproject.toml",
       "{workspaceRoot}/llmlint-test/Cargo.toml",
       "{workspaceRoot}/llmlint-test/pyproject.toml"
+    ],
+    "releaseAssetNames": [
+      "{workspaceRoot}/.github/workflows/release.yml",
+      "{workspaceRoot}/.github/workflows/release-llmlint-test.yml",
+      "{workspaceRoot}/scripts/release-darwin.sh",
+      "{workspaceRoot}/scripts/release-packages.sh",
+      "{workspaceRoot}/llmlint-test/release/package.sh",
+      "{workspaceRoot}/scripts/install.sh"
     ]
   },
   "targets": {
@@ -39,9 +47,10 @@
       },
       "inputs": [
         "default",
-        "npmTooling"
+        "npmTooling",
+        "releaseAssetNames"
       ],
-      "//": "The stand-in journeys (tests/npm-packaging/AGENTS.md): build, publish and its recovery, the launchers installed globally and as a dev dependency, and verify, all against the stand-in registry. Offline. Uncached: it drives the host's npm CLI, which is not an input."
+      "//": "The stand-in journeys (tests/npm-packaging/AGENTS.md): build, publish and its recovery, the launchers installed globally and as a dev dependency, and verify, all against the stand-in registry, and the reconciliation of the release asset names build.mjs reads with the files that upload, write and download them (releaseAssetNames). Offline. Uncached: it drives the host's npm CLI, which is not an input."
     }
   }
 }
