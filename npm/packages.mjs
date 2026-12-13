@@ -60,6 +60,10 @@ export const PACKAGES = {
     pyproject: 'llmlint-test/pyproject.toml',
     dependency: { npm: '@llmlint/cli', wheel: 'llmlint-cli' },
     tagPrefix: 'llmlint-test-v',
+    // The first release whose tag's npm/build.mjs reads the checksum names its
+    // release uploads (releaseAssets). An earlier tag's npm build is bound to
+    // fail, so pending.mjs never dispatches one.
+    firstNpmRelease: '0.1.3',
   },
 };
 

@@ -16,7 +16,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { startRegistry } from './registry.mjs';
 import {
-  SKIP, binariesWith, build, crateVersion, ghStandIn, llmlintStandIn, llmlintTestStandIn, node, oneharnessCli,
+  SKIP, binariesWith, build, checkoutAt, crateVersion, ghStandIn, llmlintStandIn, llmlintTestStandIn, node, oneharnessCli,
   pyprojectFloor, releaseArchives, scratch, tempDir, world,
 } from './helpers.mjs';
 
@@ -44,15 +44,19 @@ before(async () => {
     cliArchives: cli,
     cli: (await build('cli', cli, dir, env)).out,
     test: (await build('test', tst, dir, env)).out,
-    testArchives: tst,
   };
 });
 after(() => built && rmSync(built.dir, { recursive: true, force: true }));
 const dists = async () => built;
 
-const publish = (key, dist, env, extra = {}) => node('npm/publish.mjs', [key, '--dist', dist], {
-  env: { LLMLINT_NPM_DEPENDENCY_ATTEMPTS: '2', LLMLINT_NPM_DEPENDENCY_DELAY: '0', ...env, ...extra },
+const publish = (key, dist, env, extra = {}, root = undefined) => node('npm/publish.mjs', [key, '--dist', dist], {
+  env: { LLMLINT_NPM_DEPENDENCY_ATTEMPTS: '2', LLMLINT_NPM_DEPENDENCY_DELAY: '0', ...env, ...extra }, root,
 });
+
+// The first llmlint-test release cut once its npm build reads the checksums a
+// release uploads: the next after llmlint-test-v0.1.2, whose tag's npm build
+// cannot (its release-llmlint-test.yml npm jobs check out the tag).
+const FIRST_NPM_TEST = '0.1.3';
 
 test('the platform packages publish before the launcher, and a re-run publishes nothing and succeeds', { skip: SKIP }, async (t) => {
   const dir = scratch(t);
@@ -139,44 +143,73 @@ test('an llmlint-test release ahead of @llmlint/cli waits, then the @llmlint/cli
   const gh = ghStandIn(dir);
   const w = world(dir, registry, { path: [gh] });
   registry.add(await oneharnessCli(dir, pyprojectFloor('cli'), w.env));
-  const { cli, test: dist, testArchives } = await dists();
+  const { cli } = await dists();
+
+  // llmlint-test's release, as its workflow's npm jobs run it: from a checkout
+  // of its tag and its own release archives.
+  const tagged = checkoutAt(join(dir, 'tagged'), 'test', FIRST_NPM_TEST);
+  const archives = releaseArchives(join(dir, 'test-archives'), 'test', FIRST_NPM_TEST, binariesWith(llmlintTestStandIn(FIRST_NPM_TEST), 'test'));
+  const { out: dist } = await build('test', archives, join(dir, 'released'), w.env, tagged);
 
   // release-llmlint-test.yml's publish-npm, first: it waits, and publishes nothing.
-  const waited = await publish('test', dist, w.env);
+  const waited = await publish('test', dist, w.env, {}, tagged);
   assert.equal(waited.status, 0, waited.stderr);
   assert.match(waited.stdout, /waits on its dependency @llmlint\/cli/);
   assert.deepEqual(registry.published, []);
 
-  // release.yml's publish-npm and verify-npm, then its recovery step.
+  // release.yml's publish-npm and verify-npm, then its recovery step, with
+  // llmlint-test-v0.1.2 (whose tag cannot build for npm) among the releases.
   assert.equal((await publish('cli', cli, w.env)).status, 0);
   const verified = await node('npm/verify.mjs', ['cli', CLI], { env: { ...w.env, LLMLINT_NPM_VERIFY_PROVENANCE: '0', LLMLINT_NPM_VERIFY_ATTEMPTS: '1' } });
   assert.equal(verified.status, 0, verified.stderr);
   const releases = join(dir, 'releases.json');
   writeFileSync(releases, JSON.stringify([
-    { tagName: `v${CLI}` }, { tagName: 'llmlint-test-v0.0.1' }, { tagName: `llmlint-test-v${TEST}` }, { tagName: 'v0.0.9' },
+    { tagName: `v${CLI}` }, { tagName: 'llmlint-test-v0.1.2' }, { tagName: `llmlint-test-v${FIRST_NPM_TEST}` }, { tagName: 'v0.0.9' },
   ]));
   const dispatches = join(dir, 'dispatches');
   const env = { ...w.env, GH_RELEASES: releases, GH_DISPATCHES: dispatches };
   const recovery = await node('npm/pending.mjs', ['--repo', 'owner/llmlint'], { env });
   assert.equal(recovery.status, 0, recovery.stderr);
   const dispatched = readFileSync(dispatches, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.deepEqual(dispatched, [['release-llmlint-test.yml', '--repo', 'owner/llmlint', '-f', `tag=llmlint-test-v${TEST}`]]);
+  assert.deepEqual(dispatched, [['release-llmlint-test.yml', '--repo', 'owner/llmlint', '-f', `tag=llmlint-test-v${FIRST_NPM_TEST}`]]);
 
   // The dispatched run: release-llmlint-test.yml's npm build and publish for
-  // that tag, from llmlint-test's own release archives.
+  // that tag, from a checkout of it and its own release archives.
   const tag = dispatched[0][4].slice('tag='.length);
-  assert.equal(tag, `llmlint-test-v${TEST}`);
-  const rebuilt = await build('test', testArchives, join(dir, 'dispatched'), w.env);
+  const checkout = checkoutAt(join(dir, 'dispatched-checkout'), 'test', tag.slice('llmlint-test-v'.length));
+  const rebuilt = await build('test', archives, join(dir, 'dispatched'), w.env, checkout);
   const before = registry.published.length;
-  const recovered = await publish('test', rebuilt.out, w.env);
+  const recovered = await publish('test', rebuilt.out, w.env, {}, checkout);
   assert.equal(recovered.status, 0, recovered.stderr);
-  assert.deepEqual(registry.published.slice(before), expected('@llmlint/test', TEST));
+  assert.deepEqual(registry.published.slice(before), expected('@llmlint/test', FIRST_NPM_TEST));
 
   // With @llmlint/test on npm, the recovery dispatches nothing more.
   const settled = await node('npm/pending.mjs', ['--repo', 'owner/llmlint'], { env });
   assert.equal(settled.status, 0, settled.stderr);
   assert.match(settled.stdout, /already on npm; nothing to dispatch/);
   assert.equal(readFileSync(dispatches, 'utf8').trim().split('\n').length, 1);
+});
+
+// llmlint-test-v0.1.2 was released before npm/build.mjs read the checksum names
+// a release uploads; a dispatch for it would check out that tag and fail its
+// npm build. Once @llmlint/cli is on npm, the recovery leaves it, and any older
+// release, alone.
+test('with @llmlint/cli on npm, the recovery dispatches no llmlint-test release whose tag cannot build for npm', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const registry = await registryFor(t);
+  const gh = ghStandIn(dir);
+  const w = world(dir, registry, { path: [gh] });
+  registry.add(await oneharnessCli(dir, pyprojectFloor('cli'), w.env));
+  assert.equal((await publish('cli', (await dists()).cli, w.env)).status, 0);
+  const releases = join(dir, 'releases.json');
+  const dispatches = join(dir, 'dispatches');
+  for (const newest of ['0.1.2', '0.1.0']) {
+    writeFileSync(releases, JSON.stringify([{ tagName: `v${CLI}` }, { tagName: 'llmlint-test-v0.1.0' }, { tagName: `llmlint-test-v${newest}` }]));
+    const result = await node('npm/pending.mjs', ['--repo', 'owner/llmlint'], { env: { ...w.env, GH_RELEASES: releases, GH_DISPATCHES: dispatches } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`llmlint-test-v${newest.replaceAll('.', '\\.')} predates npm publishing .*; nothing to dispatch`));
+  }
+  assert.throws(() => readFileSync(dispatches), /ENOENT/, 'nothing was dispatched');
 });
 
 test('with @llmlint/cli already on npm, @llmlint/test publishes at once', { skip: SKIP }, async (t) => {
@@ -203,7 +236,7 @@ test('the recovery dispatches nothing with no llmlint-test release, and fails wh
   assert.equal(none.status, 0, none.stderr);
   assert.match(none.stdout, /no llmlint-test-v\* release; nothing to dispatch/);
 
-  writeFileSync(releases, JSON.stringify([{ tagName: `llmlint-test-v${TEST}` }]));
+  writeFileSync(releases, JSON.stringify([{ tagName: `llmlint-test-v${FIRST_NPM_TEST}` }]));
   const down = world(join(dir, 'down'), 'http://127.0.0.1:9/', { path: [gh], token: 'x' });
   const failed = await node('npm/pending.mjs', ['--repo', 'owner/llmlint'], { env: { ...down.env, GH_RELEASES: releases, GH_DISPATCHES: dispatches } });
   assert.equal(failed.status, 1);

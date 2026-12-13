@@ -10,7 +10,9 @@
 // @llmlint/test at that version, dispatches release-llmlint-test.yml for its tag
 // (`gh workflow run … -f tag=<tag>`), whose npm build, publish and verify jobs
 // then publish it from that release's own archives. Only the newest release is
-// considered: publishing an older one would move npm's `latest` back.
+// considered: publishing an older one would move npm's `latest` back. A release
+// older than the package's firstNpmRelease is never dispatched: the dispatched
+// jobs check out its tag, whose npm build cannot read its release's checksums.
 //
 // Nothing to do (no llmlint-test release, or npm already serves the newest)
 // succeeds quietly; a failure to read the releases or npm fails the step, never
@@ -59,7 +61,11 @@ function main(argv) {
       process.stdout.write(`no ${pkg.tagPrefix}* release; nothing to dispatch.\n`);
       return;
     }
-    const spec = `${pkg.name}@${tag.slice(pkg.tagPrefix.length)}`;
+    if (compareReleases(version(tag), pkg.firstNpmRelease) < 0) {
+      process.stdout.write(`${tag} predates npm publishing (its tag's npm build cannot read its release's checksums; the first is ${pkg.tagPrefix}${pkg.firstNpmRelease}); nothing to dispatch.\n`);
+      return;
+    }
+    const spec = `${pkg.name}@${version(tag)}`;
     if (served(spec)) {
       process.stdout.write(`${spec} (${tag}) is already on npm; nothing to dispatch.\n`);
       return;

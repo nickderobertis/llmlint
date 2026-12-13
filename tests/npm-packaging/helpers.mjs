@@ -11,7 +11,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -116,7 +116,23 @@ export function run(program, args, { env, cwd, input } = {}) {
   });
 }
 
-export const node = (script, args, options) => run(process.execPath, [join(REPO_ROOT, script), ...args], options);
+// Run one of the npm scripts as `node <root>/<script>`, from this checkout or
+// one checkoutAt made.
+export const node = (script, args, { root = REPO_ROOT, ...options } = {}) => run(process.execPath, [join(root, script), ...args], options);
+
+// What a release workflow's `actions/checkout` of a release tag gives the npm
+// jobs: npm/ and every file it reads, with `key`'s crate at `version`.
+export function checkoutAt(dir, key, version) {
+  for (const rel of ['npm', 'LICENSE', 'README.md', 'Cargo.toml', 'pyproject.toml', 'llmlint-test/README.md', 'llmlint-test/Cargo.toml', 'llmlint-test/pyproject.toml']) {
+    cpSync(join(REPO_ROOT, rel), join(dir, rel), { recursive: true });
+  }
+  const manifest = join(dir, PACKAGES[key].cargo);
+  const text = readFileSync(manifest, 'utf8');
+  const at = text.indexOf('[package]');
+  const stamped = text.slice(0, at) + text.slice(at).replace(/^version\s*=\s*"[^"]+"/m, `version = "${version}"`);
+  writeFileSync(manifest, stamped);
+  return dir;
+}
 
 // The lines the stand-ins appended to the world's log.
 export function calls(w) {
@@ -343,11 +359,11 @@ process.exit(1);
   return bin;
 }
 
-// Build `key`'s packages from `archives` into a fresh directory under `dir`;
-// returns the directory and the tarballs build.mjs printed.
-export async function build(key, archives, dir, env) {
+// Build `key`'s packages from `archives` into a fresh directory under `dir`,
+// with the build.mjs of `root`; returns the directory and the tarballs build.mjs printed.
+export async function build(key, archives, dir, env, root = REPO_ROOT) {
   const out = join(dir, `dist-${key}`);
-  const built = await node('npm/build.mjs', [key, '--archives', archives, '--out', out], { env });
+  const built = await node('npm/build.mjs', [key, '--archives', archives, '--out', out], { env, root });
   if (built.status !== 0) throw new Error(`npm/build.mjs ${key}: ${built.stderr}`);
   return { out, tarballs: built.stdout.trim().split('\n') };
 }
