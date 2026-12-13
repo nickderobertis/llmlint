@@ -114,7 +114,10 @@ prebuilt binary for your platform (Linux x64/arm64, macOS arm64, Windows x64),
 and brings [`oneharness-cli`](https://www.npmjs.com/package/oneharness-cli)
 along, which the launcher points llmlint at unless you set
 `LLMLINT_ONEHARNESS_BIN` yourself. Packages are published with npm provenance
-(`npm audit signatures` checks them).
+(`npm audit signatures` checks them). npm carries the releases after 0.4.19; to
+pin 0.4.19 or earlier, use pip, cargo or a release archive. The binary arrives
+as an optional dependency, so an install with `--omit=optional` has nothing to
+run: the launcher says so, and reinstalling without that flag fixes it.
 
 **Via pip.** Each release also ships per-platform wheels wrapping the same
 prebuilt binary, so anywhere Python is present, `pip install llmlint-cli` (or
