@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.20](https://github.com/nickderobertis/llmlint/compare/v0.4.19...v0.4.20) - 2026-12-13
+
+### Fixed
+
+- *(release)* build npm packages from the checksums releases upload and verify PyPI as pip resolves it ([#309](https://github.com/nickderobertis/llmlint/pull/309))
+
 ## [0.4.19](https://github.com/nickderobertis/llmlint/compare/v0.4.18...v0.4.19) - 2026-12-12
 
 ### Added
