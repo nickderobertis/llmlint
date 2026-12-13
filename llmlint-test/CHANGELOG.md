@@ -9,6 +9,12 @@ root `CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.1.2...llmlint-test-v0.1.3) - 2026-12-13
+
+### Fixed
+
+- *(release)* build npm packages from the checksums releases upload and verify PyPI as pip resolves it ([#309](https://github.com/nickderobertis/llmlint/pull/309))
+
 ## [0.1.2](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.1.1...llmlint-test-v0.1.2) - 2026-12-12
 
 ### Added
