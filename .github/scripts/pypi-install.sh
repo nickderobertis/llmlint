@@ -31,22 +31,25 @@ attempts="${PYPI_WAIT_ATTEMPTS:-60}" delay="${PYPI_WAIT_DELAY:-10}"
 [[ $delay =~ ^[0-9]{1,4}$ ]] || fail "PYPI_WAIT_DELAY='$delay' is not a whole number of seconds up to 9999; unset it or give one"
 
 log="$(mktemp "${TMPDIR:-/tmp}/pypi-install.XXXXXX")" || fail "mktemp failed; check that TMPDIR is writable"
-trap 'rm -f "$log"' EXIT
+trap 'rm -f "$log" || echo "pypi-install: could not remove $log; delete it by hand" >&2' EXIT
+# pip's own account of a failure, or a note that it cannot be read.
+show_log() {
+  cat "$log" >&2 || echo "pypi-install: pip's output in $log could not be read" >&2
+}
 
 spec="$dist==$version"
 attempt=1
 until pip install --dry-run --no-deps --no-cache-dir --disable-pip-version-check --quiet "$spec" >"$log" 2>&1; do
   if [ "$attempt" -ge "$attempts" ]; then
-    cat "$log" >&2
+    show_log
     fail "pip could not resolve $spec after $attempts attempts ${delay}s apart (its last answer above); check that PyPI published $dist $version, then re-run the job"
   fi
-  echo "attempt $attempt: pip cannot resolve $spec yet; retrying in ${delay}s"
   attempt=$((attempt + 1))
   sleep "$delay"
 done
 
 pip install --no-cache-dir --disable-pip-version-check "$spec" >"$log" 2>&1 || {
-  cat "$log" >&2
+  show_log
   fail "pip resolved $spec but could not install it (above); fix the cause, then re-run the job"
 }
-echo "installed $spec from PyPI"
+echo "installed $spec from PyPI (pip resolved it on attempt $attempt)"

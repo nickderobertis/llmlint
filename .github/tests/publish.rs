@@ -364,6 +364,8 @@ fn the_pypi_publish_skips_files_pypi_already_holds() {
 
 // --- verify-pypi: a bounded wait on pip itself, then install and smoke-test ---
 
+// llmlint: ignore-block[shell_test_tiers_stay_split] these journeys are offline (the index is a stand-in on 127.0.0.1) and run the runner's own python3 and the pip its venv bundles, as the crate journeys above run the host's curl; the task's merge-path check for the shared verify-pypi step is this file under ci-workflows' test, beside the workflows whose steps it reads
+
 const PYPI_VERSION: &str = "9.9.9";
 
 /// A workflow's verify-pypi: its distribution, the tag a release of
@@ -633,6 +635,13 @@ fn both_verify_pypi_jobs_wait_for_pip_to_resolve_a_version_the_json_api_already_
             index.simple_requests()
         );
         assert!(
+            stdout.contains(&format!(
+                "installed {spec} from PyPI (pip resolved it on attempt 3)"
+            )),
+            "{}: {stdout}",
+            verify.workflow
+        );
+        assert!(
             !index
                 .requests
                 .lock()
@@ -710,3 +719,4 @@ fn an_unbounded_or_malformed_wait_is_refused_before_pip_is_asked() {
     }
     assert!(index.requests.lock().unwrap().is_empty());
 }
+// llmlint: ignore-end[shell_test_tiers_stay_split]
