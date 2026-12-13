@@ -29,6 +29,9 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "../../../tests/release-packaging/build_lock.rs"]
+mod build_lock;
+
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
@@ -326,6 +329,7 @@ fn check_and_run(s: &Scenario, llmlint_test: &Path, path: &[&Path]) {
 #[test]
 fn the_release_archive_and_wheel_install_cleanly_and_test_a_rule() {
     let root = repo_root();
+    let _build_lock = build_lock::packaging_build_lock(&root);
     let target = host_target();
     let version = quoted(
         &read("llmlint-test/Cargo.toml"),

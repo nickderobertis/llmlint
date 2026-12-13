@@ -7,16 +7,15 @@
 // dependency at the floor pyproject.toml gives the matching wheel.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
-import { dependencyFloor, untar } from '../../npm/packages.mjs';
+import { dependencyFloor, releaseAssets, untar } from '../../npm/packages.mjs';
 import {
-  PACKAGES, SKIP, TARGETS, build, crateVersion, node, pyprojectFloor, releaseArchives, scratch, targz, world, zip,
+  PACKAGES, REPO_ROOT, SKIP, TARGETS, build, crateVersion, node, pyprojectFloor, releaseArchives, scratch, targz, world, writeChecksum, zip,
 } from './helpers.mjs';
 
 const contents = (tgz) => untar(gunzipSync(readFileSync(tgz)));
@@ -64,20 +63,127 @@ for (const key of ['cli', 'test']) {
   });
 }
 
-test('an archive that does not match its .sha256, or is missing, builds nothing', { skip: SKIP }, async (t) => {
+test('an archive that does not match its <stem>.sha256, or has none, builds nothing and names the file', { skip: SKIP }, async (t) => {
   const dir = scratch(t);
   const w = world(dir, 'http://127.0.0.1:9/');
   const version = crateVersion('cli');
   const archives = releaseArchives(join(dir, 'archives'), 'cli', version, Object.fromEntries(Object.keys(TARGETS).map((x) => [x, x])));
-  const linux = join(archives, `llmlint-v${version}-x86_64-unknown-linux-gnu.tar.gz.sha256`);
-  writeFileSync(linux, `${'0'.repeat(64)}  x\n`);
+  const stem = `llmlint-v${version}-x86_64-unknown-linux-gnu`;
+  const sum = join(archives, `${stem}.sha256`);
+  const good = readFileSync(sum);
+  writeFileSync(sum, `${'0'.repeat(64)}  ${stem}.tar.gz\n`);
   const tampered = await node('npm/build.mjs', ['cli', '--archives', archives, '--out', join(dir, 'out')], { env: w.env });
   assert.equal(tampered.status, 1);
-  assert.match(tampered.stderr, /llmlint-v[\d.]+-x86_64-unknown-linux-gnu\.tar\.gz has sha256 [0-9a-f]+, but .* says 0+/);
+  assert.match(tampered.stderr, new RegExp(`${stem}\\.tar\\.gz has sha256 [0-9a-f]+, but ${stem}\\.sha256 says 0+`));
 
-  const missing = await node('npm/build.mjs', ['test', '--archives', archives, '--out', join(dir, 'out2')], { env: w.env });
+  // Only the appended spelling, which no release uploads: still no checksum.
+  rmSync(sum);
+  writeFileSync(join(archives, `${stem}.tar.gz.sha256`), good);
+  const missing = await node('npm/build.mjs', ['cli', '--archives', archives, '--out', join(dir, 'out2')], { env: w.env });
   assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /llmlint-test-v[\d.]+-x86_64-unknown-linux-gnu\.tar\.gz is missing/);
+  assert.match(missing.stderr, new RegExp(`${stem}\\.sha256 is missing`));
+  assert.deepEqual(readdirSync(join(dir, 'out2')).filter((f) => f.endsWith('.tgz')), [], 'nothing was packed');
+
+  const absent = await node('npm/build.mjs', ['test', '--archives', archives, '--out', join(dir, 'out3')], { env: w.env });
+  assert.equal(absent.status, 1);
+  assert.match(absent.stderr, /llmlint-test-v[\d.]+-x86_64-unknown-linux-gnu\.tar\.gz is missing/);
+});
+
+// The checksum name has five spellings: the one npm/packages.mjs gives the npm
+// tooling, the two in-repository producers' (scripts/release-packages.sh, which
+// scripts/release-darwin.sh runs for llmlint's Darwin archive, and
+// llmlint-test/release/package.sh for llmlint-test's), the upload action's
+// (`checksum: sha256` names it `<archive input>.sha256`) and scripts/install.sh's.
+// Each is read from its own file and expanded for a release tag here, so any
+// one drifting from the others fails this.
+const read = (rel) => readFileSync(join(REPO_ROOT, rel), 'utf8');
+const TAGS = { cli: 'v9.9.9', test: 'llmlint-test-v9.9.9' };
+
+// The one match of `pattern`'s first group in `text`, else a failure naming `origin`.
+function only(text, pattern, origin) {
+  const found = [...text.matchAll(new RegExp(pattern, 'gm'))].map((m) => m[1]);
+  assert.equal(new Set(found).size, 1, `${origin} has exactly one ${pattern}: ${JSON.stringify(found)}`);
+  return found[0];
+}
+
+// A workflow's `upload` job: each matrix target with the archive and checksum
+// taiki-e/upload-rust-binary-action uploads for it.
+function uploaded(workflow, tag) {
+  const text = read(workflow);
+  const job = text.slice(text.indexOf('\n  upload:\n')).split(/\n  [\w-]+:\n/)[1];
+  assert.ok(job, `${workflow} has an upload job`);
+  const action = job.slice(job.indexOf('uses: taiki-e/upload-rust-binary-action@'));
+  assert.ok(action.length < job.length, `${workflow}'s upload job uses upload-rust-binary-action`);
+  assert.equal(only(action, '^\\s+checksum:\\s*(\\S+)\\s*$', workflow), 'sha256', `${workflow} uploads a sha256 checksum`);
+  const stem = only(action, '^\\s+archive:\\s*(\\S+)\\s*$', workflow);
+  const bin = only(action, '^\\s+bin:\\s*(\\S+)\\s*$', workflow);
+  const targets = [...job.matchAll(/^\s+- target: (\S+)\n\s+os: \S+\n\s+ext: (\S+)$/gm)];
+  assert.equal(targets.length, 3, `${workflow}'s upload matrix lists the three non-Darwin targets with their ext`);
+  return targets.map(([, target, ext]) => {
+    const name = stem.replace('$bin', bin).replace('$tag', tag).replace('$target', target);
+    return { target, archive: `${name}.${ext}`, checksum: `${name}.sha256` };
+  });
+}
+
+test('the checksum name the npm tooling reads is the one every release producer writes and the installer reads', (t) => {
+  const sums = scratch(t);
+  const expected = (key, target) => {
+    const assets = releaseAssets(PACKAGES[key], '9.9.9', target);
+    // The journeys' fixtures spell it on their own, and must agree too.
+    return { ...assets, fixture: basename(writeChecksum(sums, assets.archive, Buffer.alloc(0))) };
+  };
+  const producers = { cli: [], test: [] };
+  producers.cli.push(...uploaded('.github/workflows/release.yml', TAGS.cli));
+  producers.test.push(...uploaded('.github/workflows/release-llmlint-test.yml', TAGS.test));
+
+  // llmlint's Darwin archive: release-darwin.sh hands its one target to
+  // release-packages.sh, which writes the archive and the checksum.
+  const darwin = 'aarch64-apple-darwin';
+  assert.match(read('scripts/release-darwin.sh'), new RegExp(`scripts/release-packages\\.sh "\\$out" ${darwin}\\b`));
+  const packages = read('scripts/release-packages.sh');
+  const shell = (template) => template.replaceAll('$GITHUB_REF_NAME', TAGS.cli).replaceAll('$target', darwin);
+  producers.cli.push({
+    target: darwin,
+    archive: shell(only(packages, '^\\s*archive="\\$out/([^"]+)"', 'release-packages.sh')),
+    checksum: shell(only(packages, '>"([^"]+\\.sha256)"', 'release-packages.sh')),
+  });
+
+  // llmlint-test's Darwin archive: package.sh's f-strings over its stem.
+  const script = read('llmlint-test/release/package.sh');
+  const stemOf = only(script, "^\\s*stem = f'([^']+)'", 'package.sh');
+  const stem = stemOf.replace('{tag}', TAGS.test).replace('{target}', darwin);
+  const py = (template) => template.replace('{stem}', stem);
+  producers.test.push({
+    target: darwin,
+    archive: py(only(script, "^\\s*archive = out / f'([^']+)'", 'package.sh')),
+    checksum: py(only(script, "\\(out / f'(\\{stem\\}[^']*\\.sha256)'\\)", 'package.sh')),
+  });
+
+  // scripts/install.sh: each package's asset prefix, then the one checksum
+  // and archive template every package and target shares.
+  const install = read('scripts/install.sh');
+  const sumTemplate = only(install, '^\\s*sumfile="([^"]+)"', 'install.sh');
+  const archiveTemplate = only(install, '^\\s*archive="([^"]+)"', 'install.sh');
+  const prefixOf = (bin) => {
+    const arm = install.slice(install.indexOf(`\n    ${bin})\n`));
+    return only(arm.slice(0, arm.indexOf(';;')), '^\\s*ASSET_PREFIX="([^"]*)"', `install.sh's ${bin} arm`);
+  };
+
+  for (const key of ['cli', 'test']) {
+    const pkg = PACKAGES[key];
+    assert.deepEqual(producers[key].map((p) => p.target).sort(), Object.keys(TARGETS).sort(), `${pkg.name}'s producers cover every target`);
+    for (const producer of producers[key]) {
+      const want = expected(key, producer.target);
+      assert.equal(want.checksum, producer.checksum, `${pkg.name} ${producer.target}: the npm tooling's checksum name is the producer's`);
+      assert.equal(want.archive, producer.archive, `${pkg.name} ${producer.target}: the npm tooling's archive name is the producer's`);
+      assert.equal(want.fixture, producer.checksum, `${pkg.name} ${producer.target}: the journeys' fixtures name the checksum as the producer does`);
+      const ext = TARGETS[producer.target].exe ? 'zip' : 'tar.gz';
+      const installer = (template) => template
+        .replace('${ASSET_PREFIX}', prefixOf(pkg.bin)).replace('${version}', TAGS[key]).replace('${TARGET}', producer.target).replace('${EXT}', ext);
+      assert.equal(installer(sumTemplate), producer.checksum, `${pkg.name} ${producer.target}: install.sh reads the producer's checksum`);
+      assert.equal(installer(archiveTemplate), producer.archive, `${pkg.name} ${producer.target}: install.sh reads the producer's archive`);
+    }
+  }
 });
 
 test('an archive holding its binary twice under one name builds nothing', { skip: SKIP }, async (t) => {
@@ -93,7 +199,7 @@ test('an archive holding its binary twice under one name builds nothing', { skip
     const name = `llmlint-v${version}-${target}.${exe ? 'zip' : 'tar.gz'}`;
     const bytes = pack([{ name: `llmlint${exe}`, bytes: Buffer.from('one') }, { name: `llmlint${exe}`, bytes: Buffer.from('two') }]);
     writeFileSync(join(archives, name), bytes);
-    writeFileSync(join(archives, `${name}.sha256`), `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`);
+    writeChecksum(archives, name, bytes);
     const result = await node('npm/build.mjs', ['cli', '--archives', archives, '--out', join(dir, `out-${target}`)], { env: w.env });
     assert.equal(result.status, 1, target);
     assert.match(result.stderr, message, target);
@@ -113,7 +219,7 @@ test('a release archive naming its binary by a GNU long name or a pax path packs
   const archiveOf = (variant, bytes) => {
     const archives = releaseArchives(join(dir, variant), 'cli', version, Object.fromEntries(Object.keys(TARGETS).map((x) => [x, x])));
     writeFileSync(join(archives, name), bytes);
-    writeFileSync(join(archives, `${name}.sha256`), `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`);
+    writeChecksum(archives, name, bytes);
     return archives;
   };
   for (const long of ['gnu', 'pax']) {
@@ -141,7 +247,7 @@ test('a Windows release zip of deflated or stored entries packs its binary byte 
   const archiveOf = (variant, bytes) => {
     const archives = releaseArchives(join(dir, variant), 'cli', version, Object.fromEntries(Object.keys(TARGETS).map((x) => [x, x])));
     writeFileSync(join(archives, name), bytes);
-    writeFileSync(join(archives, `${name}.sha256`), `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`);
+    writeChecksum(archives, name, bytes);
     return archives;
   };
   // Long and repetitive, so deflate genuinely compresses it.

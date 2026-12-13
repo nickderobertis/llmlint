@@ -13,7 +13,8 @@
     "default": [
       "{projectRoot}/**/*",
       "sharedGlobals",
-      "rustToolchain"
+      "rustToolchain",
+      "{workspaceRoot}/tests/release-packaging/build_lock.rs"
     ]
   },
   "targets": {

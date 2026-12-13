@@ -29,7 +29,10 @@ llmlint-test's own judge uses for `rationale` expectations. Pick one route:
   its launcher points llmlint-test at those two unless you set
   `LLMLINT_TEST_LLMLINT__BIN` or `LLMLINT_TEST_JUDGE__ONEHARNESS_BIN`
   yourself. `npm install --save-dev @llmlint/test` then `npx llmlint-test`
-  works per project.
+  works per project. npm carries the releases after 0.1.2; to pin 0.1.2 or
+  earlier, use pip, cargo or a release archive. The binary arrives as an
+  optional dependency, so an install with `--omit=optional` has nothing to
+  run: the launcher says so, and reinstalling without that flag fixes it.
 - **cargo**: `cargo install llmlint-test --locked`. This installs
   `llmlint-test` only: also install llmlint and oneharness, for instance with
   `pip install llmlint-cli` or `npm install -g @llmlint/cli` (each brings
