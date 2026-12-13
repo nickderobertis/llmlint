@@ -533,7 +533,10 @@ with zipfile.ZipFile(out, "w") as whl:
 }
 
 struct Verified {
+    /// The last step run: the first to fail, else the last.
     output: Output,
+    /// Every step's stdout, in order.
+    stdout: String,
     /// Every call the wheel's stand-in executables recorded.
     ran: String,
 }
@@ -564,6 +567,7 @@ fn verify_pypi(
     assert!(copied.success());
     let log = dir.join("standin.log");
     let mut output = None;
+    let mut stdout = String::new();
     for step in doc["jobs"]["verify-pypi"]["steps"].as_array().unwrap() {
         let Some(run) = step["run"].as_str() else {
             continue;
@@ -592,6 +596,7 @@ fn verify_pypi(
             cmd.env("BASH_ENV", snippet);
         }
         let ran = cmd.output().unwrap();
+        stdout.push_str(&String::from_utf8_lossy(&ran.stdout));
         let failed = !ran.status.success();
         output = Some(ran);
         if failed {
@@ -600,6 +605,7 @@ fn verify_pypi(
     }
     Verified {
         output: output.expect("verify-pypi has run steps"),
+        stdout,
         ran: fs::read_to_string(&log).unwrap_or_default(),
     }
 }
@@ -620,7 +626,7 @@ fn both_verify_pypi_jobs_wait_for_pip_to_resolve_a_version_the_json_api_already_
             &bin,
             &[("PYPI_WAIT_ATTEMPTS", "5")],
         );
-        let stdout = String::from_utf8_lossy(&run.output.stdout);
+        let stdout = &run.stdout;
         assert!(
             run.output.status.success(),
             "{}: {stdout}\n{}",
