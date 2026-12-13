@@ -404,38 +404,27 @@ jobs:
           skip-existing: true
 
   # Post-publish gate, mirroring verify-crate: prove the just-published version
-  # is actually pip-installable. PyPI propagation is not instant, so poll the
-  # JSON API until the version is queryable, then install and smoke-test the
-  # real wheel. A failure here means a broken release, not a blocked publish.
+  # is actually pip-installable. PyPI propagation is not instant, so
+  # .github/scripts/pypi-install.sh (shared with release-llmlint-test.yml) waits,
+  # bounded, until pip itself resolves the version and installs it; then the
+  # real wheel is smoke-tested. A failure here means a broken release, not a
+  # blocked publish.
   verify-pypi:
     needs: publish-pypi
     if: ${{ vars.PYPI_PUBLISH == 'true' }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Wait for the version to land on PyPI
+      # The PyPI package is llmlint-cli ("llmlint" was rejected as too similar
+      # to an existing project); the binary it installs is llmlint.
+      - name: Wait for pip to resolve the version, and install it
+        run: bash .github/scripts/pypi-install.sh llmlint-cli "${GITHUB_REF_NAME#v}"
+      - name: Smoke-test the installed version
         run: |
           ver="${GITHUB_REF_NAME#v}"
-          # The PyPI package is llmlint-cli ("llmlint" was rejected as too
-          # similar to an existing project); the binary it installs is llmlint.
-          url="https://pypi.org/pypi/llmlint-cli/${ver}/json"
-          echo "Waiting for llmlint-cli $ver on PyPI..."
-          for i in $(seq 1 30); do
-            if curl -fsSL -o /dev/null "$url" 2>/dev/null; then
-              echo "llmlint-cli $ver is available on PyPI."
-              exit 0
-            fi
-            echo "  attempt $i: not indexed yet; sleeping 10s..."
-            sleep 10
-          done
-          echo "::error::llmlint-cli $ver did not appear on PyPI within ~5 minutes"
-          exit 1
-      - name: Install from PyPI and smoke-test
-        run: |
-          ver="${GITHUB_REF_NAME#v}"
-          pip install "llmlint-cli==${ver}"
           installed="$(llmlint --version)"
           echo "installed: $installed"
           case "$installed" in

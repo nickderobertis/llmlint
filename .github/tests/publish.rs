@@ -1,11 +1,13 @@
-//! Journeys over release.yml's registry publishing. The crate publish step runs
-//! for real — its `run:` text, read from release.yml, under bash in a scratch
-//! checkout — against a stand-in crates.io on 127.0.0.1 and a stand-in `cargo`
-//! that records whether it was asked to publish (a test cannot publish to the
-//! real registry). Unix-only, like the script.
+//! Journeys over the release workflows' registry publishing. The crate publish
+//! step runs for real — its `run:` text, read from release.yml, under bash in a
+//! scratch checkout — against a stand-in crates.io on 127.0.0.1 and a stand-in
+//! `cargo` that records whether it was asked to publish (a test cannot publish
+//! to the real registry). Each workflow's verify-pypi steps run the same way,
+//! with the real pip in a fresh venv, against a stand-in package index on
+//! 127.0.0.1. Unix-only, like the scripts.
 #![cfg(unix)]
 
-// llmlint: ignore-file[e2e_not_mocked] the real publish step runs under bash with the real curl; a test cannot publish to crates.io, so only the registry (a local HTTP stand-in) and `cargo publish` (a stand-in recording its call) are stood in
+// llmlint: ignore-file[e2e_not_mocked] the real publish and verify steps run under bash with the real curl and pip; a test cannot publish to crates.io or PyPI, so only the registry and the package index (local HTTP stand-ins), `cargo publish` (a stand-in recording its call) and the wheel's executables (stand-ins printing their version) are stood in
 
 use std::fs;
 use std::io::{Read, Write};
@@ -358,4 +360,353 @@ fn the_pypi_publish_skips_files_pypi_already_holds() {
         serde_json::Value::Bool(true),
         "a re-run after a successful PyPI publish must skip the wheels already uploaded"
     );
+}
+
+// --- verify-pypi: a bounded wait on pip itself, then install and smoke-test ---
+
+const PYPI_VERSION: &str = "9.9.9";
+
+/// A workflow's verify-pypi: its distribution, the tag a release of
+/// `PYPI_VERSION` carries, and the executables its wheel installs.
+struct Verify {
+    workflow: &'static str,
+    dist: &'static str,
+    tag: String,
+    executables: &'static [&'static str],
+}
+
+fn verifies() -> [Verify; 2] {
+    [
+        Verify {
+            workflow: "release.yml",
+            dist: "llmlint-cli",
+            tag: format!("v{PYPI_VERSION}"),
+            executables: &["llmlint"],
+        },
+        // llmlint-test-cli brings llmlint and oneharness, whose versions its
+        // smoke test runs too.
+        Verify {
+            workflow: "release-llmlint-test.yml",
+            dist: "llmlint-test-cli",
+            tag: format!("llmlint-test-v{PYPI_VERSION}"),
+            executables: &["llmlint-test", "llmlint", "oneharness"],
+        },
+    ]
+}
+
+/// A stand-in package index. Its JSON API (`/pypi/<dist>/<version>/json`)
+/// lists `PYPI_VERSION` from the start, as PyPI's did on v0.4.19; its simple
+/// index (`/simple/<dist>/`, what pip reads) lists only an older release for
+/// the first `hidden_for` requests, then `PYPI_VERSION` too (never, with
+/// `usize::MAX`). Records each request line.
+struct Index {
+    url: String,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+fn index(dist: &'static str, wheel: (String, Vec<u8>), hidden_for: usize) -> Index {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&requests);
+    thread::spawn(move || {
+        let (file, bytes) = wheel;
+        let mut simple = 0usize;
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            let line = String::from_utf8_lossy(&request)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            log.lock().unwrap().push(line.clone());
+            let path = line.split(' ').nth(1).unwrap_or_default();
+            let (status, kind, body): (u16, &str, Vec<u8>) = if path
+                == format!("/pypi/{dist}/{PYPI_VERSION}/json")
+            {
+                let json =
+                    format!("{{\"info\":{{\"name\":\"{dist}\",\"version\":\"{PYPI_VERSION}\"}}}}");
+                (200, "application/json", json.into_bytes())
+            } else if path == format!("/simple/{dist}/") {
+                simple += 1;
+                let old = file.replace(PYPI_VERSION, "0.0.1");
+                let mut links = format!("<a href=\"/files/{old}\">{old}</a>\n");
+                if simple > hidden_for {
+                    links.push_str(&format!("<a href=\"/files/{file}\">{file}</a>\n"));
+                }
+                let html = format!("<!DOCTYPE html><html><body>\n{links}</body></html>\n");
+                (200, "text/html", html.into_bytes())
+            } else if path == format!("/files/{file}") {
+                (200, "application/octet-stream", bytes.clone())
+            } else {
+                (404, "text/plain", b"not found".to_vec())
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(&body);
+        }
+    });
+    Index { url, requests }
+}
+
+impl Index {
+    fn simple_requests(&self) -> usize {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.contains(" /simple/"))
+            .count()
+    }
+}
+
+/// A fresh venv in `dir`, as setup-python leaves a runner: a `pip` and nothing
+/// of the dist installed.
+fn venv(dir: &Path) -> PathBuf {
+    let venv = dir.join("venv");
+    let made = Command::new("python3")
+        .args(["-m", "venv"])
+        .arg(&venv)
+        .output()
+        .expect("python3 runs");
+    assert!(made.status.success(), "python3 -m venv: {made:?}");
+    venv.join("bin")
+}
+
+/// A wheel of `dist` at `PYPI_VERSION` installing `executables`, each a
+/// stand-in that records its call in $STANDIN_LOG and prints
+/// `<name> PYPI_VERSION` for `--version`. Built by the venv's own Python, as a
+/// wheel is a zip of the dist-info and its scripts.
+fn wheel(python_bin: &Path, dir: &Path, dist: &str, executables: &[&str]) -> (String, Vec<u8>) {
+    let name = dist.replace('-', "_");
+    let file = format!("{name}-{PYPI_VERSION}-py3-none-any.whl");
+    let script = r##"
+import sys, zipfile
+out, name, dist, version, *executables = sys.argv[1:]
+info = f"{name}-{version}.dist-info"
+files = {
+    f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n",
+    f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: publish.rs\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+}
+for exe in executables:
+    files[f"{name}-{version}.data/scripts/{exe}"] = (
+        "#!/bin/sh\n"
+        f'echo "{exe} $*" >> "$STANDIN_LOG"\n'
+        f'if [ "$1" = --version ]; then echo "{exe} {version}"; fi\n'
+    )
+record = "".join(f"{path},,\n" for path in files) + f"{info}/RECORD,,\n"
+with zipfile.ZipFile(out, "w") as whl:
+    for path, text in files.items():
+        # Executable, as maturin records a script's mode.
+        entry = zipfile.ZipInfo(path)
+        entry.external_attr = 0o100755 << 16
+        whl.writestr(entry, text)
+    whl.writestr(f"{info}/RECORD", record)
+"##;
+    let path = dir.join(&file);
+    let built = Command::new(python_bin.join("python"))
+        .arg("-c")
+        .arg(script)
+        .arg(&path)
+        .args([&name, dist, PYPI_VERSION])
+        .args(executables)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "building {file}: {built:?}");
+    (file, fs::read(&path).unwrap())
+}
+
+struct Verified {
+    output: Output,
+    /// Every call the wheel's stand-in executables recorded.
+    ran: String,
+}
+
+/// Run `workflow`'s verify-pypi steps in order, as GitHub runs each `run:`
+/// (bash, `-eo pipefail`), stopping at the first that fails, in a scratch
+/// checkout holding the real .github/scripts, with pip on PATH from a fresh
+/// venv and reading `index`.
+fn verify_pypi(
+    verify: &Verify,
+    index: &Index,
+    dir: &Path,
+    bin: &Path,
+    extra: &[(&str, &str)],
+) -> Verified {
+    let doc: serde_json::Value = serde_saphyr::from_str(
+        &fs::read_to_string(repo_root().join(".github/workflows").join(verify.workflow)).unwrap(),
+    )
+    .unwrap();
+    let checkout = dir.join("checkout");
+    fs::create_dir_all(checkout.join(".github")).unwrap();
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(repo_root().join(".github/scripts"))
+        .arg(checkout.join(".github/scripts"))
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    let log = dir.join("standin.log");
+    let mut output = None;
+    for step in doc["jobs"]["verify-pypi"]["steps"].as_array().unwrap() {
+        let Some(run) = step["run"].as_str() else {
+            continue;
+        };
+        let mut cmd = Command::new("bash");
+        cmd.args(["--noprofile", "--norc", "-eo", "pipefail", "-c", run])
+            .current_dir(&checkout)
+            .env_clear()
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    bin.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .env("HOME", dir)
+            .env("TMPDIR", dir)
+            .env("GITHUB_REF_NAME", &verify.tag)
+            .env("STANDIN_LOG", &log)
+            .env("PIP_INDEX_URL", format!("{}/simple/", index.url))
+            .env("PIP_CONFIG_FILE", "/dev/null")
+            .env("PYPI_WAIT_DELAY", "0")
+            .envs(extra.iter().copied());
+        if let Some(snippet) = std::env::var_os("SHCOV_BASH_ENV") {
+            cmd.env("BASH_ENV", snippet);
+        }
+        let ran = cmd.output().unwrap();
+        let failed = !ran.status.success();
+        output = Some(ran);
+        if failed {
+            break;
+        }
+    }
+    Verified {
+        output: output.expect("verify-pypi has run steps"),
+        ran: fs::read_to_string(&log).unwrap_or_default(),
+    }
+}
+
+#[test]
+fn both_verify_pypi_jobs_wait_for_pip_to_resolve_a_version_the_json_api_already_lists() {
+    for verify in verifies() {
+        let dir = TempDir::new().unwrap();
+        let bin = venv(dir.path());
+        let wheel = wheel(&bin, dir.path(), verify.dist, verify.executables);
+        // Hidden from pip's index for two resolutions: the old JSON-API wait
+        // would have gone straight on, and pip would have failed.
+        let index = index(verify.dist, wheel, 2);
+        let run = verify_pypi(
+            &verify,
+            &index,
+            dir.path(),
+            &bin,
+            &[("PYPI_WAIT_ATTEMPTS", "5")],
+        );
+        let stdout = String::from_utf8_lossy(&run.output.stdout);
+        assert!(
+            run.output.status.success(),
+            "{}: {stdout}\n{}",
+            verify.workflow,
+            String::from_utf8_lossy(&run.output.stderr)
+        );
+        let spec = format!("{}=={PYPI_VERSION}", verify.dist);
+        assert!(
+            index.simple_requests() >= 3,
+            "{}: pip asked the simple index {} times, so it never waited out the two that hid {spec}",
+            verify.workflow,
+            index.simple_requests()
+        );
+        assert!(
+            !index
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("/json")),
+            "{}: the wait asks pip, never the JSON API",
+            verify.workflow
+        );
+        // The smoke test ran the installed version of every executable.
+        for exe in verify.executables {
+            assert!(
+                run.ran.contains(&format!("{exe} --version\n")),
+                "{}: {exe} --version never ran: {}",
+                verify.workflow,
+                run.ran
+            );
+        }
+    }
+}
+
+#[test]
+fn a_version_pip_never_resolves_fails_after_the_bound_naming_it() {
+    let verify = verifies().into_iter().next().unwrap();
+    let dir = TempDir::new().unwrap();
+    let bin = venv(dir.path());
+    let wheel = wheel(&bin, dir.path(), verify.dist, verify.executables);
+    let index = index(verify.dist, wheel, usize::MAX);
+    let run = verify_pypi(
+        &verify,
+        &index,
+        dir.path(),
+        &bin,
+        &[("PYPI_WAIT_ATTEMPTS", "3")],
+    );
+    assert!(!run.output.status.success(), "{:?}", run.output);
+    let stderr = String::from_utf8_lossy(&run.output.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "pip could not resolve llmlint-cli=={PYPI_VERSION} after 3 attempts"
+        )),
+        "{stderr}"
+    );
+    assert_eq!(index.simple_requests(), 3, "one resolution per attempt");
+    assert_eq!(run.ran, "", "nothing was installed or smoke-tested");
+}
+
+#[test]
+fn an_unbounded_or_malformed_wait_is_refused_before_pip_is_asked() {
+    let verify = verifies().into_iter().next().unwrap();
+    let dir = TempDir::new().unwrap();
+    // No pip needed: the step must refuse before running it.
+    let index = index(verify.dist, (String::from("x.whl"), Vec::new()), 0);
+    for (name, value, message) in [
+        (
+            "PYPI_WAIT_ATTEMPTS",
+            "0",
+            "PYPI_WAIT_ATTEMPTS='0' is not a whole number from 1",
+        ),
+        (
+            "PYPI_WAIT_ATTEMPTS",
+            "forever",
+            "PYPI_WAIT_ATTEMPTS='forever' is not a whole number",
+        ),
+        (
+            "PYPI_WAIT_DELAY",
+            "-1",
+            "PYPI_WAIT_DELAY='-1' is not a whole number of seconds",
+        ),
+    ] {
+        let run = verify_pypi(&verify, &index, dir.path(), dir.path(), &[(name, value)]);
+        assert!(!run.output.status.success(), "{name}={value}");
+        let stderr = String::from_utf8_lossy(&run.output.stderr);
+        assert!(stderr.contains(message), "{name}={value}: {stderr}");
+    }
+    assert!(index.requests.lock().unwrap().is_empty());
 }

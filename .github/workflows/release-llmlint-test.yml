@@ -347,34 +347,22 @@ jobs:
           skip-existing: true
 
   # The just-published wheel, pip-installed and run: `pip install
-  # llmlint-test-cli` must bring llmlint and oneharness with it.
+  # llmlint-test-cli` must bring llmlint and oneharness with it. The wait and
+  # install are release.yml's verify-pypi's (.github/scripts/pypi-install.sh).
   verify-pypi:
     needs: publish-pypi
     if: ${{ vars.LLMLINT_TEST_PYPI_PUBLISH == 'true' }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Wait for the version to land on PyPI
+      - name: Wait for pip to resolve the version, and install it
+        run: bash .github/scripts/pypi-install.sh llmlint-test-cli "${GITHUB_REF_NAME#llmlint-test-v}"
+      - name: Smoke-test the installed version
         run: |
           ver="${GITHUB_REF_NAME#llmlint-test-v}"
-          url="https://pypi.org/pypi/llmlint-test-cli/${ver}/json"
-          echo "Waiting for llmlint-test-cli $ver on PyPI..."
-          for i in $(seq 1 30); do
-            if curl -fsSL -o /dev/null "$url" 2>/dev/null; then
-              echo "llmlint-test-cli $ver is available on PyPI."
-              exit 0
-            fi
-            echo "  attempt $i: not indexed yet; sleeping 10s..."
-            sleep 10
-          done
-          echo "::error::llmlint-test-cli $ver did not appear on PyPI within ~5 minutes"
-          exit 1
-      - name: Install from PyPI and smoke-test
-        run: |
-          ver="${GITHUB_REF_NAME#llmlint-test-v}"
-          pip install "llmlint-test-cli==${ver}"
           installed="$(llmlint-test --version)"
           echo "installed: $installed"
           [ "$installed" = "llmlint-test $ver" ] || { echo "::error::installed version mismatch: '$installed', expected 'llmlint-test $ver'"; exit 1; }

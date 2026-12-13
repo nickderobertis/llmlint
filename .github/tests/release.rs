@@ -1206,7 +1206,7 @@ fn llmlint_test_publishes_self_activate_and_are_each_verified() {
         (
             "verify-pypi",
             "publish-pypi",
-            "pip install \"llmlint-test-cli==${ver}\"",
+            "bash .github/scripts/pypi-install.sh llmlint-test-cli \"${GITHUB_REF_NAME#llmlint-test-v}\"",
         ),
     ] {
         let job = &doc["jobs"][verify];
@@ -1218,10 +1218,16 @@ fn llmlint_test_publishes_self_activate_and_are_each_verified() {
             job["if"], doc["jobs"][publish]["if"],
             "{verify} runs whenever {publish} does"
         );
+        // The install and the run may be one step or consecutive ones.
+        let runs: Vec<&str> = job["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["run"].as_str())
+            .collect();
+        let installed = runs.iter().position(|r| r.contains(installs));
         assert!(
-            job["steps"].as_array().unwrap().iter().any(|s| s["run"]
-                .as_str()
-                .is_some_and(|r| r.contains(installs) && r.contains("--version"))),
+            installed.is_some_and(|i| runs[i..].iter().any(|r| r.contains("--version"))),
             "{verify} installs the published version and runs it"
         );
     }
