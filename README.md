@@ -381,6 +381,16 @@ directory. So `llmlint backend/svc.py` never loads `frontend/llmlint.yml` (nor
 fetches its plugins, nor collides with a rule it happens to share a name with) —
 you get exactly the rules that apply to what you asked to lint.
 
+A **rule set included from several subtree configs** (each listing the same file
+under `plugins:`, directly or through another plugin) applies in every one of
+them: under each including subtree, with that subtree's own `files` globs and
+exclusions rooted there, exactly as when that subtree is linted alone, and
+nowhere else. It is still one rule, judged once over all of those files and
+reported once, and an ignore directive naming it works in any of those subtrees.
+An `override: true` of it extends that one merged rule wherever it applies, not
+only in the overriding config's subtree. Two *different* files declaring the same
+rule name is still the `duplicate rule name` error.
+
 Use `llmlint config` to see the merged result and `llmlint config --sources`
 (or `llmlint where rules.<name>`) to trace any rule, agent, or setting back to
 the exact file it came from. To bypass discovery entirely, pass explicit
