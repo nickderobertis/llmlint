@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# llmlint: ignore-file[budgets_scoped_to_minimal_tree] the measurement stays beside the offline journeys that hold it: moving it into budget/ would let unrelated coverage or shell-tooling edits select the budget and its two builds (AGENTS.md, Stack and composition; budgets.yaml carries the same exemption)
 # The measurement behind pool-maintenance/budget/budgets.yaml's
 # llmlint-pool-maintenance-seconds: how long one steady-state pass of the
 # declared pool maintenance (maintain.sh, which onevcs.toml names) takes.
@@ -9,7 +10,13 @@
 #       gate's `cargo test --no-run`, the build nextest runs), so the backlog
 #       includes whatever that build supersedes. Its report goes to a scratch
 #       file and reaches the result only as evidence in the detail, never the
-#       figure.
+#       figure. The ordinary build then runs again, restoring whatever the pass
+#       took from it, and every entry left is given one current mtime, as in a
+#       slot that has just built. Without that, a build cache older than the
+#       2-day window (CI restores one) keeps losing pieces of the ordinary build:
+#       a fresh build rewrites nothing, and past the window the pruner keeps only
+#       a unit's newest build, counting a crate's library, its build script and
+#       that script's output, or two versions of one crate, as builds of one unit.
 #   (b) the workspace's test targets, built that way under a per-package profile
 #       override for every workspace member (`debug = 0`, against the `debug = 1`
 #       .cargo/config.toml sets), which gives this repository's own crates new
@@ -19,17 +26,19 @@
 #   (d) one declared pass, timed by the pruner, which removes (b)'s builds.
 #
 # It then holds the pass to that: it removed something, everything it removed
-# is an entry (b) created, and every other entry is still there. The entry
-# lists are left in target/pool-maintenance-measure/ for inspection.
+# is an entry (b) created, and every other entry is still there, whether of a
+# unit (b) built, where it is the newest build, or of one (b) never built, which
+# nothing superseded. The entry lists are left in
+# target/pool-maintenance-measure/ for inspection.
 #
 # The pass builds the workspace twice, so it runs only in the
 # pool-maintenance-budget project's budgets-host target, which `check` reaches
 # only when that project is affected: its inputs are only what moves this figure
 # (pool-maintenance/*.sh, its budget, onevcs.toml and the build configuration).
 #
-# Exit status: 0 measured; 1 a step failed, or the pass removed something other
-# than (b)'s builds or nothing at all (the message says which); 2 not run by
-# onebudgetspec.
+# Exit status: 0 measured; 1 a step failed, or the pass removed nothing at all,
+# a build still the newest of its unit or one nothing superseded (the message
+# says which); 2 not run by onebudgetspec.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" \
@@ -109,6 +118,32 @@ compare() {
   LC_ALL=C comm "$1" "$2" "$3" >"$4" || fail "cannot compare the entry lists $2 and $3 into $4; check $WORK, then re-run just budgets-host."
 }
 
+# Each entry read, one per line, as its unit: container/name, the entry's path
+# below its profile directory, ending before the build's hash: the first dash
+# followed by the hash and then a dot or the end of the name
+# (target/debug/deps/libdemo-0123456789abcdef.rlib is deps/libdemo). Whatever
+# follows the hash's dot may hold dashes of its own, as a codegen unit's file
+# does (deps/it-0123456789abcdef.it.fedcba9876543210-cgu.0.rcgu.o is deps/it).
+unit_names() {
+  sed -e 's|.*/\([^/]*/[^/]*\)$|\1|' -e 's/-[0-9a-z][0-9a-z]*\(\.[^/]*\)\{0,1\}$//'
+}
+
+# The entries in list $1 whose unit has an entry in list $2, into the list file
+# $3, and the rest into the list file $4.
+split_by_unit() {
+  {
+    unit_names <"$2" >"$3.units" \
+      && unit_names <"$1" >"$3.entry-units" \
+      && paste "$3.entry-units" "$1" \
+      | LC_ALL=C awk -F '\t' -v built="$3" -v other="$4" '
+          NR == FNR { units[$0] = 1; next }
+          { print $2 >(($1 in units) ? built : other) }
+        ' "$3.units" - \
+      && touch "$3" "$4" \
+      && rm -f "$3.units" "$3.entry-units"
+  } || fail "cannot split the entries of $1 by the units of $2 into $3 and $4; check $WORK, then re-run just budgets-host."
+}
+
 # The pruner's `builds removed: N` from a result file.
 builds_removed() {
   jq -r '.detail' "$1" | sed -n 's/.*builds removed: \([0-9][0-9]*\).*/\1/p'
@@ -123,6 +158,15 @@ ONEBUDGETSPEC_RESULT="$WORK/backlog.json" bash "$ROOT/pool-maintenance/maintain.
 unreadable_backlog="cannot read the backlog pass's report in $WORK/backlog.json as JSON (jq's error above); check the pruner's output above, then re-run just budgets-host."
 backlog_seconds="$(jq -r '.value' "$WORK/backlog.json")" || fail "$unreadable_backlog"
 backlog_removed="$(builds_removed "$WORK/backlog.json")" || fail "$unreadable_backlog"
+# The ordinary build again, restoring what the pass took from it, then every
+# entry left at one current mtime: one time for all, so no output is newer than
+# another and the builds below find each other fresh.
+cargo test --workspace --locked --no-run >&2 || fail "the ordinary build failed (above); fix the build, then re-run."
+list_entries "$WORK/after-backlog.txt"
+now="$(date +%Y%m%d%H%M.%S)" || fail "date cannot give the current time; check the host's clock and date(1)."
+# shellcheck disable=SC2016 # the single quotes are deliberate: the inner sh expands its own arguments
+tr '\n' '\0' <"$WORK/after-backlog.txt" | xargs -0 sh -c 'time="$1"; shift; find "$@" -exec touch -h -t "$time" {} +' sh "$now" \
+  || fail "cannot refresh the build entries (listed in $WORK/after-backlog.txt); check their permissions, then re-run just budgets-host."
 
 # (b) The alternative build, then every entry it created backdated.
 members="$(cargo metadata --format-version 1 --no-deps --locked | jq -r '.packages[].name')" \
@@ -152,17 +196,19 @@ bash "$ROOT/pool-maintenance/maintain.sh" >&2 \
   || fail "the timed pass (pool-maintenance/maintain.sh) failed (above); fix what the pruner names, then re-run just budgets-host."
 list_entries "$WORK/after-pass.txt"
 compare -23 "$WORK/before-pass.txt" "$WORK/after-pass.txt" "$WORK/removed.txt"
-compare -23 "$WORK/ordinary.txt" "$WORK/after-pass.txt" "$WORK/ordinary-lost.txt"
 compare -23 "$WORK/removed.txt" "$WORK/alternative.txt" "$WORK/removed-not-alternative.txt"
+split_by_unit "$WORK/removed-not-alternative.txt" "$WORK/alternative.txt" "$WORK/newest-lost.txt" "$WORK/unsuperseded-lost.txt"
 
 removed="$(builds_removed "$RESULT")" \
   || fail "cannot read the timed pass's report in $RESULT as JSON (jq's error above); check the pruner's output above, then re-run just budgets-host."
 [ "${removed:-0}" -gt 0 ] \
   || fail "the timed pass removed no build, so it measured no superseded build; see $WORK/alternative.txt."
-[ ! -s "$WORK/removed-not-alternative.txt" ] \
-  || fail "the timed pass removed entries the alternative build did not create: $WORK/removed-not-alternative.txt."
-[ ! -s "$WORK/ordinary-lost.txt" ] \
-  || fail "the timed pass removed ordinary-build entries: $WORK/ordinary-lost.txt."
+[ -s "$WORK/removed.txt" ] \
+  || fail "the timed pass reported $removed build(s) removed but no entry is gone, so it measured no superseded build; see $WORK/alternative.txt."
+[ ! -s "$WORK/newest-lost.txt" ] \
+  || fail "the timed pass removed entries still the newest of their unit, the ordinary builds that superseded the alternative build's: $WORK/newest-lost.txt."
+[ ! -s "$WORK/unsuperseded-lost.txt" ] \
+  || fail "the timed pass removed entries nothing superseded, of units the alternative build never built: $WORK/unsuperseded-lost.txt."
 
 count() { grep -c . "$1" || true; }
 evidence="untimed backlog pass (evidence, not the figure): $backlog_seconds s, builds removed: ${backlog_removed:-0}"
