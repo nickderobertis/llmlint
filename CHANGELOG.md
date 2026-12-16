@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.21](https://github.com/nickderobertis/llmlint/compare/v0.4.20...v0.4.21) - 2026-12-16
+
+### Fixed
+
+- apply a shared rule set in every folder whose config includes it ([#316](https://github.com/nickderobertis/llmlint/pull/316))
+
 ## [0.4.20](https://github.com/nickderobertis/llmlint/compare/v0.4.19...v0.4.20) - 2026-12-13
 
 ### Fixed
