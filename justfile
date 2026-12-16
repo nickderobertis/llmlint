@@ -468,8 +468,9 @@ lint-llm *paths:
     llmlint {{paths}}
 
 # Files whose only inline ignore-directive occurrences are *examples* — placeholder
-# rule names in the docs, prompt template, ignore parser, its tests and the
-# unknown-rule-ignore journeys (llmlint's and llmlint-test's) — not real
+# rule names in the docs, prompt template, ignore parser, its tests, the e2e
+# fixture trees and the unknown-rule-ignore journeys (llmlint's and
+# llmlint-test's) — not real
 # suppressions. llmlint *defines* the ignore-directive syntax, so check-ignores
 # can't tell an example from the real thing and flags them all. Keep this list
 # current as those examples move between files.
