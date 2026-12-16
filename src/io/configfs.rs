@@ -332,7 +332,7 @@ fn load_explicit(entries: &[PathBuf], cwd: &Path) -> Result<Loaded> {
     let opts = ResolveOpts::from_env()?;
     // One visited set across every entry: all of them merge into one config
     // rooted at `cwd`, so a plugin two entries share loads once.
-    let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut visited: BTreeSet<SourceKey> = BTreeSet::new();
     let mut read = ReadOnce::default();
     let mut sources: Vec<String> = Vec::new();
     let mut resolutions: Vec<PluginResolution> = Vec::new();
@@ -488,7 +488,7 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
     // and every unit whose include chain reached that file (see [`AgentSite`]).
     // Used to reject a descendant agent leaking into a rule outside its
     // directory — see the footgun check after the merge.
-    let mut agent_origin: BTreeMap<String, (String, Vec<AgentSite>)> = BTreeMap::new();
+    let mut agent_origin: BTreeMap<String, (Option<SourceKey>, Vec<AgentSite>)> = BTreeMap::new();
 
     let mut locals: Vec<LocalFile> = Vec::new();
     for unit in &units {
@@ -529,7 +529,7 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
                 is_descendant: unit.is_descendant,
                 path: unit.path.clone(),
             };
-            let origin = origins.agents.get(name).cloned().unwrap_or_default();
+            let origin = origins.agents.get(name).cloned();
             match agent_origin.get_mut(name) {
                 None => {
                     session.agents.insert(name.clone(), agent.clone());
@@ -549,11 +549,9 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
         // in that file it is — so a file naming one rule twice stays two
         // declarations (the duplicate error), while a later unit reaching the same
         // file matches each one up.
-        let mut nth: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+        let mut nth: BTreeMap<(&SourceKey, &str), usize> = BTreeMap::new();
         for (rule, origin) in unit_cfg.rules.iter().zip(&origins.rules) {
-            let n = nth
-                .entry((origin.as_str(), rule.name.as_str()))
-                .or_default();
+            let n = nth.entry((origin, rule.name.as_str())).or_default();
             let occurrence = *n;
             *n += 1;
             match scoped
@@ -653,8 +651,22 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
 /// winning definition of each agent.
 #[derive(Default)]
 struct Origins {
-    rules: Vec<String>,
-    agents: BTreeMap<String, String>,
+    rules: Vec<SourceKey>,
+    agents: BTreeMap<String, SourceKey>,
+}
+
+/// The identity of one config file or plugin a load reads: a local file's
+/// absolute, lexically normalized path, or a remote plugin's `url[@pin]` key.
+/// Only [`Node::key`] builds one, so the visited set, the read cache, and every
+/// rule and agent declaration compare by that one normalization — the identity
+/// that decides whether two units reached the *same* declaration.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct SourceKey(String);
+
+impl SourceKey {
+    fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// One discovered unit whose include chain reached an agent's winning
@@ -671,7 +683,7 @@ struct AgentSite {
 /// that file.
 struct ScopedRule {
     rule: Rule,
-    origin: String,
+    origin: SourceKey,
     scopes: Vec<RuleScope>,
 }
 
@@ -682,7 +694,7 @@ struct ScopedRule {
 /// subtree chain and later by a session one still traces its settings.
 #[derive(Default)]
 struct ReadOnce {
-    files: BTreeMap<String, ReadFile>,
+    files: BTreeMap<SourceKey, ReadFile>,
 }
 
 struct ReadFile {
@@ -756,11 +768,11 @@ impl Node {
         }
     }
 
-    fn key(&self) -> String {
-        match self {
+    fn key(&self) -> SourceKey {
+        SourceKey(match self {
             Node::File(p) => normalize(p).display().to_string(),
             Node::Remote { key, .. } => key.clone(),
-        }
+        })
     }
 
     /// A local file's absolute, lexically normalized path; `None` for a remote
@@ -770,10 +782,6 @@ impl Node {
             Node::File(p) => Some(normalize(p)),
             Node::Remote { .. } => None,
         }
-    }
-
-    fn origin(&self) -> String {
-        self.key()
     }
 
     /// Returns `(text, base_dir_for_relative_plugins, resolution)`. The third
@@ -809,7 +817,7 @@ fn load_node(
     opts: &ResolveOpts,
     // The keys already loaded along this include chain (a diamond or cycle in
     // it loads once).
-    visited: &mut BTreeSet<String>,
+    visited: &mut BTreeSet<SourceKey>,
     // What every file the load has read holds; see [`ReadOnce`].
     read: &mut ReadOnce,
     sources: &mut Vec<String>,
@@ -840,10 +848,10 @@ fn load_node(
     if !visited.insert(key.clone()) {
         return Ok(()); // already loaded along this chain (diamond/cycle) — skip
     }
-    let origin = node.origin();
+    let origin = key.as_str().to_string();
     let first_read = !read.files.contains_key(&key);
     if first_read {
-        sources.push(key.clone());
+        sources.push(origin.clone());
         let (text, base_dir, resolution) = node.read(opts)?;
         if let Some(r) = resolution {
             resolutions.push(r);
@@ -878,15 +886,13 @@ fn load_node(
         file.settings_recorded = true;
     }
 
-    origins
-        .rules
-        .extend(cfg.rules.iter().map(|_| origin.clone()));
+    origins.rules.extend(cfg.rules.iter().map(|_| key.clone()));
     for name in cfg.agents.keys() {
         // First writer wins, as in `merge_plugin`.
         origins
             .agents
             .entry(name.clone())
-            .or_insert_with(|| origin.clone());
+            .or_insert_with(|| key.clone());
     }
     match acc {
         None => *acc = Some(cfg),

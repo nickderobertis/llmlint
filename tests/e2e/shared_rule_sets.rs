@@ -575,3 +575,140 @@ fn a_shared_sets_settings_trace_to_it_when_a_subtree_reaches_it_first() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn an_override_in_one_including_folder_extends_the_one_shared_rule() {
+    // The shared rule stays one rule, so alpha's `override: true` changes it for
+    // every file it reaches — beta's too — while each folder's own filter still
+    // decides which of its files those are.
+    let p = fixture();
+    let alpha = fs::read_to_string(p.path().join("alpha/llmlint.yml")).unwrap();
+    p.write(
+        "alpha/llmlint.yml",
+        &format!(
+            "{alpha}  - {{ name: shared_tone, override: true, \
+             description: \"Overridden in alpha.\" }}\n"
+        ),
+    );
+    assert_eq!(rules_for(&p, &ALL_FILES), expected());
+
+    let out = p
+        .bare()
+        .args(["rules", "--format", "json", "--files"])
+        .args(ALL_FILES)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let tone: Vec<&Value> = v["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["name"] == "shared_tone")
+        .collect();
+    assert_eq!(tone.len(), 1, "one merged rule: {v}");
+    assert_eq!(tone[0]["description"], "Overridden in alpha.", "{v}");
+}
+
+/// Twenty lines unique to `tag`, so git pairs each moved file with its own
+/// origin and an edit-free move is a 100% rename.
+fn body(tag: &str) -> String {
+    (0..20).map(|i| format!("{tag} line {i}\n")).collect()
+}
+
+#[test]
+fn a_move_between_including_folders_stays_a_rename_under_diff() {
+    // A shared rule judges both of a move's paths when both folders include it,
+    // so the judge sees the move as a rename; a file moving in from a folder
+    // that does not include it is new to the rule and is reviewed whole.
+    let p = Project::new();
+    p.write("llmlint.yml", "version: 1\n");
+    p.write(
+        "rulesets/shared.yml",
+        &format!("rules:\n  - {{ name: shared_tone, description: \"{RULE}\" }}\n"),
+    );
+    for folder in ["alpha", "beta"] {
+        p.write(
+            &format!("{folder}/llmlint.yml"),
+            "plugins: [\"../rulesets/shared.yml\"]\n",
+        );
+    }
+    p.write("alpha/old.md", &body("alpha"));
+    p.write("gamma/old.md", &body("gamma"));
+    init_repo(p.path());
+    git(p.path(), &["add", "."]);
+    git(p.path(), &["commit", "-q", "-m", "baseline"]);
+    git(p.path(), &["checkout", "-q", "-b", "feature"]);
+    git(p.path(), &["mv", "alpha/old.md", "beta/moved.md"]);
+    git(p.path(), &["mv", "gamma/old.md", "beta/arrived.md"]);
+    git(p.path(), &["commit", "-qm", "move"]);
+
+    let system = rename_prompt(&p, Some("main"));
+    assert!(
+        system.contains("rename from alpha/old.md\nrename to beta/moved.md"),
+        "{system}"
+    );
+    assert!(system.contains("new file mode"), "{system}");
+    assert!(!system.contains("deleted file mode"), "{system}");
+    let changes = content_changes(&system);
+    assert_eq!(changes.len(), 20, "{system}");
+    assert!(
+        changes.iter().all(|l| l.starts_with("+gamma line")),
+        "{system}"
+    );
+}
+
+#[test]
+fn a_shared_rule_on_an_agent_only_one_including_folder_defines_is_refused() {
+    // The shared rule names an agent alpha's config defines. Under alpha alone
+    // that agent is in scope; once beta also includes the set, the rule would
+    // judge beta's files with alpha's agent — the subtree-agent leak, refused
+    // with exit 2 before any judge call.
+    let p = Project::new();
+    p.write("llmlint.yml", "version: 1\n");
+    p.write(
+        "rulesets/shared.yml",
+        &format!(
+            "rules:\n  - {{ name: shared_tone, agent: alpha_judge, description: \"{RULE}\" }}\n"
+        ),
+    );
+    p.write(
+        "alpha/llmlint.yml",
+        "agents:\n  alpha_judge: { batch_size: 1 }\nplugins: [\"../rulesets/shared.yml\"]\n",
+    );
+    p.write(
+        "beta/llmlint.yml",
+        "plugins: [\"../rulesets/shared.yml\"]\n",
+    );
+    p.write("alpha/page.md", "content\n");
+    p.write("beta/page.md", "content\n");
+
+    assert_eq!(
+        rules_for(&p, &["alpha/page.md"]),
+        BTreeMap::from([("shared_tone".to_string(), set(&["alpha/page.md"]))])
+    );
+
+    let verdicts = p.write_verdicts(r#"{"shared_tone": true}"#);
+    let runs = p.path().join("runs");
+    fs::create_dir_all(&runs).unwrap();
+    let out = p
+        .lint()
+        .args(["alpha/page.md", "beta/page.md"])
+        .env("LLMLINT_MOCK_VERDICTS", &verdicts)
+        .env("LLMLINT_MOCK_RUNLOG", &runs)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(
+            "rule \"shared_tone\" uses agent \"alpha_judge\" defined in the subtree config"
+        ),
+        "stderr: {stderr}"
+    );
+    assert_eq!(fs::read_dir(&runs).unwrap().count(), 0, "no judge ran");
+}

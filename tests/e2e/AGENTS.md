@@ -367,9 +367,13 @@ resolves the oneharness the test put on PATH.
   exactly the files `rules --files` reaches, and `rules --files` and
   `--plan-only` map each folder's files to the same rules whether the folders
   are linted together or each alone; `rules --diff` and `--diff --plan-only`
-  give the shared rules the changed files of both folders. An agent the shared
-  set declares serves its
-  rules in both folders (no subtree-agent leak), `config --sources` traces the
+  give the shared rules the changed files of both folders, and a move between
+  the two folders stays a rename while one in from a non-including folder is
+  reviewed whole. An `override: true` in one including folder extends the one
+  merged rule for both folders' files. An agent the shared set declares serves
+  its rules in both folders (no subtree-agent leak), while a shared rule on an
+  agent only one including folder defines is the exit-2 leak error, before any
+  judge call; `config --sources` traces the
   rules to the set and lists each reference to it once, a setting of a set that
   a subtree reaches before the session config traces to the set, a second
   including folder moves `llmlint fingerprint`, and one rule name
