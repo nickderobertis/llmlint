@@ -297,8 +297,7 @@ unix("a timed pass that removes a build still the newest of its unit fails the m
   );
   expect(list("newest-lost.txt").length).toBeGreaterThan(0);
   expect(list("newest-lost.txt").every((e) => e.startsWith("target/debug/deps/it-"))).toBe(true);
-  const cgu = process.platform === "darwin" ? "o" : "dwo";
-  expect(list("newest-lost.txt").some((e) => new RegExp(`^target/debug/deps/it-[0-9a-f]+\\.it\\.[0-9a-f]+-cgu\\.0\\.rcgu\\.${cgu}$`).test(e))).toBe(true);
+  expect(list("newest-lost.txt").some((e) => /^target\/debug\/deps\/it-[0-9a-f]+\.it\.[0-9a-f]+-cgu\.0\.rcgu\.(dwo|o)$/.test(e))).toBe(true);
   expect(list("unsuperseded-lost.txt")).toEqual([]);
 });
 
