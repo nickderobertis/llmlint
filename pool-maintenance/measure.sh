@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# llmlint: ignore-file[budgets_scoped_to_minimal_tree] the measurement stays beside the offline journeys that hold it: moving it into budget/ would let unrelated coverage or shell-tooling edits select the budget and its two builds (AGENTS.md, Stack and composition; budgets.yaml carries the same exemption)
 # The measurement behind pool-maintenance/budget/budgets.yaml's
 # llmlint-pool-maintenance-seconds: how long one steady-state pass of the
 # declared pool maintenance (maintain.sh, which onevcs.toml names) takes.

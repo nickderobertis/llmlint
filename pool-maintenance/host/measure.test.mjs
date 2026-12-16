@@ -197,16 +197,22 @@ unix("a caller's cargo profile environment, as CI's Rust setup sets it, does not
   expect(report.detail).toMatch(/; entries removed: [1-9]\d*, all of the alternative build's [1-9]\d*; ordinary entries retained: all [1-9]\d*$/);
 });
 
+// A stand-in `name` running `body`, ahead of the real tools on PATH; returns
+// that PATH.
+function standIn(name, body) {
+  const bin = join(dir, "stand-in");
+  mkdirSync(bin, { recursive: true });
+  const script = join(bin, name);
+  writeFileSync(script, `#!/bin/sh\n${body}`);
+  chmodSync(script, 0o755);
+  return `${bin}${delimiter}${process.env.PATH}`;
+}
+
 // A stand-in pruner at pins.sh's pin whose passes run `body`, ahead of the
 // real one on PATH; returns that PATH.
 function standInPruner(body) {
-  const bin = join(dir, "stand-in");
-  mkdirSync(bin, { recursive: true });
   const want = readFileSync(join(REPO, "pool-maintenance/pins.sh"), "utf8").match(/^PRUNE_SUPERSEDED_VERSION="([^"]+)"/m)[1];
-  const script = join(bin, "cargo-prune-superseded");
-  writeFileSync(script, `#!/bin/sh\nif [ "$1" = --version ]; then echo 'cargo-prune-superseded ${want}'; exit 0; fi\n${body}`);
-  chmodSync(script, 0o755);
-  return `${bin}${delimiter}${process.env.PATH}`;
+  return standIn("cargo-prune-superseded", `if [ "$1" = --version ]; then echo 'cargo-prune-superseded ${want}'; exit 0; fi\n${body}`);
 }
 
 unix("a scratch directory it cannot reset fails before anything builds, naming the fix", () => {
@@ -299,3 +305,38 @@ unix("a timed pass that removes a build nothing superseded fails the measurement
   expect(list("unsuperseded-lost.txt").every((e) => e.startsWith("target/debug/.fingerprint/dep-"))).toBe(true);
   expect(list("newest-lost.txt")).toEqual([]);
 });
+
+unix("a timed pass that reports removals but removes no entry fails the measurement", () => {
+  const r = measureWithTimedPass(
+    `echo '{"value":0.1,"detail":"entries walked: 1; profile directories: 1; builds removed: 3; bytes freed: 0"}' >"$ONEBUDGETSPEC_RESULT"`,
+  );
+  expect(r.code, r.out).toBe(1);
+  expect(r.out).toContain(
+    "the timed pass reported 3 build(s) removed but no entry is gone, so it measured no superseded build; see target/pool-maintenance-measure/alternative.txt.",
+  );
+});
+
+// The steps between the passes, each failing on a stand-in for the one tool it
+// alone runs, over the real builds and the real pruner.
+for (const [step, tool, message] of [
+  ["reading the clock for the refresh", "date", "date cannot give the current time; check the host's clock and date(1)."],
+  [
+    "refreshing the entries",
+    "touch",
+    "cannot refresh the build entries (listed in target/pool-maintenance-measure/after-backlog.txt); check their permissions, then re-run just budgets-host.",
+  ],
+  [
+    "sorting the removed entries by unit",
+    "paste",
+    "cannot split the entries of target/pool-maintenance-measure/removed-not-alternative.txt by the units of target/pool-maintenance-measure/alternative.txt",
+  ],
+]) {
+  unix(`a failure ${step} fails the measurement, naming the fix`, () => {
+    const result = join(dir, "result.json");
+    writeFileSync(result, "");
+    const r = measure({ ONEBUDGETSPEC_RESULT: result, PATH: standIn(tool, `echo "${tool}: refused" >&2\nexit 1\n`) });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain(`${tool}: refused`);
+    expect(r.out).toContain(`measure: ${message}`);
+  });
+}
