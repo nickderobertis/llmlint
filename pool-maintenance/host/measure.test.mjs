@@ -265,12 +265,12 @@ function realPruner() {
 }
 
 // measure.sh with a pruner whose backlog pass is the real one and whose timed
-// pass runs `timed`, over the real builds.
-function measureWithTimedPass(timed) {
+// pass runs `timed`, over the real builds, with `extra` in its environment.
+function measureWithTimedPass(timed, extra = {}) {
   const PATH = standInPruner(`if [ "$ONEBUDGETSPEC_RESULT" != "$TIMED" ]; then exec '${realPruner()}' "$@"; fi\n${timed}\n`);
   const result = join(dir, "result.json");
   writeFileSync(result, "");
-  return measure({ ONEBUDGETSPEC_RESULT: result, TIMED: result, PATH });
+  return measure({ ...extra, ONEBUDGETSPEC_RESULT: result, TIMED: result, PATH });
 }
 
 unix("a timed pass that removes nothing fails the measurement", () => {
@@ -282,15 +282,21 @@ unix("a timed pass that removes nothing fails the measurement", () => {
 });
 
 unix("a timed pass that removes a build still the newest of its unit fails the measurement", () => {
+  // Split debuginfo without incremental compilation (CI sets CARGO_INCREMENTAL=0)
+  // leaves each build's codegen-unit files beside it, named as macOS names its
+  // object files: deps/it-<hash>.it.<cgu hash>-cgu.0.rcgu.dwo, a dash after the
+  // build's hash that must not end its unit name.
+  writeFileSync(join(dir, ".cargo/config.toml"), `${readFileSync(join(dir, ".cargo/config.toml"), "utf8")}split-debuginfo = "unpacked"\n`);
   // The real pass, then the ordinary build of demo's integration test too: the
   // build that superseded the alternative one.
-  const r = measureWithTimedPass(`'${realPruner()}' "$@" || exit\nrm -rf target/debug/deps/it-*`);
+  const r = measureWithTimedPass(`'${realPruner()}' "$@" || exit\nrm -rf target/debug/deps/it-*`, { CARGO_INCREMENTAL: "0" });
   expect(r.code, r.out).toBe(1);
   expect(r.out).toContain(
     "the timed pass removed entries still the newest of their unit, the ordinary builds that superseded the alternative build's: target/pool-maintenance-measure/newest-lost.txt.",
   );
   expect(list("newest-lost.txt").length).toBeGreaterThan(0);
   expect(list("newest-lost.txt").every((e) => e.startsWith("target/debug/deps/it-"))).toBe(true);
+  expect(list("newest-lost.txt").some((e) => /^target\/debug\/deps\/it-[0-9a-f]+\.it\.[0-9a-f]+-cgu\.0\.rcgu\.dwo$/.test(e))).toBe(true);
   expect(list("unsuperseded-lost.txt")).toEqual([]);
 });
 

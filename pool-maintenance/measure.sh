@@ -119,10 +119,13 @@ compare() {
 }
 
 # Each entry read, one per line, as its unit: container/name, the entry's path
-# below its profile directory without the build's hash and extension
-# (target/debug/deps/libdemo-0123456789abcdef.rlib is deps/libdemo).
+# below its profile directory, ending before the build's hash: the first dash
+# followed by the hash and then a dot or the end of the name
+# (target/debug/deps/libdemo-0123456789abcdef.rlib is deps/libdemo). Whatever
+# follows the hash's dot may hold dashes of its own, as a codegen unit's file
+# does (deps/it-0123456789abcdef.it.fedcba9876543210-cgu.0.rcgu.o is deps/it).
 unit_names() {
-  sed -e 's|.*/\([^/]*/[^/]*\)$|\1|' -e 's/-[0-9a-z]*\(\.[0-9A-Za-z.]*\)\{0,1\}$//'
+  sed -e 's|.*/\([^/]*/[^/]*\)$|\1|' -e 's/-[0-9a-z][0-9a-z]*\(\.[^/]*\)\{0,1\}$//'
 }
 
 # The entries in list $1 whose unit has an entry in list $2, into the list file
