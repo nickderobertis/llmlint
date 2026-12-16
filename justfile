@@ -473,7 +473,7 @@ lint-llm *paths:
 # suppressions. llmlint *defines* the ignore-directive syntax, so check-ignores
 # can't tell an example from the real thing and flags them all. Keep this list
 # current as those examples move between files.
-ignore-scan-exclude := "README.md:src/AGENTS.md:tests/e2e/AGENTS.md:assets/default_template.md:scripts/setup-llmlint.sh:src/domain/ignore.rs:src/io/files.rs:src/commands/check_ignores.rs:src/errors.rs:src/domain/plan.rs:tests/e2e/main.rs:tests/e2e/reading_other_rules.rs:llmlint-test/tests/e2e/journeys/commands.rs"
+ignore-scan-exclude := "README.md:src/AGENTS.md:tests/e2e/AGENTS.md:assets/default_template.md:scripts/setup-llmlint.sh:src/domain/ignore.rs:src/io/files.rs:src/commands/check_ignores.rs:src/errors.rs:src/domain/plan.rs:tests/e2e/main.rs:tests/e2e/reading_other_rules.rs:tests/e2e/shared_rule_sets.rs:llmlint-test/tests/e2e/journeys/commands.rs"
 
 # Deterministic llmlint config/ignore/version-bump validation. The exclude above is
 # applied via the LLMLINT_FILES_EXCLUDE env layer (issue #152: CLI > env > config;
