@@ -283,9 +283,10 @@ unix("a timed pass that removes nothing fails the measurement", () => {
 
 unix("a timed pass that removes a build still the newest of its unit fails the measurement", () => {
   // Split debuginfo without incremental compilation (CI sets CARGO_INCREMENTAL=0)
-  // leaves each build's codegen-unit files beside it, named as macOS names its
-  // object files: deps/it-<hash>.it.<cgu hash>-cgu.0.rcgu.dwo, a dash after the
-  // build's hash that must not end its unit name.
+  // leaves each build's codegen-unit files beside it: Linux's split debuginfo,
+  // deps/it-<hash>.it.<cgu hash>-cgu.0.rcgu.dwo, and macOS's object files, the
+  // same name ending .rcgu.o; a dash after the build's hash that must not end
+  // its unit name.
   writeFileSync(join(dir, ".cargo/config.toml"), `${readFileSync(join(dir, ".cargo/config.toml"), "utf8")}split-debuginfo = "unpacked"\n`);
   // The real pass, then the ordinary build of demo's integration test too: the
   // build that superseded the alternative one.
@@ -296,7 +297,8 @@ unix("a timed pass that removes a build still the newest of its unit fails the m
   );
   expect(list("newest-lost.txt").length).toBeGreaterThan(0);
   expect(list("newest-lost.txt").every((e) => e.startsWith("target/debug/deps/it-"))).toBe(true);
-  expect(list("newest-lost.txt").some((e) => /^target\/debug\/deps\/it-[0-9a-f]+\.it\.[0-9a-f]+-cgu\.0\.rcgu\.dwo$/.test(e))).toBe(true);
+  const cgu = process.platform === "darwin" ? "o" : "dwo";
+  expect(list("newest-lost.txt").some((e) => new RegExp(`^target/debug/deps/it-[0-9a-f]+\\.it\\.[0-9a-f]+-cgu\\.0\\.rcgu\\.${cgu}$`).test(e))).toBe(true);
   expect(list("unsuperseded-lost.txt")).toEqual([]);
 });
 
