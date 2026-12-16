@@ -26,6 +26,7 @@ mod judge_reply;
 mod prompt_size;
 mod reading_other_rules;
 mod rules;
+mod shared_rule_sets;
 
 fn mock_path() -> PathBuf {
     cargo_bin("llmlint-mock-oneharness")

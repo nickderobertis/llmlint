@@ -32,11 +32,11 @@ use crate::io::plugins::PluginResolution;
 /// config's own rules) are re-pointed — a subtree or ancestor rule keeps its own
 /// directory-scoped filter, which the session-level override does not govern.
 pub fn retarget_session_scopes(
-    scopes: &mut BTreeMap<String, RuleScope>,
+    scopes: &mut BTreeMap<String, Vec<RuleScope>>,
     cwd: &Path,
     after: &FileFilter,
 ) {
-    for scope in scopes.values_mut() {
+    for scope in scopes.values_mut().flatten() {
         if scope.dir == cwd {
             scope.files = after.clone();
         }
@@ -86,7 +86,7 @@ pub fn reject_unresolved(unresolved: Vec<files::Unresolved>) -> Result<()> {
 pub fn target_files(
     cwd: &Path,
     config: &Config,
-    scopes: &BTreeMap<String, RuleScope>,
+    scopes: &BTreeMap<String, Vec<RuleScope>>,
     cli_files: &[PathBuf],
 ) -> Result<BTreeSet<PathBuf>> {
     let mut out: BTreeSet<PathBuf> = BTreeSet::new();
@@ -94,22 +94,56 @@ pub fn target_files(
         if matches!(rule.relevance_mode(), RelevanceMode::Never) {
             continue;
         }
-        let fallback;
-        let scope = match scopes.get(&rule.name) {
-            Some(s) => s,
-            None => {
-                fallback = RuleScope {
-                    dir: cwd.to_path_buf(),
-                    files: config.files.clone(),
-                };
-                &fallback
-            }
-        };
-        for f in resolve_files(cwd, rule, cli_files, scope, &config.files.exclude)? {
-            out.insert(f);
-        }
+        let scopes = scopes_of(scopes, rule, cwd, config);
+        out.extend(resolve_rule_files(
+            cwd,
+            rule,
+            cli_files,
+            &scopes,
+            &config.files.exclude,
+        )?);
     }
     Ok(out)
+}
+
+/// A rule's directory scopes from the load, or the cwd-rooted session filter for
+/// a rule the load recorded none for. Every command resolves a rule's scopes
+/// here, so they never disagree about where a rule applies.
+pub fn scopes_of(
+    scopes: &BTreeMap<String, Vec<RuleScope>>,
+    rule: &Rule,
+    cwd: &Path,
+    config: &Config,
+) -> Vec<RuleScope> {
+    match scopes.get(&rule.name) {
+        Some(all) if !all.is_empty() => all.clone(),
+        _ => vec![RuleScope {
+            dir: cwd.to_path_buf(),
+            files: config.files.clone(),
+        }],
+    }
+}
+
+/// The target files for a rule rooted at several scopes (a rule set several
+/// subtree configs include): the union of [`resolve_files`] at each scope, so
+/// the rule applies under every including subtree with that subtree's own
+/// `files` filter, exactly as when the subtree is linted alone. Ordered and
+/// de-duplicated; a single scope is [`resolve_files`] unchanged.
+pub fn resolve_rule_files(
+    cwd: &Path,
+    rule: &Rule,
+    cli_files: &[PathBuf],
+    scopes: &[RuleScope],
+    global_exclude: &[String],
+) -> Result<Vec<PathBuf>> {
+    if let [scope] = scopes {
+        return resolve_files(cwd, rule, cli_files, scope, global_exclude);
+    }
+    let mut out: BTreeSet<PathBuf> = BTreeSet::new();
+    for scope in scopes {
+        out.extend(resolve_files(cwd, rule, cli_files, scope, global_exclude)?);
+    }
+    Ok(out.into_iter().collect())
 }
 
 /// The target files for a single rule, applying the same resolution a lint run

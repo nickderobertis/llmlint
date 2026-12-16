@@ -554,7 +554,7 @@ impl ProvenanceBuilder {
     }
 
     /// Record only `cfg`'s top-level settings (the first writer of each wins).
-    fn record_settings(&mut self, cfg: &Config, origin: &str) {
+    pub fn record_settings(&mut self, cfg: &Config, origin: &str) {
         // Each top-level setting, paired with whether this config sets it. The
         // predicates match the merge's "is unset" tests, so the recorded source
         // is the one whose value wins.

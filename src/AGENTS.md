@@ -108,6 +108,12 @@ environment's chosen oneharness is never shadowed.
   may serve only rules under its own directory (`load_discovered` exits 2
   otherwise), so a nested folder cannot retune how an outside rule is judged.
   With explicit `FILES`, only subtrees holding a passed file load.
+- **Each discovered config walks its own include chain.** The visited set is per
+  config, so a plugin several subtrees include folds into each, and its rules are
+  one declaration rooted at every one (`Loaded::scopes` holds a list; resolve
+  through `ignores::scopes_of`/`resolve_rule_files`, never one scope). A rule is
+  keyed by its declaring file, so the same name from two files is still a
+  duplicate. Each file is read, fetched and recorded in provenance once.
 - **The plugin cache is keyed by the version a fetched document declares, never by
   the pin** (a pin is a range; keying by it freezes a host on its first fetch).
   `CacheMeta`, `CACHE_SCHEMA` and the golden in `tests/fixtures/plugin_cache/`

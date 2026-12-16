@@ -23,7 +23,7 @@ use crate::domain::config::{validate, Config, RelevanceMode, Rule};
 use crate::domain::ignore;
 use crate::domain::rule_listing::{AgentName, RuleEntry, RuleName, RulesDocument};
 use crate::errors::{Error, Result};
-use crate::io::configfs::{self, RuleScope};
+use crate::io::configfs;
 use crate::io::diff::DiffBackend;
 use crate::io::plugins::PluginResolution;
 use crate::io::{env, files};
@@ -58,11 +58,11 @@ pub fn run(args: RulesArgs) -> Result<i32> {
         if matches!(rule.relevance_mode(), RelevanceMode::Never) {
             continue;
         }
-        let paths = ignores::resolve_files(
+        let paths = ignores::resolve_rule_files(
             &cwd,
             rule,
             &named,
-            &scope_of(&scopes, rule, &cwd, &config),
+            &ignores::scopes_of(&scopes, rule, &cwd, &config),
             &config.files.exclude,
         )?;
         matched.push((rule, paths));
@@ -128,23 +128,6 @@ pub fn run(args: RulesArgs) -> Result<i32> {
         RulesFormat::Markdown => print!("{}", doc.to_markdown()),
     }
     Ok(0)
-}
-
-/// The rule's directory scope from the load, or the cwd-rooted session filter for
-/// a rule the load recorded none for — the same fallback `lint` uses.
-fn scope_of(
-    scopes: &BTreeMap<String, RuleScope>,
-    rule: &Rule,
-    cwd: &Path,
-    config: &Config,
-) -> RuleScope {
-    scopes
-        .get(&rule.name)
-        .cloned()
-        .unwrap_or_else(|| RuleScope {
-            dir: cwd.to_path_buf(),
-            files: config.files.clone(),
-        })
 }
 
 /// Drop each existing path a rule's whole-file `ignore-file` directive exempts,

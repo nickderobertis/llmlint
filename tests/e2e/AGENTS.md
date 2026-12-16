@@ -355,6 +355,22 @@ resolves the oneharness the test put on PATH.
   subtree's config is not loaded at all — so two sibling subtrees that share a rule
   name don't trip the duplicate-name error when you lint just one of them. A bare
   run (no `FILES`) keeps the full cascade.
+- **A rule set several subtree configs include** (`shared_rule_sets.rs`): over
+  two sibling folders that include one shared set (one directly and through an
+  intermediate set, a diamond along its chain; the other through the
+  intermediate only), each with its own `files.include`/`exclude`, a third
+  folder that includes nothing, and a root file, `rules --files` and `--plan-only`
+  apply the shared rules to both including folders' files and no other, with
+  each folder's exclusions holding in that folder only and an `ignore-file` in
+  one folder dropping that file alone. `lint` hands each shared rule exactly
+  those files in one judge call and reports it once. `check-ignores` scans
+  exactly the files `rules --files` reaches, and `rules --files` and
+  `--plan-only` map each folder's files to the same rules whether the folders
+  are linted together or each alone. An agent the shared set declares serves its
+  rules in both folders (no subtree-agent leak), `config --sources` traces the
+  rules to the set and lists each reference to it once, and one rule name
+  declared by two different sets that sibling folders include is still the
+  exit-2 `duplicate rule name` error, before any judge call.
 - `--cwd` drives both config discovery and the directory forwarded to oneharness
   as its `--cwd`.
 - `--rule` and `--agent` filters limit which rules run: `--rule` is repeatable

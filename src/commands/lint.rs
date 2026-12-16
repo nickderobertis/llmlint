@@ -132,19 +132,15 @@ pub(crate) fn run_loaded(
             RelevanceMode::Conditional(cond) => Some(cond),
         };
         let agent_name = rule.agent.clone().unwrap_or_else(|| "default".to_string());
-        let fallback;
-        let scope = match scopes.get(&rule.name) {
-            Some(s) => s,
-            // Every selected rule has a scope; fall back to cwd defensively.
-            None => {
-                fallback = RuleScope {
-                    dir: cwd.clone(),
-                    files: config.files.clone(),
-                };
-                &fallback
-            }
-        };
-        let target = ignores::resolve_files(&cwd, rule, &cli_files, scope, &config.files.exclude)?;
+        // Every selected rule has a scope; `scopes_of` falls back to cwd defensively.
+        let rule_scopes = ignores::scopes_of(&scopes, rule, &cwd, &config);
+        let target = ignores::resolve_rule_files(
+            &cwd,
+            rule,
+            &cli_files,
+            &rule_scopes,
+            &config.files.exclude,
+        )?;
         resolved.push(plan::ResolvedRule {
             name: rule.name.clone(),
             description: rule.description.clone(),
@@ -816,21 +812,16 @@ pub(crate) fn target_diffs(
     config: &Config,
     cwd: &Path,
     selected: &[&Rule],
-    scopes: &BTreeMap<String, RuleScope>,
+    scopes: &BTreeMap<String, Vec<RuleScope>>,
     all: &[PathBuf],
 ) -> Result<BTreeMap<PathBuf, String>> {
     diff::provider(backend, config.diff_base.clone()).diffs_with_renames(cwd, all, &|old, new| {
         for rule in selected {
-            let fallback = RuleScope {
-                dir: cwd.to_path_buf(),
-                files: config.files.clone(),
-            };
-            let scope = scopes.get(&rule.name).unwrap_or(&fallback);
-            let paths = ignores::resolve_files(
+            let paths = ignores::resolve_rule_files(
                 cwd,
                 rule,
                 &[old.to_path_buf(), new.to_path_buf()],
-                scope,
+                &ignores::scopes_of(scopes, rule, cwd, config),
                 &config.files.exclude,
             )?;
             if paths.iter().any(|p| p == new) && !paths.iter().any(|p| p == old) {

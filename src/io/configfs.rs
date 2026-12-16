@@ -45,11 +45,14 @@ pub struct Loaded {
     /// or the origin. A diagnostic about a rule nothing declares names these, so
     /// a stale cached plugin is read off the message instead of hunted for.
     pub plugins: Vec<PluginResolution>,
-    /// Maps each rule name to the directory its file globs are rooted at and the
-    /// fallback file filter from the config that declared it. With nested
+    /// Maps each rule name to every directory its file globs are rooted at, each
+    /// with the fallback file filter of the config rooted there. With nested
     /// discovery a rule from `a/b/llmlint.yml` is rooted at `a/b`, so its `*.txt`
-    /// means `a/b/*.txt`. For explicit `--config` every rule is rooted at `cwd`.
-    pub scopes: BTreeMap<String, RuleScope>,
+    /// means `a/b/*.txt`; a rule set several subtree configs include (as a
+    /// plugin) is rooted at each of them, and applies under every one. Never
+    /// empty for a loaded rule. For explicit `--config` every rule is rooted at
+    /// `cwd` alone.
+    pub scopes: BTreeMap<String, Vec<RuleScope>>,
     /// Every local file the load read, in load order: each config file (found
     /// by discovery or named by `--config`) and each local `plugins:` file with
     /// the config that named it and the spec as written. `llmlint config
@@ -289,7 +292,7 @@ pub fn load_config_lint(cwd: &Path) -> Result<Loaded> {
     let scopes = config
         .rules
         .iter()
-        .map(|r| (r.name.clone(), scope.clone()))
+        .map(|r| (r.name.clone(), vec![scope.clone()]))
         .collect();
     let mut prov = ProvenanceBuilder::default();
     prov.record(&config, assets::CONFIG_LINT_URL);
@@ -327,11 +330,15 @@ fn file_under(cwd: &Path, dir: &Path, file: &Path) -> bool {
 /// rest contribute rules/agents — exactly the pre-nesting behavior.
 fn load_explicit(entries: &[PathBuf], cwd: &Path) -> Result<Loaded> {
     let opts = ResolveOpts::from_env()?;
+    // One visited set across every entry: all of them merge into one config
+    // rooted at `cwd`, so a plugin two entries share loads once.
     let mut visited: BTreeSet<String> = BTreeSet::new();
+    let mut read = ReadOnce::default();
     let mut sources: Vec<String> = Vec::new();
     let mut resolutions: Vec<PluginResolution> = Vec::new();
     let mut prov = ProvenanceBuilder::default();
     let mut acc: Option<Config> = None;
+    let mut origins = Origins::default();
 
     let mut locals: Vec<LocalFile> = Vec::new();
     for path in entries {
@@ -345,12 +352,14 @@ fn load_explicit(entries: &[PathBuf], cwd: &Path) -> Result<Loaded> {
             0,
             &opts,
             &mut visited,
+            &mut read,
             &mut sources,
             &mut resolutions,
             &mut prov,
             &mut locals,
             true, // explicit entries are session settings sources
             &mut acc,
+            &mut origins,
         )?;
     }
 
@@ -367,7 +376,7 @@ fn load_explicit(entries: &[PathBuf], cwd: &Path) -> Result<Loaded> {
     let scopes = config
         .rules
         .iter()
-        .map(|r| (r.name.clone(), scope.clone()))
+        .map(|r| (r.name.clone(), vec![scope.clone()]))
         .collect();
     Ok(Loaded {
         config,
@@ -456,10 +465,11 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
     });
 
     let opts = ResolveOpts::from_env()?;
-    // One shared visited set: a plugin pulled in by an earlier (nearer-`cwd`) unit
-    // is not re-loaded by a later one, so a shared plugin's rules are attributed to
-    // the nearest unit and never duplicated across units.
-    let mut visited: BTreeSet<String> = BTreeSet::new();
+    // Each unit walks its own include chain with its own visited set, so a rule
+    // set several units include folds into every one of them (and its rules are
+    // rooted at each); a diamond or cycle *within* one chain still loads once.
+    // What a file holds is read, fetched and recorded once across all units.
+    let mut read = ReadOnce::default();
     let mut sources: Vec<String> = Vec::new();
     let mut resolutions: Vec<PluginResolution> = Vec::new();
     // Provenance is recorded across units in the same nearest-`cwd`-first order, so
@@ -468,17 +478,22 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
     let mut prov = ProvenanceBuilder::default();
 
     let mut session = Config::default();
-    // Rules paired with their origin scope, in nearest-`cwd`-first order.
-    let mut scoped: Vec<(Rule, RuleScope)> = Vec::new();
-    // Where each agent's *winning* definition came from (its directory, whether
-    // that config is a subtree descendant, and its path for diagnostics). Used to
-    // reject a descendant agent leaking into a rule outside its directory — see
-    // the footgun check after the merge.
-    let mut agent_origin: BTreeMap<String, (PathBuf, bool, PathBuf)> = BTreeMap::new();
+    // Each rule declaration once, keyed by the file that declares it, with every
+    // unit scope it reaches, in nearest-`cwd`-first order. A rule set two units
+    // include is one entry holding both scopes, never two same-named rules; the
+    // same name declared by two *different* files stays two entries, which
+    // `resolve_overrides` refuses as a duplicate.
+    let mut scoped: Vec<ScopedRule> = Vec::new();
+    // Where each agent's *winning* definition came from: the file declaring it,
+    // and every unit whose include chain reached that file (see [`AgentSite`]).
+    // Used to reject a descendant agent leaking into a rule outside its
+    // directory — see the footgun check after the merge.
+    let mut agent_origin: BTreeMap<String, (String, Vec<AgentSite>)> = BTreeMap::new();
 
     let mut locals: Vec<LocalFile> = Vec::new();
     for unit in &units {
         let mut acc: Option<Config> = None;
+        let mut origins = Origins::default();
         let node = Node::File(unit.path.clone());
         locals.push(LocalFile::Config {
             path: node.local_path().expect("an entry config is a local file"),
@@ -488,15 +503,17 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
             node,
             0,
             &opts,
-            &mut visited,
+            &mut BTreeSet::new(),
+            &mut read,
             &mut sources,
             &mut resolutions,
             &mut prov,
             &mut locals,
             !unit.is_descendant,
             &mut acc,
+            &mut origins,
         )?;
-        let Some(unit_cfg) = acc else { continue }; // already-visited as a plugin
+        let Some(unit_cfg) = acc else { continue };
         let scope = RuleScope {
             dir: unit.dir.clone(),
             files: unit_cfg.files.clone(),
@@ -504,44 +521,73 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
         // Agents from every config; nearest-`cwd` wins on a name clash. Record the
         // winner's origin the same way (first write wins) so the footgun check
         // below sees where each effective agent was actually defined.
+        // A unit that reaches the winning definition's own file (a rule set
+        // several units include) is one more site of that same agent.
         for (name, agent) in &unit_cfg.agents {
-            let inserted = !session.agents.contains_key(name);
-            session
-                .agents
-                .entry(name.clone())
-                .or_insert_with(|| agent.clone());
-            if inserted {
-                agent_origin.insert(
-                    name.clone(),
-                    (unit.dir.clone(), unit.is_descendant, unit.path.clone()),
-                );
+            let site = AgentSite {
+                dir: unit.dir.clone(),
+                is_descendant: unit.is_descendant,
+                path: unit.path.clone(),
+            };
+            let origin = origins.agents.get(name).cloned().unwrap_or_default();
+            match agent_origin.get_mut(name) {
+                None => {
+                    session.agents.insert(name.clone(), agent.clone());
+                    agent_origin.insert(name.clone(), (origin, vec![site]));
+                }
+                Some((winner, sites)) if *winner == origin => sites.push(site),
+                Some(_) => {}
             }
         }
         // Session-level settings only from `cwd`-and-up, nearest wins.
         if !unit.is_descendant {
             fold_session_settings(&mut session, &unit_cfg);
         }
-        for rule in &unit_cfg.rules {
-            scoped.push((rule.clone(), scope.clone()));
+        // `load_node` records one origin per rule, in the order it folds rules in.
+        debug_assert_eq!(origins.rules.len(), unit_cfg.rules.len());
+        // A declaration is its file, its name, and which occurrence of that name
+        // in that file it is — so a file naming one rule twice stays two
+        // declarations (the duplicate error), while a later unit reaching the same
+        // file matches each one up.
+        let mut nth: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+        for (rule, origin) in unit_cfg.rules.iter().zip(&origins.rules) {
+            let n = nth
+                .entry((origin.as_str(), rule.name.as_str()))
+                .or_default();
+            let occurrence = *n;
+            *n += 1;
+            match scoped
+                .iter_mut()
+                .filter(|s| s.origin == *origin && s.rule.name == rule.name)
+                .nth(occurrence)
+            {
+                Some(seen) => seen.scopes.push(scope.clone()),
+                None => scoped.push(ScopedRule {
+                    rule: rule.clone(),
+                    origin: origin.clone(),
+                    scopes: vec![scope.clone()],
+                }),
+            }
         }
     }
 
-    // Scope per rule name from its definition (base) site, falling back to the
-    // first occurrence — so a rule's globs root where it is defined, matching the
-    // `source` its provenance reports. Then resolve overrides on the global rule
-    // list (which keeps that first occurrence).
-    let mut scopes: BTreeMap<String, RuleScope> = BTreeMap::new();
-    for (rule, scope) in scoped.iter().filter(|(r, _)| !r.r#override) {
+    // Scopes per rule name from its definition (base) site, falling back to the
+    // first occurrence — so a rule's globs root where it is defined (at every
+    // unit that includes the file defining it), matching the `source` its
+    // provenance reports. Then resolve overrides on the global rule list (which
+    // keeps that first occurrence).
+    let mut scopes: BTreeMap<String, Vec<RuleScope>> = BTreeMap::new();
+    for entry in scoped.iter().filter(|s| !s.rule.r#override) {
         scopes
-            .entry(rule.name.clone())
-            .or_insert_with(|| scope.clone());
+            .entry(entry.rule.name.clone())
+            .or_insert_with(|| entry.scopes.clone());
     }
-    for (rule, scope) in &scoped {
+    for entry in &scoped {
         scopes
-            .entry(rule.name.clone())
-            .or_insert_with(|| scope.clone());
+            .entry(entry.rule.name.clone())
+            .or_insert_with(|| entry.scopes.clone());
     }
-    session.rules = scoped.into_iter().map(|(rule, _)| rule).collect();
+    session.rules = scoped.into_iter().map(|s| s.rule).collect();
     crate::domain::config::resolve_overrides(&mut session)?;
     scopes.retain(|name, _| session.rules.iter().any(|r| &r.name == name));
 
@@ -556,24 +602,31 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
     let mut leaks: Vec<String> = Vec::new();
     for rule in &session.rules {
         let agent_name = rule.agent.as_deref().unwrap_or("default");
-        let Some((dir, is_descendant, path)) = agent_origin.get(agent_name) else {
+        let Some((_, sites)) = agent_origin.get(agent_name) else {
             continue; // implicit/undefined agent — synthesized default, no origin
         };
-        if !is_descendant {
+        if sites.iter().any(|site| !site.is_descendant) {
             continue; // defined at `cwd`-or-above: legitimately shared downward
         }
-        let rule_dir = scopes.get(&rule.name).map_or(cwd, |s| s.dir.as_path());
-        if !rule_dir.starts_with(dir) {
-            leaks.push(format!(
-                "  rule {:?} uses agent {:?} defined in the subtree config {} — a \
-                 subtree config's agent may only be used by rules under its own \
-                 directory ({}); move the agent to a config at or above the rule, or \
-                 define the agent where the rule lives",
-                rule.name,
-                agent_name,
-                path.display(),
-                dir.display(),
-            ));
+        let fallback = [cwd.to_path_buf()];
+        let rule_dirs: Vec<&Path> = match scopes.get(&rule.name) {
+            Some(all) => all.iter().map(|s| s.dir.as_path()).collect(),
+            None => fallback.iter().map(PathBuf::as_path).collect(),
+        };
+        let first = &sites[0];
+        for rule_dir in rule_dirs {
+            if !sites.iter().any(|site| rule_dir.starts_with(&site.dir)) {
+                leaks.push(format!(
+                    "  rule {:?} uses agent {:?} defined in the subtree config {} — a \
+                     subtree config's agent may only be used by rules under its own \
+                     directory ({}); move the agent to a config at or above the rule, or \
+                     define the agent where the rule lives",
+                    rule.name,
+                    agent_name,
+                    first.path.display(),
+                    first.dir.display(),
+                ));
+            }
         }
     }
     if !leaks.is_empty() {
@@ -593,6 +646,49 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
         scopes,
         local_files: locals,
     })
+}
+
+/// Which file (or plugin key) each item folded into one include chain's config
+/// came from: one entry per rule, index for index with its `rules`, and the
+/// winning definition of each agent.
+#[derive(Default)]
+struct Origins {
+    rules: Vec<String>,
+    agents: BTreeMap<String, String>,
+}
+
+/// One discovered unit whose include chain reached an agent's winning
+/// definition: its directory, whether it is a subtree descendant, and its config
+/// path for diagnostics.
+struct AgentSite {
+    dir: PathBuf,
+    is_descendant: bool,
+    path: PathBuf,
+}
+
+/// One rule declaration in a discovered load: the rule, the file (or plugin
+/// key) declaring it, and the scope of every unit whose include chain reached
+/// that file.
+struct ScopedRule {
+    rule: Rule,
+    origin: String,
+    scopes: Vec<RuleScope>,
+}
+
+/// What each config file or plugin key held, read (and, for a URL, fetched) once
+/// per load however many include chains reach it. Its source, URL resolution and
+/// provenance are recorded on that first read; `settings_recorded` notes whether
+/// its top-level settings were recorded too, so a file first reached by a
+/// subtree chain and later by a session one still traces its settings.
+#[derive(Default)]
+struct ReadOnce {
+    files: BTreeMap<String, ReadFile>,
+}
+
+struct ReadFile {
+    text: String,
+    base_dir: Option<PathBuf>,
+    settings_recorded: bool,
 }
 
 /// Fold a `cwd`-or-ancestor config's session-level settings under `session`
@@ -711,7 +807,11 @@ fn load_node(
     node: Node,
     depth: usize,
     opts: &ResolveOpts,
+    // The keys already loaded along this include chain (a diamond or cycle in
+    // it loads once).
     visited: &mut BTreeSet<String>,
+    // What every file the load has read holds; see [`ReadOnce`].
+    read: &mut ReadOnce,
     sources: &mut Vec<String>,
     // What each URL plugin resolved to, in load order (for diagnostics).
     resolutions: &mut Vec<PluginResolution>,
@@ -725,6 +825,8 @@ fn load_node(
     // config, whose settings never retune the session (only its items count).
     record_settings: bool,
     acc: &mut Option<Config>,
+    // Where each rule and agent folded into `acc` came from.
+    origins: &mut Origins,
 ) -> Result<()> {
     // Entry files are depth 0; their `plugins` are depth 1, and so on. Bound the
     // transitive chain before doing any I/O so a pathological graph fails fast.
@@ -736,27 +838,56 @@ fn load_node(
 
     let key = node.key();
     if !visited.insert(key.clone()) {
-        return Ok(()); // already loaded (diamond/cycle) — skip
-    }
-    sources.push(key);
-
-    let (text, base_dir, resolution) = node.read(opts)?;
-    if let Some(r) = resolution {
-        resolutions.push(r);
+        return Ok(()); // already loaded along this chain (diamond/cycle) — skip
     }
     let origin = node.origin();
-    let cfg = parse(&text, &origin)?;
+    let first_read = !read.files.contains_key(&key);
+    if first_read {
+        sources.push(key.clone());
+        let (text, base_dir, resolution) = node.read(opts)?;
+        if let Some(r) = resolution {
+            resolutions.push(r);
+        }
+        read.files.insert(
+            key.clone(),
+            ReadFile {
+                text,
+                base_dir,
+                settings_recorded: false,
+            },
+        );
+    }
+    let file = read
+        .files
+        .get_mut(&key)
+        .expect("the file was read above or by an earlier chain");
+    let cfg = parse(&file.text, &origin)?;
+    let base_dir = file.base_dir.clone();
     let child_specs = cfg.plugins.clone();
 
     // Record provenance in merge order (before folding in), so first-writer-wins
     // entries match the value that survives the merge. A cascaded subtree config
-    // records only its items, never its settings.
-    if record_settings {
-        prov.record(&cfg, &origin);
-    } else {
+    // records only its items, never its settings. A file reached again by a later
+    // chain records nothing more (its rules are one declaration), except settings
+    // a subtree chain withheld that a session chain now contributes.
+    if first_read {
         prov.record_items(&cfg, &origin);
     }
+    if record_settings && !file.settings_recorded {
+        prov.record_settings(&cfg, &origin);
+        file.settings_recorded = true;
+    }
 
+    origins
+        .rules
+        .extend(cfg.rules.iter().map(|_| origin.clone()));
+    for name in cfg.agents.keys() {
+        // First writer wins, as in `merge_plugin`.
+        origins
+            .agents
+            .entry(name.clone())
+            .or_insert_with(|| origin.clone());
+    }
     match acc {
         None => *acc = Some(cfg),
         Some(a) => a.merge_plugin(cfg),
@@ -765,11 +896,15 @@ fn load_node(
     for spec in child_specs {
         let child = Node::resolve(&spec, base_dir.as_deref())?;
         if let Some(path) = child.local_path() {
-            locals.push(LocalFile::Plugin {
+            let local = LocalFile::Plugin {
                 path,
                 referenced_by: origin.clone(),
                 reference: spec.clone(),
-            });
+            };
+            // A file several include chains reach names its plugins once.
+            if !locals.contains(&local) {
+                locals.push(local);
+            }
         }
         // A subtree config's plugins are part of that subtree, so they inherit its
         // settings-exclusion too.
@@ -778,12 +913,14 @@ fn load_node(
             depth + 1,
             opts,
             visited,
+            read,
             sources,
             resolutions,
             prov,
             locals,
             record_settings,
             acc,
+            origins,
         )?;
     }
     Ok(())
@@ -859,7 +996,7 @@ rules:
             .rules
             .iter()
             .any(|r| r.name == "name_describes_what_the_rule_checks"));
-        let scope = &loaded.scopes["name_describes_what_the_rule_checks"];
+        let scope = &loaded.scopes["name_describes_what_the_rule_checks"][0];
         assert_eq!(scope.dir, dir.path());
         // The config is valid (the same check `lint` runs before planning).
         crate::domain::config::validate(&loaded.config).unwrap();
@@ -987,10 +1124,10 @@ rules:
             .collect();
         assert_eq!(names, ["root_rule", "sub_rule"]);
         // root_rule is rooted at cwd; sub_rule at the subtree directory.
-        assert_eq!(loaded.scopes["root_rule"].dir, dir.path());
-        assert_eq!(loaded.scopes["sub_rule"].dir, dir.path().join("sub"));
+        assert_eq!(loaded.scopes["root_rule"][0].dir, dir.path());
+        assert_eq!(loaded.scopes["sub_rule"][0].dir, dir.path().join("sub"));
         // The subtree rule's fallback filter is its own config's `files`.
-        assert_eq!(loaded.scopes["sub_rule"].files.include, vec!["*.txt"]);
+        assert_eq!(loaded.scopes["sub_rule"][0].files.include, vec!["*.txt"]);
     }
 
     #[test]
@@ -1025,7 +1162,7 @@ rules:
         // The descendant's agent is still available (rules reference it)...
         assert!(loaded.config.agents.contains_key("scoped"));
         // ...and its rule is contributed, scoped to the subtree.
-        assert_eq!(loaded.scopes["sub_rule"].dir, dir.path().join("sub"));
+        assert_eq!(loaded.scopes["sub_rule"][0].dir, dir.path().join("sub"));
     }
 
     #[test]
@@ -1047,7 +1184,7 @@ rules:
             .map(|r| r.name.as_str())
             .collect();
         assert_eq!(names, ["only_sub"]);
-        assert_eq!(loaded.scopes["only_sub"].dir, dir.path().join("sub"));
+        assert_eq!(loaded.scopes["only_sub"][0].dir, dir.path().join("sub"));
     }
 
     #[test]

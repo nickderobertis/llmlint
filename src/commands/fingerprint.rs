@@ -208,16 +208,23 @@ fn compute(args: crate::cli::LintArgs, digest_kind: Digest) -> Result<(String, V
         }
     }
 
+    // A rule rooted at one directory hashes as that one scope (the shape every
+    // earlier digest used, so a single-scope config keeps its fingerprint); a
+    // rule set several subtrees include hashes as the list of its scopes.
+    let scope_value = |scope: &configfs::RuleScope| {
+        json!({
+            "dir": files::to_slash(scope.dir.strip_prefix(&cwd).unwrap_or(&scope.dir)),
+            "files": scope.files,
+        })
+    };
     let scopes: BTreeMap<String, Value> = scopes
         .iter()
-        .map(|(rule, scope)| {
-            (
-                rule.clone(),
-                json!({
-                    "dir": files::to_slash(scope.dir.strip_prefix(&cwd).unwrap_or(&scope.dir)),
-                    "files": scope.files,
-                }),
-            )
+        .map(|(rule, all)| {
+            let value = match all.as_slice() {
+                [one] => scope_value(one),
+                many => Value::Array(many.iter().map(scope_value).collect()),
+            };
+            (rule.clone(), value)
         })
         .collect();
     let plugins: Vec<Value> = loaded
