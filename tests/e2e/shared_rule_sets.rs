@@ -472,3 +472,106 @@ fn fingerprint_changes_when_another_folder_includes_the_shared_set() {
     p.write("beta/llmlint.yml", &beta);
     assert_eq!(fingerprint(), both);
 }
+
+#[test]
+fn diff_runs_apply_the_shared_rules_to_the_changed_files_of_both_folders() {
+    // `rules --diff` and `lint --diff --plan-only` judge the changed files the
+    // full runs would, so the shared rules reach a changed file in each
+    // including folder and not one in gamma/ or at the root.
+    let p = fixture();
+    init_repo(p.path());
+    git(p.path(), &["add", "."]);
+    git(p.path(), &["commit", "-q", "-m", "baseline"]);
+    for f in [
+        "alpha/page.md",
+        "beta/docs/guide.md",
+        "gamma/page.md",
+        "top.md",
+    ] {
+        p.write(f, "changed\n");
+    }
+
+    let listed = |args: &[&str]| -> RuleFiles {
+        let out = p.bare().arg("rules").args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                let paths = r["paths"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p.as_str().unwrap().replace('\\', "/"))
+                    .collect();
+                (r["name"].as_str().unwrap().to_string(), paths)
+            })
+            .collect()
+    };
+    let diffed = listed(&["--diff", "--format", "json"]);
+    let both = set(&["alpha/page.md", "beta/docs/guide.md"]);
+    assert_eq!(diffed["shared_tone"], both);
+    assert_eq!(diffed["shared_layout"], both);
+    assert_eq!(diffed["gamma_rule"], set(&["gamma/page.md"]));
+
+    let plan = p.lint().args(["--diff", "--plan-only"]).output().unwrap();
+    assert!(plan.status.success());
+    let plan = String::from_utf8_lossy(&plan.stdout).replace('\\', "/");
+    let shared_batch = plan
+        .split("batch ")
+        .find(|b| b.contains("[shared_tone]"))
+        .unwrap_or_else(|| panic!("{plan}"));
+    assert!(
+        shared_batch.contains("2 files: alpha/page.md, beta/docs/guide.md"),
+        "{plan}"
+    );
+}
+
+#[test]
+fn a_shared_sets_settings_trace_to_it_when_a_subtree_reaches_it_first() {
+    // The run cwd sits two levels under the project config, so a subtree one level
+    // down is loaded before the project config — and both include the same set,
+    // whose `rationales` setting reaches the session through the project config.
+    // That setting is in effect and traces to the set.
+    let p = Project::new();
+    p.write("rulesets/shared.yml", "rationales: false\n");
+    p.write(
+        "llmlint.yml",
+        &format!(
+            "version: 1\nplugins: [\"./rulesets/shared.yml\"]\n\
+             rules:\n  - {{ name: top_rule, description: \"{RULE}\" }}\n"
+        ),
+    );
+    p.write(
+        "area/inner/sub/llmlint.yml",
+        "plugins: [\"../../../rulesets/shared.yml\"]\n",
+    );
+    let cwd = p.path().join("area/inner");
+    let config = p
+        .bare()
+        .args(["config", "--cwd"])
+        .arg(&cwd)
+        .output()
+        .unwrap();
+    assert!(config.status.success());
+    let v: Value = serde_json::from_slice(&config.stdout).unwrap();
+    assert_eq!(v["config"]["rationales"], false, "{v}");
+    let out = p
+        .bare()
+        .args(["where", "rationales", "--cwd"])
+        .arg(&cwd)
+        .output()
+        .unwrap();
+    let source = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
+    assert!(
+        out.status.success() && source.trim().ends_with("rulesets/shared.yml"),
+        "stdout: {source}\nstderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

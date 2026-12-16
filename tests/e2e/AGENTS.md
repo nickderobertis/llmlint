@@ -366,9 +366,13 @@ resolves the oneharness the test put on PATH.
   those files in one judge call and reports it once. `check-ignores` scans
   exactly the files `rules --files` reaches, and `rules --files` and
   `--plan-only` map each folder's files to the same rules whether the folders
-  are linted together or each alone. An agent the shared set declares serves its
+  are linted together or each alone; `rules --diff` and `--diff --plan-only`
+  give the shared rules the changed files of both folders. An agent the shared
+  set declares serves its
   rules in both folders (no subtree-agent leak), `config --sources` traces the
-  rules to the set and lists each reference to it once, and one rule name
+  rules to the set and lists each reference to it once, a setting of a set that
+  a subtree reaches before the session config traces to the set, a second
+  including folder moves `llmlint fingerprint`, and one rule name
   declared by two different sets that sibling folders include is still the
   exit-2 `duplicate rule name` error, before any judge call.
 - `--cwd` drives both config discovery and the directory forwarded to oneharness
