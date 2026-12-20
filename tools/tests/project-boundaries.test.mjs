@@ -3,7 +3,7 @@
 // llmlint: ignore-file[shell_test_tiers_stay_split] these tests are offline and hermetic: they run the boundary checker and Nx's own graph resolution (the gate's orchestrator, installed from bun.lock) and cargo metadata --offline over scratch or the real workspace; nothing reaches a network, and the files they read are this project's inputs, so a separate project would be selected by exactly the same edits
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -13,11 +13,23 @@ const REPO = resolve(import.meta.dir, "../..");
 // comes within reach of bun's 5s default.
 setDefaultTimeout(120_000);
 
-/** Run a command; return { code, stdout, stderr }. Never throws on non-zero. */
+/**
+ * Run a command; return { code, stdout, stderr }. Never throws on non-zero.
+ * Captured in files, not pipes, for the reason the checker's stdoutOf gives.
+ */
 function run(cmd, args, opts = {}) {
-  const r = spawnSync(cmd, args, { encoding: "utf8", ...opts });
-  if (r.error) throw r.error;
-  return { code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  const { dir, cleanup } = scratch();
+  const files = [join(dir, "stdout"), join(dir, "stderr")];
+  const fds = files.map((f) => openSync(f, "w"));
+  try {
+    const r = spawnSync(cmd, args, { ...opts, stdio: ["ignore", ...fds] });
+    if (r.error) throw r.error;
+    const [stdout, stderr] = files.map((f) => readFileSync(f, "utf8"));
+    return { code: r.status, stdout, stderr };
+  } finally {
+    fds.forEach((fd) => closeSync(fd));
+    cleanup();
+  }
 }
 
 /** A scratch directory removed by the returned cleanup. */
@@ -214,6 +226,18 @@ test.skipIf(process.platform === "win32")("cargo metadata whose packages fall sh
   const r = check(none, cargoAnswering(none, (m) => ({ ...m, workspace_members: [] })));
   expect(r.code).toBe(1);
   expect(r.stderr).toContain("returned no workspace_members list");
+});
+
+test.skipIf(process.platform === "win32")("a git listing without any project.json is refused as such, not blamed on the members", () => {
+  const dir = workspace();
+  const bin = join(dir, "fake-bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "git"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(bin, "git"), 0o755);
+  const r = check(dir, { ...process.env, PATH: `${bin}:${process.env.PATH}` });
+  expect(r.code).toBe(1);
+  expect(r.stderr).toContain("'git ls-files' listed no project.json under");
+  expect(r.stderr).not.toContain("has no project.json beside it");
 });
 
 test("the root package's project may sit in src/, so it owns only what it compiles", () => {

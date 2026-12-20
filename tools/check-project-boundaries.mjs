@@ -20,7 +20,7 @@
 // Exit status: 0 (quiet) when every edge is allowed; 1 with each violation
 // printed; 2 on a usage error.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 
@@ -62,6 +62,27 @@ function fail(lines) {
   exitWith(1, lines.map((line) => `project-boundaries: ${line}`));
 }
 
+/**
+ * A command's stdout, run in the root; throws when it fails. Captured in a file,
+ * not a pipe: on a macOS runner `git ls-files` exited 0 with its output missing,
+ * which read as a workspace without projects.
+ */
+function stdoutOf(cmd, args) {
+  const dir = mkdtempSync(join(tmpdir(), "project-boundaries-"));
+  try {
+    const file = join(dir, "stdout");
+    const fd = openSync(file, "w");
+    try {
+      execFileSync(cmd, args, { cwd: root, stdio: ["ignore", fd, "pipe"] });
+    } finally {
+      closeSync(fd);
+    }
+    return readFileSync(file, "utf8");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function readJson(file) {
   try {
     return JSON.parse(readFileSync(join(root, file), "utf8"));
@@ -88,26 +109,19 @@ for (const c of rules.depConstraints) {
 
 let metadata;
 try {
-  metadata = JSON.parse(
-    execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps", "--offline"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    }),
-  );
+  metadata = JSON.parse(stdoutOf("cargo", ["metadata", "--format-version", "1", "--no-deps", "--offline"]));
 } catch (err) {
   fail([`'cargo metadata' failed: ${err.stderr || err.message}`, "fix the manifests so it resolves, then re-run."]);
 }
 
 const errors = [];
 
-const projectFiles = execFileSync(
-  "git",
-  ["ls-files", "--cached", "--others", "--exclude-standard", "--", "project.json", "**/project.json"],
-  { cwd: root, encoding: "utf8" },
-)
+const projectFiles = stdoutOf("git", ["ls-files", "--cached", "--others", "--exclude-standard", "--", "project.json", "**/project.json"])
   .split("\n")
   .filter((f) => f && !f.startsWith("node_modules/"));
+if (projectFiles.length === 0) {
+  fail([`'git ls-files' listed no project.json under ${root}, so no edge can be checked; check that git lists them there, then re-run.`]);
+}
 
 const projects = new Map(); // name -> { dir, tags, implicit }
 const byDir = new Map(); // dir -> name
