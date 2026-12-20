@@ -72,6 +72,10 @@ jobs:
       group: release-plz
       cancel-in-progress: false
     steps:
+      # onevcs's actions/github-usage/test/action.test.mjs proves the recording at
+      # this release; an integration test here would spend the account's token on a
+      # real runner.
+      - uses: nickderobertis/onevcs/actions/github-usage@v0.76.1
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
