@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.22](https://github.com/nickderobertis/llmlint/compare/v0.4.21...v0.4.22) - 2026-12-21
+
+### Added
+
+- *(config_lint)* judge that rule descriptions hold only what decides the verdict ([#329](https://github.com/nickderobertis/llmlint/pull/329))
+
 ## [0.4.21](https://github.com/nickderobertis/llmlint/compare/v0.4.20...v0.4.21) - 2026-12-16
 
 ### Fixed
