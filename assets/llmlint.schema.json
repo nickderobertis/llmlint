@@ -312,7 +312,7 @@
           "default": null
         },
         "files": {
-          "description": "Override the target files for this rule.",
+          "description": "Narrow the target files for this rule. `include` and `exclude` are\ninherited separately: setting only one keeps the other (an `override`\ninherits from the base rule, a rule from its config's `files`), and an\n`include` still cannot bring back a path the config's `files.exclude`\ndenies.",
           "anyOf": [
             {
               "$ref": "#/$defs/FileFilter"

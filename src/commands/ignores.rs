@@ -147,8 +147,12 @@ pub fn resolve_rule_files(
 }
 
 /// The target files for a single rule, applying the same resolution a lint run
-/// uses. A rule's **effective filter** is its own `files` when it declares one,
-/// else its [`RuleScope`] fallback (the filter of the config that defined it).
+/// uses. A rule's **effective filter** is computed field by field against its
+/// [`RuleScope`] (the filter of the config that defined it): its `include` is
+/// the rule's own when non-empty, else the config's, so a rule setting only
+/// `exclude` keeps narrowing within its config's include; its `exclude` is the
+/// rule's own, on top of the config's `exclude` and `global_exclude`, which keep
+/// winning over any include (see [`effective_filter`]).
 /// Glob filters root at the rule's config directory (`scope.dir`) so a nested
 /// config's globs mean "relative to me", while resolved paths stay relative to
 /// `cwd`.
@@ -175,15 +179,10 @@ pub fn resolve_files(
     scope: &RuleScope,
     global_exclude: &[String],
 ) -> Result<Vec<PathBuf>> {
-    let filter = rule.files.as_ref().unwrap_or(&scope.files);
-    // A per-rule filter selects *within* its config's allowed set, so that config's
-    // `exclude` (co-rooted at `scope.dir`) is layered on top of it; the fallback
-    // filter is that config's own, so its excludes are already inside `filter`.
-    let scoped_exclude: &[String] = if rule.files.is_some() {
-        &scope.files.exclude
-    } else {
-        &[]
-    };
+    let filter = &effective_filter(rule, scope);
+    // The rule selects *within* its config's allowed set, so that config's
+    // `exclude` (co-rooted at `scope.dir`) is always layered on top of it.
+    let scoped_exclude: &[String] = &scope.files.exclude;
 
     if cli_files.is_empty() {
         return files::resolve_scoped_excluding(
@@ -210,6 +209,21 @@ pub fn resolve_files(
     let mut scoped_denies = filter.exclude.clone();
     scoped_denies.extend(scoped_exclude.iter().cloned());
     files::drop_excluded(&scope.dir, cwd, &included, &scoped_denies, global_exclude)
+}
+
+/// A rule's own filter with an empty `include` inherited from its config's: the
+/// rule's `exclude` alone (the config's `exclude` is applied beside it as the
+/// scoped denylist). A rule's include replaces its config's, never intersects it.
+fn effective_filter(rule: &Rule, scope: &RuleScope) -> FileFilter {
+    let own = rule.files.clone().unwrap_or_default();
+    FileFilter {
+        include: if own.include.is_empty() {
+            scope.files.include.clone()
+        } else {
+            own.include
+        },
+        exclude: own.exclude,
+    }
 }
 
 /// Keep the explicit CLI files that fall under `dir` (a rule's directory scope),
@@ -508,6 +522,39 @@ mod tests {
         let cli = vec![PathBuf::from("src/a.rs"), PathBuf::from("src/gen.rs")];
         let files = resolve_files(cwd, &rule, &cli, &scope, &[]).unwrap();
         assert_eq!(files, vec![PathBuf::from("src/a.rs")]);
+    }
+
+    #[test]
+    fn an_exclude_only_rule_keeps_its_configs_include_on_both_branches() {
+        // Issue #291: a rule setting only `exclude` narrows within its config's
+        // include, for discovered and explicitly named files alike.
+        let tmp = tempdir().unwrap();
+        let cwd = tmp.path();
+        for f in ["app/a.rs", "app/skip.rs", "app/gen.rs", "other/b.rs"] {
+            touch(cwd, f);
+        }
+        let rule = rule_named(
+            "r",
+            Some(FileFilter {
+                include: vec![],
+                exclude: vec!["**/skip.rs".into()],
+            }),
+        );
+        let scope = RuleScope {
+            dir: cwd.to_path_buf(),
+            files: FileFilter {
+                include: vec!["app/**".into()],
+                exclude: vec!["**/gen.rs".into()],
+            },
+        };
+        let walked = resolve_files(cwd, &rule, &[], &scope, &[]).unwrap();
+        assert_eq!(walked, vec![PathBuf::from("app/a.rs")]);
+        let cli: Vec<PathBuf> = ["app/a.rs", "app/skip.rs", "app/gen.rs", "other/b.rs"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let named = resolve_files(cwd, &rule, &cli, &scope, &[]).unwrap();
+        assert_eq!(named, vec![PathBuf::from("app/a.rs")]);
     }
 
     #[test]

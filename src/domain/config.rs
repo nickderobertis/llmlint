@@ -220,7 +220,11 @@ pub struct Rule {
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub judges: Option<u32>,
-    /// Override the target files for this rule.
+    /// Narrow the target files for this rule. `include` and `exclude` are
+    /// inherited separately: setting only one keeps the other (an `override`
+    /// inherits from the base rule, a rule from its config's `files`), and an
+    /// `include` still cannot bring back a path the config's `files.exclude`
+    /// denies.
     #[serde(default)]
     pub files: Option<FileFilter>,
     /// Whether the judge must justify this rule's verdict with a `rationale`.
@@ -836,7 +840,12 @@ struct FieldWinners {
     description: Option<usize>,
     agent: Option<usize>,
     judges: Option<usize>,
+    /// The nearest layer that set any part of `files` (provenance only).
     files: Option<usize>,
+    /// The nearest layer whose `files.include` is non-empty.
+    files_include: Option<usize>,
+    /// The nearest layer whose `files.exclude` is non-empty.
+    files_exclude: Option<usize>,
     rationale: Option<usize>,
     relevance: Option<usize>,
     require_line_attribution: Option<usize>,
@@ -850,6 +859,12 @@ fn field_winners(overrides: &[&Rule]) -> FieldWinners {
         agent: overrides.iter().position(|ov| ov.agent.is_some()),
         judges: overrides.iter().position(|ov| ov.judges.is_some()),
         files: overrides.iter().position(|ov| ov.files.is_some()),
+        files_include: overrides
+            .iter()
+            .position(|ov| ov.files.as_ref().is_some_and(|f| !f.include.is_empty())),
+        files_exclude: overrides
+            .iter()
+            .position(|ov| ov.files.as_ref().is_some_and(|f| !f.exclude.is_empty())),
         rationale: overrides.iter().position(|ov| ov.rationale.is_some()),
         relevance: overrides.iter().position(|ov| ov.relevance.is_some()),
         require_line_attribution: overrides
@@ -860,7 +875,11 @@ fn field_winners(overrides: &[&Rule]) -> FieldWinners {
 
 /// Fold `overrides` (ordered nearest-root first) onto a clone of `base`: the
 /// nearest-root override wins each field it sets ([`field_winners`]); an unset
-/// field (`None`, or an empty `description`) leaves the base's value.
+/// field (`None`, or an empty `description`) leaves the base's value. `files`
+/// resolves `include` and `exclude` separately, each from the nearest override
+/// that sets it non-empty, else the base, so an exclude-only override keeps the
+/// base rule's include (and replaces, never unions, its exclude); a rule left
+/// with neither keeps `files` unset.
 fn merge_override(base: &Rule, overrides: &[&Rule]) -> Rule {
     let w = field_winners(overrides);
     let mut out = base.clone();
@@ -874,9 +893,18 @@ fn merge_override(base: &Rule, overrides: &[&Rule]) -> Rule {
     if let Some(i) = w.judges {
         out.judges = overrides[i].judges;
     }
-    if let Some(i) = w.files {
-        out.files = overrides[i].files.clone();
-    }
+    let base_files = base.files.clone().unwrap_or_default();
+    let files = FileFilter {
+        include: w
+            .files_include
+            .and_then(|i| overrides[i].files.as_ref())
+            .map_or(base_files.include, |f| f.include.clone()),
+        exclude: w
+            .files_exclude
+            .and_then(|i| overrides[i].files.as_ref())
+            .map_or(base_files.exclude, |f| f.exclude.clone()),
+    };
+    out.files = (!files.is_empty()).then_some(files);
     if let Some(i) = w.rationale {
         out.rationale = overrides[i].rationale;
     }
@@ -1405,6 +1433,65 @@ mod tests {
         assert_eq!(c.rules.len(), 1);
         assert_eq!(c.rules[0].judges, Some(5)); // nearest wins
         assert_eq!(c.rules[0].agent.as_deref(), Some("far")); // only the far set it
+    }
+
+    #[test]
+    fn override_resolves_files_include_and_exclude_separately() {
+        let filter = |include: &[&str], exclude: &[&str]| {
+            Some(FileFilter {
+                include: include.iter().map(|s| s.to_string()).collect(),
+                exclude: exclude.iter().map(|s| s.to_string()).collect(),
+            })
+        };
+        let resolve = |base: Option<FileFilter>, overrides: Vec<Option<FileFilter>>| {
+            let mut rules: Vec<Rule> = overrides
+                .into_iter()
+                .map(|files| Rule {
+                    r#override: true,
+                    description: String::new(),
+                    files,
+                    ..rule("r")
+                })
+                .collect();
+            rules.push(Rule {
+                files: base,
+                ..rule("r")
+            });
+            let mut c = Config {
+                rules,
+                ..Default::default()
+            };
+            resolve_overrides(&mut c).unwrap();
+            c.rules.remove(0).files
+        };
+        let base = || filter(&["src/**"], &["src/gen/**"]);
+        // Exclude-only keeps the base include and replaces (not unions) its exclude.
+        assert_eq!(
+            resolve(base(), vec![filter(&[], &["src/a.rs"])]),
+            filter(&["src/**"], &["src/a.rs"])
+        );
+        // Include-only keeps the base exclude.
+        assert_eq!(
+            resolve(base(), vec![filter(&["lib/**"], &[])]),
+            filter(&["lib/**"], &["src/gen/**"])
+        );
+        // Both set replaces both.
+        assert_eq!(
+            resolve(base(), vec![filter(&["lib/**"], &["lib/x"])]),
+            filter(&["lib/**"], &["lib/x"])
+        );
+        // Each half comes from the nearest override that sets it.
+        assert_eq!(
+            resolve(
+                base(),
+                vec![filter(&[], &["near"]), filter(&["far/**"], &["far_ex"])]
+            ),
+            filter(&["far/**"], &["near"])
+        );
+        // An empty override `files` keeps the base; nothing anywhere stays unset.
+        assert_eq!(resolve(base(), vec![filter(&[], &[])]), base());
+        assert_eq!(resolve(None, vec![filter(&[], &[])]), None);
+        assert_eq!(resolve(None, vec![None]), None);
     }
 
     #[test]
