@@ -919,6 +919,50 @@ rules:
 }
 
 #[test]
+fn config_lint_plugin_flags_description_carrying_fix_and_ignore_instructions() {
+    // The `description_holds_only_what_decides_the_verdict` check: a rule whose
+    // `description` tells the fixer what to change and how to write an
+    // `llmlint: ignore` comment carries content no verdict depends on. The mock
+    // answers only the rules the prompt's schema asks about, so the FAIL proves
+    // the `@1` pin resolves to a plugin carrying the rule.
+    let p = Project::new();
+    p.write(
+        "llmlint.yml",
+        &format!(
+            r#"version: 1
+plugins:
+  - {CONFIG_LINT}
+rules:
+  - name: queries_use_bound_parameters
+    require_line_attribution: true
+    description: |
+      Every SQL query passes user-supplied values as bound parameters.
+      To fix a finding, rewrite the query with placeholders. Where a query
+      cannot be parameterized, mark its line with
+      `llmlint: ignore[queries_use_bound_parameters] <reason>`.
+"#
+        ),
+    );
+    // llmlint: ignore-block[e2e_not_mocked] the mock-oneharness subprocess is this suite's external-process seam, standing in for the judge only, while the real built llmlint resolves the bundled plugin at its pin and reports the finding; the real oneharness is driven by the real-oneharness and live tiers
+    let verdicts = p.write_verdicts(
+        r#"{"description_holds_only_what_decides_the_verdict":
+              {"holds": false, "violations": [{"file": "llmlint.yml", "line": 9, "message": "queries_use_bound_parameters carries fix and ignore instructions"}]}}"#,
+    );
+
+    p.lint()
+        .env("LLMLINT_MOCK_VERDICTS", &verdicts)
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains(
+            "FAIL description_holds_only_what_decides_the_verdict",
+        ))
+        .stdout(predicate::str::contains(
+            "llmlint.yml:9: queries_use_bound_parameters carries fix and ignore instructions",
+        ));
+    // llmlint: ignore-end[e2e_not_mocked]
+}
+
+#[test]
 fn config_lint_plugin_requires_attribution_for_line_localizable_rules() {
     // These are the actual create-repo base fragment rules. Both violations can
     // point directly at the offending literal/directive, so omitting
