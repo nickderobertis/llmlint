@@ -288,6 +288,9 @@ rules:
     files:                     # optional; narrow the target files for this rule
       include: ["src/api/**"]  #   selects *within* the allowed set; the top-level
                                #   `files.exclude` still wins (can't re-include it)
+      exclude: ["**/*_gen.rs"] #   `include` and `exclude` are inherited separately:
+                               #   set only `exclude` and the rule keeps its config's
+                               #   `include` (an `override`, its base rule's)
 ```
 
 ### Settings precedence & environment variables
@@ -936,6 +939,24 @@ one base rule (the same name declared *without* `override`) for it to extend —
 `override` with nothing to override is an error, so a typo'd name can't silently
 do nothing. When several configs override the same base, the nearest-root
 override wins each field.
+
+A rule's `files.include` and `files.exclude` are inherited **separately**, each
+from the nearest override that sets it, else the base rule: an override that sets
+only `exclude` keeps the plugin rule's `include` (and replaces its `exclude`), one
+that sets only `include` keeps the plugin rule's `exclude`, and one that sets both
+replaces both. The same holds for any rule against its config: a rule with no
+`include` of its own judges within its config's `include`. Either way, a set or
+inherited `include` still cannot bring back a path the config's `files.exclude`
+denies.
+
+```yaml
+rules:
+  # Keep the plugin's include for `no_inline_sql`; just skip the migrations.
+  - name: no_inline_sql
+    override: true
+    files:
+      exclude: ["**/migrations/**"]
+```
 
 To **disable** a plugin rule entirely, override it with `relevance: false` — it's
 then never evaluated (reported not relevant, no judge call) and can't fail the

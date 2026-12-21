@@ -232,6 +232,16 @@ resolves the oneharness the test put on PATH.
   include can't resurrect an ancestor config's excluded path), and the shared
   ignore-scan path (a malformed directive in an excluded-but-rule-included file
   fails neither `lint` nor `check-ignores`, proving the two agree on the target set).
+- A rule's own `files` narrows what it inherits **field by field** (issue #291,
+  `rule_file_filters.rs`): a rule setting only `exclude` judges only within its
+  config's `include` — a root config, a nested folder config whose include names a
+  subdirectory, and a config with no include (every file its exclusions leave) —
+  and over a local plugin rule, an exclude-only `override` keeps the plugin's
+  include (its exclude replacing the plugin's), an include-only one keeps the
+  plugin's exclude, and one setting both judges exactly its pair. A set or
+  inherited include never brings back a top-level-excluded path. Each journey
+  reads the files `lint --rule` sent the harness, discovered and named on the
+  command line, and holds `llmlint rules --files` to the same set.
 - Agent-namespace footgun guard: a subtree config's agent used by a rule **outside**
   that subtree is a hard exit-2 error (naming the rule, agent, and subtree config),
   so a nested folder can't silently retune how an outside rule is judged; the
