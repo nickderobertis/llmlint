@@ -79,7 +79,6 @@ fn set(paths: &[&str]) -> BTreeSet<String> {
     paths.iter().map(|p| p.to_string()).collect()
 }
 
-/// Write each of `paths` under `p` as a one-line file.
 fn write_all(p: &Project, paths: &[&str]) {
     for f in paths {
         p.write(f, "fn x() {}\n");
@@ -250,6 +249,72 @@ fn an_include_only_override_keeps_the_plugin_rules_exclude() {
 fn an_override_setting_both_judges_exactly_its_own_pair() {
     let (p, files) = plugin_fixture("{ include: [\"lib/**\"], exclude: [\"**/skip.rs\"] }");
     assert_rule_judges(&p, p.path(), "shared", &files, &["lib/l.rs"]);
+}
+
+#[test]
+fn each_half_of_files_comes_from_the_nearest_override_that_sets_it() {
+    // Two override layers over one plugin rule: the middle plugin sets both
+    // halves, the root only `exclude`, so the root's exclude and the middle's
+    // include resolve together.
+    let (p, files) = plugin_fixture("{ exclude: [\"**/skip.rs\"] }");
+    p.write(
+        "mid.yml",
+        "plugins:\n  - ./team.yml\nrules:\n  \
+         - { name: shared, override: true, \
+             files: { include: [\"lib/**\", \"src/**\"], exclude: [\"lib/**\"] } }\n",
+    );
+    p.write(
+        "llmlint.yml",
+        "version: 1\nplugins:\n  - ./mid.yml\nrules:\n  \
+         - { name: shared, override: true, files: { exclude: [\"**/skip.rs\"] } }\n",
+    );
+    let mut paths = files.to_vec();
+    paths.push("mid.yml");
+    assert_rule_judges(
+        &p,
+        p.path(),
+        "shared",
+        &paths,
+        &["src/a.rs", "src/gen/g.rs", "lib/l.rs"],
+    );
+}
+
+#[test]
+fn an_override_with_an_empty_files_block_keeps_what_it_inherits() {
+    // `files: {}` sets neither half: the plugin rule keeps its own pair, and a
+    // plugin rule with no `files` keeps judging within its config's include
+    // rather than every file.
+    let p = Project::new();
+    p.write(
+        "team.yml",
+        &format!(
+            "rules:\n  - {{ name: shared, description: \"{RULE}\", \
+             files: {{ include: [\"src/**\"], exclude: [\"src/gen/**\"] }} }}\n  \
+             - {{ name: unscoped, description: \"{RULE}\" }}\n"
+        ),
+    );
+    p.write(
+        "llmlint.yml",
+        "version: 1\nfiles:\n  include: [\"src/**\"]\nplugins:\n  - ./team.yml\nrules:\n  \
+         - { name: shared, override: true, files: {} }\n  \
+         - { name: unscoped, override: true, files: {} }\n",
+    );
+    let files = [
+        "llmlint.yml",
+        "team.yml",
+        "src/a.rs",
+        "src/gen/g.rs",
+        "lib/l.rs",
+    ];
+    write_all(&p, &files[2..]);
+    assert_rule_judges(&p, p.path(), "shared", &files, &["src/a.rs"]);
+    assert_rule_judges(
+        &p,
+        p.path(),
+        "unscoped",
+        &files,
+        &["src/a.rs", "src/gen/g.rs"],
+    );
 }
 
 #[test]

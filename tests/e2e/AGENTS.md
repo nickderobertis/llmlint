@@ -238,7 +238,9 @@ resolves the oneharness the test put on PATH.
   subdirectory, and a config with no include (every file its exclusions leave) —
   and over a local plugin rule, an exclude-only `override` keeps the plugin's
   include (its exclude replacing the plugin's), an include-only one keeps the
-  plugin's exclude, and one setting both judges exactly its pair. A set or
+  plugin's exclude, and one setting both judges exactly its pair; across two
+  override layers each half comes from the nearest that sets it, and an empty
+  `files: {}` override keeps what the rule inherits. A set or
   inherited include never brings back a top-level-excluded path. Each journey
   reads the files `lint --rule` sent the harness, discovered and named on the
   command line, and holds `llmlint rules --files` to the same set.
