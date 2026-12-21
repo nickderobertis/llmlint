@@ -25,6 +25,7 @@ mod fingerprint_judgment;
 mod judge_reply;
 mod prompt_size;
 mod reading_other_rules;
+mod rule_file_filters;
 mod rules;
 mod shared_rule_sets;
 
