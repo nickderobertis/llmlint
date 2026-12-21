@@ -943,6 +943,7 @@ rules:
 "#
         ),
     );
+    // llmlint: ignore-block[e2e_not_mocked] the mock-oneharness subprocess is this suite's external-process seam, standing in for the judge only, while the real built llmlint resolves the bundled plugin at its pin and reports the finding; the real oneharness is driven by the real-oneharness and live tiers
     let verdicts = p.write_verdicts(
         r#"{"description_holds_only_what_decides_the_verdict":
               {"holds": false, "violations": [{"file": "llmlint.yml", "line": 9, "message": "queries_use_bound_parameters carries fix and ignore instructions"}]}}"#,
@@ -958,6 +959,7 @@ rules:
         .stdout(predicate::str::contains(
             "llmlint.yml:9: queries_use_bound_parameters carries fix and ignore instructions",
         ));
+    // llmlint: ignore-end[e2e_not_mocked]
 }
 
 #[test]
