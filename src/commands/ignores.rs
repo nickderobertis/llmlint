@@ -152,7 +152,7 @@ pub fn resolve_rule_files(
 /// the rule's own when non-empty, else the config's, so a rule setting only
 /// `exclude` keeps narrowing within its config's include; its `exclude` is the
 /// rule's own, on top of the config's `exclude` and `global_exclude`, which keep
-/// winning over any include (see [`effective_filter`]).
+/// winning over any include (see `effective_filter`).
 /// Glob filters root at the rule's config directory (`scope.dir`) so a nested
 /// config's globs mean "relative to me", while resolved paths stay relative to
 /// `cwd`.
