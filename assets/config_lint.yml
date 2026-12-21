@@ -134,9 +134,10 @@ rules:
     # acts on a finding, not the judge deciding it, yet every judge call reads
     # each description in full; they belong in YAML comments like this one.
     description: |
-      Every lint rule's `description` holds only what decides its true/false
-      verdict: the checked property plus the examples, edge cases and
-      `false when` detail that make it unambiguous. False when a description also
+      Every lint rule's `description` holds only what the judge needs to decide
+      its true/false verdict: the checked property, the examples, edge cases and
+      `false when` detail that make it unambiguous, and any direction on how to
+      investigate or what a finding cites. False when a description also
       carries instructions for fixing a finding (what to change, how to
       remediate, what to do instead), guidance on suppressing one (how to write
       an `llmlint: ignore` comment, when an exception or ignore is allowed),

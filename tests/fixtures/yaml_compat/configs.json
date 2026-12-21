@@ -245,7 +245,7 @@
       },
       {
         "name": "description_holds_only_what_decides_the_verdict",
-        "description": "Every lint rule's `description` holds only what decides its true/false\nverdict: the checked property plus the examples, edge cases and\n`false when` detail that make it unambiguous. False when a description also\ncarries instructions for fixing a finding (what to change, how to\nremediate, what to do instead), guidance on suppressing one (how to write\nan `llmlint: ignore` comment, when an exception or ignore is allowed),\nprovenance (where the rule came from, the incident behind it, who asked for\nit, when it was added), or rationale that leaves the verdict unchanged (why\nthe property matters, what it costs or protects). A clause that changes\nwhich files pass or fail decides the verdict, however it is worded.\n",
+        "description": "Every lint rule's `description` holds only what the judge needs to decide\nits true/false verdict: the checked property, the examples, edge cases and\n`false when` detail that make it unambiguous, and any direction on how to\ninvestigate or what a finding cites. False when a description also\ncarries instructions for fixing a finding (what to change, how to\nremediate, what to do instead), guidance on suppressing one (how to write\nan `llmlint: ignore` comment, when an exception or ignore is allowed),\nprovenance (where the rule came from, the incident behind it, who asked for\nit, when it was added), or rationale that leaves the verdict unchanged (why\nthe property matters, what it costs or protects). A clause that changes\nwhich files pass or fail decides the verdict, however it is worded.\n",
         "agent": null,
         "judges": null,
         "files": {

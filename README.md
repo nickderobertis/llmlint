@@ -443,9 +443,10 @@ directory with no cascade.
   other rule in that batch. State the invariant in the fewest words that keep it
   unambiguous; add length only when it buys clarity (concrete examples, tricky
   edge cases). config-lint checks this too.
-- **A `description` holds only what decides the verdict.** The property, plus
-  the examples, edge cases and `false when` detail it needs to be unambiguous —
-  nothing for whoever acts on a finding. Leave remediation (what to change),
+- **A `description` holds only what decides the verdict.** The property, the
+  examples, edge cases and `false when` detail it needs to be unambiguous, and
+  any direction to the judge on how to investigate — nothing for whoever acts on
+  a finding. Leave remediation (what to change),
   suppression (how or when to write an `llmlint: ignore`), provenance (where the
   rule came from) and rationale (why it matters) to YAML comments beside the
   rule and to the person or agent fixing the finding: the judge reads every
