@@ -443,6 +443,15 @@ directory with no cascade.
   other rule in that batch. State the invariant in the fewest words that keep it
   unambiguous; add length only when it buys clarity (concrete examples, tricky
   edge cases). config-lint checks this too.
+- **A `description` holds only what decides the verdict.** The property, plus
+  the examples, edge cases and `false when` detail it needs to be unambiguous —
+  nothing for whoever acts on a finding. Leave remediation (what to change),
+  suppression (how or when to write an `llmlint: ignore`), provenance (where the
+  rule came from) and rationale (why it matters) to YAML comments beside the
+  rule and to the person or agent fixing the finding: the judge reads every
+  description on every call, and none of that changes its answer. A clause that
+  changes which files pass or fail is part of the verdict, however it is worded.
+  config-lint checks this too.
 
 ### The prompt template
 
@@ -993,8 +1002,9 @@ themselves — that every rule's `description` yields a clear, unambiguous verdi
 its `name` is descriptive (non-placeholder) and matches what the description
 checks, a conditional rule uses `relevance` instead of bolting "…or not
 applicable" onto the description, a rule scoped to a file type or location
-uses `files` globs rather than `relevance`, and a `relevance` condition scopes the
-rule without deciding its verdict. It's the [Writing good rules](#writing-good-rules)
+uses `files` globs rather than `relevance`, a `relevance` condition scopes the
+rule without deciding its verdict, and a description holds only what decides
+that verdict — no fix or suppression instructions, provenance or rationale. It's the [Writing good rules](#writing-good-rules)
 guidance, enforced (and each rule is phrased to pass its own checks). Each finding
 cites the config file + the offending rule's line (`require_line_attribution`).
 There are two ways to use it:

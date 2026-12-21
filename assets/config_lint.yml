@@ -20,7 +20,7 @@
 # A minor bump (new rule, backward-compatible) still satisfies an existing `@1`
 # pin, so consumers pick it up with no pin change; bump the major only on an
 # incompatible change (see AGENTS.md).
-version: 1.4
+version: 1.5
 
 # Every check localizes its findings to the offending rule (require_line_attribution:
 # true) — a config-lint violation always points at a concrete file + line, which is
@@ -62,21 +62,22 @@ rules:
   - name: relevance_scopes_conditional_rules
     files: *config_files
     require_line_attribution: true
+    # Keeps the verdict a clean pass/fail.
     description: |
       A lint rule that only applies in some situations expresses that with a
       `relevance:` condition rather than an inline applicability clause in its
       `description` (for example "or not applicable", "if present", "when
-      relevant"), keeping the verdict a clean pass/fail.
+      relevant").
 
   - name: path_scoped_rules_use_files_not_relevance
     files: *config_files
     require_line_attribution: true
+    # A path scope is deterministic and spends no judge tokens.
     description: |
       A lint rule that applies only to a subset of files identifiable by path — a
       file type or extension (for example only `*.py`) or a location or directory
       (for example only files under `src/`) — declares that subset with `files`
-      globs rather than a `relevance:` condition, since a path scope is
-      deterministic and spends no judge tokens; `relevance` is reserved for
+      globs rather than a `relevance:` condition; `relevance` is reserved for
       conditions on a file's content or changes that a glob cannot express.
 
   - name: description_omits_already_excluded_situations
@@ -85,15 +86,16 @@ rules:
     # Complement to `relevance_scopes_conditional_rules`: that rule catches a
     # missing `relevance:` (an inline "or not applicable" that should be a
     # condition); this one catches the inverse — a description restating behavior
-    # for a case the rule's own scope already excludes.
+    # for a case the rule's own scope already excludes. The excluded case never
+    # reaches the judge, so the redundant clause only spends tokens and blurs the
+    # verdict.
     description: |
       A lint rule's `description` specifies behavior only for situations the rule
       actually evaluates, never stating a property, exception, or caveat for a case
       its own `relevance:` condition or `files` scope already excludes (for example
       a rule scoped by `files` to `*.py` adding "for Python files" or "non-Python
       files are exempt", or one whose `relevance` gates a condition that the
-      description then repeats) — the excluded case never reaches the judge, so the
-      redundant clause only spends tokens and blurs the verdict.
+      description then repeats).
 
   - name: relevance_scopes_without_deciding_the_verdict
     files: *config_files
@@ -114,13 +116,34 @@ rules:
   - name: description_and_relevance_are_concise
     files: *config_files
     require_line_attribution: true
+    # A judge call batches an agent's rules into one prompt, so tokens one rule
+    # wastes degrade the judge on the others.
     description: |
       Every rule's `description` and any `relevance` condition state their point in
       the fewest words that keep the verdict unambiguous — no filler, no restating
-      the inverse, no narrative beyond the check. A judge call batches an agent's
-      rules into one prompt, so tokens one rule wastes degrade the judge on the
-      others; extra length is warranted only when it adds clarity the shorter form
-      lacks, such as concrete examples or easily-confused edge cases.
+      the inverse, no narrative beyond the check; extra length is warranted only
+      when it adds clarity the shorter form lacks, such as concrete examples or
+      easily-confused edge cases.
+
+  - name: description_holds_only_what_decides_the_verdict
+    files: *config_files
+    require_line_attribution: true
+    # Complement to `description_and_relevance_are_concise`: that rule weighs how
+    # many words a description spends, this one what kind of content it carries.
+    # Fix and suppression instructions, provenance and motivation serve whoever
+    # acts on a finding, not the judge deciding it, yet every judge call reads
+    # each description in full; they belong in YAML comments like this one.
+    description: |
+      Every lint rule's `description` holds only what decides its true/false
+      verdict: the checked property plus the examples, edge cases and
+      `false when` detail that make it unambiguous. False when a description also
+      carries instructions for fixing a finding (what to change, how to
+      remediate, what to do instead), guidance on suppressing one (how to write
+      an `llmlint: ignore` comment, when an exception or ignore is allowed),
+      provenance (where the rule came from, the incident behind it, who asked for
+      it, when it was added), or rationale that leaves the verdict unchanged (why
+      the property matters, what it costs or protects). A clause that changes
+      which files pass or fail decides the verdict, however it is worded.
 
   - name: line_localizable_rules_require_attribution
     files: *config_files

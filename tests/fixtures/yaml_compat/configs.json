@@ -52,7 +52,7 @@
     ]
   },
   "assets/init.llmlint.yml": {
-    "version": "1",
+    "version": "1.1",
     "prompt_template": null,
     "files": {
       "include": [
@@ -88,12 +88,13 @@
         "agent": null,
         "judges": 1,
         "files": null,
-        "rationale": null
+        "rationale": null,
+        "require_line_attribution": true
       }
     ]
   },
   "assets/config_lint.yml": {
-    "version": "1.4",
+    "version": "1.5",
     "prompt_template": null,
     "files": {
       "include": [],
@@ -149,7 +150,7 @@
       },
       {
         "name": "relevance_scopes_conditional_rules",
-        "description": "A lint rule that only applies in some situations expresses that with a\n`relevance:` condition rather than an inline applicability clause in its\n`description` (for example \"or not applicable\", \"if present\", \"when\nrelevant\"), keeping the verdict a clean pass/fail.\n",
+        "description": "A lint rule that only applies in some situations expresses that with a\n`relevance:` condition rather than an inline applicability clause in its\n`description` (for example \"or not applicable\", \"if present\", \"when\nrelevant\").\n",
         "agent": null,
         "judges": null,
         "files": {
@@ -168,7 +169,7 @@
       },
       {
         "name": "path_scoped_rules_use_files_not_relevance",
-        "description": "A lint rule that applies only to a subset of files identifiable by path — a\nfile type or extension (for example only `*.py`) or a location or directory\n(for example only files under `src/`) — declares that subset with `files`\nglobs rather than a `relevance:` condition, since a path scope is\ndeterministic and spends no judge tokens; `relevance` is reserved for\nconditions on a file's content or changes that a glob cannot express.\n",
+        "description": "A lint rule that applies only to a subset of files identifiable by path — a\nfile type or extension (for example only `*.py`) or a location or directory\n(for example only files under `src/`) — declares that subset with `files`\nglobs rather than a `relevance:` condition; `relevance` is reserved for\nconditions on a file's content or changes that a glob cannot express.\n",
         "agent": null,
         "judges": null,
         "files": {
@@ -187,7 +188,7 @@
       },
       {
         "name": "description_omits_already_excluded_situations",
-        "description": "A lint rule's `description` specifies behavior only for situations the rule\nactually evaluates, never stating a property, exception, or caveat for a case\nits own `relevance:` condition or `files` scope already excludes (for example\na rule scoped by `files` to `*.py` adding \"for Python files\" or \"non-Python\nfiles are exempt\", or one whose `relevance` gates a condition that the\ndescription then repeats) — the excluded case never reaches the judge, so the\nredundant clause only spends tokens and blurs the verdict.\n",
+        "description": "A lint rule's `description` specifies behavior only for situations the rule\nactually evaluates, never stating a property, exception, or caveat for a case\nits own `relevance:` condition or `files` scope already excludes (for example\na rule scoped by `files` to `*.py` adding \"for Python files\" or \"non-Python\nfiles are exempt\", or one whose `relevance` gates a condition that the\ndescription then repeats).\n",
         "agent": null,
         "judges": null,
         "files": {
@@ -225,7 +226,26 @@
       },
       {
         "name": "description_and_relevance_are_concise",
-        "description": "Every rule's `description` and any `relevance` condition state their point in\nthe fewest words that keep the verdict unambiguous — no filler, no restating\nthe inverse, no narrative beyond the check. A judge call batches an agent's\nrules into one prompt, so tokens one rule wastes degrade the judge on the\nothers; extra length is warranted only when it adds clarity the shorter form\nlacks, such as concrete examples or easily-confused edge cases.\n",
+        "description": "Every rule's `description` and any `relevance` condition state their point in\nthe fewest words that keep the verdict unambiguous — no filler, no restating\nthe inverse, no narrative beyond the check; extra length is warranted only\nwhen it adds clarity the shorter form lacks, such as concrete examples or\neasily-confused edge cases.\n",
+        "agent": null,
+        "judges": null,
+        "files": {
+          "include": [
+            "**/llmlint.yml",
+            "**/llmlint.yaml",
+            "**/.llmlint.yml",
+            "**/.llmlint.yaml",
+            "**/*.llmlint.yml",
+            "**/*.llmlint.yaml"
+          ],
+          "exclude": []
+        },
+        "rationale": null,
+        "require_line_attribution": true
+      },
+      {
+        "name": "description_holds_only_what_decides_the_verdict",
+        "description": "Every lint rule's `description` holds only what decides its true/false\nverdict: the checked property plus the examples, edge cases and\n`false when` detail that make it unambiguous. False when a description also\ncarries instructions for fixing a finding (what to change, how to\nremediate, what to do instead), guidance on suppressing one (how to write\nan `llmlint: ignore` comment, when an exception or ignore is allowed),\nprovenance (where the rule came from, the incident behind it, who asked for\nit, when it was added), or rationale that leaves the verdict unchanged (why\nthe property matters, what it costs or protects). A clause that changes\nwhich files pass or fail decides the verdict, however it is worded.\n",
         "agent": null,
         "judges": null,
         "files": {

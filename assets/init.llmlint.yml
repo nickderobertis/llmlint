@@ -8,7 +8,7 @@
 # `version` is this config's published version. It matters when the config is
 # consumed elsewhere as a plugin: that consumer pins a desired version with an
 # `@` suffix on the URL (see `plugins` below).
-version: 1
+version: 1.1
 
 # Files linted when none are passed explicitly on the CLI. Omit this block (or
 # leave `include` empty) to lint every file in the tree from the current
@@ -63,6 +63,7 @@ rules:
       Every public function, struct, enum, and module has a doc comment
       explaining its purpose.
     judges: 1
+    require_line_attribution: true
 
   # `relevance` scopes a rule to the changes it applies to, so you don't have to
   # bolt "or not applicable" onto every description. It is `true` by default
