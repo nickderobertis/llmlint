@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.23](https://github.com/nickderobertis/llmlint/compare/v0.4.22...v0.4.23) - 2026-12-21
+
+### Fixed
+
+- keep a rule's inherited file include when it sets only an exclude ([#332](https://github.com/nickderobertis/llmlint/pull/332))
+
 ## [0.4.22](https://github.com/nickderobertis/llmlint/compare/v0.4.21...v0.4.22) - 2026-12-21
 
 ### Added
