@@ -676,13 +676,16 @@ fn the_mock_reports_the_real_answer_settings() {
 }
 
 /// A rationale that is only placeholder text, as #336 saw a judge return.
+#[cfg(unix)]
 const PLACEHOLDER: &str = "duplicate placeholder";
 
 /// A real judgment, the answer a re-asked judge gives.
+#[cfg(unix)]
 const JUDGMENT: &str = "src/lib.rs holds one comment and it is not a TODO.";
 
 /// The `claude-code` provider's stream-json answer: a passing verdict for
 /// `oh_rule` whose rationale is `rationale`.
+#[cfg(unix)]
 fn provider_answer(rationale: &str) -> String {
     serde_json::json!({
         "type": "result",
@@ -702,6 +705,7 @@ fn provider_answer(rationale: &str) -> String {
 /// What one `llmlint lint` through the released oneharness saw: its exit code
 /// and JSON report, how many provider attempts oneharness made, and what each
 /// attempt was sent.
+#[cfg(unix)]
 struct ProviderRun {
     code: Option<i32>,
     report: Value,
@@ -788,6 +792,7 @@ fn lint_through_the_provider(answers: &[String]) -> ProviderRun {
 
 /// The outcome the JSON report gives `oh_rule`, or `None` when it reports no
 /// verdict for it (an errored judge's rule is counted in `summary.errored`).
+#[cfg(unix)]
 fn rule_outcome(report: &Value) -> Option<&str> {
     report["rules"]
         .as_array()
@@ -798,6 +803,7 @@ fn rule_outcome(report: &Value) -> Option<&str> {
 }
 
 /// What attempt `n` (1-based) handed the provider on stdin.
+#[cfg(unix)]
 fn delivered(run: &ProviderRun, n: usize) -> &str {
     run.deliveries[n - 1]["stdin"]
         .as_str()
