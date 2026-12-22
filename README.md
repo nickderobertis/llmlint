@@ -244,6 +244,14 @@ files:
 # Require a short `rationale` for every verdict (default true). See Rationales below.
 rationales: true
 
+# A rationale matching this regular expression is placeholder text, not a
+# judgment: the judge is re-asked, and one that never gives a real rationale is
+# a judge error. Unset = the built-in default (only whitespace, or only
+# `placeholder`, `duplicate placeholder`, `todo`, `tbd`, `n/a` or `...`, any
+# case); a value replaces it; `""` turns the check off. See Placeholder
+# rationales below.
+rationale_placeholder_pattern: '^\s*([Tt][Oo][Dd][Oo]|[Ww][Ii][Pp]|see above)?\s*$'
+
 # Default base for `--diff` (when `--diff-base` isn't passed). Any git revision —
 # a branch, tag, commit, or `A..B`/`A...B` range. Set it to your default branch so
 # a CI quality gate reviews whatever the current branch changed; unset = `HEAD`.
@@ -322,6 +330,7 @@ unset.
 | `oneharness.bin` | `LLMLINT_ONEHARNESS_BIN` | `--oneharness-bin` | path |
 | `prompt_template` | `LLMLINT_PROMPT_TEMPLATE` | `--prompt-template` | path to a template file |
 | `rationales` | `LLMLINT_RATIONALES` | `--rationales` / `--no-rationales` | bool |
+| `rationale_placeholder_pattern` | `LLMLINT_RATIONALE_PLACEHOLDER_PATTERN` | — | regular expression; built-in default when unset, `""` (config only) turns it off (see [Placeholder rationales](#placeholder-rationales)) |
 | `diff_base` | `LLMLINT_DIFF_BASE` | `--diff-base` | any git revision/range |
 | `max_prompt_chars` | `LLMLINT_MAX_PROMPT_CHARS` | `--max-prompt-chars` | ≥ 1; default 1,000,000 (see [Batching](#batching)) |
 | `unknown_rule_ignores` | `LLMLINT_UNKNOWN_RULE_IGNORES` | `--unknown-rule-ignores` (`lint`) | `error` (default) or `warn` (see [Ignore directives](#ignore-directives)) |
@@ -543,6 +552,38 @@ default, and for **every evaluated rule** at `-v`. The default prompt template
 asks for rationales that are terse and pithy — the fewest tokens that still cite
 the evidence — so the token cost stays small. See
 [Cost vs performance](#cost-vs-performance-token-usage) to trade it for a cheaper run.
+
+#### Placeholder rationales
+
+A rationale that is only placeholder text — `duplicate placeholder`, `TODO`,
+`N/A` — is no judgment, so llmlint never counts it as a verdict. The schema
+oneharness validates each answer against refuses a rationale matching
+`rationale_placeholder_pattern`, and its description tells the judge a
+placeholder is refused. oneharness re-asks the judge with the rejection, up to
+`oneharness.schema_max_retries` times; a judge that keeps answering with a
+placeholder ends as a judge error ("failed schema validation", exit 2), never a
+pass.
+
+```yaml
+# Widen the default to your judges' own placeholders (anchor it yourself)…
+rationale_placeholder_pattern: '^\s*([Ww][Ii][Pp]|see above|placeholder)?\s*$'
+# …or turn the check off.
+rationale_placeholder_pattern: ""
+```
+
+- **What it is checked against**: the `rationale` of every rule that requests
+  one; a rule with rationales off, and a violation's `message`, are not checked.
+- **The pattern** is a JSON Schema `pattern`: an ECMA-262 regular expression
+  **searched, not anchored**, within the rationale — anchor it with `^`/`$`. An
+  invalid one stops `lint`, `validate` and `config` with exit 2 before any
+  judge is called.
+- **The default** (unset) refuses a rationale that is only whitespace, or only
+  `placeholder`, `duplicate placeholder`, `todo`, `tbd`, `n/a` or `...`, in any
+  letter case and with any surrounding whitespace. A sentence that merely uses
+  one of those words ("No TODO comments remain.") is a real rationale.
+- **`""` turns it off.** `LLMLINT_RATIONALE_PLACEHOLDER_PATTERN` replaces the
+  config's pattern, but an empty variable counts as unset, so turn the check off
+  in a config.
 
 For a **multi-judge** rule (`judges: N`), the report and `--format json` show
 **each judge's** result and rationale, not just one representative — so you can

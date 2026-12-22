@@ -14,7 +14,7 @@ use super::fingerprint::{digest, failure};
 use super::*;
 
 /// The first oneharness release reporting `answer_settings`.
-fn answering_release() -> String {
+pub(super) fn answering_release() -> String {
     format_version(ANSWER_SETTINGS_MIN_VERSION)
 }
 

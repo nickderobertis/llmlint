@@ -92,6 +92,9 @@ pub(crate) fn run_loaded(
     // turn won over its plugins). After this, downstream (planning, schema,
     // template) reads the single effective config.
     apply_cli_overrides(&mut config, &args)?;
+    // `validate` above saw the file layers only; an env-set placeholder pattern
+    // is refused here, still before any judge is called.
+    let placeholder = config.rationale_placeholder_refusal()?;
     // An env/CLI override of the session `files` filter must reach the per-rule
     // scopes captured at load, or a `files.include` override would change the
     // reported config but not what session-level rules target.
@@ -286,6 +289,7 @@ pub(crate) fn run_loaded(
         DEFAULT_BATCH_SIZE,
         resolved,
         &plan_ctx,
+        placeholder.as_ref(),
     );
     // Record the diff-narrowed files on the explanation so `--plan-only`, the `-v`
     // report, JSON, and history all show which files were excluded (and that the
@@ -1095,7 +1099,7 @@ fn execute(
             require_line_attribution: r.require_line_attribution,
         })
         .collect();
-    let schema = schema::build(&specs);
+    let schema = schema::build(&specs, run.rationale_placeholder.as_ref());
 
     // Per-rule scope (which files each rule covers) + the per-file applicability
     // shown to the judge — reused to validate the verdict and to phrase a rework.

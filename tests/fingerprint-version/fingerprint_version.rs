@@ -28,11 +28,11 @@ const OTHER_VERSION: &str = "999.0.0-fingerprint";
 
 /// The default `llmlint fingerprint` of [`write_project`]'s fixture from a build
 /// at [`OTHER_VERSION`], against the stand-in harness at its default version: the
-/// digest llmlint printed before `--judgment` was added, built from that commit
-/// (8f279fa) at this version. A deliberate change to the default material
+/// digest llmlint printed once the effective `rationale_placeholder_pattern`
+/// joined the material (#336). A deliberate change to the default material
 /// updates it here, and voids every cache keyed on the default digest.
 const DEFAULT_DIGEST_AT_OTHER_VERSION: &str =
-    "bf6461ba3bb66e85a8df315cd152aa14d1a869c91bf027ed4269c49b375d07dc";
+    "a5436ab3fac42e50385f24fb50b09b3a78e26cb2108f087ac912e47ac8f87a9b";
 
 /// The first oneharness release reporting the `answer_settings` that
 /// `fingerprint --judgment` reads; the stand-in reports it when asked to.

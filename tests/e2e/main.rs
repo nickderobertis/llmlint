@@ -23,6 +23,7 @@ use tempfile::TempDir;
 mod fingerprint;
 mod fingerprint_judgment;
 mod judge_reply;
+mod placeholder_rationale;
 mod prompt_size;
 mod reading_other_rules;
 mod rule_file_filters;

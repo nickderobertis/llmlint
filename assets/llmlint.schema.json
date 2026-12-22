@@ -50,6 +50,13 @@
         "null"
       ]
     },
+    "rationale_placeholder_pattern": {
+      "description": "The regular expression a judge's `rationale` is refused for matching:\na rationale that is only placeholder text is no judgment, so it is never\ncounted as a verdict. The structured-output schema refuses it, oneharness\nre-asks the judge with the rejection up to `oneharness.schema_max_retries`\ntimes, and a judge that keeps answering with a placeholder ends as a judge\nerror, never a pass. A JSON Schema `pattern`: an ECMA-262 regular\nexpression searched (not anchored) within the rationale, so anchor it\nwith `^`/`$` yourself. Unset uses the built-in default, which refuses a\nrationale that is only whitespace or only `placeholder`, `duplicate\nplaceholder`, `todo`, `tbd`, `n/a` or `...`, in any letter case; `\"\"`\nturns the check off. Only rules that request a rationale are checked. An\ninvalid regular expression is a config error (exit 2).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "diff_base": {
       "description": "Default base the `--diff` git backend compares target files against when\n`--diff-base` is not passed. Any git revision — a branch, tag, commit, or\n`A..B`/`A...B` range — e.g. `main` to make a quality gate review whatever\nthe current branch changed versus the default branch. A plain ref uses\nthree-dot / merge-base semantics (like a PR's \"Files changed\"), so a\nbranch behind its base doesn't see base-branch drift as its own changes;\nan `A..B` range is forwarded to git as-is. Unset keeps the built-in `HEAD`\n(working-tree) base; the `--diff-base` flag overrides it.",
       "type": [

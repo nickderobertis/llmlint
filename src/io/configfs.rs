@@ -720,6 +720,10 @@ fn fold_session_settings(session: &mut Config, unit: &Config) {
     }
     session.oneharness.merge_under(unit.oneharness.clone());
     session.rationales = session.rationales.or(unit.rationales);
+    session.rationale_placeholder_pattern = session
+        .rationale_placeholder_pattern
+        .take()
+        .or_else(|| unit.rationale_placeholder_pattern.clone());
     session.diff_base = session.diff_base.take().or_else(|| unit.diff_base.clone());
     session.max_prompt_chars = session.max_prompt_chars.or(unit.max_prompt_chars);
     session.unknown_rule_ignores = session.unknown_rule_ignores.or(unit.unknown_rule_ignores);

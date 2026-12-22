@@ -150,6 +150,9 @@ fn compute(args: crate::cli::LintArgs, digest_kind: Digest) -> Result<(String, V
     let pre_files = config.files.clone();
     env::apply_overrides(&mut config)?;
     lint::apply_cli_overrides(&mut config, &args)?;
+    // An env-set placeholder pattern is refused as `lint` refuses it: there is
+    // no judge to describe for a run `lint` would not start.
+    config.rationale_placeholder_refusal()?;
     if config.files != pre_files {
         ignores::retarget_session_scopes(&mut scopes, &cwd, &config.files);
     }
@@ -186,6 +189,7 @@ fn compute(args: crate::cli::LintArgs, digest_kind: Digest) -> Result<(String, V
     // versions below, and the oneharness config layers are the one ordered list
     // `lint` forwards — whether a layer came from the config, the env or a flag.
     config.rationales = Some(config.rationales_default());
+    config.rationale_placeholder_pattern = Some(config.rationale_placeholder_pattern().to_string());
     config.unknown_rule_ignores = Some(config.unknown_rule_ignores.unwrap_or_default());
     config.plugins.clear();
     config.oneharness.config.clear();

@@ -21,7 +21,10 @@
 //! domain entries and `answer_settings` the mock reproduces) run instead
 //! against the `oneharness-cli-report-version` pin,
 //! passed as `LLMLINT_REAL_ONEHARNESS_REPORT`: the release whose `config` report
-//! shape the hermetic double assumes.
+//! shape the hermetic double assumes. So do the placeholder-rationale journeys,
+//! which double only the provider process: that release's own deterministic
+//! responder stands in for `claude-code`, so the schema llmlint builds is
+//! validated, refused and re-asked by the released oneharness itself.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -670,6 +673,187 @@ fn the_mock_reports_the_real_answer_settings() {
             "{what}: the mock's `answer_settings`"
         );
     }
+}
+
+/// A rationale that is only placeholder text, as #336 saw a judge return.
+#[cfg(unix)]
+const PLACEHOLDER: &str = "duplicate placeholder";
+
+/// A real judgment, the answer a re-asked judge gives.
+#[cfg(unix)]
+const JUDGMENT: &str = "src/lib.rs holds one comment and it is not a TODO.";
+
+/// The `claude-code` provider's stream-json answer: a passing verdict for
+/// `oh_rule` whose rationale is `rationale`.
+#[cfg(unix)]
+fn provider_answer(rationale: &str) -> String {
+    serde_json::json!({
+        "type": "result",
+        "result": "judged",
+        "structured_output": {
+            "oh_rule": {
+                "name": "oh_rule",
+                "rationale": rationale,
+                "holds": true,
+                "violations": [],
+            }
+        }
+    })
+    .to_string()
+}
+
+/// What one `llmlint lint` through the released oneharness saw: its exit code
+/// and JSON report, how many provider attempts oneharness made, and what each
+/// attempt was sent.
+#[cfg(unix)]
+struct ProviderRun {
+    code: Option<i32>,
+    report: Value,
+    attempts: usize,
+    deliveries: Vec<Value>,
+}
+
+/// Run the real `llmlint lint` through the released oneharness at the report
+/// pin, with only the provider process doubled: a oneharness config, named by
+/// llmlint's `oneharness.config`, points `claude-code`'s `bin` at a stand-in
+/// that runs that same release as its deterministic responder. The responder
+/// answers attempt `n` with `answers[n - 1]` and records every delivery.
+#[cfg(unix)]
+fn lint_through_the_provider(answers: &[String]) -> ProviderRun {
+    use std::os::unix::fs::PermissionsExt;
+
+    let oneharness = report_oneharness();
+    let p = Project::new();
+    p.write("src/lib.rs", "// one comment\n");
+    // `ONEHARNESS_INTERNAL_MOCK_HARNESS` is set only here, in the provider's own
+    // environment: in the test's, it would replace the oneharness under test.
+    p.write(
+        "provider.sh",
+        &format!(
+            "#!/bin/sh\nONEHARNESS_INTERNAL_MOCK_HARNESS=claude-code exec '{}' \"$@\"\n",
+            oneharness.display()
+        ),
+    );
+    let provider = p.path().join("provider.sh");
+    fs::set_permissions(&provider, fs::Permissions::from_mode(0o755)).unwrap();
+    p.write(
+        "harness.toml",
+        &format!("[harness.claude-code]\nbin = \"{}\"\n", provider.display()),
+    );
+    p.write(
+        "llmlint.yml",
+        &format!(
+            "version: 1\nfiles:\n  include: [\"src/**\"]\noneharness:\n  config: [\"harness.toml\"]\n\
+             agents:\n  default:\n    harness: claude-code\nrules:\n  \
+             - {{ name: oh_rule, description: \"{RULE}\" }}\n"
+        ),
+    );
+    let attempts = p.path().join("attempts");
+    fs::write(&attempts, "0").unwrap();
+    let deliveries = p.path().join("deliveries.jsonl");
+
+    let mut cmd = Command::cargo_bin("llmlint").unwrap();
+    clear_steering_env(&mut cmd);
+    isolate_home(&mut cmd, &p);
+    cmd.current_dir(p.path())
+        .env("LLMLINT_HISTORY_DIR", p.path().join(".llmlint-history"))
+        .args(["--format", "json", "--oneharness-bin"])
+        .arg(&oneharness)
+        .env("MOCK_ATTEMPT_FILE", &attempts)
+        .env("MOCK_DELIVERY_FILE", &deliveries);
+    for (i, answer) in answers.iter().enumerate() {
+        cmd.env(format!("MOCK_STDOUT_{}", i + 1), answer);
+    }
+    let out = cmd.output().unwrap();
+    let report = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "llmlint printed no JSON report ({e})\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    let attempts = fs::read_to_string(&attempts)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let deliveries = fs::read_to_string(&deliveries)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("a delivery record is JSON"))
+        .collect();
+    ProviderRun {
+        code: out.status.code(),
+        report,
+        attempts,
+        deliveries,
+    }
+}
+
+/// The outcome the JSON report gives `oh_rule`, or `None` when it reports no
+/// verdict for it (an errored judge's rule is counted in `summary.errored`).
+#[cfg(unix)]
+fn rule_outcome(report: &Value) -> Option<&str> {
+    report["rules"]
+        .as_array()
+        .expect("rules is a list")
+        .iter()
+        .find(|r| r["name"] == "oh_rule")
+        .and_then(|r| r["outcome"].as_str())
+}
+
+/// What attempt `n` (1-based) handed the provider on stdin.
+#[cfg(unix)]
+fn delivered(run: &ProviderRun, n: usize) -> &str {
+    run.deliveries[n - 1]["stdin"]
+        .as_str()
+        .unwrap_or_else(|| panic!("delivery {n} has no stdin: {:#}", run.deliveries[n - 1]))
+}
+
+/// A placeholder rationale is refused by the schema llmlint hands the released
+/// oneharness: the judge is re-asked with the rejection, and the real judgment
+/// it gives the second time is what passes.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs the released oneharness; run via `just test-oneharness`"]
+fn a_placeholder_rationale_is_refused_and_the_re_asked_judgment_passes() {
+    let run = lint_through_the_provider(&[provider_answer(PLACEHOLDER), provider_answer(JUDGMENT)]);
+    assert_eq!(run.code, Some(0), "{:#}", run.report);
+    assert_eq!(rule_outcome(&run.report), Some("pass"), "{:#}", run.report);
+    assert_eq!(run.attempts, 2, "the judge was asked twice");
+    assert_eq!(run.deliveries.len(), 2);
+    let first = delivered(&run, 1);
+    assert!(!first.contains("did not conform"), "{first}");
+    // The re-ask carries the rejection: the refused placeholder, and the
+    // restated schema whose rationale description says why.
+    let second = delivered(&run, 2);
+    assert!(second.contains("did not conform"), "{second}");
+    assert!(
+        second.contains(&format!("is not allowed for \"{PLACEHOLDER}\"")),
+        "{second}"
+    );
+    assert!(
+        second.contains("is refused: state the judgment itself"),
+        "{second}"
+    );
+}
+
+/// A judge that answers with a placeholder on every attempt ends as a judge
+/// error once oneharness's re-asks run out — never a pass.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs the released oneharness; run via `just test-oneharness`"]
+fn a_judge_that_keeps_answering_a_placeholder_is_an_error_not_a_pass() {
+    // oneharness's default `schema_max_retries` is 2: three attempts in all.
+    let answers = vec![provider_answer(PLACEHOLDER); 3];
+    let run = lint_through_the_provider(&answers);
+    assert_eq!(run.code, Some(2), "{:#}", run.report);
+    assert_eq!(run.attempts, 3, "every re-ask was spent");
+    assert_eq!(rule_outcome(&run.report), None, "{:#}", run.report);
+    assert_eq!(run.report["summary"]["errored"], 1, "{:#}", run.report);
+    assert_eq!(run.report["summary"]["passed"], 0, "{:#}", run.report);
+    let errors = run.report["errors"].to_string();
+    assert!(errors.contains("failed schema validation"), "{errors}");
 }
 
 /// `install-oneharness.sh` turns the pin into a directory it deletes and

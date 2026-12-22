@@ -46,6 +46,7 @@ serde-saphyr.workspace = true
 minijinja.workspace = true
 ignore.workspace = true
 globset.workspace = true
+fancy-regex.workspace = true
 thiserror.workspace = true
 wait-timeout.workspace = true
 tempfile.workspace = true
@@ -135,6 +136,11 @@ serde-saphyr = "3"
 minijinja = "~2.21"
 ignore = "0.4"
 globset = "0.4"
+# Compiles `rationale_placeholder_pattern` to refuse an invalid one before any
+# judge runs. The same engine (and version line) oneharness's `jsonschema`
+# validator compiles a schema `pattern` with, so a value llmlint accepts is one
+# the validator accepts; already in the tree through llmlint-test.
+fancy-regex = "0.19"
 thiserror = "2"
 wait-timeout = "0.2"
 tempfile = "3"
