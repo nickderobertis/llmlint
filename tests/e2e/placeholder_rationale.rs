@@ -42,7 +42,6 @@ fn lint_schema(p: &Project, env: &[(&str, &str)]) -> Value {
     serde_json::from_str(&fs::read_to_string(&dump).unwrap()).unwrap()
 }
 
-/// The `rationale` property of `rule` in `schema`.
 fn rationale<'a>(schema: &'a Value, rule: &str) -> &'a Value {
     &schema["properties"][rule]["properties"]["rationale"]
 }
@@ -313,6 +312,15 @@ fn an_invalid_pattern_stops_lint_validate_and_config_before_any_judge() {
         .stderr(predicate::str::contains("rationale_placeholder_pattern"))
         .stderr(predicate::str::contains("[unclosed"));
     assert_eq!(harness_spawns(&spawns), 0, "the judge harness was spawned");
+    // `fingerprint` describes no judge `lint` would refuse to start.
+    ok.bare()
+        .arg("fingerprint")
+        .arg("--oneharness-bin")
+        .arg(mock_path())
+        .env("LLMLINT_RATIONALE_PLACEHOLDER_PATTERN", "[unclosed")
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("rationale_placeholder_pattern"));
 }
 
 #[test]

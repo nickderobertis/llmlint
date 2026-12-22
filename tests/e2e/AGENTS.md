@@ -439,7 +439,8 @@ resolves the oneharness the test put on PATH.
   leaving the rationale as before, and a rationale-free rule (per-rule or
   `--no-rationales`) carrying no refusal. An invalid regular expression stops
   `lint`, `validate` and `config` with exit 2 naming the setting and value, and
-  `lint` spawns no harness, from the file or the env. `fingerprint` (and
+  `lint` spawns no harness, from the file or the env (and `fingerprint` refuses
+  an env-set one too). `fingerprint` (and
   `--judgment`) is one digest unset and spelled at the default, another for a
   different pattern or `""`. The re-ask and the exhausted-retries error are
   oneharness's, driven by the real-oneharness tier.

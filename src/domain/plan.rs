@@ -26,7 +26,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::domain::config::Config;
+use crate::domain::config::{Config, PlaceholderPattern};
 use crate::domain::cost;
 use crate::domain::ignore::Suppressions;
 use crate::domain::template::{LinesPart, PartOf, RuleSpec};
@@ -112,7 +112,7 @@ pub struct JudgeRun {
     pub schema_max_retries: Option<u32>,
     /// The effective `rationale_placeholder_pattern` the schema refuses a
     /// requested rationale for matching, or `None` when the check is off.
-    pub rationale_placeholder: Option<String>,
+    pub rationale_placeholder: Option<PlaceholderPattern>,
     pub judge_index: u32,
     /// The 1-based batch this run judges within its agent and judge index — the
     /// [`BatchPlan::id`] it is explained under. A batch split to fit
@@ -200,13 +200,17 @@ struct Eligible<'a> {
 /// judge is never sent (and the prompt never pays for) a file whose every verdict
 /// for that rule would be discarded post-vote. A rule left with no effective file
 /// is reported as [`SkipReason::AllFilesIgnored`]; one that never matched a file
-/// is [`SkipReason::NoFiles`].
+/// is [`SkipReason::NoFiles`]. `placeholder` is the config's validated
+/// `rationale_placeholder_pattern` ([`Config::rationale_placeholder_refusal`]),
+/// carried on every run for its schema: the caller validates it, refusing an
+/// invalid one before anything is planned.
 pub fn build(
     config: &Config,
     master_template: &str,
     default_batch_size: usize,
     resolved: Vec<ResolvedRule>,
     ctx: &PlanContext,
+    placeholder: Option<&PlaceholderPattern>,
 ) -> Plan {
     let mut plan = Plan::default();
 
@@ -328,9 +332,7 @@ pub fn build(
                     harness: harness.clone(),
                     model: agent.model.clone(),
                     schema_max_retries: config.oneharness.schema_max_retries,
-                    rationale_placeholder: config
-                        .rationale_placeholder_refusal()
-                        .map(str::to_string),
+                    rationale_placeholder: placeholder.cloned(),
                     judge_index: j,
                     batch_id: bi + 1,
                     template: template.clone(),
@@ -848,7 +850,15 @@ mod tests {
     /// effective) — the common case for the batching/expansion tests.
     fn bp(cfg: &Config, tmpl: &str, bs: usize, rules: Vec<ResolvedRule>) -> Plan {
         let empty = BTreeMap::new();
-        build(cfg, tmpl, bs, rules, &PlanContext::new(&empty))
+        let placeholder = cfg.rationale_placeholder_refusal().unwrap();
+        build(
+            cfg,
+            tmpl,
+            bs,
+            rules,
+            &PlanContext::new(&empty),
+            placeholder.as_ref(),
+        )
     }
 
     /// Build a plan whose context marks the given `(file, rule)` pairs as
@@ -869,7 +879,7 @@ mod tests {
             let text = format!("// llmlint: ignore-file[{list}] test fixture\n");
             per_file.insert(file.to_string(), suppressions(&text, &rules));
         }
-        build(cfg, "T", 20, rules, &PlanContext::new(&per_file))
+        build(cfg, "T", 20, rules, &PlanContext::new(&per_file), None)
     }
 
     fn rr(name: &str, judges: u32, agent: &str, files: &[&str]) -> ResolvedRule {
@@ -1058,7 +1068,10 @@ mod tests {
         let rules = || vec![rr("a", 1, "default", &["f.rs"])];
         let unset = bp(&Config::default(), "T", 20, rules());
         assert_eq!(
-            unset.runs[0].rationale_placeholder.as_deref(),
+            unset.runs[0]
+                .rationale_placeholder
+                .as_ref()
+                .map(PlaceholderPattern::as_str),
             Some(crate::domain::config::DEFAULT_RATIONALE_PLACEHOLDER_PATTERN)
         );
         let custom = Config {
@@ -1066,7 +1079,13 @@ mod tests {
             ..Config::default()
         };
         let custom = bp(&custom, "T", 20, rules());
-        assert_eq!(custom.runs[0].rationale_placeholder.as_deref(), Some("^x$"));
+        assert_eq!(
+            custom.runs[0]
+                .rationale_placeholder
+                .as_ref()
+                .map(PlaceholderPattern::as_str),
+            Some("^x$")
+        );
         let off = Config {
             rationale_placeholder_pattern: Some(String::new()),
             ..Config::default()

@@ -20,6 +20,8 @@
 
 use serde_json::{json, Map, Value};
 
+use crate::domain::config::PlaceholderPattern;
+
 /// One rule's slot in the structured-output schema: its name, whether the judge
 /// must supply a `rationale` for it, and whether the judge must first decide the
 /// rule's `relevance` to the change.
@@ -39,7 +41,7 @@ pub struct SchemaRule<'a> {
 /// Build the structured-output schema for a batch of rules. `placeholder` is the
 /// effective `rationale_placeholder_pattern` a requested rationale must not
 /// match, or `None` when the check is off.
-pub fn build(rules: &[SchemaRule], placeholder: Option<&str>) -> Value {
+pub fn build(rules: &[SchemaRule], placeholder: Option<&PlaceholderPattern>) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::with_capacity(rules.len());
     for rule in rules {
@@ -59,7 +61,7 @@ pub fn build(rules: &[SchemaRule], placeholder: Option<&str>) -> Value {
 /// restates the schema beside the validation error.
 const PLACEHOLDER_REFUSED: &str = " A placeholder in place of the judgment (such as `placeholder`, `duplicate placeholder`, `TODO`, `TBD`, `N/A`, `...` or blank) is refused: state the judgment itself.";
 
-fn rule_schema(rule: &SchemaRule, placeholder: Option<&str>) -> Value {
+fn rule_schema(rule: &SchemaRule, placeholder: Option<&PlaceholderPattern>) -> Value {
     // Insertion order is the emission order we want: name -> [rationale] ->
     // [relevant] -> holds -> violations. `required` lists the same fields in the
     // same order.
@@ -89,7 +91,7 @@ fn rule_schema(rule: &SchemaRule, placeholder: Option<&str>) -> Value {
             Some(pattern) => json!({
                 "type": "string",
                 "minLength": 1,
-                "not": { "pattern": pattern },
+                "not": { "pattern": pattern.as_str() },
                 "description": format!("{description}{PLACEHOLDER_REFUSED}"),
             }),
             None => json!({ "type": "string", "minLength": 1, "description": description }),
@@ -188,6 +190,10 @@ mod tests {
             relevance: false,
             require_line_attribution: true,
         }
+    }
+
+    fn refusing(pattern: &str) -> PlaceholderPattern {
+        PlaceholderPattern::parse(pattern).unwrap().unwrap()
     }
 
     /// The order of keys in a `properties` object, as they will serialize (relies
@@ -318,14 +324,18 @@ mod tests {
 
     #[test]
     fn a_placeholder_pattern_refuses_matching_rationales_and_says_so() {
-        let pattern = crate::domain::config::DEFAULT_RATIONALE_PLACEHOLDER_PATTERN;
+        let pattern = &refusing(crate::domain::config::DEFAULT_RATIONALE_PLACEHOLDER_PATTERN);
         let s = build(
             &[with("plain", true), with_relevance("gated", true)],
             Some(pattern),
         );
         for name in ["plain", "gated"] {
             let rationale = &s["properties"][name]["properties"]["rationale"];
-            assert_eq!(rationale["not"], json!({ "pattern": pattern }), "{name}");
+            assert_eq!(
+                rationale["not"],
+                json!({ "pattern": pattern.as_str() }),
+                "{name}"
+            );
             // The existing constraints stay beside the refusal.
             assert_eq!(rationale["type"], "string");
             assert_eq!(rationale["minLength"], 1);
@@ -342,7 +352,7 @@ mod tests {
 
     #[test]
     fn a_configured_pattern_is_carried_verbatim() {
-        let s = build(&[with("only", true)], Some("^(?i)nope$"));
+        let s = build(&[with("only", true)], Some(&refusing("^(?i)nope$")));
         assert_eq!(
             s["properties"]["only"]["properties"]["rationale"]["not"]["pattern"],
             "^(?i)nope$"
@@ -364,7 +374,7 @@ mod tests {
 
     #[test]
     fn a_rationale_free_rule_ignores_the_pattern() {
-        let pattern = crate::domain::config::DEFAULT_RATIONALE_PLACEHOLDER_PATTERN;
+        let pattern = &refusing(crate::domain::config::DEFAULT_RATIONALE_PLACEHOLDER_PATTERN);
         for rule in [
             with("off", false),
             with_relevance("off", false),

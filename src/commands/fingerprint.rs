@@ -150,6 +150,9 @@ fn compute(args: crate::cli::LintArgs, digest_kind: Digest) -> Result<(String, V
     let pre_files = config.files.clone();
     env::apply_overrides(&mut config)?;
     lint::apply_cli_overrides(&mut config, &args)?;
+    // An env-set placeholder pattern is refused as `lint` refuses it: there is
+    // no judge to describe for a run `lint` would not start.
+    config.rationale_placeholder_refusal()?;
     if config.files != pre_files {
         ignores::retarget_session_scopes(&mut scopes, &cwd, &config.files);
     }

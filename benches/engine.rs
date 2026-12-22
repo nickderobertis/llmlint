@@ -16,7 +16,7 @@ use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
 
-use llmlint::domain::config::{Config, DEFAULT_RATIONALE_PLACEHOLDER_PATTERN};
+use llmlint::domain::config::{Config, PlaceholderPattern};
 use llmlint::domain::{plan, report, schema, template, vote};
 use llmlint::io::configfs;
 
@@ -53,11 +53,21 @@ fn bench_plan_build(c: &mut Criterion) {
     let resolved = support::example_resolved();
     let empty = std::collections::BTreeMap::new();
     let ctx = plan::PlanContext::new(&empty);
+    let placeholder = default_placeholder();
     c.bench_function("plan_build/examples", |b| {
         // `plan::build` consumes the `Vec`, so clone outside the timer.
         b.iter_batched(
             || resolved.clone(),
-            |r| plan::build(black_box(&cfg), black_box(tmpl), 20, r, &ctx),
+            |r| {
+                plan::build(
+                    black_box(&cfg),
+                    black_box(tmpl),
+                    20,
+                    r,
+                    &ctx,
+                    placeholder.as_ref(),
+                )
+            },
             BatchSize::SmallInput,
         );
     });
@@ -70,13 +80,14 @@ fn bench_plan_build_scaling(c: &mut Criterion) {
     let tmpl = support::example_template();
     let empty = std::collections::BTreeMap::new();
     let ctx = plan::PlanContext::new(&empty);
+    let placeholder = default_placeholder();
     let mut group = c.benchmark_group("plan_build/scaling");
     for n in [10usize, 100, 1000] {
         let resolved = support::synthetic_resolved(n, 1);
         group.bench_with_input(BenchmarkId::new("rules", n), &resolved, |b, resolved| {
             b.iter_batched(
                 || resolved.clone(),
-                |r| plan::build(&cfg, tmpl, 20, r, &ctx),
+                |r| plan::build(&cfg, tmpl, 20, r, &ctx, placeholder.as_ref()),
                 BatchSize::SmallInput,
             );
         });
@@ -86,7 +97,7 @@ fn bench_plan_build_scaling(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("judges", j), &resolved, |b, resolved| {
             b.iter_batched(
                 || resolved.clone(),
-                |r| plan::build(&cfg, tmpl, 20, r, &ctx),
+                |r| plan::build(&cfg, tmpl, 20, r, &ctx, placeholder.as_ref()),
                 BatchSize::SmallInput,
             );
         });
@@ -128,19 +139,23 @@ fn bench_template_render_scaling(c: &mut Criterion) {
     group.finish();
 }
 
+/// The built-in `rationale_placeholder_pattern`, as `lint` hands it to the
+/// planner and the schema.
+fn default_placeholder() -> Option<PlaceholderPattern> {
+    Config::default()
+        .rationale_placeholder_refusal()
+        .expect("the built-in placeholder pattern compiles")
+}
+
 /// How the output-schema generation scales with the number of rule names.
 fn bench_schema_build(c: &mut Criterion) {
     let mut group = c.benchmark_group("schema_build");
+    let placeholder = default_placeholder();
     for n in [10usize, 100, 1000] {
         let names = support::synthetic_rule_names(n);
         let rules = support::synthetic_schema_rules(&names);
         group.bench_with_input(BenchmarkId::from_parameter(n), &rules, |b, rules| {
-            b.iter(|| {
-                schema::build(
-                    black_box(rules),
-                    Some(DEFAULT_RATIONALE_PLACEHOLDER_PATTERN),
-                )
-            });
+            b.iter(|| schema::build(black_box(rules), placeholder.as_ref()));
         });
     }
     group.finish();

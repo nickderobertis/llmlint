@@ -438,9 +438,12 @@ impl Config {
     }
 
     /// The placeholder pattern the judge schema refuses, or `None` when the
-    /// check is off (`""`).
-    pub fn rationale_placeholder_refusal(&self) -> Option<&str> {
-        Some(self.rationale_placeholder_pattern()).filter(|p| !p.is_empty())
+    /// check is off (`""`); an invalid regular expression is a config error
+    /// naming the setting and the value. [`validate`] runs it over the files;
+    /// `lint` and `fingerprint` run it again once the env and CLI layers are
+    /// folded in, so an env-set value is refused before any judge is called.
+    pub fn rationale_placeholder_refusal(&self) -> Result<Option<PlaceholderPattern>> {
+        PlaceholderPattern::parse(self.rationale_placeholder_pattern())
     }
 
     /// The prompt-size bound after merging: the config's `max_prompt_chars`, or
@@ -514,6 +517,34 @@ pub const DEFAULT_RATIONALE_PLACEHOLDER_PATTERN: &str = concat!(
     r"|\.\.\.",
     r")?\s*$",
 );
+
+/// A `rationale_placeholder_pattern` that is non-empty and compiles as a
+/// regular expression: the only value a judge schema's `not: {pattern}` is
+/// built from, so a plan can never carry a refusal oneharness cannot compile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceholderPattern(String);
+
+impl PlaceholderPattern {
+    /// `Ok(None)` for `""` (the check is off). Compiled with the engine
+    /// oneharness's `jsonschema` validator compiles a schema `pattern` with.
+    pub fn parse(pattern: &str) -> Result<Option<Self>> {
+        if pattern.is_empty() {
+            return Ok(None);
+        }
+        fancy_regex::Regex::new(pattern)
+            .map(|_| Some(PlaceholderPattern(pattern.to_string())))
+            .map_err(|e| {
+                Error::InvalidConfig(format!(
+                    "rationale_placeholder_pattern {pattern:?} is not a valid regular expression \
+                     ({e}); fix it, or set it to \"\" to turn the placeholder check off"
+                ))
+            })
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Top-level setting keys that carry provenance, mirroring the config/JSON
 /// shape (the `oneharness.*` block is flattened). The single source of truth for
@@ -1049,7 +1080,7 @@ pub fn validate(config: &Config) -> Result<()> {
         );
     }
 
-    if let Err(problem) = check_rationale_placeholder_pattern(config) {
+    if let Err(Error::InvalidConfig(problem)) = config.rationale_placeholder_refusal() {
         problems.push(problem);
     }
 
@@ -1058,26 +1089,6 @@ pub fn validate(config: &Config) -> Result<()> {
     } else {
         Err(Error::InvalidConfig(problems.join("; ")))
     }
-}
-
-/// Refuse a `rationale_placeholder_pattern` that is not a regular expression,
-/// naming the setting and the value. [`validate`] runs it; `lint` runs it again
-/// once the env and CLI layers are folded in, so an env-set value is checked
-/// before any judge is called too.
-pub fn check_rationale_placeholder(config: &Config) -> Result<()> {
-    check_rationale_placeholder_pattern(config).map_err(Error::InvalidConfig)
-}
-
-fn check_rationale_placeholder_pattern(config: &Config) -> std::result::Result<(), String> {
-    let Some(pattern) = config.rationale_placeholder_refusal() else {
-        return Ok(());
-    };
-    fancy_regex::Regex::new(pattern).map(drop).map_err(|e| {
-        format!(
-            "rationale_placeholder_pattern {pattern:?} is not a valid regular expression ({e}); \
-             fix it, or set it to \"\" to turn the placeholder check off"
-        )
-    })
 }
 
 #[cfg(test)]
@@ -1897,7 +1908,6 @@ mod tests {
             for variant in [
                 sentinel.to_string(),
                 sentinel.to_uppercase(),
-                // Mixed case: every other letter upper.
                 sentinel
                     .chars()
                     .enumerate()
@@ -1963,14 +1973,18 @@ mod tests {
             DEFAULT_RATIONALE_PLACEHOLDER_PATTERN
         );
         assert_eq!(
-            unset.rationale_placeholder_refusal(),
-            Some(DEFAULT_RATIONALE_PLACEHOLDER_PATTERN)
+            unset
+                .rationale_placeholder_refusal()
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            DEFAULT_RATIONALE_PLACEHOLDER_PATTERN
         );
         let off = Config {
             rationale_placeholder_pattern: Some(String::new()),
             ..Config::default()
         };
-        assert_eq!(off.rationale_placeholder_refusal(), None);
+        assert_eq!(off.rationale_placeholder_refusal().unwrap(), None);
         assert!(validate(&off).is_ok());
     }
 
@@ -1982,7 +1996,7 @@ mod tests {
         };
         for err in [
             validate(&bad).unwrap_err(),
-            check_rationale_placeholder(&bad).unwrap_err(),
+            bad.rationale_placeholder_refusal().unwrap_err(),
         ] {
             assert_eq!(err.exit_code(), 2);
             let msg = err.to_string();

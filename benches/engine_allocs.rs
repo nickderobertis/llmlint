@@ -16,7 +16,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use llmlint::domain::config::{Config, DEFAULT_RATIONALE_PLACEHOLDER_PATTERN};
+use llmlint::domain::config::Config;
 use llmlint::domain::{plan, report, schema, template, vote};
 use llmlint::io::configfs;
 
@@ -101,6 +101,7 @@ fn main() {
 
     let empty = std::collections::BTreeMap::new();
     let plan_ctx = plan::PlanContext::new(&empty);
+    let placeholder = Config::default().rationale_placeholder_refusal().unwrap();
     let (calls, bytes) = measure(|| {
         plan::build(
             &cfg,
@@ -108,6 +109,7 @@ fn main() {
             20,
             support::synthetic_resolved(100, 3),
             &plan_ctx,
+            placeholder.as_ref(),
         )
     });
     println!("| plan_build | 100 rules × 3 judges | {calls} | {bytes} |");
@@ -118,8 +120,7 @@ fn main() {
 
     let names = support::synthetic_rule_names(100);
     let schema_rules = support::synthetic_schema_rules(&names);
-    let (calls, bytes) =
-        measure(|| schema::build(&schema_rules, Some(DEFAULT_RATIONALE_PLACEHOLDER_PATTERN)));
+    let (calls, bytes) = measure(|| schema::build(&schema_rules, placeholder.as_ref()));
     println!("| schema_build | 100 rules | {calls} | {bytes} |");
 
     let verdicts = support::judge_verdicts(9, true);
