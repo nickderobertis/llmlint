@@ -11,7 +11,7 @@ use indicatif::ProgressDrawTarget;
 use crate::cli::{ColorChoice, LintArgs, OutputFormat};
 use crate::commands::ignores;
 use crate::commands::progress::{LiveStatus, ProgressView};
-use crate::domain::config::{validate, Config, RelevanceMode, Rule};
+use crate::domain::config::{check_rationale_placeholder, validate, Config, RelevanceMode, Rule};
 use crate::domain::ignore::Suppressions;
 use crate::domain::labels::{self, Labels};
 use crate::domain::plan::{self, JudgeRun, PlanContext, SkipReason};
@@ -92,6 +92,9 @@ pub(crate) fn run_loaded(
     // turn won over its plugins). After this, downstream (planning, schema,
     // template) reads the single effective config.
     apply_cli_overrides(&mut config, &args)?;
+    // `validate` above saw the file layers only; an env-set placeholder pattern
+    // is refused here, still before any judge is called.
+    check_rationale_placeholder(&config)?;
     // An env/CLI override of the session `files` filter must reach the per-rule
     // scopes captured at load, or a `files.include` override would change the
     // reported config but not what session-level rules target.
@@ -1095,7 +1098,7 @@ fn execute(
             require_line_attribution: r.require_line_attribution,
         })
         .collect();
-    let schema = schema::build(&specs);
+    let schema = schema::build(&specs, run.rationale_placeholder.as_deref());
 
     // Per-rule scope (which files each rule covers) + the per-file applicability
     // shown to the judge — reused to validate the verdict and to phrase a rework.

@@ -110,6 +110,9 @@ pub struct JudgeRun {
     pub harness: Option<String>,
     pub model: Option<String>,
     pub schema_max_retries: Option<u32>,
+    /// The effective `rationale_placeholder_pattern` the schema refuses a
+    /// requested rationale for matching, or `None` when the check is off.
+    pub rationale_placeholder: Option<String>,
     pub judge_index: u32,
     /// The 1-based batch this run judges within its agent and judge index — the
     /// [`BatchPlan::id`] it is explained under. A batch split to fit
@@ -325,6 +328,9 @@ pub fn build(
                     harness: harness.clone(),
                     model: agent.model.clone(),
                     schema_max_retries: config.oneharness.schema_max_retries,
+                    rationale_placeholder: config
+                        .rationale_placeholder_refusal()
+                        .map(str::to_string),
                     judge_index: j,
                     batch_id: bi + 1,
                     template: template.clone(),
@@ -1045,6 +1051,30 @@ mod tests {
         };
         assert!(find("strict"));
         assert!(!find("lax"));
+    }
+
+    #[test]
+    fn the_effective_placeholder_pattern_rides_on_every_run() {
+        let rules = || vec![rr("a", 1, "default", &["f.rs"])];
+        let unset = bp(&Config::default(), "T", 20, rules());
+        assert_eq!(
+            unset.runs[0].rationale_placeholder.as_deref(),
+            Some(crate::domain::config::DEFAULT_RATIONALE_PLACEHOLDER_PATTERN)
+        );
+        let custom = Config {
+            rationale_placeholder_pattern: Some("^x$".into()),
+            ..Config::default()
+        };
+        let custom = bp(&custom, "T", 20, rules());
+        assert_eq!(custom.runs[0].rationale_placeholder.as_deref(), Some("^x$"));
+        let off = Config {
+            rationale_placeholder_pattern: Some(String::new()),
+            ..Config::default()
+        };
+        assert_eq!(
+            bp(&off, "T", 20, rules()).runs[0].rationale_placeholder,
+            None
+        );
     }
 
     #[test]

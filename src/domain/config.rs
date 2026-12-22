@@ -321,6 +321,20 @@ pub struct Config {
     /// `--rationales`/`--no-rationales` CLI flags override the config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rationales: Option<bool>,
+    /// The regular expression a judge's `rationale` is refused for matching:
+    /// a rationale that is only placeholder text is no judgment, so it is never
+    /// counted as a verdict. The structured-output schema refuses it, oneharness
+    /// re-asks the judge with the rejection up to `oneharness.schema_max_retries`
+    /// times, and a judge that keeps answering with a placeholder ends as a judge
+    /// error, never a pass. A JSON Schema `pattern`: an ECMA-262 regular
+    /// expression searched (not anchored) within the rationale, so anchor it
+    /// with `^`/`$` yourself. Unset uses the built-in default, which refuses a
+    /// rationale that is only whitespace or only `placeholder`, `duplicate
+    /// placeholder`, `todo`, `tbd`, `n/a` or `...`, in any letter case; `""`
+    /// turns the check off. Only rules that request a rationale are checked. An
+    /// invalid regular expression is a config error (exit 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale_placeholder_pattern: Option<String>,
     /// Default base the `--diff` git backend compares target files against when
     /// `--diff-base` is not passed. Any git revision — a branch, tag, commit, or
     /// `A..B`/`A...B` range — e.g. `main` to make a quality gate review whatever
@@ -389,6 +403,10 @@ impl Config {
         }
         self.oneharness.merge_under(other.oneharness);
         self.rationales = self.rationales.or(other.rationales);
+        self.rationale_placeholder_pattern = self
+            .rationale_placeholder_pattern
+            .take()
+            .or(other.rationale_placeholder_pattern);
         self.diff_base = self.diff_base.take().or(other.diff_base);
         self.max_prompt_chars = self.max_prompt_chars.or(other.max_prompt_chars);
         self.unknown_rule_ignores = self.unknown_rule_ignores.or(other.unknown_rule_ignores);
@@ -408,6 +426,21 @@ impl Config {
     /// `rationales` value, or `true` when unset.
     pub fn rationales_default(&self) -> bool {
         self.rationales.unwrap_or(true)
+    }
+
+    /// The placeholder pattern after merging, its default made explicit: the
+    /// config's `rationale_placeholder_pattern`, or
+    /// [`DEFAULT_RATIONALE_PLACEHOLDER_PATTERN`] when unset. `""` means off.
+    pub fn rationale_placeholder_pattern(&self) -> &str {
+        self.rationale_placeholder_pattern
+            .as_deref()
+            .unwrap_or(DEFAULT_RATIONALE_PLACEHOLDER_PATTERN)
+    }
+
+    /// The placeholder pattern the judge schema refuses, or `None` when the
+    /// check is off (`""`).
+    pub fn rationale_placeholder_refusal(&self) -> Option<&str> {
+        Some(self.rationale_placeholder_pattern()).filter(|p| !p.is_empty())
     }
 
     /// The prompt-size bound after merging: the config's `max_prompt_chars`, or
@@ -463,6 +496,25 @@ pub struct Provenance {
 /// what the harness itself adds to the turn.
 pub const DEFAULT_MAX_PROMPT_CHARS: usize = 1_000_000;
 
+/// The built-in `rationale_placeholder_pattern`: a rationale that is only
+/// whitespace, or only `placeholder`, `duplicate placeholder`, `todo`, `tbd`,
+/// `n/a` or `...` with any surrounding whitespace, in any letter case. Anchored
+/// at both ends, so a sentence that merely contains one of those words passes.
+/// Case is spelled with character classes and the pattern uses no inline flag,
+/// lookaround or backreference, so it means the same to oneharness's Rust
+/// `jsonschema` validator, to Rust's `regex` and to a JavaScript validator
+/// compiling with the `u` flag.
+pub const DEFAULT_RATIONALE_PLACEHOLDER_PATTERN: &str = concat!(
+    r"^\s*(",
+    r"[Pp][Ll][Aa][Cc][Ee][Hh][Oo][Ll][Dd][Ee][Rr]",
+    r"|[Dd][Uu][Pp][Ll][Ii][Cc][Aa][Tt][Ee]\s+[Pp][Ll][Aa][Cc][Ee][Hh][Oo][Ll][Dd][Ee][Rr]",
+    r"|[Tt][Oo][Dd][Oo]",
+    r"|[Tt][Bb][Dd]",
+    r"|[Nn]/[Aa]",
+    r"|\.\.\.",
+    r")?\s*$",
+);
+
 /// Top-level setting keys that carry provenance, mirroring the config/JSON
 /// shape (the `oneharness.*` block is flattened). The single source of truth for
 /// which paths [`resolve_source`] treats as a setting, and kept in sync with the
@@ -478,6 +530,7 @@ pub const SETTING_KEYS: &[&str] = &[
     "oneharness.timeout",
     "oneharness.schema_max_retries",
     "rationales",
+    "rationale_placeholder_pattern",
     "diff_base",
     "max_prompt_chars",
     "unknown_rule_ignores",
@@ -579,6 +632,10 @@ impl ProvenanceBuilder {
                 cfg.oneharness.schema_max_retries.is_some(),
             ),
             ("rationales", cfg.rationales.is_some()),
+            (
+                "rationale_placeholder_pattern",
+                cfg.rationale_placeholder_pattern.is_some(),
+            ),
             ("diff_base", cfg.diff_base.is_some()),
             ("max_prompt_chars", cfg.max_prompt_chars.is_some()),
             ("unknown_rule_ignores", cfg.unknown_rule_ignores.is_some()),
@@ -992,11 +1049,35 @@ pub fn validate(config: &Config) -> Result<()> {
         );
     }
 
+    if let Err(problem) = check_rationale_placeholder_pattern(config) {
+        problems.push(problem);
+    }
+
     if problems.is_empty() {
         Ok(())
     } else {
         Err(Error::InvalidConfig(problems.join("; ")))
     }
+}
+
+/// Refuse a `rationale_placeholder_pattern` that is not a regular expression,
+/// naming the setting and the value. [`validate`] runs it; `lint` runs it again
+/// once the env and CLI layers are folded in, so an env-set value is checked
+/// before any judge is called too.
+pub fn check_rationale_placeholder(config: &Config) -> Result<()> {
+    check_rationale_placeholder_pattern(config).map_err(Error::InvalidConfig)
+}
+
+fn check_rationale_placeholder_pattern(config: &Config) -> std::result::Result<(), String> {
+    let Some(pattern) = config.rationale_placeholder_refusal() else {
+        return Ok(());
+    };
+    fancy_regex::Regex::new(pattern).map(drop).map_err(|e| {
+        format!(
+            "rationale_placeholder_pattern {pattern:?} is not a valid regular expression ({e}); \
+             fix it, or set it to \"\" to turn the placeholder check off"
+        )
+    })
 }
 
 #[cfg(test)]
@@ -1601,6 +1682,7 @@ mod tests {
             version: Some(Version::parse("1").unwrap()),
             prompt_template: Some("t".into()),
             rationales: Some(true),
+            rationale_placeholder_pattern: Some("^x$".into()),
             diff_base: Some("main".into()),
             max_prompt_chars: NonZeroU64::new(5000),
             unknown_rule_ignores: Some(UnknownRules::Warn),
@@ -1792,5 +1874,139 @@ mod tests {
             },
         );
         assert!(validate(&c).is_err());
+    }
+
+    fn default_refuses(rationale: &str) -> bool {
+        fancy_regex::Regex::new(DEFAULT_RATIONALE_PLACEHOLDER_PATTERN)
+            .unwrap()
+            .is_match(rationale)
+            .unwrap()
+    }
+
+    #[test]
+    fn default_placeholder_pattern_refuses_every_sentinel_in_any_case_and_spacing() {
+        let sentinels = [
+            "placeholder",
+            "duplicate placeholder",
+            "todo",
+            "tbd",
+            "n/a",
+            "...",
+        ];
+        for sentinel in sentinels {
+            for variant in [
+                sentinel.to_string(),
+                sentinel.to_uppercase(),
+                // Mixed case: every other letter upper.
+                sentinel
+                    .chars()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        if i % 2 == 0 {
+                            c.to_ascii_uppercase()
+                        } else {
+                            c
+                        }
+                    })
+                    .collect(),
+                format!("  {sentinel}  "),
+                format!("\n\t{}\n", sentinel.to_uppercase()),
+            ] {
+                assert!(default_refuses(&variant), "{variant:?} must be refused");
+            }
+        }
+        assert!(default_refuses("Duplicate   Placeholder"));
+        for blank in [" ", "   ", "\n", "\t \n "] {
+            assert!(default_refuses(blank), "{blank:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn default_placeholder_pattern_accepts_real_rationales_that_mention_a_sentinel() {
+        for real in [
+            "No TODO comments remain in the changed files.",
+            "N/A for this file: it holds no SQL.",
+            "Holds.",
+            "ok",
+            "No violations.",
+            "src/lib.rs:12 logs the token.",
+            "The placeholder text in the fixture is intentional test data.",
+            "TBD markers are gone; the doc is complete.",
+            "Only `...` elisions in prose, none in code.",
+            "todo list helper renamed; no behaviour change",
+            "Not applicable: the change adds no SQL.",
+        ] {
+            assert!(!default_refuses(real), "{real:?} must not be refused");
+        }
+    }
+
+    #[test]
+    fn default_placeholder_pattern_is_portable_across_regex_dialects() {
+        let p = DEFAULT_RATIONALE_PLACEHOLDER_PATTERN;
+        // No inline flag (`(?i)`), non-capturing or lookaround group: every
+        // group-opening `(` is a plain capture.
+        assert!(!p.contains("(?"), "{p}");
+        // No backreference (`\1`..`\9`, `\k<name>`).
+        for esc in [
+            "\\1", "\\2", "\\3", "\\4", "\\5", "\\6", "\\7", "\\8", "\\9", "\\k",
+        ] {
+            assert!(!p.contains(esc), "{p} contains {esc}");
+        }
+        assert!(p.starts_with('^') && p.ends_with('$'), "{p} is anchored");
+    }
+
+    #[test]
+    fn placeholder_pattern_defaults_and_turns_off_with_the_empty_string() {
+        let unset = Config::default();
+        assert_eq!(
+            unset.rationale_placeholder_pattern(),
+            DEFAULT_RATIONALE_PLACEHOLDER_PATTERN
+        );
+        assert_eq!(
+            unset.rationale_placeholder_refusal(),
+            Some(DEFAULT_RATIONALE_PLACEHOLDER_PATTERN)
+        );
+        let off = Config {
+            rationale_placeholder_pattern: Some(String::new()),
+            ..Config::default()
+        };
+        assert_eq!(off.rationale_placeholder_refusal(), None);
+        assert!(validate(&off).is_ok());
+    }
+
+    #[test]
+    fn an_invalid_placeholder_pattern_is_a_config_error_naming_the_setting_and_value() {
+        let bad = Config {
+            rationale_placeholder_pattern: Some("^(unclosed".into()),
+            ..Config::default()
+        };
+        for err in [
+            validate(&bad).unwrap_err(),
+            check_rationale_placeholder(&bad).unwrap_err(),
+        ] {
+            assert_eq!(err.exit_code(), 2);
+            let msg = err.to_string();
+            assert!(msg.contains("rationale_placeholder_pattern"), "{msg}");
+            assert!(msg.contains("^(unclosed"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn the_root_placeholder_pattern_wins_over_a_plugin() {
+        let mut root = Config {
+            rationale_placeholder_pattern: Some("^root$".into()),
+            ..Config::default()
+        };
+        root.merge_plugin(Config {
+            rationale_placeholder_pattern: Some("^plugin$".into()),
+            ..Config::default()
+        });
+        assert_eq!(root.rationale_placeholder_pattern(), "^root$");
+        let mut bare = Config::default();
+        bare.merge_plugin(Config {
+            rationale_placeholder_pattern: Some("^plugin$".into()),
+            ..Config::default()
+        });
+        assert_eq!(bare.rationale_placeholder_pattern(), "^plugin$");
     }
 }

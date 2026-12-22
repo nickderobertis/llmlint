@@ -186,6 +186,7 @@ fn compute(args: crate::cli::LintArgs, digest_kind: Digest) -> Result<(String, V
     // versions below, and the oneharness config layers are the one ordered list
     // `lint` forwards — whether a layer came from the config, the env or a flag.
     config.rationales = Some(config.rationales_default());
+    config.rationale_placeholder_pattern = Some(config.rationale_placeholder_pattern().to_string());
     config.unknown_rule_ignores = Some(config.unknown_rule_ignores.unwrap_or_default());
     config.plugins.clear();
     config.oneharness.config.clear();

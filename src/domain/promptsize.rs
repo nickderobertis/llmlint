@@ -430,6 +430,7 @@ mod tests {
             harness: None,
             model: None,
             schema_max_retries: None,
+            rationale_placeholder: None,
             judge_index: 1,
             batch_id: 1,
             template: String::new(),

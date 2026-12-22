@@ -16,7 +16,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use llmlint::domain::config::Config;
+use llmlint::domain::config::{Config, DEFAULT_RATIONALE_PLACEHOLDER_PATTERN};
 use llmlint::domain::{plan, report, schema, template, vote};
 use llmlint::io::configfs;
 
@@ -118,7 +118,8 @@ fn main() {
 
     let names = support::synthetic_rule_names(100);
     let schema_rules = support::synthetic_schema_rules(&names);
-    let (calls, bytes) = measure(|| schema::build(&schema_rules));
+    let (calls, bytes) =
+        measure(|| schema::build(&schema_rules, Some(DEFAULT_RATIONALE_PLACEHOLDER_PATTERN)));
     println!("| schema_build | 100 rules | {calls} | {bytes} |");
 
     let verdicts = support::judge_verdicts(9, true);

@@ -45,6 +45,10 @@ pub const ENV_SETTINGS: &[(&str, &str)] = &[
     ),
     ("prompt_template", "LLMLINT_PROMPT_TEMPLATE"),
     ("rationales", "LLMLINT_RATIONALES"),
+    (
+        "rationale_placeholder_pattern",
+        "LLMLINT_RATIONALE_PLACEHOLDER_PATTERN",
+    ),
     ("diff_base", "LLMLINT_DIFF_BASE"),
     ("max_prompt_chars", "LLMLINT_MAX_PROMPT_CHARS"),
     ("unknown_rule_ignores", "LLMLINT_UNKNOWN_RULE_IGNORES"),
@@ -156,6 +160,17 @@ fn apply_from(
     if let Some(v) = get("LLMLINT_RATIONALES") {
         config.rationales = Some(parse_bool("LLMLINT_RATIONALES", &v)?);
         note(prov, "rationales", "LLMLINT_RATIONALES");
+    }
+    if let Some(v) = get("LLMLINT_RATIONALE_PLACEHOLDER_PATTERN") {
+        // Checked as a regular expression with the rest of the config (exit 2
+        // before any judge). An empty value is unset here, like every variable,
+        // so turning the check off takes `""` in the config.
+        config.rationale_placeholder_pattern = Some(v);
+        note(
+            prov,
+            "rationale_placeholder_pattern",
+            "LLMLINT_RATIONALE_PLACEHOLDER_PATTERN",
+        );
     }
     if let Some(v) = get("LLMLINT_DIFF_BASE") {
         config.diff_base = Some(v);
@@ -313,6 +328,7 @@ mod tests {
                 ("LLMLINT_ONEHARNESS_CONFIG", "oh.toml"),
                 ("LLMLINT_ONEHARNESS_BIN", "/opt/oneharness"),
                 ("LLMLINT_RATIONALES", "no"),
+                ("LLMLINT_RATIONALE_PLACEHOLDER_PATTERN", "^\\s*WIP\\s*$"),
                 ("LLMLINT_DIFF_BASE", "main"),
                 ("LLMLINT_MAX_PROMPT_CHARS", "250000"),
                 ("LLMLINT_HISTORY_ENABLED", "false"),
@@ -342,6 +358,14 @@ mod tests {
             "env:LLMLINT_ONEHARNESS_MODEL"
         );
         assert_eq!(prov.settings["rationales"], "env:LLMLINT_RATIONALES");
+        assert_eq!(
+            config.rationale_placeholder_pattern.as_deref(),
+            Some("^\\s*WIP\\s*$")
+        );
+        assert_eq!(
+            prov.settings["rationale_placeholder_pattern"],
+            "env:LLMLINT_RATIONALE_PLACEHOLDER_PATTERN"
+        );
         assert_eq!(
             prov.settings["history.max_runs"],
             "env:LLMLINT_HISTORY_MAX_RUNS"

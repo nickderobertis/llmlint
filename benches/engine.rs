@@ -16,7 +16,7 @@ use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
 
-use llmlint::domain::config::Config;
+use llmlint::domain::config::{Config, DEFAULT_RATIONALE_PLACEHOLDER_PATTERN};
 use llmlint::domain::{plan, report, schema, template, vote};
 use llmlint::io::configfs;
 
@@ -135,7 +135,12 @@ fn bench_schema_build(c: &mut Criterion) {
         let names = support::synthetic_rule_names(n);
         let rules = support::synthetic_schema_rules(&names);
         group.bench_with_input(BenchmarkId::from_parameter(n), &rules, |b, rules| {
-            b.iter(|| schema::build(black_box(rules)));
+            b.iter(|| {
+                schema::build(
+                    black_box(rules),
+                    Some(DEFAULT_RATIONALE_PLACEHOLDER_PATTERN),
+                )
+            });
         });
     }
     group.finish();
