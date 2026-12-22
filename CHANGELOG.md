@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.24](https://github.com/nickderobertis/llmlint/compare/v0.4.23...v0.4.24) - 2026-12-22
+
+### Added
+
+- send placeholder judge rationales back to the judge as a rejection ([#340](https://github.com/nickderobertis/llmlint/pull/340))
+
 ## [0.4.23](https://github.com/nickderobertis/llmlint/compare/v0.4.22...v0.4.23) - 2026-12-21
 
 ### Fixed
