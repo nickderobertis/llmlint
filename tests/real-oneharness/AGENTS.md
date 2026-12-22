@@ -31,7 +31,18 @@ with a domain's field or a replacement's variant.
 --judgment` to the released report: one digest across routing-only edits (an
 added `unset_env`, a changed `billing`, an unreached variant, a reordered chain),
 a new one for a reachable candidate's `model`, `mode`, `allowed_tools`, `args` or
-reasoning effort. Report journeys point `HOME` at an empty directory so the
+reasoning effort. The placeholder-rationale journeys run the real `llmlint
+lint` through the released binary with only the provider process doubled: a
+oneharness config (named by llmlint's `oneharness.config`) points
+`claude-code`'s `bin` at a stand-in that runs the same release as its
+deterministic responder (`ONEHARNESS_INTERNAL_MOCK_HARNESS` set in the
+stand-in's environment only, `MOCK_STDOUT_<n>` per attempt,
+`MOCK_DELIVERY_FILE` recording what each attempt was sent).
+`a_placeholder_rationale_is_refused_and_the_re_asked_judgment_passes`: a
+`duplicate placeholder` rationale, then a real one, ends as a pass whose second
+delivery carries the rejection; `a_judge_that_keeps_answering_a_placeholder_is_an_error_not_a_pass`:
+a placeholder on every attempt ends as exit 2, "failed schema validation", no
+pass. Report journeys point `HOME` at an empty directory so the
 host's own oneharness user config never joins the files they lay out. The report journeys run a second
 pin, `oneharness-cli-report-version` (the release whose report the mock
 reproduces, passed as `LLMLINT_REAL_ONEHARNESS_REPORT`), since the floor predates

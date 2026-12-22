@@ -428,6 +428,20 @@ resolves the oneharness the test put on PATH.
   itemize *each* judge's result (`held`/`violated`) and rationale — at every
   failure and for every evaluated rule at `-v` — so judge disagreement is
   visible, not collapsed to one representative.
+- Placeholder rationales (`placeholder_rationale.rs`): a requested `rationale`
+  carries `not: {pattern}` with the effective `rationale_placeholder_pattern`
+  and a description saying a placeholder is refused, asserted via the dumped
+  schema — the built-in default unconfigured (and no key added to `llmlint
+  config` output), a configured value (traced by `config --sources` and
+  `where`), `LLMLINT_RATIONALE_PLACEHOLDER_PATTERN` over the file, the root's
+  value over a plugin's (and a plugin's when the root leaves it unset), `""`
+  leaving the rationale as before, and a rationale-free rule (per-rule or
+  `--no-rationales`) carrying no refusal. An invalid regular expression stops
+  `lint`, `validate` and `config` with exit 2 naming the setting and value, and
+  `lint` spawns no harness, from the file or the env. `fingerprint` (and
+  `--judgment`) is one digest unset and spelled at the default, another for a
+  different pattern or `""`. The re-ask and the exhausted-retries error are
+  oneharness's, driven by the real-oneharness tier.
 - Relevance gating: a rule with a `relevance` condition makes the judge decide
   applicability first — its schema inserts a `relevant` boolean between the
   `rationale` and the verdict, requiring `holds` only via an if/then on
