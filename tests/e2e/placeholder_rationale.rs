@@ -185,6 +185,49 @@ fn the_root_pattern_wins_over_a_plugins() {
 }
 
 #[test]
+fn the_nearest_config_to_the_working_directory_wins_over_an_ancestors() {
+    let p = Project::new();
+    p.write(
+        "llmlint.yml",
+        "rationale_placeholder_pattern: '^ancestor$'\n",
+    );
+    p.write(
+        "sub/llmlint.yml",
+        &format!(
+            "version: 1\nfiles:\n  include: [\"src/**\"]\nrules:\n  \
+             - {{ name: r_one, description: \"{RULE}\" }}\n"
+        ),
+    );
+    p.write("sub/src/lib.rs", "// code\n");
+    let verdicts = p.write_verdicts(r#"{"r_one": true}"#);
+    let schema_from_sub = |dump: &str| {
+        let dump = p.path().join(dump);
+        p.lint()
+            .current_dir(p.path().join("sub"))
+            .env("LLMLINT_MOCK_VERDICTS", &verdicts)
+            .env("LLMLINT_MOCK_DUMP_SCHEMA", &dump)
+            .assert()
+            .success();
+        let schema: Value = serde_json::from_str(&fs::read_to_string(&dump).unwrap()).unwrap();
+        schema
+    };
+    // The nearer config leaves it unset: the ancestor's applies.
+    let schema = schema_from_sub("ancestor.json");
+    assert_eq!(rationale(&schema, "r_one")["not"]["pattern"], "^ancestor$");
+
+    // The nearer config sets it: the nearer one wins.
+    p.write(
+        "sub/llmlint.yml",
+        &format!(
+            "version: 1\nfiles:\n  include: [\"src/**\"]\nrationale_placeholder_pattern: '^near$'\n\
+             rules:\n  - {{ name: r_one, description: \"{RULE}\" }}\n"
+        ),
+    );
+    let schema = schema_from_sub("near.json");
+    assert_eq!(rationale(&schema, "r_one")["not"]["pattern"], "^near$");
+}
+
+#[test]
 fn the_empty_pattern_turns_the_refusal_off() {
     let p = project("rationale_placeholder_pattern: \"\"\n");
     let schema = lint_schema(&p, &[]);

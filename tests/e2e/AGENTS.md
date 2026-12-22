@@ -434,7 +434,8 @@ resolves the oneharness the test put on PATH.
   schema — the built-in default unconfigured (and no key added to `llmlint
   config` output), a configured value (traced by `config --sources` and
   `where`), `LLMLINT_RATIONALE_PLACEHOLDER_PATTERN` over the file, the root's
-  value over a plugin's (and a plugin's when the root leaves it unset), `""`
+  value over a plugin's (and a plugin's when the root leaves it unset), the
+  nearest config to the working directory over an ancestor's, `""`
   leaving the rationale as before, and a rationale-free rule (per-rule or
   `--no-rationales`) carrying no refusal. An invalid regular expression stops
   `lint`, `validate` and `config` with exit 2 naming the setting and value, and
