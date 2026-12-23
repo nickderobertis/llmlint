@@ -23,20 +23,22 @@ const VERDICTS: &str = r#"{"r": {"holds": true, "rationale": "b is one line"},
     "extra": {"holds": true, "rationale": "nothing fails"},
     "e3": {"reason": "it calls the name fine", "met": true}}"#;
 
-/// A repository whose one commit adds `b`, registered with `expect`.
+/// A repository whose one commit adds `b`, registered with `expect` (the
+/// `expect:` list's YAML items).
 fn sandbox(expect: &str) -> Sandbox {
+    with_case(&format!("    expect:\n{expect}"))
+}
+
+/// A repository whose one commit adds `b`, registered with the case keys
+/// `extra`.
+fn with_case(extra: &str) -> Sandbox {
     let s = Sandbox::new();
     s.write("llmlint.yml", FOUR_RULES)
         .write("src/lib.rs", "fn a() {}\n");
     s.commit("chore: start");
     s.write("src/lib.rs", "fn a() {}\nfn b() {}\n");
     let second = s.commit("feat: add b");
-    s.cases(&case_yaml(
-        &s,
-        "add-b",
-        &second,
-        &format!("    expect:\n{expect}"),
-    ));
+    s.cases(&case_yaml(&s, "add-b", &second, extra));
     s.verdicts(VERDICTS);
     s
 }
@@ -123,18 +125,31 @@ fn a_case_judges_exactly_the_rules_its_expectations_name_not_relevant_ones_inclu
 }
 
 #[test]
+fn a_case_with_no_expectations_adds_no_selection_and_judges_every_rule() {
+    let s = with_case("    expect: []\n");
+    let (code, report, args) = run(&s, &["run"]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(case(&report, "add-b")["status"], "passed");
+    assert_eq!(selected(&args), Vec::<&str>::new(), "{args:?}");
+    assert_eq!(
+        judged(&s),
+        ["extra", "other", "r", "scoped"],
+        "{:?}",
+        s.judge_calls()
+    );
+}
+
+#[test]
 fn the_flag_and_the_setting_judge_every_rule_and_the_flag_wins() {
     let expect = "      - { rule: r, result: pass }\n";
     let every = ["extra", "other", "r", "scoped"];
 
-    // The flag.
     let s = sandbox(expect);
     let (code, report, args) = run(&s, &["run", "--all-rules"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(selected(&args), Vec::<&str>::new(), "{args:?}");
     assert_eq!(judged(&s), every, "{:?}", s.judge_calls());
 
-    // The setting.
     let s = sandbox(expect);
     s.write(
         "llmlint-test.yaml",

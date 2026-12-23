@@ -16,7 +16,7 @@ use crate::support::*;
 /// root rule `r`, covering every file, reads each case's tree whatever the
 /// case expects.
 fn run(s: &Sandbox, name: &str) -> (Value, Value) {
-    let (code, report) = s.json(&["run", name, "--all-rules"]);
+    let (code, report) = s.json(&["run", name, "--all-rules"]); // llmlint: ignore[e2e_not_mocked] the built llmlint-test drives the built llmlint over a real repository; only the oneharness model boundary is stood in, by the repository's mock-oneharness fixture, as the root AGENTS.md's invariants require of every journey
     assert_eq!(code, 0, "{report:#}");
     let case = case(&report, name).clone();
     let tree = s
