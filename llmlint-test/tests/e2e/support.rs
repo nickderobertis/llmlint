@@ -387,7 +387,9 @@ pub fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-fn is_expectation_id(name: &str) -> bool {
+/// Whether a judged name is llmlint-test's own rationale judge's (`e1`, ...),
+/// not an llmlint rule.
+pub fn is_expectation_id(name: &str) -> bool {
     llmlint_test::names::ExpectationId::try_from(name).is_ok()
 }
 
@@ -493,7 +495,8 @@ pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
         cwd: Some(dir.to_path_buf()),
         ..Options::default()
     };
-    let (mut positional, mut deny_warnings, mut name, mut file) = (vec![], false, None, None);
+    let (mut positional, mut deny_warnings, mut all_rules, mut name, mut file) =
+        (vec![], false, false, None, None);
     let mut rest = rest.iter();
     while let Some(&arg) = rest.next() {
         let mut value = || {
@@ -503,6 +506,7 @@ pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
         };
         match arg {
             "--deny-warnings" => deny_warnings = true,
+            "--all-rules" => all_rules = true,
             "--set" => options.set.push(value()),
             "--config" => options.config = Some(value().into()),
             "--cwd" => options.cwd = Some(dir.join(value())),
@@ -518,6 +522,7 @@ pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
         options,
         cases,
         deny_warnings,
+        all_rules,
     };
     Some(match command {
         "register" => {

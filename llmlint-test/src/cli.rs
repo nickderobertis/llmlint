@@ -99,6 +99,10 @@ pub struct SuiteArgs {
     /// Fail on an unacknowledged warning.
     #[arg(long)]
     pub deny_warnings: bool,
+    /// Judge every rule llmlint selects, not only the ones each case expects
+    /// (`llmlint.rules=all` for this run; over every settings layer).
+    #[arg(long)]
+    pub all_rules: bool,
     #[command(flatten)]
     pub common: Common,
 }
@@ -157,6 +161,7 @@ impl SuiteArgs {
             options: self.common.options(),
             cases: self.cases,
             deny_warnings: self.deny_warnings,
+            all_rules: self.all_rules,
         }
     }
 }
@@ -255,6 +260,7 @@ mod tests {
             "a",
             "b*",
             "--deny-warnings",
+            "--all-rules",
             "--cwd",
             "repo",
             "--set",
@@ -275,6 +281,7 @@ mod tests {
                 },
                 cases: vec!["a".into(), "b*".into()],
                 deny_warnings: true,
+                all_rules: true,
             })
         );
         let cli = Cli::try_parse_from(["llmlint-test", "register", "HEAD~1", "--name", "n"])

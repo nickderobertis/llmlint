@@ -18,6 +18,7 @@
 //!     options: Options::default(),
 //!     cases: vec![],
 //!     deny_warnings: true,
+//!     all_rules: false,
 //! })?;
 //! assert!(report.ok);
 //! # Ok::<(), llmlint_test::Error>(())
@@ -158,6 +159,11 @@ pub struct SuiteRequest {
     /// Fail on an unacknowledged warning.
     #[serde(default)]
     pub deny_warnings: bool,
+    /// Judge every rule llmlint selects, not only the ones each case's
+    /// expectations name: `llmlint.rules: all` for this request, over every
+    /// settings layer. `check` judges nothing, so it changes nothing there.
+    #[serde(default)]
+    pub all_rules: bool,
 }
 
 /// Which JSON Schema `schema` prints.
@@ -252,7 +258,10 @@ pub fn check(request: &SuiteRequest) -> Result<SuiteReport> {
 /// `run`: every selected case through llmlint and, for rationale
 /// expectations, the judge.
 pub fn run(request: &SuiteRequest) -> Result<SuiteReport> {
-    let ctx = request.options.context()?;
+    let mut ctx = request.options.context()?;
+    if request.all_rules {
+        ctx.settings.llmlint.rules = settings::RuleSelection::All;
+    }
     suite::run_suite(
         &ctx,
         report::Mode::Run,

@@ -9,4 +9,5 @@ mod install;
 mod placement;
 mod rebase;
 mod sdk;
+mod selection;
 mod snapshot;
