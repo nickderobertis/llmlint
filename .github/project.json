@@ -118,9 +118,9 @@
         "default"
       ],
       "options": {
-        "command": "onebudgetspec check .github/budgets.yaml"
+        "command": "onebudgetspec check .github/budgets.yaml --save-results budget-reports/ci-workflows.json"
       },
-      "//": "The macOS scheduling budgets (.github/budgets.yaml, this project's file), read from the telemetry github-workflows' test writes over the real workflow graph, so it depends on that test. Uncached: the telemetry is that uncached test's output."
+      "//": "The macOS scheduling budgets (.github/budgets.yaml, this project's file), read from the telemetry github-workflows' test writes over the real workflow graph, so it depends on that test. Uncached: the telemetry is that uncached test's output. The saved report, whatever the verdict, is what ci.yml's gate uploads for budget-results (.github/tests/policy.test.mjs holds the wiring)."
     }
   }
 }

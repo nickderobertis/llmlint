@@ -62,6 +62,16 @@ asserts the Nx tasks each job reaches; `tests/selection.test.mjs` pins the exact
 selections. visual-docs is the one PR job the route does not reach; a second
 unrouted job fails the routing test.
 
+## Budget results (`budget-results`)
+
+Every budgets target saves its report with `--save-results budget-reports/<project>.json`,
+`gate` uploads that directory as `budget-check-results-gate` with `if: always()`,
+and the collect-only `budget-results` job (ci.yml on pull requests,
+`workflows/budget-results.yml` alone on pushes to main, one concurrency group per
+commit) keeps the figures as budget history. It is never a required check. A new
+budgets file, or a budget moving job or target, updates `BUDGET_RESULTS` in
+`tests/policy.test.mjs`, which fails until the list and the wiring agree.
+
 ## Release publishing
 
 release-plz needs the `RELEASE_PLZ_TOKEN` PAT (a `GITHUB_TOKEN` tag would not

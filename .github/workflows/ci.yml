@@ -88,6 +88,15 @@ jobs:
           else
             NX_BASE="$BASE" just check
           fi
+      # The reports each budgets target saved, failed checks' included, for
+      # budget-results to collect; .github/tests/policy.test.mjs lists them.
+      - name: Upload the saved budget reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: budget-check-results-gate
+          path: budget-reports/
+          if-no-files-found: ignore
       # Dogfood `check-version-bump` on llmlint's own versioned plugin
       # (`assets/config_lint.yml`, which no standard config glob matches, so the
       # recipe names it explicitly): fail the PR if it changed vs the base without a
@@ -98,6 +107,34 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: just check-version-bump "$BASE_SHA"
+
+  # Collects the budget reports gate saved into the budget history, whatever gate
+  # did: it runs no budget command and fails on no budget, so no required check
+  # waits for it. A push to main collects in budget-results.yml instead, which
+  # no later push cancels.
+  budget-results:
+    needs: gate
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    # One comment writer per pull request: the host has no atomic comment create.
+    concurrency:
+      group: budget-results-pr-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: false
+    steps:
+      # Full history: onevcs proves each saved base commit's ancestry from it.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: nickderobertis/onebudgetspec-github-action@v0.5.0
+        with:
+          token: ${{ github.token }}
+          collect-only: true
+          budget-files: .github/budgets.yaml,llmlint-test/budgets.yaml,pool-maintenance/budget/budgets.yaml
+          saved-results-artifacts: budget-check-results-*
 
   # Routes every other job: whether the Mac lane is owed at all (macos-policy.mjs
   # classify), and which jobs the change can reach — the Nx projects the gate's
