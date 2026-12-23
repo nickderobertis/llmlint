@@ -196,3 +196,26 @@ fn a_rule_selection_in_llmlint_args_is_the_selection_and_none_is_added() {
     assert_eq!(e[0]["actual"], "not_relevant");
     assert_eq!(e[1]["outcome"], "met");
 }
+
+#[test]
+fn an_agent_in_llmlint_args_narrows_the_expected_rules_to_that_agents() {
+    let s = sandbox("      - { rule: r, result: pass }\n      - { rule: other, result: pass }\n");
+    // `other` and `extra` are the strict agent's; only `other` is expected.
+    let config = FOUR_RULES
+        .replace("rules:", "agents:\n  strict: {}\nrules:")
+        .replace("{ name: other,", "{ name: other, agent: strict,")
+        .replace("{ name: extra,", "{ name: extra, agent: strict,");
+    s.write("llmlint.yml", &config).write(
+        "llmlint-test.yaml",
+        "schema_version: 1\nllmlint:\n  args: [--agent, strict]\n",
+    );
+    let (code, report, args) = run(&s, &["run"]);
+    // The expected rules are still selected; llmlint judges the agent's own.
+    assert_eq!(selected(&args), ["other", "r"], "{args:?}");
+    assert_eq!(judged(&s), ["other"], "{:?}", s.judge_calls());
+    assert_eq!(code, 1, "{report:#}");
+    let e = &case(&report, "add-b")["expectations"];
+    assert_eq!(e[0]["outcome"], "unmet");
+    assert_eq!(e[0]["actual"], "not_relevant");
+    assert_eq!(e[1]["outcome"], "met");
+}

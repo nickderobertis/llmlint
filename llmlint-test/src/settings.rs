@@ -489,19 +489,13 @@ impl Settings {
     }
 
     /// Whether `llmlint.args` select rules themselves (`--rule NAME` or
-    /// `--rule=NAME`). An option's value (`--model --rule`) is never read as
-    /// one.
+    /// `--rule=NAME`). No option's value can look like one: llmlint refuses
+    /// `--model --rule` as a missing value.
     pub fn args_select_rules(&self) -> bool {
-        let mut tokens = self.llmlint.args.iter();
-        while let Some(token) = tokens.next() {
-            if token == "--rule" || token.starts_with("--rule=") {
-                return true;
-            }
-            if VALUE_FLAGS.contains(&token.as_str()) {
-                tokens.next();
-            }
-        }
-        false
+        self.llmlint
+            .args
+            .iter()
+            .any(|arg| arg == "--rule" || arg.starts_with("--rule="))
     }
 
     /// The `--rule` arguments llmlint-test adds for a case whose expectations
@@ -786,9 +780,6 @@ mod tests {
         };
         let expected = ["b", "a", "b"];
         let selected = with(&["--rationales"], RuleSelection::Expected).rule_args(expected);
-        assert_eq!(selected, ["--rule", "a", "--rule", "b"]);
-        // A `--rule` that is an option's value selects nothing.
-        let selected = with(&["--model", "--rule"], RuleSelection::Expected).rule_args(expected);
         assert_eq!(selected, ["--rule", "a", "--rule", "b"]);
         for args in [&["--rule", "c"][..], &["-v", "--rule=c"]] {
             let settings = with(args, RuleSelection::Expected);
