@@ -79,6 +79,7 @@ llmlint-test check
 # 4. Run every case (llmlint, and the judge for rationale expectations).
 llmlint-test run
 llmlint-test run 'auth-*' --deny-warnings --format json
+llmlint-test run --all-rules   # judge every rule, not only the expected ones
 ```
 
 Commands:
@@ -87,7 +88,7 @@ Commands:
 | ------------------- | --------------------------------------------------------- |
 | `register <commit>` | Add a case for a commit (`--name`, `--file`).             |
 | `check [CASES]...`  | Validate and prepare cases; no model turn.                |
-| `run [CASES]...`    | Run cases; exits 1 on a failed expectation or refused case. |
+| `run [CASES]...`    | Run cases; exits 1 on a failed expectation or refused case (`--all-rules`). |
 | `schema <target>`   | Print the JSON Schema of the settings (`config`) or a case file (`case`). |
 
 Every command also takes these options:
@@ -211,11 +212,40 @@ llmlint runs as `llmlint lint --diff --diff-base HEAD --format json
 --unknown-rule-ignores warn`, plus `llmlint.args`. Arguments that would change
 the diff, its base, config discovery or the report format are refused by name.
 
+## Which rules are judged
+
+By default each case judges only the rules its `expect:` entries name, every
+kind counted (`result`, `relevant`, `rationale`), so no model call goes to a
+rule nobody reads. A rule expected `relevant: false` is still selected, so the
+case sees whether llmlint judged it. For the case above, llmlint runs as:
+
+```sh
+llmlint lint --diff --diff-base HEAD --format json --unknown-rule-ignores warn \
+  <llmlint.args> --rule docs_are_short --rule errors_have_context
+```
+
+To judge every rule llmlint selects on its own, as a plain `llmlint lint`
+does, with no `--rule` added:
+
+- for one run, `llmlint-test run --all-rules` (the SDK's `all_rules: true`);
+- for every run, `llmlint: { rules: all }` in `llmlint-test.yaml` (or
+  `--set llmlint.rules=all`, `LLMLINT_TEST_LLMLINT__RULES=all`).
+
+`--all-rules` wins over the setting: it judges every rule even under
+`rules: expected`.
+
+When `llmlint.args` names rules itself (`--rule NAME` or `--rule=NAME`), that
+is the selection: llmlint-test adds no `--rule`, under either setting, so an
+expected rule `args` leaves out is not judged and its `result` expectation
+fails. A case with no expectations adds no `--rule` either. `--agent` in
+`llmlint.args` still narrows the expected rules to that agent's, as in
+llmlint.
+
 ## Settings (`llmlint-test.yaml`)
 
 ```yaml
 cases: ["llmlint-tests/**/*.yaml"]   # case-file globs, relative to this file
-llmlint: { bin: null, args: [] }   # null: llmlint on PATH, else beside llmlint-test
+llmlint: { bin: null, args: [], rules: expected }   # bin null: llmlint on PATH, else beside llmlint-test; rules: expected|all
 judge: { oneharness_bin: null, harness: claude-code, model: null, timeout_secs: 300 }
 max_parallel: 4
 instructions: { names: [AGENTS.md, CLAUDE.md], map: {}, ignore: [] }
@@ -247,6 +277,7 @@ fn main() -> Result<(), llmlint_test::Error> {
         options: Options { set: vec!["max_parallel=2".into()], ..Options::default() },
         cases: vec!["auth-*".into()],
         deny_warnings: true,
+        ..SuiteRequest::default()
     })?;
     assert!(report.ok);
     Ok(())

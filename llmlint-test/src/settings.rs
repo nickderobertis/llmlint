@@ -9,7 +9,7 @@
 //! scalar replaces. A value is JSON, except that a string setting takes its
 //! text bare (`LLMLINT_TEST_JUDGE__MODEL=opus`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 
@@ -78,6 +78,23 @@ pub struct LlmlintSettings {
     /// `--unknown-rule-ignores`, `--plan-only`) is refused.
     #[serde(default)]
     pub args: Vec<String>,
+    /// Which rules each case's llmlint run judges: `expected`, only the rules
+    /// the case's `expect:` entries name, or `all`, every rule llmlint selects
+    /// on its own. Either way, an `--rule` in `args` is the selection and
+    /// llmlint-test adds none. `run --all-rules` is `all` for that run.
+    #[serde(default)]
+    pub rules: RuleSelection,
+}
+
+/// Which rules a case's llmlint run judges.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum RuleSelection {
+    /// Only the rules the case's expectations name, each passed as `--rule`.
+    #[default]
+    Expected,
+    /// Every rule llmlint selects, as a plain `llmlint lint` would.
+    All,
 }
 
 /// The judge for `rationale` expectations.
@@ -250,7 +267,12 @@ fn takes_string(node: &Value) -> bool {
     match node.get("type") {
         Some(Value::String(kind)) => kind == "string",
         Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "string"),
-        _ => false,
+        // An enum whose variants carry docs (`llmlint.rules`) is one string
+        // `const` per variant.
+        _ => node
+            .get("oneOf")
+            .and_then(Value::as_array)
+            .is_some_and(|variants| variants.iter().any(takes_string)),
     }
 }
 
@@ -465,6 +487,36 @@ impl Settings {
         }
         found
     }
+
+    /// Whether `llmlint.args` select rules themselves (`--rule NAME` or
+    /// `--rule=NAME`). An option's value (`--model --rule`) is never read as
+    /// one.
+    pub fn args_select_rules(&self) -> bool {
+        let mut tokens = self.llmlint.args.iter();
+        while let Some(token) = tokens.next() {
+            if token == "--rule" || token.starts_with("--rule=") {
+                return true;
+            }
+            if VALUE_FLAGS.contains(&token.as_str()) {
+                tokens.next();
+            }
+        }
+        false
+    }
+
+    /// The `--rule` arguments llmlint-test adds for a case whose expectations
+    /// name `expected`: one per rule, under `expected` selection, unless
+    /// `llmlint.args` select rules themselves or the case names none.
+    pub fn rule_args<'a>(&self, expected: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        if self.llmlint.rules == RuleSelection::All || self.args_select_rules() {
+            return Vec::new();
+        }
+        let expected: BTreeSet<&str> = expected.into_iter().collect();
+        expected
+            .into_iter()
+            .flat_map(|rule| ["--rule".to_string(), rule.to_string()])
+            .collect()
+    }
 }
 
 /// Refuse an `llmlint.args` entry that would change the judged diff, its base,
@@ -561,6 +613,8 @@ mod tests {
                 json!("env-llmlint"),
                 json!("cli-llmlint"),
             ],
+            // Two values: each layer sets the one unlike the default.
+            "llmlint.rules" => [json!("all"), json!("all"), json!("all")],
             "llmlint.args" => [
                 json!(["-v"]),
                 json!(["--rationales"]),
@@ -721,6 +775,31 @@ mod tests {
     }
 
     #[test]
+    fn rule_args_name_each_expected_rule_once_unless_args_or_the_setting_select() {
+        let with = |args: &[&str], rules: RuleSelection| Settings {
+            llmlint: LlmlintSettings {
+                args: args.iter().map(|a| a.to_string()).collect(),
+                rules,
+                ..LlmlintSettings::default()
+            },
+            ..Settings::default()
+        };
+        let expected = ["b", "a", "b"];
+        let selected = with(&["--rationales"], RuleSelection::Expected).rule_args(expected);
+        assert_eq!(selected, ["--rule", "a", "--rule", "b"]);
+        // A `--rule` that is an option's value selects nothing.
+        let selected = with(&["--model", "--rule"], RuleSelection::Expected).rule_args(expected);
+        assert_eq!(selected, ["--rule", "a", "--rule", "b"]);
+        for args in [&["--rule", "c"][..], &["-v", "--rule=c"]] {
+            let settings = with(args, RuleSelection::Expected);
+            assert!(settings.args_select_rules(), "{args:?}");
+            assert!(settings.rule_args(expected).is_empty(), "{args:?}");
+        }
+        assert!(with(&[], RuleSelection::All).rule_args(expected).is_empty());
+        assert!(with(&[], RuleSelection::Expected).rule_args([]).is_empty());
+    }
+
+    #[test]
     fn llmlint_args_that_change_the_diff_discovery_or_report_are_refused_by_name() {
         let refused: BTreeMap<&str, Vec<&str>> = BTreeMap::from([
             ("`--diff-base`", vec!["--diff-base", "main"]),
@@ -767,20 +846,20 @@ mod tests {
         refuse_args(&ok).unwrap();
         let settings = Settings {
             llmlint: LlmlintSettings {
-                bin: None,
                 args: ok,
+                ..LlmlintSettings::default()
             },
             ..Settings::default()
         };
         assert_eq!(settings.args_rationales(), Some(true));
         let valued = Settings {
             llmlint: LlmlintSettings {
-                bin: None,
                 args: vec![
                     "--no-rationales".into(),
                     "--model".into(),
                     "--rationales".into(),
                 ],
+                ..LlmlintSettings::default()
             },
             ..Settings::default()
         };

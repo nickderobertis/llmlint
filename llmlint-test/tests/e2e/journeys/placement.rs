@@ -12,9 +12,11 @@ use serde_json::{json, Value};
 use crate::support::*;
 
 /// `run` the suite, expecting success; the named case's report and the tree
-/// llmlint's judge read for it.
+/// llmlint's judge read for it. Every rule is judged (`--all-rules`), so the
+/// root rule `r`, covering every file, reads each case's tree whatever the
+/// case expects.
 fn run(s: &Sandbox, name: &str) -> (Value, Value) {
-    let (code, report) = s.json(&["run", name]);
+    let (code, report) = s.json(&["run", name, "--all-rules"]);
     assert_eq!(code, 0, "{report:#}");
     let case = case(&report, name).clone();
     let tree = s

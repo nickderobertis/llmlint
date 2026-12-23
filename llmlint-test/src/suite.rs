@@ -455,9 +455,10 @@ fn in_snapshot(
         return Ok(Vec::new());
     }
     let linted = Instant::now();
-    let lint = shared
-        .llmlint
-        .lint(snapshot.path(), &shared.ctx.settings.llmlint.args)?;
+    let settings = &shared.ctx.settings;
+    let mut args = settings.llmlint.args.clone();
+    args.extend(settings.rule_args(case.expect.iter().map(|e| &*e.rule)));
+    let lint = shared.llmlint.lint(snapshot.path(), &args)?;
     report.timings.lint = linted.elapsed().as_secs_f64();
     let lint = match lint {
         Ok(lint) => lint,

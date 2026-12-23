@@ -24,7 +24,8 @@
       "$ref": "#/$defs/LlmlintSettings",
       "default": {
         "bin": null,
-        "args": []
+        "args": [],
+        "rules": "expected"
       }
     },
     "judge": {
@@ -88,9 +89,29 @@
             "type": "string"
           },
           "default": []
+        },
+        "rules": {
+          "description": "Which rules each case's llmlint run judges: `expected`, only the rules\nthe case's `expect:` entries name, or `all`, every rule llmlint selects\non its own. Either way, an `--rule` in `args` is the selection and\nllmlint-test adds none. `run --all-rules` is `all` for that run.",
+          "$ref": "#/$defs/RuleSelection",
+          "default": "expected"
         }
       },
       "additionalProperties": false
+    },
+    "RuleSelection": {
+      "description": "Which rules a case's llmlint run judges.",
+      "oneOf": [
+        {
+          "description": "Only the rules the case's expectations name, each passed as `--rule`.",
+          "type": "string",
+          "const": "expected"
+        },
+        {
+          "description": "Every rule llmlint selects, as a plain `llmlint lint` would.",
+          "type": "string",
+          "const": "all"
+        }
+      ]
     },
     "JudgeSettings": {
       "description": "The judge for `rationale` expectations.",

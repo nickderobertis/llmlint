@@ -27,6 +27,9 @@
 //! - `config-garbage`: `config --sources` prints no JSON and exits 0.
 //! - `config-rules-duplicate`: `config --sources` declares its first rule
 //!   twice.
+//! - `record-lint-args`: nothing is taken away; each `lint --diff` call's
+//!   arguments are appended to `LLMLINT_E2E_ARGLOG`, one JSON array a line, so
+//!   a journey reads the rule selection llmlint-test passed.
 //!
 //! An unset or unknown mode is a broken journey: the stand-in exits 99 rather
 //! than pass the real llmlint's output through as if it were the broken one.
@@ -61,6 +64,7 @@ const MODES: &[&str] = &[
     "lint-exit-3",
     "config-garbage",
     "config-rules-duplicate",
+    "record-lint-args",
 ];
 
 fn main() -> ExitCode {
@@ -94,6 +98,15 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         _ => {}
+    }
+    if lacks == "record-lint-args" && first == "lint" && args.iter().any(|a| a == "--diff") {
+        let log = std::env::var("LLMLINT_E2E_ARGLOG").expect("LLMLINT_E2E_ARGLOG names the log");
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .expect("open the argument log");
+        writeln!(file, "{}", Value::from(args.clone())).expect("append to the argument log");
     }
     let real = std::env::var("LLMLINT_E2E_REAL").expect("LLMLINT_E2E_REAL names the real llmlint");
     let out = Command::new(real)
