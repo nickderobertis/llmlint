@@ -64,13 +64,11 @@ unrouted job fails the routing test.
 
 ## Budget results (`budget-results`)
 
-Every budgets target saves its report with `--save-results budget-reports/<project>.json`,
-`gate` uploads that directory as `budget-check-results-gate` with `if: always()`,
-and the collect-only `budget-results` job (ci.yml on pull requests,
-`workflows/budget-results.yml` alone on pushes to main, one concurrency group per
-commit) keeps the figures as budget history. It is never a required check. A new
-budgets file, or a budget moving job or target, updates `BUDGET_RESULTS` in
-`tests/policy.test.mjs`, which fails until the list and the wiring agree.
+The collector is never a required check: it runs no budget and fails on none, so
+no merge should wait for it. Pushes to main collect in their own workflow,
+because ci.yml's concurrency cancels a push's run when the next push lands and
+would drop that commit from the history. `tests/policy.test.mjs` holds the list
+of what each budget saves and who uploads it; a new budgets file starts there.
 
 ## Release publishing
 
