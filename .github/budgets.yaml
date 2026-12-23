@@ -1,3 +1,4 @@
+# Demonstration only: a comment so this change reaches .github/budgets.yaml alone.
 schema_version: 1
 budgets:
   - id: llmlint-macos-jobs-per-run
