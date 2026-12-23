@@ -9,6 +9,12 @@ root `CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.1.4](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.1.3...llmlint-test-v0.1.4) - 2026-12-23
+
+### Added
+
+- *(llmlint-test)* judge only the rules a case expects unless told to judge every rule ([#346](https://github.com/nickderobertis/llmlint/pull/346))
+
 ## [0.1.3](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.1.2...llmlint-test-v0.1.3) - 2026-12-13
 
 ### Fixed
