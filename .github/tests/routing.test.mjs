@@ -36,6 +36,7 @@ const NOT_FILE_WORK = {
   'ci.yml/install-macos': 'a carrier: reads the routed Mac lane result on an ubuntu runner',
   'ci.yml/pr-title': 'judges the PR title, not files',
   'ci.yml/llmlint': 'judges only the changed files (`--diff`), so it routes itself by the diff',
+  'ci.yml/budget-results': 'collects what gate uploaded, running no budget command (policy.test.mjs holds it)',
   'notignored.yml/suppressions': 'comments the suppressions the diff adds, so it routes itself by the diff',
 };
 

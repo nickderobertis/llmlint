@@ -2,6 +2,9 @@
 /target
 /dist
 
+# Budget reports `onebudgetspec check --save-results` writes for CI to upload
+/budget-reports
+
 # Coverage artifacts
 *.profraw
 *.profdata

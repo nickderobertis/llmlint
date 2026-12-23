@@ -62,6 +62,14 @@ asserts the Nx tasks each job reaches; `tests/selection.test.mjs` pins the exact
 selections. visual-docs is the one PR job the route does not reach; a second
 unrouted job fails the routing test.
 
+## Budget results (`budget-results`)
+
+The collector is never a required check: it runs no budget and fails on none, so
+no merge should wait for it. Pushes to main collect in their own workflow,
+because ci.yml's concurrency cancels a push's run when the next push lands and
+would drop that commit from the history. `tests/policy.test.mjs` holds the list
+of what each budget saves and who uploads it; a new budgets file starts there.
+
 ## Release publishing
 
 release-plz needs the `RELEASE_PLZ_TOKEN` PAT (a `GITHUB_TOKEN` tag would not
