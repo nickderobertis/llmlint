@@ -47,18 +47,22 @@ fn with_case(extra: &str) -> Sandbox {
 /// fake that records each lint call's arguments: the report, and the one
 /// lint call's arguments.
 fn run(s: &Sandbox, args: &[&str]) -> (i32, Value, Vec<String>) {
+    run_env(s, args, &[])
+}
+
+/// [`run`], with `extra` environment variables too.
+fn run_env(s: &Sandbox, args: &[&str], extra: &[(&str, &str)]) -> (i32, Value, Vec<String>) {
     let log = s.base().join("lint-args.jsonl");
     let fake = env!("CARGO_BIN_EXE_fake-llmlint");
     let real = built("llmlint");
-    let (code, report) = s.json_env(
-        args,
-        &[
-            ("LLMLINT_TEST_LLMLINT__BIN", fake),
-            ("LLMLINT_E2E_REAL", real.to_str().unwrap()),
-            ("LLMLINT_E2E_LACKS", "record-lint-args"),
-            ("LLMLINT_E2E_ARGLOG", log.to_str().unwrap()),
-        ],
-    );
+    let mut env = vec![
+        ("LLMLINT_TEST_LLMLINT__BIN", fake),
+        ("LLMLINT_E2E_REAL", real.to_str().unwrap()),
+        ("LLMLINT_E2E_LACKS", "record-lint-args"),
+        ("LLMLINT_E2E_ARGLOG", log.to_str().unwrap()),
+    ];
+    env.extend_from_slice(extra);
+    let (code, report) = s.json_env(args, &env);
     let text = std::fs::read_to_string(&log).expect("llmlint linted");
     let calls: Vec<Vec<String>> = text
         .lines()
@@ -218,4 +222,34 @@ fn an_agent_in_llmlint_args_narrows_the_expected_rules_to_that_agents() {
     assert_eq!(e[0]["outcome"], "unmet");
     assert_eq!(e[0]["actual"], "not_relevant");
     assert_eq!(e[1]["outcome"], "met");
+}
+
+#[test]
+fn the_setting_takes_a_bare_word_from_the_environment_and_set_and_refuses_an_unknown_one() {
+    const VARIABLE: &str = "LLMLINT_TEST_LLMLINT__RULES";
+    let s = sandbox("      - { rule: r, result: pass }\n");
+    let (code, report, args) = run_env(&s, &["run"], &[(VARIABLE, "all")]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(selected(&args), Vec::<&str>::new(), "{args:?}");
+    let (code, report, args) = run(&s, &["run", "--set", "llmlint.rules=all"]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(selected(&args), Vec::<&str>::new(), "{args:?}");
+    // `--set` over the environment, both bare.
+    let set = ["run", "--set", "llmlint.rules=expected"];
+    let (code, report, args) = run_env(&s, &set, &[(VARIABLE, "all")]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(selected(&args), ["r"], "{args:?}");
+
+    s.clear_logs();
+    let by_set = s.cmd(&["run", "--set", "llmlint.rules=some"]).output();
+    let by_env = s.cmd(&["run"]).env(VARIABLE, "some").output();
+    for (out, names) in [(by_set, "llmlint.rules"), (by_env, VARIABLE)] {
+        let out = out.unwrap();
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(2), "{err}");
+        assert!(err.contains(names), "{err}");
+        assert!(err.contains("unknown variant `some`"), "{err}");
+        assert!(err.contains("`expected` or `all`"), "{err}");
+    }
+    assert!(s.judge_calls().is_empty(), "{:?}", s.judge_calls());
 }
