@@ -127,7 +127,6 @@ const glob = (pattern, name) => new RegExp(`^${String(pattern).split('*').map((p
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const lines = (value) => String(value ?? '').split(/[,\n]/).map((v) => v.trim()).filter(Boolean);
 
-// Every way the wiring can drift from the list, as one message each.
 function budgetWiring(m) {
   const problems = [];
   for (const file of Object.keys(m.budgetsFiles)) if (!m.list[file]) problems.push(`budgets file ${file} is not in the list`);
