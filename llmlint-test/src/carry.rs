@@ -213,31 +213,27 @@ fn linked_config(root: &Path, path: &Path, config: RepoFile, set: &mut CarrySet)
 /// gitignored one (a local note, one in `target/` or an installed dependency)
 /// is not discovered.
 pub fn instruction_files(root: &Path, names: &[FileName]) -> Result<Vec<RepoFile>> {
-    let mut found = BTreeSet::new();
-    for entry in ignore::WalkBuilder::new(root)
-        .hidden(false)
-        .follow_links(false)
-        .filter_entry(|entry| entry.file_name() != ".git")
-        .build()
-    {
-        // An unreadable directory could hide an instruction file every case
-        // would then judge without.
-        let entry = entry.map_err(|e| Error::Io {
-            action: crate::error::IoAction::FindInstructionFiles,
-            path: root.to_path_buf(),
-            reason: e.to_string(),
-        })?;
-        if entry.file_type().is_none_or(|kind| kind.is_dir()) {
-            continue;
-        }
-        if !names.iter().any(|name| entry.file_name() == &**name) {
-            continue;
-        }
-        if let Some(file) = inside(root, entry.path())? {
-            found.insert(file);
-        }
-    }
-    Ok(found.into_iter().collect())
+    // An unreadable directory could hide an instruction file every case would
+    // then judge without.
+    let files = crate::worktree::files(root).map_err(|reason| Error::Io {
+        action: crate::error::IoAction::FindInstructionFiles,
+        path: root.to_path_buf(),
+        reason,
+    })?;
+    files
+        .iter()
+        .map(|file| file.path.as_path())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|own| names.iter().any(|name| own == &**name))
+        })
+        .map(|path| {
+            repo_file(path).map_err(|reason| Error::Repository {
+                repo: root.to_path_buf(),
+                reason,
+            })
+        })
+        .collect()
 }
 
 /// Resolve today's carried files in the checkout at `root`.

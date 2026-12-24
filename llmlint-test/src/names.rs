@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::num::NonZeroU64;
 use std::ops::Deref;
 
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
@@ -258,6 +259,44 @@ validated!(
     normalize: as_written,
     refuse: |path| format!("{path:?} is not an absolute path")
 );
+
+/// A pull request's number on the host of the repository's `origin`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(transparent)]
+#[schemars(inline)]
+pub struct PullRequest(NonZeroU64);
+
+impl PullRequest {
+    /// The number.
+    pub fn number(self) -> NonZeroU64 {
+        self.0
+    }
+}
+
+impl From<NonZeroU64> for PullRequest {
+    fn from(number: NonZeroU64) -> Self {
+        PullRequest(number)
+    }
+}
+
+impl std::str::FromStr for PullRequest {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        text.parse()
+            .map(PullRequest)
+            .map_err(|_| format!("{text:?} is not a pull request number (1, 2, ...)"))
+    }
+}
+
+/// `pull request #12`, as every message names one.
+impl fmt::Display for PullRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "pull request #{}", self.0)
+    }
+}
 
 /// A file today's llmlint resolution reads: in the repository, or outside it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

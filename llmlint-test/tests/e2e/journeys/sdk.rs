@@ -71,6 +71,7 @@ fn the_sdk_registers_and_refuses_what_the_binary_does() {
     let sdk = llmlint_test::register(&RegisterRequest {
         options: options(&s),
         commit: "HEAD~1".into(),
+        pull_request: None,
         name: None,
         file: Some("llmlint-tests/sdk.yaml".into()),
     })
@@ -89,6 +90,7 @@ fn the_sdk_registers_and_refuses_what_the_binary_does() {
     let err = llmlint_test::register(&RegisterRequest {
         options: options(&s),
         commit: "no-such-rev".into(),
+        pull_request: None,
         name: None,
         file: None,
     })

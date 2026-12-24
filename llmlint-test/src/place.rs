@@ -12,13 +12,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use onevcs::history::{Change, Commit, Snapshot};
+use onevcs::history::{self, Change, Commit, Snapshot};
 use serde::Serialize;
 
 use crate::carry::{Carried, CarrySet, How, Kind};
 use crate::error::{Error, Result};
 use crate::names::{CarriedFile, FileName, NonBlank, NoticeKey, RepoDir, RepoFile, WarningKey};
 use crate::repo::{repo_file, slash, touched, Repo};
+use crate::validate::{Refusal, RefusalKind};
 
 /// Something a case's preparation noticed, under its stable key: a
 /// [`WarningKey`], which fails the case under `--deny-warnings` unless
@@ -169,6 +170,7 @@ fn follow(
     let mut paths: Vec<Option<String>> = tracked.iter().map(|(_, f, _)| Some(f.clone())).collect();
     if !tracked.is_empty() && repo.head.id != commit.id {
         let walk = repo.first_parents_since(&commit.id)?;
+        refuse_cut_short(repo, commit, &walk, dirs)?;
         let mut reached = repo.head.id.clone();
         for step in &walk {
             plan.commits_walked += 1;
@@ -246,6 +248,35 @@ fn follow(
     }
     plan.follow_secs += started.elapsed().as_secs_f64();
     Ok(out)
+}
+
+/// Refuse a walk back from HEAD that a shallow clone cuts short before the
+/// history `commit` shares with it: past the cut no move can be followed.
+fn refuse_cut_short(
+    repo: &Repo,
+    commit: &Commit,
+    walk: &[Commit],
+    dirs: &BTreeSet<String>,
+) -> Result<()> {
+    let Some(remedy) = repo.shallow_remedy()? else {
+        return Ok(());
+    };
+    let Some(older) = walk.last().and_then(|step| step.parents.first()) else {
+        return Ok(());
+    };
+    if repo.commit(&older.0)?.is_some() {
+        return Ok(());
+    }
+    let dirs: Vec<String> = dirs.iter().map(|dir| format!("{dir}/")).collect();
+    Err(Error::Refused(Refusal::new(
+        RefusalKind::HistoryMissing,
+        format!(
+            "the history between HEAD and commit {}, which says where {} stood then, is not in \
+             this shallow clone. {remedy} Then run again",
+            commit.id.0,
+            dirs.join(", ")
+        ),
+    )))
 }
 
 fn not_placed_key(kind: Kind, current: &RepoFile) -> WarningKey {
@@ -652,38 +683,21 @@ fn place_one(
     });
 }
 
-/// Every file in `tree` (`.git` aside), repository-relative. A directory or
-/// entry that cannot be read fails the case: skipping it would leave a
-/// historical config or instruction file in the judged tree.
+/// Every file in the snapshot at `tree`, repository-relative. One that cannot
+/// be read fails the case: skipping it would leave a historical config or
+/// instruction file in the judged tree.
 fn tree_files(tree: &Path) -> Result<Vec<String>> {
-    let mut out = Vec::new();
-    // Each directory with its path relative to `tree`.
-    let mut stack = vec![(tree.to_path_buf(), PathBuf::new())];
-    while let Some((dir, below)) = stack.pop() {
-        let entries = std::fs::read_dir(&dir)
-            .map_err(|e| Error::io(crate::error::IoAction::List, &dir, e))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| Error::io(crate::error::IoAction::List, &dir, e))?;
-            if entry.file_name() == ".git" {
-                continue;
-            }
-            let path = entry.path();
-            let relative = below.join(entry.file_name());
-            let kind = entry
-                .file_type()
-                .map_err(|e| Error::io(crate::error::IoAction::Read, &path, e))?;
-            if kind.is_dir() {
-                stack.push((path, relative));
-            } else {
-                out.push(slash(&relative).map_err(|reason| Error::Io {
-                    action: crate::error::IoAction::NameFile,
-                    path: tree.to_path_buf(),
-                    reason,
-                })?);
-            }
-        }
-    }
-    Ok(out)
+    history::worktree_files(tree)
+        .map_err(|e| Error::repository(tree, e))?
+        .iter()
+        .map(|file| {
+            slash(&file.path).map_err(|reason| Error::Io {
+                action: crate::error::IoAction::NameFile,
+                path: tree.to_path_buf(),
+                reason,
+            })
+        })
+        .collect()
 }
 
 /// Copy `source` to `at` (repository-relative) in `tree`, a symlink as a

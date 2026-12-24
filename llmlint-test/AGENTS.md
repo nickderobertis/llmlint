@@ -33,9 +33,17 @@ false` entry in `release-plz.toml` here.
 
 ## Constraints the code holds
 
-- **Git only through onevcs.** `src/process.rs` is the one place a process
-  starts (llmlint, oneharness); no source names git as a program, and git2/gix
-  are reached only through onevcs (both unit-tested in `process.rs`).
+- **Git and code hosts only through onevcs.** How git and a host behave (a
+  repository's root, what git ignores, a shallow clone's remedy, how a pull
+  request's history is stored and fetched) is onevcs's `history` module's to
+  answer. No source starts git, names a git command, the `.git` directory or a
+  ref path, or matches gitignore patterns; the `ignore` crate is no dependency
+  and git2/gix come only through onevcs (all unit-tested in `process.rs`, the
+  one place the package starts a process). Following symlinks and opening directories
+  (`worktree.rs`) is file-system work and stays here. The suites build their
+  fixtures with the git CLI, so a journey can catch a fault in onevcs.
+- **A case names a pull request by number**, never by a ref: where a host keeps
+  it is onevcs's knowledge, and no message, schema or document spells it.
 - **The SDK is the CLI.** `cli.rs` parses into `lib.rs`'s `Request`; a unit
   test holds every CLI option to a `Request` field by name. `--format` alone is
   CLI-only (rendering). Add an option to both or neither.
@@ -68,7 +76,7 @@ records the tree each judge call could read (placement), `PROMPTLOG` the diff
 llmlint judged, `RUNLOG` every judge call (llmlint's rules vs. llmlint-test's
 own `e1..` rationale judge). SDK/CLI parity is not a suite of its own: `Sandbox::json`/`json_in` run every journey's
 `register`, `check` and `run` through the typed SDK request first, put back
-what it left in the sandbox, then run the binary and assert the same exit
+what it left in the sandbox (refs included), then run the binary and assert the same exit
 code, JSON (timings aside) and repository changes. Use them, not `cmd`, for
 any of those three commands with a JSON result. The coverage target builds llmlint-test in
 its own target dir and finds llmlint and the mock in `target/debug` through

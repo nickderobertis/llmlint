@@ -39,6 +39,15 @@
           "type": "string",
           "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
         },
+        "pull_request": {
+          "description": "The number of the pull request, on the host of the repository's\n`origin`, whose history holds the commit: for a commit a squash merge\nleft out of HEAD's history. Its history is fetched when the clone lacks\nit. Absent, the commit must be in HEAD's history.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1
+        },
         "base": {
           "description": "The commit's only parent, as registered; `null` only for a root commit.\nA case whose commit's parents are not exactly this is refused. Always\nwritten: a case missing it is refused, never read as a root commit.",
           "type": [

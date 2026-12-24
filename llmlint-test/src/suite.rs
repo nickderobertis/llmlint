@@ -1,6 +1,7 @@
 //! The commands over a suite: `check` and `run` (every selected case through
 //! validate, snapshot, place, apply, and for `run` llmlint and the judge), and
-//! `register`.
+//! `register`. Every case is validated and laid out before any is run, so every
+//! refusal comes before any model turn.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -17,14 +18,16 @@ use crate::error::{Error, Result};
 use crate::judge;
 use crate::llmlint::{LintOutcome, LintReport, Llmlint, ReportWarning, RuleResult, Today};
 use crate::locate::{self, Located};
-use crate::names::{self, CaseName, CommitId, ExpectationId, Glob, NonBlank, WarningKey};
+use crate::names::{
+    self, CaseName, CommitId, ExpectationId, Glob, NonBlank, PullRequest, WarningKey,
+};
 use crate::place::{self, Plan, ResolvedInstructions};
 use crate::repo::Repo;
 use crate::report::{
     CaseReport, Ending, ExpectationReport, Mode, Outcome, ShownPath, SuiteReport, Timings, Warning,
 };
 use crate::settings::{self, Settings, DEFAULT_FILE};
-use crate::validate::{self, Refusal, RefusalKind};
+use crate::validate::{self, Asker, PullRequests, Refusal, RefusalKind};
 
 /// The default case file `register` appends to, relative to the settings
 /// file's directory.
@@ -131,6 +134,7 @@ fn select(loaded: Vec<Loaded>, filters: &[String]) -> Result<Vec<Loaded>> {
 struct Shared<'a> {
     ctx: &'a Context,
     repo: Repo,
+    pull_requests: PullRequests,
     llmlint: Llmlint,
     /// The judge's oneharness, located when a selected case asks for a
     /// rationale.
@@ -156,10 +160,18 @@ pub fn run_suite(
     let (llmlint, oneharness) = locate_programs(ctx, &loaded, &repo.root)?;
     let today = llmlint.today(&repo.root)?;
     let carry = carry::resolve(&repo.root, &ctx.settings.instructions.names, &today)?;
-    prefetch_history(&repo, &loaded, ctx.settings.max_parallel.get())?;
+    let pull_requests = PullRequests::gather(
+        &repo,
+        loaded
+            .iter()
+            .filter_map(|l| Some((l.case.pull_request?, &*l.case.commit))),
+    )?;
+    let workers = ctx.settings.max_parallel.get();
+    prefetch_history(&repo, &pull_requests, &loaded, workers)?;
     let shared = Shared {
         ctx,
         repo,
+        pull_requests,
         llmlint,
         oneharness,
         today,
@@ -168,25 +180,13 @@ pub fn run_suite(
     };
     let setup_seconds = started.elapsed().as_secs_f64();
 
-    let slots: Vec<Mutex<Option<Result<CaseReport>>>> =
-        loaded.iter().map(|_| Mutex::new(None)).collect();
-    let next = AtomicUsize::new(0);
-    let workers = ctx.settings.max_parallel.get().min(loaded.len()).max(1);
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, Ordering::SeqCst);
-                let Some(case) = loaded.get(index) else { break };
-                let result = run_case(&shared, case);
-                *slots[index].lock().expect("lock") = Some(result);
-            });
-        }
-    });
-    let mut reports = Vec::new();
-    for slot in slots {
-        let result = slot.into_inner().expect("lock").expect("every case ran");
-        reports.push(result?);
-    }
+    let prepared = in_parallel(workers, &loaded, |case| prepare(&shared, case));
+    let cases: Vec<_> = loaded.iter().zip(prepared).collect();
+    let reports = in_parallel(workers, &cases, |(loaded, prepared)| {
+        execute(&shared, &loaded.case, prepared)
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>>>()?;
     Ok(SuiteReport::new(
         mode,
         shared.llmlint.version.clone(),
@@ -195,6 +195,31 @@ pub fn run_suite(
         setup_seconds,
         started.elapsed().as_secs_f64(),
     ))
+}
+
+/// `work` over every item, at most `workers` at a time, the results in the
+/// items' order.
+fn in_parallel<T: Sync, R: Send>(
+    workers: usize,
+    items: &[T],
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let slots: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..workers.min(items.len()).max(1) {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::SeqCst);
+                let Some(item) = items.get(index) else { break };
+                let result = work(item);
+                *slots[index].lock().expect("lock") = Some(result);
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .map(|slot| slot.into_inner().expect("lock").expect("every item ran"))
+        .collect()
 }
 
 /// Find and probe llmlint, and find the oneharness the judge runs when a
@@ -233,19 +258,20 @@ fn locate_programs(
 
 /// Read, in parallel, the changes of every first-parent commit any case
 /// follows moves through (HEAD back to its commit), so the cases share them.
-/// A case whose commit is missing or outside HEAD's history walks nothing:
-/// its validation refuses it. A failed read is an error, as it would be in
-/// the case that read it.
-fn prefetch_history(repo: &Repo, loaded: &[Loaded], workers: usize) -> Result<()> {
+/// A case whose commit is refused, or cannot be read, walks nothing: its own
+/// validation reports why.
+fn prefetch_history(
+    repo: &Repo,
+    pull_requests: &PullRequests,
+    loaded: &[Loaded],
+    workers: usize,
+) -> Result<()> {
     let mut seen = BTreeSet::new();
     let mut walk: Vec<Commit> = Vec::new();
-    for case in loaded {
-        let Some(commit) = repo.commit(&case.case.commit)? else {
+    for Loaded { case, .. } in loaded {
+        let Ok(Ok(commit)) = validate::check_case(repo, pull_requests, case) else {
             continue;
         };
-        if !repo.is_ancestor(&commit.id, &repo.head.id)? {
-            continue;
-        }
         for step in repo.first_parents_since(&commit.id)? {
             if seen.insert(step.id.0.clone()) {
                 walk.push(step);
@@ -312,7 +338,24 @@ fn expectation_refusal(shared: &Shared, case: &Case) -> Option<Refusal> {
     None
 }
 
-fn run_case(shared: &Shared, loaded: &Loaded) -> Result<CaseReport> {
+/// A case before anything is run: validated and laid out, or ended by what
+/// stopped that.
+struct Prepared {
+    /// Its report so far: the final one when there is no `work`.
+    report: CaseReport,
+    work: Option<Work>,
+}
+
+/// What running a case needs.
+struct Work {
+    commit: Commit,
+    rules: ResolvedInstructions,
+    plan: Plan,
+}
+
+/// Validate a case and lay out its tree: everything that can refuse it, with no
+/// model turn.
+fn prepare(shared: &Shared, loaded: &Loaded) -> Prepared {
     let started = Instant::now();
     let case = &loaded.case;
     let mut report = CaseReport {
@@ -342,42 +385,74 @@ fn run_case(shared: &Shared, loaded: &Loaded) -> Result<CaseReport> {
         files_placed: 0,
     };
 
-    let validated = validate::check_case(
-        &shared.repo,
-        &case.name,
-        &case.commit,
-        case.base.as_ref(),
-        case.subject.as_ref(),
-    )
-    .map(|checked| {
-        checked.and_then(|commit| expectation_refusal(shared, case).map_or(Ok(commit), Err))
-    });
+    let validated =
+        validate::check_case(&shared.repo, &shared.pull_requests, case).map(|checked| {
+            checked.and_then(|commit| expectation_refusal(shared, case).map_or(Ok(commit), Err))
+        });
     report.timings.validate = started.elapsed().as_secs_f64();
-    let commit = match validated {
-        Ok(Ok(commit)) => commit,
-        Ok(Err(refusal)) => {
-            report.ending = Ending::Refused { refusal };
-            report.timings.total = started.elapsed().as_secs_f64();
-            return Ok(report);
-        }
-        Err(error) => return Ok(errored(report, error, started)),
+    let laid_out = match validated {
+        Ok(Ok(commit)) => lay_out(shared, case, commit, &mut report),
+        Ok(Err(refusal)) => Err(Error::Refused(refusal)),
+        Err(error) => Err(error),
     };
+    let work = match laid_out {
+        Ok(work) => Some(work),
+        Err(error) => {
+            report.ending = ending(error);
+            None
+        }
+    };
+    report.timings.total = started.elapsed().as_secs_f64();
+    Prepared { report, work }
+}
 
-    match prepare_and_run(shared, case, &commit, &mut report) {
+/// Where each carried file goes in the case's judged tree.
+fn lay_out(shared: &Shared, case: &Case, commit: Commit, report: &mut CaseReport) -> Result<Work> {
+    let rules = case_instructions(&shared.ctx.settings, case)?;
+    let plan = place::plan(&shared.repo, &commit, &shared.carry, &rules).map_err(|e| match e {
+        Error::Refused(refusal) => Error::Refused(Refusal {
+            message: format!("{}: {}", Asker::Case(&case.name), refusal.message),
+            ..refusal
+        }),
+        other => other,
+    })?;
+    report.timings.follow = plan.follow_secs;
+    report.commits_walked = plan.commits_walked;
+    report.files_placed = plan.placements.len();
+    report.placements = plan.placements.clone();
+    report.notices = plan.notices.clone();
+    Ok(Work {
+        commit,
+        rules,
+        plan,
+    })
+}
+
+/// Run a prepared case, unless preparing it already ended it. Only an llmlint
+/// too old for any case is an error.
+fn execute(shared: &Shared, case: &Case, prepared: &Prepared) -> Result<CaseReport> {
+    let started = Instant::now();
+    let mut report = prepared.report.clone();
+    let Some(work) = &prepared.work else {
+        return Ok(report);
+    };
+    match run_case(shared, case, work, &mut report) {
         Ok(()) => {}
         Err(error @ Error::LlmlintTooOld { .. }) => return Err(error),
-        Err(error) => report = errored(report, error, started),
+        Err(error) => report.ending = ending(error),
     }
-    report.timings.total = started.elapsed().as_secs_f64();
+    report.timings.total += started.elapsed().as_secs_f64();
     Ok(report)
 }
 
-fn errored(mut report: CaseReport, error: Error, started: Instant) -> CaseReport {
-    report.ending = Ending::Errored {
-        error: error.to_string(),
-    };
-    report.timings.total = started.elapsed().as_secs_f64();
-    report
+/// How a case an error stopped ends: refused when that is what the error says.
+fn ending(error: Error) -> Ending {
+    match error {
+        Error::Refused(refusal) => Ending::Refused { refusal },
+        error => Ending::Errored {
+            error: error.to_string(),
+        },
+    }
 }
 
 fn acknowledged(shared: &Shared, case: &Case) -> BTreeSet<WarningKey> {
@@ -391,21 +466,14 @@ fn acknowledged(shared: &Shared, case: &Case) -> BTreeSet<WarningKey> {
         .collect()
 }
 
-/// Steps 2 to 6 of a validated case. The snapshot is closed however the
-/// steps after opening it end.
-fn prepare_and_run(
-    shared: &Shared,
-    case: &Case,
-    commit: &Commit,
-    report: &mut CaseReport,
-) -> Result<()> {
-    let rules = case_instructions(&shared.ctx.settings, case)?;
-    let plan = place::plan(&shared.repo, commit, &shared.carry, &rules)?;
-    report.timings.follow = plan.follow_secs;
-    report.commits_walked = plan.commits_walked;
-    report.files_placed = plan.placements.len();
-    report.placements = plan.placements.clone();
-    report.notices = plan.notices.clone();
+/// Run a laid-out case in a snapshot of its own, closed however the steps in it
+/// end.
+fn run_case(shared: &Shared, case: &Case, work: &Work, report: &mut CaseReport) -> Result<()> {
+    let Work {
+        commit,
+        rules,
+        plan,
+    } = work;
     let accepted = acknowledged(shared, case);
     let mut warnings: Vec<(WarningKey, String)> = plan
         .warnings
@@ -418,7 +486,7 @@ fn prepare_and_run(
     let mut snapshot =
         Snapshot::open(root, commit.parents.first()).map_err(|e| Error::repository(root, e))?;
     report.timings.open = opened.elapsed().as_secs_f64();
-    let outcome = in_snapshot(shared, case, commit, &plan, &rules, &mut snapshot, report);
+    let outcome = in_snapshot(shared, case, commit, plan, rules, &mut snapshot, report);
     let closing = Instant::now();
     let path = snapshot.path().to_path_buf();
     let closed = snapshot.close().map_err(|e| Error::repository(&path, e));
@@ -648,31 +716,35 @@ fn slug(subject: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
-/// Register `rev`: refuse it as a case on it would be refused, else add a
-/// case for it to `file` (else the default case file).
+/// Register `rev`, in `pull_request`'s history or else HEAD's: refuse it as a
+/// case on it would be refused, else add a case for it to `file` (else the
+/// default case file).
 pub fn register(
     ctx: &Context,
     rev: &str,
+    pull_request: Option<PullRequest>,
     name: Option<&CaseName>,
     file: Option<&Path>,
 ) -> Result<Registered> {
     let repo = Repo::open(&ctx.cwd)?;
-    let label = format!("commit {rev:?}");
+    let asker = Asker::Register(rev);
+    let within = PullRequests::gather(&repo, pull_request.map(|number| (number, rev)))?
+        .within(&repo, pull_request, rev, asker)?
+        .map_err(Error::Refused)?;
     let Some(found) = repo.commit(rev)? else {
-        return Err(Error::Refused(if repo.is_shallow()? {
-            Refusal::new(
+        let nor = within.nor_clause();
+        return Err(Error::Refused(match repo.shallow_remedy()? {
+            Some(remedy) => Refusal::new(
                 RefusalKind::HistoryMissing,
                 format!(
-                    "{label} is not in this shallow clone, so the history it needs may be \
-                     missing; fetch more history (`git fetch --deepen=<n>`, or `git fetch \
-                     --unshallow`) and register again"
+                    "{asker} is not in this shallow clone{nor}, so the history it needs may be \
+                     missing. {remedy} Then register again"
                 ),
-            )
-        } else {
-            Refusal::new(
+            ),
+            None => Refusal::new(
                 RefusalKind::NotACommit,
-                format!("{label} names no commit in this repository"),
-            )
+                format!("{asker} names no commit in this repository{nor}"),
+            ),
         }));
     };
     let id = |sha: &onevcs::Sha| {
@@ -681,8 +753,8 @@ pub fn register(
             reason,
         })
     };
-    let commit =
-        validate::check_commit(&repo, &id(&found.id)?, None, &label)?.map_err(Error::Refused)?;
+    let commit = validate::check_commit(&repo, &id(&found.id)?, &within, None, asker)?
+        .map_err(Error::Refused)?;
     let commit_id = id(&commit.id)?;
     let existing = cases::discover(&ctx.cases_root, &ctx.settings.cases)?;
     let taken: BTreeSet<&str> = existing.iter().map(|l| &*l.case.name).collect();
@@ -712,6 +784,7 @@ pub fn register(
     let case = Case {
         name,
         commit: commit_id,
+        pull_request,
         base: commit.parents.first().map(id).transpose()?,
         // A commit with a blank subject stores none.
         subject: NonBlank::try_from(commit.summary.clone()).ok(),

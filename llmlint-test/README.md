@@ -69,6 +69,8 @@ From a clone, `cargo install --locked --path llmlint-test` builds this tree.
 # 1. Register a commit (any revision in HEAD's history). It is checked as a
 #    case would be, then added to llmlint-tests/cases.yaml.
 llmlint-test register HEAD~3
+#    Or one only a pull request holds, by the pull request's number:
+llmlint-test register 3f0c2a9d2e1b --pull-request 12
 
 # 2. Write what each rule should say about it, under `expect:`.
 
@@ -86,7 +88,7 @@ Commands:
 
 | Command             | What it does                                              |
 | ------------------- | --------------------------------------------------------- |
-| `register <commit>` | Add a case for a commit (`--name`, `--file`).             |
+| `register <commit>` | Add a case for a commit (`--pull-request`, `--name`, `--file`). |
 | `check [CASES]...`  | Validate and prepare cases; no model turn.                |
 | `run [CASES]...`    | Run cases; exits 1 on a failed expectation or refused case (`--all-rules`). |
 | `schema <target>`   | Print the JSON Schema of the settings (`config`) or a case file (`case`). |
@@ -117,6 +119,7 @@ cases:
     commit: 3f0c2a9d2e1b7c4a5d6e7f8091a2b3c4d5e6f708 # full id
     base: 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d   # its only parent; null for a root commit
     subject: "feat(api): log failures"               # optional; names a counterpart after a rebase
+    pull_request: 12                                 # optional; the pull request whose history holds the commit
     instructions:                                    # optional, this case only
       map: { docs/AGENTS.md: documentation }
       ignore: ["scratch/**"]
@@ -142,22 +145,63 @@ An expectation gives exactly one of these keys:
 
 `llmlint-test schema case` prints the full schema.
 
+### Commits only a pull request holds
+
+A repository that squash-merges keeps none of a pull request's own commits on
+its main line: not the state a reviewer objected to, nor the commit that fixed
+it. Register such a commit by the pull request's number on the host of the
+repository's `origin` (GitHub today):
+
+```sh
+# Pull request 12 was squash-merged. 3f0c2a9d2e1b is the commit a reviewer objected to.
+llmlint-test register 3f0c2a9d2e1b --pull-request 12 --name logs-without-context
+```
+
+The case gets `pull_request: 12`. Its commit must then be that pull request's
+head or one of its ancestors, rather than in HEAD's history. Without
+`pull_request`, a case's commit must be in HEAD's history.
+
+`check`, `run` and `register` fetch what they need from `origin`, with the
+credentials git already uses for it, in one fetch before validating:
+
+- Any clone can run the case, with nothing fetched by hand. A clone that
+  already holds the case's history makes no network access for it.
+- Your branches, HEAD, index and working tree do not move.
+
+Everything else about the case is the same. Files placed by directory follow
+renames through the history the commit shares with HEAD.
+
 ## Before any model turn: is the commit still the one registered?
 
-Every case is validated first. A refusal names the case, what moved and what
-to do:
+Every case is validated before any is run. A refusal names the case, what moved
+and what to do:
 
 | Refusal | When |
 | --- | --- |
-| `history-missing` | A shallow clone lacks the commit or its base. Fetch more history. This is never called a rewrite. |
+| `history-missing` | A shallow clone lacks the commit, its base, or the history between HEAD and a pull request's commit that says where a carried file belongs. Fetch more history. This is never called a rewrite. |
+| `pull-request-unavailable` | The history of the case's `pull_request` could not be had. Names the pull request and [why](#why-a-pull-request-is-unavailable). |
 | `commit-missing` | The commit is gone: history was rewritten. Names the likely counterpart (same subject in today's history) and its parent. |
-| `not-in-history` | The commit is no longer in HEAD's history (rebased, reordered). Names the counterpart. |
+| `not-in-history` | The commit is no longer in HEAD's history (rebased, reordered). Names the counterpart. For a case with `pull_request`: the commit is no longer in that pull request's history, because it was force-pushed or rewritten. Names the pull request and its head; re-register the case at a commit it holds now. |
 | `merge-commit` | A merge. Register the commit that brought the change in instead. |
 | `base-mismatch` | The commit's parents are not the stored `base`. Names both. |
 | `unknown-rule` | An expectation names a rule today's configs do not declare. |
 | `rationales-off` | A rationale expectation on a rule with rationales off. |
 
 `register` refuses the same commits.
+
+### Why a pull request is unavailable
+
+`pull-request-unavailable` gives one of these reasons:
+
+- **The clone has no `origin`.** Add the repository the pull request was opened
+  on as `origin`.
+- **`origin` is on a host llmlint-test cannot fetch pull requests from.** The
+  message names it.
+- **The host has no pull request of that number.** Correct the number.
+- **The host refused access.** Check the credentials git uses for `origin`. A
+  host that hides private repositories answers this way for one you cannot read.
+- **The host could not be reached.** The message carries git's own words. Run
+  again once it can be.
 
 ## What carries over from today
 
@@ -166,7 +210,8 @@ Carried files are:
 - every instruction file (`instructions.names`) in the working tree that git
   does not ignore, uncommitted and untracked ones included (one git ignores,
   such as a local note or one under `target/` or an installed dependency, is
-  not discovered);
+  not discovered, nor is one in a submodule or another repository nested in
+  this one);
 - every llmlint config llmlint discovers, and the local rules files those
   configs load;
 - the oneharness configs the configs name, and the discovered `oneharness.toml`.
@@ -260,9 +305,19 @@ Each setting resolves in this order, first match wins:
 3. The settings file.
 4. The default.
 
-A value is JSON, except that a string setting takes bare text. The `cases`
-globs see the tree as git does: a case file `.gitignore` excludes is not read,
-and a symlinked one is read through its link.
+A value is JSON, except that a string setting takes bare text.
+
+The `cases` globs see the tree as git does: every file git does not ignore,
+tracked or not, and nothing in a submodule or another repository nested in this
+one. Symlinks are followed: a symlinked case file is read through its link, and
+the case files beneath a symlinked directory are found under the link's path. A
+link leading back to a directory it is under is an error.
+
+A directory that cannot be read is an error too, for case files and instruction
+files alike, since what it holds is unknown. This includes a directory git
+ignores, such as a data volume another user owns: make it readable, or move it
+out of the repository. What is inside an ignored directory is never searched.
+
 `llmlint-test schema config` prints the schema.
 
 ## Rust SDK

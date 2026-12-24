@@ -1,7 +1,7 @@
 //! The one place llmlint-test starts a process: the `llmlint` it tests and the
 //! `oneharness` its judge runs through, each a binary the settings name. Git is
-//! never spawned here or anywhere else in the package; every git read goes
-//! through onevcs's `history` module (a committed test holds both).
+//! never spawned here or anywhere else in the package: how git and a code host
+//! behave is known only to onevcs's `history` module (committed tests hold it).
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -67,44 +67,111 @@ mod tests {
 
     const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
-    /// Every source file of the package, with its text.
+    /// Every source file of the package and of its budget measurer, with its
+    /// text.
     fn sources() -> Vec<(String, String)> {
-        let dir = Path::new(MANIFEST_DIR).join("src");
-        let mut out: Vec<(String, String)> = std::fs::read_dir(&dir)
-            .expect("read src/")
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-            .map(|p| {
-                let name = p.file_name().expect("name").to_string_lossy().into_owned();
-                (name, std::fs::read_to_string(&p).expect("read source"))
-            })
-            .collect();
+        let mut out = Vec::new();
+        let mut dirs = ["src", "budgets/src"]
+            .map(|dir| Path::new(MANIFEST_DIR).join(dir))
+            .to_vec();
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("list the sources") {
+                let path = entry.expect("list the sources").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    let name = path.strip_prefix(MANIFEST_DIR).expect("in the package");
+                    let name = name.to_string_lossy().replace('\\', "/");
+                    out.push((name, std::fs::read_to_string(&path).expect("read source")));
+                }
+            }
+        }
         out.sort();
+        assert!(
+            ["src/process.rs", "budgets/src/main.rs"]
+                .iter()
+                .all(|expected| out.iter().any(|(name, _)| name == expected)),
+            "both source trees were read"
+        );
         out
     }
 
-    /// No source starts a process except this module, and nothing names git as
-    /// a program: every git read goes through onevcs.
+    /// No source starts a process except this module and the budget measurer
+    /// (which times the llmlint-test it is given), and none names git as a
+    /// program.
     #[test]
-    fn no_source_spawns_git_or_any_process_outside_this_module() {
+    fn only_this_module_and_the_budget_measurer_start_processes_and_no_source_names_git_as_one() {
         let (spawn, program) = (["Command", "::new"].concat(), ["\"gi", "t\""].concat());
         for (name, text) in sources() {
             // The probes above are built so this file's own text never matches.
-            if name != "process.rs" {
-                assert!(!text.contains(&spawn), "src/{name} starts a process");
+            if !["src/process.rs", "budgets/src/main.rs"].contains(&name.as_str()) {
+                assert!(!text.contains(&spawn), "{name} starts a process");
             }
-            assert!(
-                !text.contains(&program),
-                "src/{name} names git as a program"
-            );
+            assert!(!text.contains(&program), "{name} names git as a program");
+        }
+    }
+
+    /// What no source may hold, as (what it is, its pattern): each is something
+    /// onevcs's `history` module answers. Each pattern is written so that its
+    /// own text here does not match it.
+    const GIT_KNOWLEDGE: [(&str, &str); 4] = [
+        (
+            "a git command",
+            r"\bgi[t] +(?:-|(?:add|apply|branch|cat-file|checkout|clone|commit|config|diff|fetch|init|log|ls-files|ls-remote|merge|merge-base|pull|push|rebase|remote|reset|restore|rev-list|rev-parse|show|stash|status|submodule|switch|tag|update-ref|worktree)\b)",
+        ),
+        ("the repository's own directory", r"\.gi[t]\b"),
+        ("a host's or git's ref path", r"\bref[s]/"),
+        (
+            "a gitignore matcher",
+            r"\bignor[e]::|\bWalkBuilde[r]\b|\bGitignor[e]",
+        ),
+    ];
+
+    #[test]
+    fn no_source_holds_git_knowledge() {
+        for (what, pattern) in GIT_KNOWLEDGE {
+            let pattern = regex::Regex::new(pattern).expect("a pattern");
+            for (name, text) in sources() {
+                let found = pattern.find(&text).map(|found| found.as_str());
+                assert_eq!(found, None, "{name} names {what}: ask onevcs instead");
+            }
+        }
+    }
+
+    /// The patterns catch what each names, so a clean tree means something.
+    #[test]
+    fn the_git_knowledge_patterns_catch_what_they_name() {
+        let samples: [&[String]; 4] = [
+            &[
+                ["run `git", " fetch --unshallow`"].concat(),
+                ["`git", " -C dir`"].concat(),
+            ],
+            &[["dir.join(\".gi", "t\")"].concat()],
+            &[["ref", "s/heads/main"].concat()],
+            &[
+                ["ignore", "::Walk::new(root)"].concat(),
+                ["Walk", "Builder::new(root)"].concat(),
+            ],
+        ];
+        for ((what, pattern), samples) in GIT_KNOWLEDGE.iter().zip(samples) {
+            let pattern = regex::Regex::new(pattern).expect("a pattern");
+            for sample in samples {
+                assert!(pattern.is_match(sample), "{what}: {sample}");
+            }
+        }
+        // What a source may still say: what git ignores, in prose.
+        let prose = "a file `.gitignore` excludes, which git does not list";
+        for (what, pattern) in GIT_KNOWLEDGE {
+            let pattern = regex::Regex::new(pattern).expect("a pattern");
+            assert!(!pattern.is_match(prose), "{what}");
         }
     }
 
     /// The package reaches a git library (git2, libgit2, gix) only through
-    /// onevcs, read from its lockfile's dependency graph.
+    /// onevcs, and the `ignore` crate (a gitignore walker) not at all, read
+    /// from its lockfile's dependency graph.
     #[test]
-    fn git_libraries_are_reached_only_through_onevcs() {
+    fn git_libraries_are_reached_only_through_onevcs_and_ignore_not_at_all() {
         let lock = std::fs::read_to_string(Path::new(MANIFEST_DIR).join("Cargo.lock"))
             .expect("read Cargo.lock");
         let mut graph: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -136,18 +203,33 @@ mod tests {
             graph.keys().any(|n| is_git(n)),
             "the lockfile holds no git library, so this test proves nothing"
         );
-        let mut seen = BTreeSet::new();
-        let mut stack = vec!["llmlint-test".to_string()];
-        while let Some(name) = stack.pop() {
-            if !seen.insert(name.clone()) || name == "onevcs" {
-                continue;
+        // Everything reached from llmlint-test, stopping at `boundary`.
+        let reached = |boundary: Option<&str>| {
+            let mut seen = BTreeSet::new();
+            let mut stack = vec!["llmlint-test".to_string()];
+            while let Some(name) = stack.pop() {
+                if seen.insert(name.clone()) && Some(name.as_str()) != boundary {
+                    stack.extend(graph.get(&name).cloned().unwrap_or_default());
+                }
             }
+            seen
+        };
+        let short_of_onevcs = reached(Some("onevcs"));
+        assert!(
+            short_of_onevcs.contains("onevcs"),
+            "llmlint-test depends on onevcs"
+        );
+        for name in &short_of_onevcs {
             assert!(
-                !is_git(&name),
+                !is_git(name),
                 "llmlint-test reaches git library {name} other than through onevcs"
             );
-            stack.extend(graph.get(&name).cloned().unwrap_or_default());
         }
-        assert!(seen.contains("onevcs"), "llmlint-test depends on onevcs");
+        // onebudgetspec-core, the budget measurer's, holds it in this lockfile.
+        assert!(graph.contains_key("ignore"), "the lockfile names `ignore`");
+        assert!(
+            !reached(None).contains("ignore"),
+            "llmlint-test depends on the `ignore` crate"
+        );
     }
 }
