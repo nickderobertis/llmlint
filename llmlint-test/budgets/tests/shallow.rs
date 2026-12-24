@@ -2,20 +2,31 @@
 //! bring in a shallow clone's missing history, and nothing of the kind where the
 //! clone is not shallow. A report as `llmlint-test check` prints it stands in for
 //! the check, so no llmlint is built or run.
-#![cfg(unix)]
 
 use std::path::Path;
 use std::process::{Command, Output};
 
-fn git(dir: &Path, args: &[&str]) {
-    let mut cmd = Command::new("git");
+/// `program`, run in `dir` with none of the ambient variables that steer git.
+fn command(program: &str, dir: &Path) -> Command {
+    let mut cmd = Command::new(program);
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("GIT_") {
             cmd.env_remove(&name);
         }
     }
-    let out = cmd.args(args).current_dir(dir).output().expect("git runs");
+    cmd.current_dir(dir);
+    cmd
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = command("git", dir).args(args).output().expect("git runs");
     assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// `path` with `/` separators, as a URL and git's own shell read it on every
+/// platform.
+fn slashed(path: &Path) -> String {
+    path.to_str().expect("a UTF-8 path").replace('\\', "/")
 }
 
 #[test]
@@ -29,7 +40,8 @@ fn an_unprepared_suite_is_told_how_to_deepen_only_a_shallow_clone() {
         let commit = ["commit", "-q", "--allow-empty", "-m", message];
         git(&full, &[&identity[..], &commit[..]].concat());
     }
-    let url = format!("file://{}", full.display());
+    // A Windows path starts with its drive, not the `/` a file URL needs.
+    let url = format!("file:///{}", slashed(&full).trim_start_matches('/'));
     git(
         temp.path(),
         &["clone", "-q", "--depth", "1", &url, "shallow"],
@@ -44,11 +56,12 @@ fn an_unprepared_suite_is_told_how_to_deepen_only_a_shallow_clone() {
         0.0,
     );
     std::fs::write(&report, serde_json::to_vec(&check).unwrap()).unwrap();
+    // Printed by an alias, which git runs in the shell it ships with: Windows
+    // has no `cat` of its own.
+    let print = format!("alias.print-report=!cat '{}'", slashed(&report));
     let measure = |dir: &Path| -> Output {
-        Command::new(env!("CARGO_BIN_EXE_measure-check"))
-            .arg("cat")
-            .arg(&report)
-            .current_dir(dir)
+        command(env!("CARGO_BIN_EXE_measure-check"), dir)
+            .args(["git", "-c", &print, "print-report"])
             .output()
             .unwrap()
     };
