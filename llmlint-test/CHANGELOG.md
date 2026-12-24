@@ -9,6 +9,12 @@ root `CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.1.4...llmlint-test-v0.2.0) - 2026-12-24
+
+### Added
+
+- *(llmlint-test)* [**breaking**] name a case's pull request by number, and reach git only through onevcs ([#348](https://github.com/nickderobertis/llmlint/pull/348))
+
 ## [0.1.4](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.1.3...llmlint-test-v0.1.4) - 2026-12-23
 
 ### Added
