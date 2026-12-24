@@ -3,7 +3,8 @@
 //! precedence across layers, `schema`, an llmlint too old, and the warnings
 //! llmlint raises for ignores naming rules today's configs do not declare.
 
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -200,7 +201,8 @@ fn case_files_are_found_as_git_sees_the_tree() {
 }
 
 /// A symlinked directory's case files are found under the link's own path, but
-/// for one git ignores; a link back to a directory it is under is refused.
+/// for one git ignores; a link to neither a file nor a directory is no case
+/// file; a link back to a directory it is under is refused.
 #[cfg(unix)]
 #[test]
 fn case_files_beneath_a_symlinked_directory_are_found_under_the_links_path() {
@@ -219,6 +221,7 @@ fn case_files_beneath_a_symlinked_directory_are_found_under_the_links_path() {
         .write("shared/scratch.yaml", &suite("scratch"))
         .write(".gitignore", "scratch.yaml\n")
         .symlink("shared/more", "../../outside")
+        .symlink("shared/device.yaml", "/dev/null")
         .symlink("llmlint-tests/linked", "../shared");
     let (code, report) = s.json(&["check"]);
     assert_eq!(code, 0, "{report:#}");
@@ -253,7 +256,7 @@ fn case_files_beneath_a_symlinked_directory_are_found_under_the_links_path() {
 /// this repository's. The same files in a plain directory are both, and a link
 /// into the nested repository is followed, reading it as its own git does.
 #[test]
-fn nothing_inside_a_nested_repository_or_submodule_is_discovered() {
+fn a_nested_repository_or_submodule_is_left_out_unless_linked_to() {
     let (s, _, second) = two_commits();
     let suite = |name: &str| {
         let case = case_yaml(&s, name, &second, "");
@@ -382,7 +385,7 @@ fn a_subdirectory_and_a_linked_worktree_find_their_own_root() {
 /// is refused by name, wherever the walk meets it.
 #[cfg(unix)]
 #[test]
-fn a_link_that_leads_nowhere_or_round_in_a_loop_is_refused_by_name() {
+fn a_link_that_cannot_be_followed_to_an_end_is_refused_by_name() {
     use std::os::unix::fs::PermissionsExt;
     let (s, _, second) = two_commits();
     s.cases(&case_yaml(&s, "add-b", &second, ""))
@@ -528,6 +531,59 @@ fn a_parallel_run_reports_what_a_serial_run_does() {
     assert_eq!(code, 1);
     let (_, parallel) = s.json_env(&["run"], &[("LLMLINT_TEST_MAX_PARALLEL", "4")]);
     assert_eq!(without_timings(serial), without_timings(parallel));
+}
+
+/// Every case is prepared before any is judged. One worker takes the cases in
+/// order, so judging the first as soon as it was ready would leave the second
+/// unprepared. While the first's judge is held, the commit the second needs is
+/// taken out of the repository: only a second case prepared by then can still
+/// say why that commit is refused.
+#[test]
+fn no_case_is_judged_until_every_case_is_prepared() {
+    let (s, _, second) = two_commits();
+    s.git(&["checkout", "-q", "-b", "side"]);
+    let outside = s.commit("feat: never merged");
+    s.git(&["checkout", "-q", "main"]);
+    let expect = "    expect:\n      - { rule: r, result: pass }\n";
+    s.cases(&format!(
+        "{}{}",
+        case_yaml(&s, "ready", &second, expect),
+        case_yaml(&s, "refused", &outside, "")
+    ));
+    s.verdicts(r#"{"r": true}"#);
+    let gate = s.base().join("gate");
+    // The binary alone: the SDK's run would take the commit away from it.
+    let run = s
+        .cmd(&["run", "--set", "max_parallel=1", "--format", "json"])
+        .env("LLMLINT_MOCK_BARRIER", &gate)
+        .env("LLMLINT_MOCK_BARRIER_N", "2")
+        .env("LLMLINT_MOCK_BARRIER_MS", "60000")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let held = || std::fs::read_dir(&gate).is_ok_and(|mut peers| peers.next().is_some());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !held() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (fan_out, rest) = outside.split_at(2);
+    let object = s.root().join(".git/objects").join(fan_out).join(rest);
+    std::fs::rename(object, s.base().join("taken")).unwrap();
+    std::fs::write(gate.join("released"), "").expect("a judge is held");
+
+    let out = run.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report = parse(&out);
+    assert_eq!(case(&report, "ready")["status"], "passed", "{report:#}");
+    let refused = &case(&report, "refused")["refusal"];
+    assert_eq!(refused["kind"], "not-in-history", "{report:#}");
+
+    // Preparing it now, without the commit, ends otherwise.
+    let (code, report) = s.json(&["check", "refused"]);
+    assert_eq!(code, 1, "{report:#}");
+    let refused = &case(&report, "refused")["refusal"];
+    assert_eq!(refused["kind"], "commit-missing", "{report:#}");
 }
 
 #[test]

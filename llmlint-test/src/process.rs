@@ -100,7 +100,7 @@ mod tests {
     /// (which times the llmlint-test it is given), and none names git as a
     /// program.
     #[test]
-    fn no_source_spawns_git_or_any_process_outside_this_module() {
+    fn only_this_module_and_the_budget_measurer_start_processes_and_no_source_names_git_as_one() {
         let (spawn, program) = (["Command", "::new"].concat(), ["\"gi", "t\""].concat());
         for (name, text) in sources() {
             // The probes above are built so this file's own text never matches.

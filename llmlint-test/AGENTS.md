@@ -39,7 +39,7 @@ false` entry in `release-plz.toml` here.
   answer. No source starts git, names a git command, the `.git` directory or a
   ref path, or matches gitignore patterns; the `ignore` crate is no dependency
   and git2/gix come only through onevcs (all unit-tested in `process.rs`, the
-  one place a process starts). Following symlinks and opening directories
+  one place the package starts a process). Following symlinks and opening directories
   (`worktree.rs`) is file-system work and stays here. The suites build their
   fixtures with the git CLI, so a journey can catch a fault in onevcs.
 - **A case names a pull request by number**, never by a ref: where a host keeps

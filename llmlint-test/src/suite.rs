@@ -181,8 +181,8 @@ pub fn run_suite(
     let setup_seconds = started.elapsed().as_secs_f64();
 
     let prepared = in_parallel(workers, &loaded, |case| prepare(&shared, case));
-    let ready: Vec<_> = loaded.iter().zip(prepared).collect();
-    let reports = in_parallel(workers, &ready, |(loaded, prepared)| {
+    let cases: Vec<_> = loaded.iter().zip(prepared).collect();
+    let reports = in_parallel(workers, &cases, |(loaded, prepared)| {
         execute(&shared, &loaded.case, prepared)
     })
     .into_iter()
@@ -338,7 +338,8 @@ fn expectation_refusal(shared: &Shared, case: &Case) -> Option<Refusal> {
     None
 }
 
-/// A case validated and laid out, before anything is run.
+/// A case before anything is run: validated and laid out, or ended by what
+/// stopped that.
 struct Prepared {
     /// Its report so far: the final one when there is no `work`.
     report: CaseReport,
@@ -465,8 +466,8 @@ fn acknowledged(shared: &Shared, case: &Case) -> BTreeSet<WarningKey> {
         .collect()
 }
 
-/// Steps 2 to 6 of a prepared case. The snapshot is closed however the steps
-/// after opening it end.
+/// Run a laid-out case in a snapshot of its own, closed however the steps in it
+/// end.
 fn run_case(shared: &Shared, case: &Case, work: &Work, report: &mut CaseReport) -> Result<()> {
     let Work {
         commit,
