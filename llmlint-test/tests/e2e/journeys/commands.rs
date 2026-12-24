@@ -535,8 +535,8 @@ fn a_parallel_run_reports_what_a_serial_run_does() {
 
 /// Every case is prepared before any is judged. One worker takes the cases in
 /// order, so judging the first as soon as it was ready would leave the second
-/// unprepared. While the first's judge is held, the commit the second needs is
-/// taken out of the repository: only a second case prepared by then can still
+/// unprepared. While the first's judge is held, the branch holding the second's
+/// commit is deleted and pruned: only a second case prepared by then can still
 /// say why that commit is refused.
 #[test]
 fn no_case_is_judged_until_every_case_is_prepared() {
@@ -552,7 +552,7 @@ fn no_case_is_judged_until_every_case_is_prepared() {
     ));
     s.verdicts(r#"{"r": true}"#);
     let gate = s.base().join("gate");
-    // The binary alone: the SDK's run would take the commit away from it.
+    // The binary alone: the SDK's run would prune the commit before it.
     let run = s
         .cmd(&["run", "--set", "max_parallel=1", "--format", "json"])
         .env("LLMLINT_MOCK_BARRIER", &gate)
@@ -567,9 +567,9 @@ fn no_case_is_judged_until_every_case_is_prepared() {
     while !held() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let (fan_out, rest) = outside.split_at(2);
-    let object = s.root().join(".git/objects").join(fan_out).join(rest);
-    std::fs::rename(object, s.base().join("taken")).unwrap();
+    s.git(&["branch", "-q", "-D", "side"]);
+    s.git(&["reflog", "expire", "--expire=now", "--all"]);
+    s.git(&["prune", "--expire=now"]);
     std::fs::write(gate.join("released"), "").expect("a judge is held");
 
     let out = run.wait_with_output().unwrap();
