@@ -7,6 +7,7 @@ mod edges;
 mod expectations;
 mod install;
 mod placement;
+mod pull_requests;
 mod rebase;
 mod sdk;
 mod selection;

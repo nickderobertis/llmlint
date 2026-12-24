@@ -197,8 +197,8 @@ impl Sandbox {
     /// here, rather than in a suite of its own: the typed SDK request the
     /// arguments mean runs first, in this process with the same environment,
     /// and everything it left in the sandbox (the case file `register`
-    /// writes, the mock's logs, llmlint's history) is put back before the
-    /// binary runs, so the journey's own assertions read the binary's run
+    /// writes, the mock's logs, llmlint's history, the refs a fetch wrote in the
+    /// clone) is put back before the binary runs, so the journey's own assertions read the binary's run
     /// alone. The two must give the same exit code, the same JSON (timings
     /// aside: wall-clock) and the same changes to the repository.
     pub fn json_env(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, Value) {
@@ -216,6 +216,7 @@ impl Sandbox {
             .expect("a clone in the sandbox");
         let sdk = sdk_request(dir, args).map(|request| {
             let before = tree_state(self.base());
+            let refs = refs(dir);
             let (code, value) = self.with_wired_env(env, || match request.execute() {
                 Ok(response) => (
                     i32::from(response.exit_code()),
@@ -228,6 +229,7 @@ impl Sandbox {
             });
             let changed = repo_changes(clone, &before, &tree_state(self.base()));
             restore(self.base(), &before);
+            restore_refs(dir, &refs);
             (code, value, changed)
         });
         let before = tree_state(self.base());
@@ -495,8 +497,8 @@ pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
         cwd: Some(dir.to_path_buf()),
         ..Options::default()
     };
-    let (mut positional, mut deny_warnings, mut all_rules, mut name, mut file) =
-        (vec![], false, false, None, None);
+    let (mut positional, mut deny_warnings, mut all_rules) = (vec![], false, false);
+    let (mut name, mut file, mut pull_request) = (None, None, None);
     let mut rest = rest.iter();
     while let Some(&arg) = rest.next() {
         let mut value = || {
@@ -514,6 +516,9 @@ pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
             // refuses it, which the e2e rows check on their own.
             "--name" => name = Some(llmlint_test::names::CaseName::try_from(value()).ok()?),
             "--file" => file = Some(value().into()),
+            "--pull-request" => {
+                pull_request = Some(value().parse().expect("a pull request number"))
+            }
             flag if flag.starts_with("--") => panic!("no SDK field for {flag}"),
             _ => positional.push(arg.to_string()),
         }
@@ -530,6 +535,7 @@ pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
             Request::Register(RegisterRequest {
                 options,
                 commit: positional.remove(0),
+                pull_request,
                 name,
                 file,
             })
@@ -539,17 +545,42 @@ pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
     })
 }
 
+/// Every ref of the repository at `dir`, with the object it names.
+fn refs(dir: &Path) -> std::collections::BTreeMap<String, String> {
+    git_in(dir, &["for-each-ref", "--format=%(refname) %(objectname)"])
+        .lines()
+        .map(|line| {
+            let (name, id) = line.split_once(' ').expect("a ref and its object");
+            (name.to_string(), id.to_string())
+        })
+        .collect()
+}
+
+/// Put the refs of the repository at `dir` back as `before` holds them.
+fn restore_refs(dir: &Path, before: &std::collections::BTreeMap<String, String>) {
+    let now = refs(dir);
+    for name in now.keys().filter(|name| !before.contains_key(*name)) {
+        git_in(dir, &["update-ref", "-d", name]);
+    }
+    for (name, id) in before
+        .iter()
+        .filter(|(name, id)| now.get(*name) != Some(id))
+    {
+        git_in(dir, &["update-ref", name, id]);
+    }
+}
+
 /// One entry of a directory tree: a file's bytes, a symlink's target, or a
 /// directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Entry {
+pub enum Entry {
     File(Vec<u8>),
     Link(PathBuf),
     Dir,
 }
 
 /// Everything under `dir` by relative path, but a repository's `.git`.
-fn tree_state(dir: &Path) -> std::collections::BTreeMap<PathBuf, Entry> {
+pub fn tree_state(dir: &Path) -> std::collections::BTreeMap<PathBuf, Entry> {
     fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Entry>) {
         let entries = fs::read_dir(dir).unwrap_or_else(|e| panic!("list {}: {e}", dir.display()));
         for entry in entries {

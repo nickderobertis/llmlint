@@ -199,6 +199,116 @@ fn case_files_are_found_as_git_sees_the_tree() {
     }
 }
 
+/// A symlinked directory's case files are found under the link's own path, but
+/// for one git ignores; a link back to a directory it is under is refused.
+#[cfg(unix)]
+#[test]
+fn case_files_beneath_a_symlinked_directory_are_found_under_the_links_path() {
+    let (s, _, second) = two_commits();
+    let suite = |name: &str| {
+        let case = case_yaml(&s, name, &second, "");
+        format!("schema_version: 1\ncases:\n{case}")
+    };
+    // One link in the repository to a directory there, holding another link to
+    // one outside it, a hidden directory and an ignored file.
+    let outside = s.base().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("far.yaml"), suite("far")).unwrap();
+    s.write("shared/near.yaml", &suite("near"))
+        .write("shared/.hidden/deep.yaml", &suite("deep"))
+        .write("shared/scratch.yaml", &suite("scratch"))
+        .write(".gitignore", "scratch.yaml\n")
+        .symlink("shared/more", "../../outside")
+        .symlink("llmlint-tests/linked", "../shared");
+    let (code, report) = s.json(&["check"]);
+    assert_eq!(code, 0, "{report:#}");
+    let found: Vec<(&str, &str)> = report["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap(), c["file"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("deep", "llmlint-tests/linked/.hidden/deep.yaml"),
+            ("far", "llmlint-tests/linked/more/far.yaml"),
+            ("near", "llmlint-tests/linked/near.yaml"),
+        ]
+    );
+
+    s.symlink("llmlint-tests/back", "..");
+    let out = s.cmd(&["check"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let message = stderr(&out);
+    assert!(
+        message.contains("cannot list the case files: File system loop found: ")
+            && message.contains("llmlint-tests/back points to an ancestor "),
+        "{message}"
+    );
+}
+
+/// A settings file whose suite git lists nothing of, outside any repository or
+/// in a directory git ignores, still has its case files found.
+#[test]
+fn a_suite_git_lists_nothing_of_is_read_as_it_stands() {
+    let (s, _, second) = two_commits();
+    let suite = format!(
+        "schema_version: 1\ncases:\n{}",
+        case_yaml(&s, "add-b", &second, "")
+    );
+    s.write(".gitignore", "private/\n");
+    for (dir, config) in [
+        (s.base().join("elsewhere"), "../elsewhere/suite.yaml"),
+        (s.root().join("private"), "private/suite.yaml"),
+    ] {
+        std::fs::create_dir_all(dir.join("llmlint-tests/more")).unwrap();
+        std::fs::write(dir.join("suite.yaml"), "{}\n").unwrap();
+        std::fs::write(dir.join("llmlint-tests/more/cases.yaml"), &suite).unwrap();
+        let (code, report) = s.json(&["check", "--config", config]);
+        assert_eq!(code, 0, "{config}: {report:#}");
+        assert_eq!(case(&report, "add-b")["status"], "ready", "{config}");
+    }
+}
+
+/// A directory holding no file git lists is opened, never searched: an ignored
+/// build output passes, whatever is inside it, and one that cannot be opened
+/// is refused, saying that git ignoring it changes nothing.
+#[cfg(unix)]
+#[test]
+fn an_ignored_directory_is_never_searched_and_must_only_be_readable() {
+    use std::os::unix::fs::PermissionsExt;
+    let (s, _, second) = two_commits();
+    s.cases(&case_yaml(&s, "add-b", &second, ""))
+        .write(".gitignore", "build/\n")
+        .write("build/AGENTS.md", "Generated.\n")
+        .write("build/locked/x", "x\n");
+    let lock = |dir: &str, mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(s.root().join(dir), mode).unwrap();
+    };
+    lock("build/locked", 0o000);
+    let nested = s.cmd(&["check"]).output().unwrap();
+    // A user who can read it anyway (root) cannot see the refusal below.
+    let root = std::fs::read_dir(s.root().join("build/locked")).is_ok();
+    lock("build/locked", 0o755);
+    assert_eq!(nested.status.code(), Some(0), "{nested:?}");
+    if root {
+        return;
+    }
+    lock("build", 0o000);
+    let refused = s.cmd(&["check"]).output().unwrap();
+    lock("build", 0o755);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let message = stderr(&refused);
+    let build = dunce::canonicalize(s.root()).unwrap().join("build");
+    assert!(
+        message.contains(&format!("{}: ", build.display()))
+            && message.contains("refused even if git ignores it"),
+        "{message}"
+    );
+}
+
 #[test]
 fn a_parallel_run_reports_what_a_serial_run_does() {
     let s = four_cases();

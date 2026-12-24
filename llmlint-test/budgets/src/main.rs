@@ -22,16 +22,28 @@
 //! journey costs a scratch repository and a release build per run, more than
 //! these branches, which only name what went wrong.
 
+use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 use llmlint_test::report::{Ending, Mode};
 use llmlint_test::SuiteReport;
+use onevcs::history;
 use serde_json::json;
 
 fn fail(message: &str) -> ExitCode {
     eprintln!("measure-check: {message}");
     ExitCode::from(2)
+}
+
+/// How to bring in the history a shallow clone lacks, as a sentence to append;
+/// nothing where this directory's repository is not one.
+fn shallow_advice() -> String {
+    match history::shallow_remedy(Path::new(".")) {
+        Ok(Some(remedy)) => format!(". {remedy} Then measure again"),
+        Ok(None) => String::new(),
+        Err(e) => format!(" (and whether this is a shallow clone cannot be read: {e})"),
+    }
 }
 
 fn main() -> ExitCode {
@@ -75,8 +87,7 @@ fn main() -> ExitCode {
     if report.cases.is_empty() || !unprepared.is_empty() || !out.status.success() {
         return fail(&format!(
             "the check suite did not prepare every case (exit {:?}), so its time measures \
-             nothing; {}. A shallow clone lacks the history the cases need: fetch it \
-             (`git fetch --unshallow`) and measure again",
+             nothing; {}{}",
             out.status.code(),
             if report.cases.is_empty() {
                 "it selected no case".to_string()
@@ -84,7 +95,8 @@ fn main() -> ExitCode {
                 stderr.trim().to_string()
             } else {
                 unprepared.join("; ")
-            }
+            },
+            shallow_advice()
         ));
     }
     let detail = json!({

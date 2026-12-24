@@ -39,6 +39,7 @@ pub mod report;
 pub mod settings;
 pub mod suite;
 pub mod validate;
+mod worktree;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -48,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use error::{Error, IoAction, Program, Result};
-use names::CaseName;
+use names::{CaseName, PullRequest};
 pub use report::SuiteReport;
 pub use suite::Registered;
 
@@ -134,8 +135,13 @@ pub struct RegisterRequest {
     /// Where it runs, and the settings.
     #[serde(flatten)]
     pub options: Options,
-    /// The commit: any revision naming a commit in HEAD's history.
+    /// The commit: any revision naming a commit in HEAD's history, or in the
+    /// pull request's.
     pub commit: String,
+    /// The number of the pull request, on `origin`'s host, whose history holds
+    /// the commit (default: HEAD's history does).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<PullRequest>,
     /// The case's name (default: from the commit's subject).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<CaseName>,
@@ -239,6 +245,7 @@ pub fn register(request: &RegisterRequest) -> Result<Registered> {
     suite::register(
         &ctx,
         &request.commit,
+        request.pull_request,
         request.name.as_ref(),
         request.file.as_deref(),
     )

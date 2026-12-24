@@ -1,7 +1,7 @@
 //! Case files: the commits a suite registers and what each rule should say
 //! about them. A persistence format, versioned by `schema_version: 1`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::names::{
-    CaseName, CommitId, ExpectationText, Glob, NonBlank, RepoDir, RepoFile, RuleName, WarningKey,
+    CaseName, CommitId, ExpectationText, Glob, NonBlank, PullRequest, RepoDir, RepoFile, RuleName,
+    WarningKey,
 };
 
 /// The case-file format's version.
@@ -40,6 +41,12 @@ pub struct Case {
     pub name: CaseName,
     /// The commit's full id.
     pub commit: CommitId,
+    /// The number of the pull request, on the host of the repository's
+    /// `origin`, whose history holds the commit: for a commit a squash merge
+    /// left out of HEAD's history. Its history is fetched when the clone lacks
+    /// it. Absent, the commit must be in HEAD's history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<PullRequest>,
     /// The commit's only parent, as registered; `null` only for a root commit.
     /// A case whose commit's parents are not exactly this is refused. Always
     /// written: a case missing it is refused, never read as a root commit.
@@ -268,38 +275,25 @@ pub fn read(path: &Path) -> Result<CaseFile> {
 }
 
 /// Every case file the `globs` select under `root`, sorted, each read and
-/// checked, with every case name unique across them. The walk sees the tree
-/// as git does: a file `.gitignore` excludes is no case file, as it would be
-/// in no clone CI runs, and a symlinked case file is read through its link.
+/// checked, with every case name unique across them. The tree is seen as git
+/// sees it: a file git ignores is no case file, as it would be in no clone CI
+/// runs. Symlinks are followed: a symlinked case file is read through its link,
+/// and one beneath a symlinked directory is found under the link's path.
 pub fn discover(root: &Path, globs: &[Glob]) -> Result<Vec<Loaded>> {
     let set = crate::names::glob_set(globs).map_err(|reason| Error::Setting {
         setting: "cases".to_string(),
         reason,
     })?;
-    let mut files = BTreeSet::new();
-    for entry in ignore::WalkBuilder::new(root)
-        .hidden(false)
-        .follow_links(true)
-        .filter_entry(|entry| entry.file_name() != ".git")
-        .build()
-    {
-        // An unreadable directory would silently shrink the suite.
-        let entry = entry.map_err(|e| Error::File {
-            path: root.to_path_buf(),
-            reason: format!("cannot list the case files: {e}"),
-        })?;
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
-        // The globs are relative to `root`, so they select only files under it.
-        if entry
-            .path()
-            .strip_prefix(root)
+    // An unreadable directory would silently shrink the suite.
+    let mut files = crate::worktree::files_through_links(root).map_err(|e| Error::File {
+        path: root.to_path_buf(),
+        reason: format!("cannot list the case files: {e}"),
+    })?;
+    // The globs are relative to `root`, so they select only files under it.
+    files.retain(|file| {
+        file.strip_prefix(root)
             .is_ok_and(|relative| set.is_match(relative))
-        {
-            files.insert(entry.path().to_path_buf());
-        }
-    }
+    });
     let mut loaded = Vec::new();
     let mut seen: BTreeMap<CaseName, PathBuf> = BTreeMap::new();
     for file in files {
@@ -386,6 +380,7 @@ mod tests {
         Case {
             name: CaseName::try_from(name).unwrap(),
             commit: CommitId::try_from("a".repeat(40)).unwrap(),
+            pull_request: None,
             base: Some(CommitId::try_from("b".repeat(40)).unwrap()),
             subject: Some(NonBlank::try_from("feat: x").unwrap()),
             instructions: CaseInstructions::default(),
@@ -474,6 +469,9 @@ mod tests {
             ("expect: [{rule: r, rationale: ''}]", "empty"),
             ("expect: [{rule: r, verdict: pass}]", "verdict"),
             ("expect: [{result: pass}]", "rule"),
+            ("pull_request: 0", "nonzero"),
+            ("pull_request: -1", "-1"),
+            ("pull_request: twelve", "twelve"),
         ];
         for (line, says) in bad {
             let mut fields = format!("    commit: {}\n    base: null\n", "a".repeat(40));

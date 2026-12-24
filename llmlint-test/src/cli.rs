@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crate::names::CaseName;
+use crate::names::{CaseName, PullRequest};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
@@ -60,8 +60,13 @@ impl Common {
 pub enum Command {
     /// Add a case for a commit, refused as a case on it would be.
     Register {
-        /// The commit: any revision naming a commit in HEAD's history.
+        /// The commit: any revision naming a commit in HEAD's history, or in
+        /// the pull request's.
         commit: String,
+        /// The number of the pull request, on `origin`'s host, whose history
+        /// holds the commit [default: HEAD's history does].
+        #[arg(long, value_name = "NUMBER")]
+        pull_request: Option<PullRequest>,
         /// The case's name [default: from the commit's subject].
         #[arg(long, value_parser = |name: &str| CaseName::try_from(name))]
         name: Option<CaseName>,
@@ -122,6 +127,7 @@ impl Cli {
         match self.command {
             Command::Register {
                 commit,
+                pull_request,
                 name,
                 file,
                 common,
@@ -129,6 +135,7 @@ impl Cli {
                 Request::Register(RegisterRequest {
                     options: common.options(),
                     commit,
+                    pull_request,
                     name,
                     file,
                 }),
@@ -284,13 +291,23 @@ mod tests {
                 all_rules: true,
             })
         );
-        let cli = Cli::try_parse_from(["llmlint-test", "register", "HEAD~1", "--name", "n"])
-            .expect("parses");
+        let cli = Cli::try_parse_from([
+            "llmlint-test",
+            "register",
+            "HEAD~1",
+            "--name",
+            "n",
+            "--pull-request",
+            "12",
+        ])
+        .expect("parses");
         let (request, _) = cli.request();
         let json = serde_json::to_value(&request).expect("JSON");
         assert_eq!(
             json,
-            serde_json::json!({"command": "register", "commit": "HEAD~1", "name": "n"})
+            serde_json::json!({
+                "command": "register", "commit": "HEAD~1", "pull_request": 12, "name": "n"
+            })
         );
         let parsed: Request = serde_json::from_value(json).expect("round-trips");
         assert_eq!(parsed, request);
