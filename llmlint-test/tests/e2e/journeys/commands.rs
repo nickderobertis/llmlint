@@ -248,6 +248,218 @@ fn case_files_beneath_a_symlinked_directory_are_found_under_the_links_path() {
     );
 }
 
+/// Neither a repository nested in this one nor a submodule is part of the tree
+/// git sees: its case files are not this suite's, nor its instruction files
+/// this repository's. The same files in a plain directory are both, and a link
+/// into the nested repository is followed, reading it as its own git does.
+#[test]
+fn nothing_inside_a_nested_repository_or_submodule_is_discovered() {
+    let (s, _, second) = two_commits();
+    let suite = |name: &str| {
+        let case = case_yaml(&s, name, &second, "");
+        format!("schema_version: 1\ncases:\n{case}")
+    };
+    let repository = |dir: &std::path::Path, name: &str| {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("cases.yaml"), suite(name)).unwrap();
+        std::fs::write(dir.join("scratch.yaml"), suite("scratch")).unwrap();
+        std::fs::write(dir.join(".gitignore"), "scratch.yaml\n").unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "Theirs.\n").unwrap();
+        git_in(dir, &["init", "-q", "-b", "main"]);
+        git_in(dir, &["add", "-A"]);
+        let identity = ["-c", "user.email=e2e@example.com", "-c", "user.name=e2e"];
+        let commit = ["commit", "-q", "-m", "chore: start"];
+        git_in(dir, &[&identity[..], &commit[..]].concat());
+    };
+    s.cases(&case_yaml(&s, "own", &second, ""))
+        .write("llmlint-tests/AGENTS.md", "Ours.\n");
+    let nested = s.root().join("llmlint-tests/nested");
+    repository(&nested, "nested");
+    let upstream = s.base().join("upstream");
+    repository(&upstream, "submodule");
+    s.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "--quiet",
+        "add",
+        upstream.to_str().unwrap(),
+        "llmlint-tests/submodule",
+    ]);
+    assert!(s.root().join("llmlint-tests/submodule/cases.yaml").exists());
+
+    // The names of the cases found, and which directories' AGENTS.md were.
+    let found = || {
+        let (code, report) = s.json(&["check"]);
+        assert_eq!(code, 0, "{report:#}");
+        let cases = report["cases"].as_array().unwrap();
+        let names: Vec<String> = cases
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_string())
+            .collect();
+        // One with no place at the commit is warned about, by its path.
+        let warned = warning_keys(&cases[0]).join(" ");
+        let read = ["AGENTS.md", "nested/AGENTS.md", "submodule/AGENTS.md"]
+            .map(|file| warned.contains(&format!("llmlint-tests/{file}")));
+        (names, read)
+    };
+    assert_eq!(found(), (vec!["own".to_string()], [true, false, false]));
+
+    #[cfg(unix)]
+    {
+        s.symlink("llmlint-tests/linked", "nested");
+        let names = vec!["own".to_string(), "nested".to_string()];
+        assert_eq!(found(), (names, [true, false, false]), "through a link");
+        s.remove("llmlint-tests/linked");
+    }
+
+    std::fs::rename(nested.join(".git"), s.base().join("was-git")).unwrap();
+    let names = vec!["own".to_string(), "nested".to_string()];
+    assert_eq!(found(), (names, [true, true, false]), "a plain directory");
+}
+
+/// What git tracks it does not ignore, whatever pattern names it; and a file
+/// only other tools read as an ignore list hides nothing.
+#[test]
+fn a_tracked_file_a_gitignore_pattern_names_is_discovered() {
+    let (s, _, second) = two_commits();
+    s.cases(&case_yaml(&s, "tracked", &second, ""))
+        .write("src/AGENTS.md", "Tracked rules.\n")
+        .write(".gitignore", "llmlint-tests/\nAGENTS.md\n");
+    s.git(&["add", "-f", "llmlint-tests/cases.yaml", "src/AGENTS.md"]);
+    s.write("docs/AGENTS.md", "Ignored, untracked.\n");
+    let ready = |why: &str| {
+        let (code, report) = s.json(&["check"]);
+        assert_eq!(code, 0, "{why}: {report:#}");
+        let ready = case(&report, "tracked").clone();
+        assert_eq!(
+            placed_at(&ready, "src/AGENTS.md").as_deref(),
+            Some("src/AGENTS.md"),
+            "{why}: {ready:#}"
+        );
+        let shown = ready.to_string();
+        assert!(!shown.contains("docs/AGENTS.md"), "{why}: {ready:#}");
+    };
+    ready("tracked, though .gitignore names it");
+    s.write(".ignore", "llmlint-tests/\nsrc/\n");
+    ready("named in .ignore, which git does not read");
+}
+
+/// The tree is the same one from a directory below its root, and from a linked
+/// worktree, whose root holds no repository directory of its own.
+#[test]
+fn a_subdirectory_and_a_linked_worktree_find_their_own_root() {
+    let (s, _, second) = two_commits();
+    let cases = case_yaml(&s, "add-b", &second, "");
+    let linked = s.base().join("linked");
+    s.git(&["worktree", "add", "-q", "--detach", "../linked"]);
+    std::fs::create_dir_all(linked.join("llmlint-tests")).unwrap();
+    std::fs::write(
+        linked.join("llmlint-tests/cases.yaml"),
+        format!("schema_version: 1\ncases:\n{cases}"),
+    )
+    .unwrap();
+    // Untracked, so in the main checkout alone.
+    s.cases(&cases).write("src/AGENTS.md", "Main checkout.\n");
+    let placed = |dir: &std::path::Path, args: &[&str]| {
+        let (code, report) = s.json_in(dir, args);
+        assert_eq!(code, 0, "{report:#}");
+        let own = case(&report, "add-b");
+        assert_eq!(own["status"], "ready", "{own:#}");
+        assert_eq!(placed_at(own, "AGENTS.md").as_deref(), Some("AGENTS.md"));
+        placed_at(own, "src/AGENTS.md")
+    };
+    s.write("suite.yaml", "{}\n");
+    let below = placed(
+        &s.root().join("src"),
+        &["check", "--config", "../suite.yaml"],
+    );
+    assert_eq!(below.as_deref(), Some("src/AGENTS.md"));
+    assert_eq!(placed(&linked, &["check"]), None);
+}
+
+/// A link that cannot be followed to an end would hide what it leads to, so it
+/// is refused by name, wherever the walk meets it.
+#[cfg(unix)]
+#[test]
+fn a_link_that_leads_nowhere_or_round_in_a_loop_is_refused_by_name() {
+    use std::os::unix::fs::PermissionsExt;
+    let (s, _, second) = two_commits();
+    s.cases(&case_yaml(&s, "add-b", &second, ""))
+        .write(".gitignore", "private/\n")
+        .write("shared/deep/x.txt", "x\n")
+        .write("private/x.txt", "x\n")
+        .symlink("llmlint-tests/shared", "../shared")
+        .symlink("llmlint-tests/private", "../private");
+    let refused = |link: &str, says: &str| {
+        let out = s.cmd(&["check"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{link}: {out:?}");
+        let message = stderr(&out);
+        assert!(
+            message.contains("cannot list the case files") && message.contains(says),
+            "{link}: {message}"
+        );
+    };
+    for (link, target, says) in [
+        ("llmlint-tests/gone", "nowhere", "llmlint-tests/gone: "),
+        // Loops met beneath a followed link, named by the path they are met at:
+        // in the tree git lists, and in an ignored directory read as it stands.
+        (
+            "shared/deep/up",
+            "..",
+            "shared/deep/up points to an ancestor ",
+        ),
+        (
+            "private/up",
+            "../llmlint-tests/private",
+            "llmlint-tests/private/up points to an ancestor ",
+        ),
+    ] {
+        s.symlink(link, target);
+        refused(link, says);
+        s.remove(link);
+    }
+    let (code, report) = s.json(&["check"]);
+    assert_eq!(code, 0, "the control: {report:#}");
+
+    // Outside the repository, only the link leads to it.
+    let locked = s.base().join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    s.symlink("llmlint-tests/locked", "../../locked");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // A user who can read it anyway (root) cannot see this refusal.
+    if std::fs::read_dir(&locked).is_err() {
+        refused("locked", "llmlint-tests/locked: ");
+    }
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Outside Windows a directory's name may hold a `\\`, which no path here can
+/// spell: an instruction file today, or any file of the commit's tree, under one
+/// is refused by name rather than carried or cleaned up under another path.
+#[cfg(unix)]
+#[test]
+fn a_file_under_a_directory_holding_a_backslash_is_refused_by_name() {
+    let (s, _, _) = two_commits();
+    s.write("odd\\dir/x.rs", "fn x() {}\n");
+    s.commit("feat: an odd directory");
+    s.write("src/lib.rs", "fn a() {}\n");
+    let within = s.commit("refactor: drop b");
+    s.cases(&case_yaml(&s, "within", &within, ""));
+    let (code, report) = s.json(&["check"]);
+    assert_eq!(code, 1, "{report:#}");
+    let errored = case(&report, "within");
+    assert_eq!(errored["status"], "errored", "{errored:#}");
+    let error = errored["error"].as_str().unwrap();
+    assert!(error.contains("odd\\\\dir/x.rs"), "{error}");
+
+    s.write("odd\\dir/AGENTS.md", "Odd rules.\n");
+    let out = s.cmd(&["check"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let message = stderr(&out);
+    assert!(message.contains("odd\\\\dir/AGENTS.md"), "{message}");
+}
+
 /// A settings file whose suite git lists nothing of, outside any repository or
 /// in a directory git ignores, still has its case files found.
 #[test]

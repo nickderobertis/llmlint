@@ -13,8 +13,10 @@
 //!
 //! Its journeys are the budget itself: the `llmlint-test` project's `budgets`
 //! target runs this through `measure-check.sh` on every change that selects
-//! it, over the real check suite, so a broken happy path fails there. Its
-//! refusals are each a message and exit 2: no arguments, a program that cannot
+//! it, over the real check suite, so a broken happy path fails there. What an
+//! unprepared suite is told in a shallow clone and in a full one is driven by
+//! `tests/shallow.rs`, over a report as `check` prints it. The other refusals are
+//! each a message and exit 2: no arguments, a program that cannot
 //! be spawned, no JSON report, a report that is not `check`'s, a suite that
 //! selected no case, a failed run or an unprepared case, a detail that cannot
 //! render, and onebudgetspec refusing the report. Each arises only on a broken

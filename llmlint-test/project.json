@@ -65,9 +65,13 @@
       ],
       "executor": "nx:run-commands",
       "options": {
-        "command": "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test --locked"
+        "commands": [
+          "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test --locked",
+          "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test-budgets --locked --ignore-rust-version"
+        ],
+        "parallel": false
       },
-      "//": "Reads llmlint's published config schema (assets/llmlint.schema.json): a unit test holds llmlint-test's rule-name grammar to the one llmlint owns, so an edit there re-runs it. It reads the live tier's live.rs too, to hold the setting variables it writes to the settings."
+      "//": "The second command is the budget measurer's own test (budgets/tests), built with --ignore-rust-version as its lint is. Reads llmlint's published config schema (assets/llmlint.schema.json): a unit test holds llmlint-test's rule-name grammar to the one llmlint owns, so an edit there re-runs it. It reads the live tier's live.rs too, to hold the setting variables it writes to the settings."
     },
     "doc": {
       "executor": "nx:run-commands",

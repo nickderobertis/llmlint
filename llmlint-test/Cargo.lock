@@ -998,6 +998,7 @@ dependencies = [
  "onebudgetspec-core",
  "onevcs",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
@@ -127,6 +128,11 @@ fn unreachable(s: &Sandbox, clone: &Path) {
 /// A host that answers every request `403 Forbidden`, as one does when the
 /// credentials offered may not read the repository.
 fn refusing_host() -> String {
+    refusing_host_seen_by(|| {})
+}
+
+/// [`refusing_host`], calling `asked` before it answers each request.
+fn refusing_host_seen_by(asked: impl Fn() + Send + 'static) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/widgets.git", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -140,6 +146,7 @@ fn refusing_host() -> String {
                     _ => break,
                 }
             }
+            asked();
             // A client that hung up has had its answer.
             let _ = stream.write_all(
                 b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -218,6 +225,17 @@ fn a_squashed_away_commit_is_registered_checked_and_judged_by_its_pull_request()
     assert!(text.contains("pull_request: 7\n"), "{text}");
     std::fs::remove_dir_all(clone.join("llmlint-tests")).unwrap();
     assert_eq!(users_state(&clone), before, "register moved something");
+    // Held now, so registering it again asks no host.
+    unreachable(s, &clone);
+    let (code, out) = s.json_in(&clone, &register);
+    assert_eq!(code, 0, "{out:#}");
+
+    // An abbreviated id is resolved once the pull request's history is here.
+    let clone = user("registers-short");
+    let register = ["register", &host.objected[..12], "--pull-request", NUMBER];
+    let (code, out) = s.json_in(&clone, &register);
+    assert_eq!(code, 0, "{out:#}");
+    assert_eq!(out["case"]["commit"], host.objected.as_str());
 
     // Each command from a clone of its own, so each does its own fetching.
     for (command, status) in [("check", "ready"), ("run", "passed")] {
@@ -449,6 +467,214 @@ fn a_failed_fetch_refuses_only_the_cases_whose_history_the_clone_lacks() {
     assert_eq!(code, 0, "{report:#}");
 }
 
+/// Two cases name one pull request, and the clone's copy, older than the
+/// host's, holds only one of their commits: the fetch the other needs fails,
+/// and the one held is judged from the copy.
+#[test]
+fn a_failed_fetch_leaves_a_case_the_older_copy_of_its_pull_request_holds() {
+    let host = Squashed::new();
+    let s = &host.s;
+    s.verdicts(r#"{"r": true, "api_rule": false}"#);
+    let clone = host.clone("clone", &[]);
+    let held = case_yaml(s, "held", &host.objected, EXPECT);
+    host.write_cases(&clone, &held);
+    assert_eq!(s.json_in(&clone, &["check"]).0, 0);
+
+    s.git(&["checkout", "-q", "--detach", &host.head]);
+    s.write("services/api/store.rs", "fn load() {}\n");
+    let pushed = s.commit("fix: drop save");
+    s.git(&["checkout", "-q", "main"]);
+    host.publish(&pushed, "refs/pull/7/head");
+    let newer = case_yaml(s, "newer", &pushed, "    pull_request: 7\n");
+    host.write_cases(&clone, &format!("{held}{newer}"));
+
+    for (url, says) in [
+        (
+            file_url(&s.base().join("no-such-host.git")),
+            "could not be reached",
+        ),
+        (refusing_host(), "refused access"),
+    ] {
+        stand_in(&clone, &url);
+        s.clear_logs();
+        let (code, report) = s.json_in(&clone, &["run"]);
+        assert_eq!(code, 1, "{report:#}");
+        assert_eq!(case(&report, "held")["status"], "passed", "{report:#}");
+        let (kind, message) = refusal(&report, "newer");
+        assert_eq!(kind, "pull-request-unavailable", "{message}");
+        assert!(message.contains(says), "{message}");
+        let judged = s.judge_calls().len();
+        s.clear_logs();
+        assert_eq!(s.json_in(&clone, &["run", "held"]).0, 0);
+        assert_eq!(
+            judged,
+            s.judge_calls().len(),
+            "only the held case is judged"
+        );
+    }
+
+    stand_in(&clone, &file_url(&s.base().join("host.git")));
+    let (code, report) = s.json_in(&clone, &["check"]);
+    assert_eq!(code, 0, "{report:#}");
+}
+
+/// However many pull requests are missing, the host is asked for them once,
+/// while no judge has been called, though a case that needs nothing is judged.
+#[test]
+fn every_missing_pull_request_is_asked_for_in_one_fetch_before_any_judge_call() {
+    let host = Squashed::new();
+    let s = &host.s;
+    s.verdicts(r#"{"r": true, "api_rule": false}"#);
+    let clone = host.clone("clone", &[]);
+    let mut cases = case_yaml(s, "held", &host.objected, EXPECT);
+    host.write_cases(&clone, &cases);
+    assert_eq!(s.json_in(&clone, &["check"]).0, 0);
+    let commit = s.sha("main");
+    for number in ["8", "9"] {
+        let named = format!("    pull_request: {number}\n");
+        cases += &case_yaml(s, &format!("lacks-{number}"), &commit, &named);
+    }
+    host.write_cases(&clone, &cases);
+
+    // How many judge calls had been made at each request.
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (seen, runs) = (Arc::clone(&asked), s.base().join("runs"));
+    let url = refusing_host_seen_by(move || {
+        let judged = std::fs::read_dir(&runs).map_or(0, Iterator::count);
+        seen.lock().unwrap().push(judged);
+    });
+    stand_in(&clone, &url);
+    let requests = |filters: &[&str], refused: &[&str]| {
+        s.clear_logs();
+        asked.lock().unwrap().clear();
+        // The binary alone, so what is counted is one command's.
+        let args = [&["run"], filters, &["--format", "json"]].concat();
+        let out = s.cmd_in(&clone, &args).output().unwrap();
+        let report = parse(&out);
+        assert_eq!(case(&report, "held")["status"], "passed", "{report:#}");
+        assert!(!s.judge_calls().is_empty());
+        for name in refused {
+            assert_eq!(refusal(&report, name).0, "pull-request-unavailable");
+        }
+        asked.lock().unwrap().clone()
+    };
+    let one = requests(&["held", "lacks-8"], &["lacks-8"]);
+    let both = requests(&["held", "lacks-*"], &["lacks-8", "lacks-9"]);
+    assert!(!one.is_empty(), "the host was asked");
+    assert_eq!(one.len(), both.len(), "one fetch for both");
+    assert!(both.iter().all(|judged| *judged == 0), "{both:?}");
+}
+
+/// Past its history, a pull request's case is any other: mapped and judged
+/// alike, each kind of expectation answered.
+#[test]
+fn a_pull_requests_case_is_mapped_and_answers_every_kind_of_expectation() {
+    let host = Squashed::new();
+    let s = &host.s;
+    s.verdicts(
+        r#"{"r": true,
+            "api_rule": {"holds": false, "rationale": "no request id", "violations": []},
+            "e3": {"reason": "it says so", "met": true}}"#,
+    );
+    let clone = host.clone("clone", &[]);
+    host.write_case(
+        &clone,
+        "    pull_request: 7\n    instructions:\n      map: { backend/api/AGENTS.md: services }\n    \
+         expect:\n      - { rule: api_rule, result: fail }\n      \
+         - { rule: r, relevant: true }\n      \
+         - { rule: api_rule, rationale: \"names the request id\" }\n",
+    );
+    let (code, report) = s.json_in(&clone, &["run"]);
+    assert_eq!(code, 0, "{report:#}");
+    let judged = case(&report, "objected");
+    for index in 0..3 {
+        assert_eq!(
+            judged["expectations"][index]["outcome"], "met",
+            "{judged:#}"
+        );
+    }
+    assert_eq!(s.rationale_judge_calls(), 1);
+    assert_eq!(
+        placed_at(judged, "backend/api/AGENTS.md").as_deref(),
+        Some("services/AGENTS.md"),
+        "{judged:#}"
+    );
+}
+
+/// The refusals that are not about where a commit is reachable from are a pull
+/// request's case's too.
+#[test]
+fn a_pull_requests_case_is_refused_for_what_any_case_is() {
+    let host = Squashed::new();
+    let s = &host.s;
+    s.git(&["checkout", "-q", "--detach", &host.head]);
+    s.git(&["checkout", "-q", "-b", "side"]);
+    s.write("services/api/side.rs", "fn side() {}\n");
+    s.commit("feat: side");
+    s.git(&["checkout", "-q", "--detach", &host.head]);
+    s.git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+    let merge = s.sha("HEAD");
+    s.git(&["checkout", "-q", "main"]);
+    host.publish(&merge, "refs/pull/7/head");
+    let clone = host.clone("clone", &[]);
+    let config = std::fs::read_to_string(clone.join("llmlint.yml")).unwrap();
+    std::fs::write(
+        clone.join("llmlint.yml"),
+        config.replace("version: 1\n", "version: 1\nrationales: false\n"),
+    )
+    .unwrap();
+
+    let expect = |ask: &str| format!("    pull_request: 7\n    expect:\n      - {{ {ask} }}\n");
+    let cases = [
+        case_yaml(s, "merge-commit", &merge, "    pull_request: 7\n"),
+        case_yaml(s, "base-mismatch", &host.objected, "    pull_request: 7\n")
+            .replace(&s.sha(&format!("{}~1", host.objected)), &host.head),
+        case_yaml(
+            s,
+            "unknown-rule",
+            &host.objected,
+            &expect("rule: gone, result: pass"),
+        ),
+        case_yaml(
+            s,
+            "rationales-off",
+            &host.objected,
+            &expect("rule: r, rationale: \"says why\""),
+        ),
+    ];
+    host.write_cases(&clone, &cases.concat());
+    let (code, report) = s.json_in(&clone, &["run"]);
+    assert_eq!(code, 1, "{report:#}");
+    for kind in [
+        "merge-commit",
+        "base-mismatch",
+        "unknown-rule",
+        "rationales-off",
+    ] {
+        assert_eq!(refusal(&report, kind).0, kind, "{report:#}");
+    }
+    assert!(s.judge_calls().is_empty());
+    let (code, out) = s.json_in(&clone, &["register", &merge, "--pull-request", NUMBER]);
+    assert_eq!(code, 1, "{out:#}");
+    assert_eq!(out["refusal"]["kind"], "merge-commit", "{out:#}");
+}
+
+#[test]
+fn a_case_file_naming_no_pull_request_number_is_refused_saying_so() {
+    let host = Squashed::new();
+    let clone = host.clone("clone", &[]);
+    for (number, says) in [("0", "nonzero"), ("-7", "-7"), ("seven", "seven")] {
+        host.write_case(&clone, &format!("    pull_request: {number}\n"));
+        let out = host.s.cmd_in(&clone, &["check"]).output().unwrap();
+        assert_eq!(code_of(&out), 2, "{out:?}");
+        let message = stderr(&out);
+        assert!(
+            message.contains("cases.yaml") && message.contains(says),
+            "{message}"
+        );
+    }
+}
+
 #[test]
 fn register_refuses_a_commit_outside_the_pull_request_it_names() {
     let host = Squashed::new();
@@ -495,11 +721,14 @@ fn in_a_shallow_clone_only_the_history_a_case_needs_is_asked_for() {
     let nested = case_yaml(s, "nested", &host.objected, EXPECT);
     let ignored = "    pull_request: 7\n    instructions:\n      ignore: [\"backend/**\"]\n";
     let root_only = case_yaml(s, "root-only", &host.objected, ignored);
-    host.write_cases(&clone, &format!("{main_line}{nested}{root_only}"));
+    let outside = case_yaml(s, "outside", &old, "    pull_request: 7\n");
+    host.write_cases(&clone, &format!("{main_line}{nested}{root_only}{outside}"));
     s.clear_logs();
-    let (code, report) = s.json_in(&clone, &["run", "main-line", "nested"]);
+    let (code, report) = s.json_in(&clone, &["run", "main-line", "nested", "outside"]);
     assert_eq!(code, 1, "{report:#}");
-    for name in ["main-line", "nested"] {
+    let (_, message) = refusal(&report, "outside");
+    assert!(message.contains("nor in pull request #7's"), "{message}");
+    for name in ["main-line", "nested", "outside"] {
         let (kind, message) = refusal(&report, name);
         assert_eq!(kind, "history-missing", "{message}");
         assert!(message.contains(&format!("case \"{name}\"")), "{message}");
@@ -516,8 +745,11 @@ fn in_a_shallow_clone_only_the_history_a_case_needs_is_asked_for() {
 
     // The advice, followed.
     git_in(&clone, &["fetch", "-q", "--unshallow"]);
-    let (code, report) = s.json_in(&clone, &["check"]);
+    let (code, report) = s.json_in(&clone, &["check", "main-line", "nested", "root-only"]);
     assert_eq!(code, 0, "{report:#}");
+    // With all of it here, a commit the pull request lacks is its own refusal.
+    let (_, report) = s.json_in(&clone, &["check", "outside"]);
+    assert_eq!(refusal(&report, "outside").0, "not-in-history");
 }
 
 /// A pull request merged without a squash is the main line itself, so fetching
