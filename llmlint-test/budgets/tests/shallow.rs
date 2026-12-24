@@ -2,7 +2,6 @@
 //! bring in a shallow clone's missing history, and nothing of the kind where the
 //! clone is not shallow. A report as `llmlint-test check` prints it stands in for
 //! the check, so no llmlint is built or run.
-// `cat` prints the report.
 #![cfg(unix)]
 
 use std::path::Path;
