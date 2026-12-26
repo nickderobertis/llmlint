@@ -1540,6 +1540,35 @@ fn a_plugins_later_word_on_a_run_or_a_repositorys_rules_replaces_its_earlier() {
     let runs = machine.ask(&dated(QUESTIONS[1]));
     assert_eq!(runs["total"], 1);
     assert_eq!(runs["rows"][0]["labels"]["branch"], "corrected");
+
+    // Rules of no repository are told apart by the file that declares them.
+    let own = |file: &str, rule: &str| {
+        let mut set = document("rule-sets", "archive.json");
+        set["repository"] = Value::Null;
+        let set = set.to_string();
+        let set = set.replace(
+            "github.com/acme/archive/llmlint.yml",
+            &format!("local:/srv/{file}"),
+        );
+        let set = set.replace("dates_carry_a_zone", rule);
+        fs::write(folder.join("rule-sets").join(file), set).unwrap();
+    };
+    own("one.json", "before");
+    own("two.json", "beside");
+    machine.ask(&["history", "refresh"]);
+    own("one.json", "after");
+    machine.ask(&["history", "refresh"]);
+    let rules = machine.ask(&dated(QUESTIONS[2]));
+    let mut own: Vec<&str> = listed(&rules);
+    own.retain(|id| id.starts_with("other-machine:"));
+    own.sort_unstable();
+    assert_eq!(
+        own,
+        [
+            "other-machine:/srv/one.json#after",
+            "other-machine:/srv/two.json#beside"
+        ]
+    );
 }
 
 #[test]
@@ -1897,6 +1926,18 @@ fn the_latest_run_and_a_search_reach_what_only_a_plugin_has() {
     assert_eq!(listed(&found), [UNJUDGED_RULE]);
     let none = machine.ask(&["history", "rules", "--search", "zone", "--outcome", "fail"]);
     assert_eq!(listed(&none), Vec::<&str>::new());
+    // Nor has it a label or a session, which only runs have.
+    for (flag, value) in [
+        ("--label", "branch=faster-import"),
+        ("--session", "judge-the-change-2"),
+    ] {
+        let rules = machine.ask(&["history", "rules", flag, value]);
+        assert_eq!(listed(&rules), [SHARED_RULE], "{flag}");
+        let overview = machine.ask(&["history", "overview", flag, value]);
+        let repositories = overview["repositories"].as_array().unwrap();
+        assert_eq!(repositories.len(), 1, "{flag}: {overview:#}");
+        assert_eq!(repositories[0]["repository"], "github.com/acme/ledger");
+    }
     let overview = machine.ask(&["history", "overview", "--search", "archive"]);
     assert_eq!(
         overview["repositories"][0]["repository"],
