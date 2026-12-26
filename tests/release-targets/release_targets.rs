@@ -762,7 +762,7 @@ fn only_the_llmlint_package_of_the_root_workspace_is_released() {
 /// `llmlint` package (cargo metadata over the root workspace) holds no package
 /// from that directory, the root workspace and lockfile name none, and the
 /// llmlint-cli wheel is built by maturin from the root manifest alone. Judged from
-/// the published side only: the suite reads nothing under `llmlint-test/` but
+/// the published side only: this file reads nothing under `llmlint-test/` but
 /// the release manifests and configuration it derives llmlint-test's targets
 /// from, so a change to its sources never re-runs it.
 #[test]

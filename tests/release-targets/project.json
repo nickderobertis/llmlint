@@ -37,12 +37,18 @@
     },
     "test": {
       "executor": "nx:run-commands",
+      "dependsOn": [
+        "llmlint:build"
+      ],
       "options": {
         "command": "bash tools/coverage/shcov.sh run release-targets -- cargo nextest run -p llmlint-release-targets --locked"
       },
       "cache": true,
       "inputs": [
         "default",
+        "^default",
+        "{workspaceRoot}/sdks/**/*",
+        "{workspaceRoot}/llmlint-test/schemas/documents/bundle.json",
         "{workspaceRoot}/release-targets.toml",
         "rootManifests",
         "{workspaceRoot}/pyproject.toml",
@@ -62,7 +68,7 @@
         "{workspaceRoot}/scripts/release-packages.sh",
         "{workspaceRoot}/scripts/release-verify.sh"
       ],
-      "//": "The offline half: the declaration held to the canonical schema (restated here), to the release workflows and the manifests they publish from (llmlint-test's among them), the probe against a local stand-in registry, and the asset names scripts/install.sh downloads for each package held to the ones release.yml and release-llmlint-test.yml publish. Cached: its inputs are every file it reads, every workspace member's Cargo.toml among them. Its edges cannot reach the e2e, capture and bench members (the tag boundaries), so a manifest edit made only there is caught by the release-PR full sweep, before anything ships, rather than by the affected tier.",
+      "//": "The offline half: the declaration held to the canonical schema (restated here), to the release workflows and the manifests they publish from (llmlint-test's among them), the probe against a local stand-in registry, and the asset names scripts/install.sh downloads for each package held to the ones release.yml and release-llmlint-test.yml publish; and that llmlint holds nothing about testing rules (ownership.rs), read from the built binary (hence the build it depends on), its sources, sdks/ and the README. Cached: its inputs are every file it reads, every workspace member's Cargo.toml among them. Its edges cannot reach the e2e, capture and bench members (the tag boundaries), so a manifest edit made only there is caught by the release-PR full sweep, before anything ships, rather than by the affected tier.",
       "outputs": [
         "{workspaceRoot}/target/shcov/release-targets.json"
       ]

@@ -760,6 +760,8 @@ dependencies = [
 name = "llmlint-release-targets"
 version = "0.0.0"
 dependencies = [
+ "fancy-regex",
+ "llmlint",
  "serde",
  "serde-saphyr",
  "serde_json",
