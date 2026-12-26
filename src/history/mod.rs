@@ -148,8 +148,10 @@ impl History {
         self.local.store.directory()
     }
 
-    /// The plugins in force, and the index of what they gave.
-    fn sources(&self) -> Result<Sources<Found>> {
+    /// The plugins in force, and the index of what they gave. Where the user-level
+    /// config says which those are, what is indexed of one it no longer registers is
+    /// deleted first, so that whatever is asked next is the answer that drops it.
+    fn sources_forgetting_taken_out(&self) -> Result<Sources<Found>> {
         // Beside the store and no part of it: a plugin's runs are not this
         // machine's, whose size and limit count what the store holds.
         let index = self.directory().join("discovery");
@@ -169,21 +171,23 @@ impl History {
     /// asked, in the order they are registered.
     pub fn discovery(&self) -> Result<Vec<Discovery>> {
         let mut discovery = self.local.discovery();
-        discovery.extend(self.sources()?.states());
+        discovery.extend(self.sources_forgetting_taken_out()?.states());
         Ok(discovery)
     }
 
     /// The `schema_version` a discovery plugin last answered with, where that is
     /// why it is unavailable.
     pub fn answered_version(&self, plugin: &PluginName) -> Result<Option<u64>> {
-        Ok(self.sources()?.answered_version(plugin))
+        Ok(self
+            .sources_forgetting_taken_out()?
+            .answered_version(plugin))
     }
 
     /// Ask every discovery plugin, or `only` one, for what is new since it was last
     /// asked. Takes as long as the slowest does, two minutes at most, so a caller
     /// with a person waiting runs it behind its answers.
     pub fn refresh(&self, only: Option<&DiscoveredBy>) -> Result<HistoryRefresh> {
-        let sources = self.sources()?;
+        let sources = self.sources_forgetting_taken_out()?;
         let mut discovery = Vec::new();
         if only.is_none_or(|only| *only == DiscoveredBy::Local) {
             discovery = self.local.discovery();
@@ -214,7 +218,7 @@ impl History {
         only: Option<&DiscoveredBy>,
         ask: impl FnOnce(&dyn Origin) -> Result<T>,
     ) -> Result<T> {
-        let sources = self.sources()?;
+        let sources = self.sources_forgetting_taken_out()?;
         if let Some(DiscoveredBy::Plugin(_)) = only {
             registered_name(&sources, only)?;
         }
@@ -334,7 +338,7 @@ impl History {
     /// The disk this machine's history takes, and apart from it what is indexed of
     /// each discovery plugin.
     pub fn usage(&self) -> Result<HistoryUsage> {
-        let discovered = self.sources()?.bytes().into_iter();
+        let discovered = self.sources_forgetting_taken_out()?.bytes().into_iter();
         Ok(HistoryUsage {
             discovered: discovered
                 .map(|(name, bytes)| DiscoveredUsage {
