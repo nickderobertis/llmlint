@@ -93,6 +93,26 @@ test("--check passes on what was written and fails, naming the fix, once either 
   }
 });
 
+test("a bundle or types file that cannot be used is named, with what to do", async () => {
+  const bundle = join(directory, "bundle.json");
+  const files = { bundle, types: join(directory, "absent", "documents.ts"), regenerate: "the generator" };
+  const said = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(await generate(files, [])).toBe(1);
+    expect(said.mock.lastCall?.[0]).toContain("bundle.json: ENOENT");
+    writeFileSync(bundle, "{");
+    expect(await generate(files, [])).toBe(1);
+    expect(said.mock.lastCall?.[0]).toContain("restore it from git");
+    writeFileSync(bundle, JSON.stringify(BUNDLE));
+    for (const args of [[], ["--check"]]) {
+      expect(await generate(files, args)).toBe(1);
+      expect(said.mock.lastCall?.[0]).toContain("then run the generator");
+    }
+  } finally {
+    said.mockRestore();
+  }
+});
+
 test("a schema that is no bundle is refused", () => {
   expect(compileTypes('{"title": "RuleSet"}')).rejects.toThrow("not a schema bundle");
 });

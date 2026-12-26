@@ -7,6 +7,8 @@ export type Generated = { bundle: string; types: string; regenerate: string };
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const cause = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 /** Whether `value` is a bundle as `llmlint schema` and `llmlint-test schema` print one. */
 function isBundle(value: unknown): value is JSONSchema {
   return isObject(value) && value.title === "Documents" && isObject(value.properties) && isObject(value.$defs);
@@ -60,12 +62,27 @@ export async function generate(files: Generated, args: readonly string[]): Promi
     console.error(`generate: unexpected arguments ${args.join(" ")}; give none, or --check`);
     return 2;
   }
-  const generated = await compileTypes(readFileSync(files.bundle, "utf8"));
-  if (!check) {
-    writeFileSync(files.types, generated);
-    return 0;
+  let generated: string;
+  try {
+    generated = await compileTypes(readFileSync(files.bundle, "utf8"));
+  } catch (error) {
+    console.error(
+      `generate: ${files.bundle}: ${cause(error)}; restore it from git, or regenerate it from the Rust types`,
+    );
+    return 1;
   }
-  if (readFileSync(files.types, "utf8") === generated) return 0;
+  try {
+    if (!check) {
+      writeFileSync(files.types, generated);
+      return 0;
+    }
+    if (readFileSync(files.types, "utf8") === generated) return 0;
+  } catch (error) {
+    console.error(
+      `generate: ${files.types}: ${cause(error)}; make it readable and writable, then run ${files.regenerate}`,
+    );
+    return 1;
+  }
   console.error(
     `generate: ${files.types} is not what ${files.bundle} generates; run ${files.regenerate} and commit it`,
   );

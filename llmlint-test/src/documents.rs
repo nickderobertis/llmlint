@@ -80,7 +80,7 @@ fn written<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 /// A string held to one pattern, which is both its check and its JSON Schema.
 /// Patterns keep to what `regex` and ECMA-262 read alike.
 macro_rules! patterned {
-    ($(#[doc = $doc:literal])+ $name:ident, $pattern:literal) => {
+    ($(#[doc = $doc:literal])+ $name:ident, $pattern:expr) => {
         $(#[doc = $doc])+
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
         #[serde(try_from = "String", into = "String")]
@@ -138,7 +138,13 @@ macro_rules! patterned {
 patterned!(
     /// A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).
     Timestamp,
-    r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?Z$"
+    concat!(
+        // A day its month has, 29 February only in a leap year.
+        r"^(?:[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])",
+        r"|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))",
+        r"|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)",
+        r"T(?:[01][0-9]|2[0-3]):[0-5][0-9]:(?:[0-5][0-9]|60)(?:\.[0-9]+)?Z$"
+    )
 );
 
 patterned!(
@@ -1092,6 +1098,30 @@ mod tests {
 
     fn at(directory: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join(directory)
+    }
+
+    #[test]
+    fn a_timestamp_is_a_day_the_calendar_has() {
+        let is_one = |text: &str| Timestamp::try_from(text.to_string()).is_ok();
+        for day in ["2026-07-31", "2026-02-28", "2024-02-29", "2000-02-29"] {
+            assert!(is_one(&format!("{day}T23:59:60.5Z")), "{day}");
+        }
+        for day in [
+            "2026-02-29",
+            "1900-02-29",
+            "2026-04-31",
+            "2026-13-01",
+            "2026-01-00",
+        ] {
+            assert!(!is_one(&format!("{day}T00:00:00Z")), "{day}");
+        }
+        for moment in [
+            "2026-07-04T24:00:00Z",
+            "2026-07-04T15:30:00+01:00",
+            "2026-07-04",
+        ] {
+            assert!(!is_one(moment), "{moment}");
+        }
     }
 
     #[test]

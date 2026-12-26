@@ -44,6 +44,11 @@ export type DiscoveryReason =
  */
 export type Timestamp = string;
 /**
+ * The llmlint command that ran, as typed (`lint`, `lint-config`). A later
+ * llmlint may record others, which is no change to this document's shape.
+ */
+export type CommandName = string;
+/**
  * How much of a run was recorded.
  */
 export type Recorded = "full" | "outcomes-only";
@@ -377,10 +382,7 @@ export interface HistoryList {
 export interface RunRow {
   id: string;
   timestamp: Timestamp;
-  /**
-   * The command that ran (`lint`, `lint-config`).
-   */
-  command: string;
+  command: CommandName;
   llmlint_version: string | null;
   exit_code: number | null;
   /**
@@ -473,10 +475,7 @@ export interface HistoryRun {
   schema_version: 1;
   id: string;
   timestamp: Timestamp;
-  /**
-   * The command that ran (`lint`, `lint-config`).
-   */
-  command: string;
+  command: CommandName;
   llmlint_version: string | null;
   exit_code: number | null;
   /**
