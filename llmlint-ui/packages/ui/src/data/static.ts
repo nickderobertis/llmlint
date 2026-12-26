@@ -1,7 +1,6 @@
 import { SourceError } from "../shared/http.ts";
 import type { Counts, LlmlintDataSource, RuleSet, Source } from "./types.ts";
 
-/** No evaluation of any outcome. */
 const NONE: Counts = { pass: 0, fail: 0, not_relevant: 0, skipped: 0, ignored: 0, errored: 0 };
 
 /**

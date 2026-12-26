@@ -5,8 +5,21 @@ import { Glyph } from "./glyph.tsx";
 import { Hint } from "./hint.tsx";
 import { cx } from "./ui.tsx";
 
-/** Every outcome in the order a run is read: what needs a person first. */
-export const OUTCOMES: readonly Outcome[] = ["fail", "errored", "ignored", "skipped", "not_relevant", "pass"];
+const READ_ORDER = [
+  "fail",
+  "errored",
+  "ignored",
+  "skipped",
+  "not_relevant",
+  "pass",
+] as const satisfies readonly Outcome[];
+
+/**
+ * Every outcome in the order a run is read: what needs a person first. One the SDK gains does not
+ * compile until it has its place in that order.
+ */
+export const OUTCOMES: Exclude<Outcome, (typeof READ_ORDER)[number]> extends never ? readonly Outcome[] : never =
+  READ_ORDER;
 
 /** Each outcome's word. */
 export const OUTCOME_TEXT: Record<Outcome, string> = {

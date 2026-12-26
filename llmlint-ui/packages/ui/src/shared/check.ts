@@ -113,7 +113,6 @@ function isType(value: unknown, type: string): boolean {
   }
 }
 
-/** The first of `wrongs`, asked for only as far as that. */
 function firstOf<T>(values: Iterable<T>, wrong: (value: T) => string | undefined): string | undefined {
   for (const value of values) {
     const found = wrong(value);
