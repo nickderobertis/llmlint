@@ -1,0 +1,221 @@
+{
+  "schema_version": 1,
+  "id": "20260701T101530Z-1c2d3",
+  "timestamp": "2026-07-01T10:15:30Z",
+  "command": "lint",
+  "llmlint_version": "0.5.0",
+  "exit_code": 0,
+  "repository": "github.example.com/acme/storefront",
+  "directory": "/srv/example/storefront",
+  "counts": {"pass": 1, "fail": 0, "not_relevant": 0, "skipped": 2, "ignored": 0, "errored": 0},
+  "diff": {
+    "base": "97b9cc58424cb3ff29aa92993514c6f61e301a03",
+    "head": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+    "base_url": "https://github.example.com/acme/storefront/commit/97b9cc58424cb3ff29aa92993514c6f61e301a03",
+    "head_url": "https://github.example.com/acme/storefront/commit/6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+    "compare_url": "https://github.example.com/acme/storefront/compare/97b9cc58424cb3ff29aa92993514c6f61e301a03...6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+    "files": [{"path": "docs/returns.md", "added": 9, "removed": 0}],
+    "patch": true
+  },
+  "labels": {"branch": "returns-guide"},
+  "harness_labels": {},
+  "recorded": "full",
+  "discovered_by": "local",
+  "rule_set": {
+    "schema_version": 1,
+    "repository": "github.example.com/acme/storefront",
+    "sources": [
+      {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+        "kind": "plugin",
+        "repository": "github.example.com/acme/shared-rules",
+        "path": "rules/shared.yml",
+        "ref": "v2.0.0",
+        "version": "2.0.0",
+        "pin": "2",
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.0.0/rules/shared.yml"
+      },
+      {
+        "id": "github.example.com/acme/storefront/llmlint.yml",
+        "kind": "file",
+        "repository": "github.example.com/acme/storefront",
+        "path": "llmlint.yml",
+        "ref": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "version": null,
+        "pin": null,
+        "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml"
+      }
+    ],
+    "agents": [
+      {"name": "default", "framing": ""},
+      {"name": "specialist", "framing": "You review code that handles money and the messages a shopper reads."}
+    ],
+    "rules": [
+      {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+        "name": "docs_match_behavior",
+        "description": "Documentation matches what the code does.",
+        "agent": "default",
+        "judges": 3,
+        "files": {"include": ["**/*.md", "src/**"], "exclude": []},
+        "relevance": true,
+        "rationale": true,
+        "require_line_attribution": true,
+        "source": {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.example.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v2.0.0",
+          "version": "2.0.0",
+          "pin": "2",
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.0.0/rules/shared.yml"
+        },
+        "line": 4,
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.0.0/rules/shared.yml#L4",
+        "overrides": [
+          {
+            "field": "judges",
+            "source": {
+              "id": "github.example.com/acme/storefront/llmlint.yml",
+              "kind": "file",
+              "repository": "github.example.com/acme/storefront",
+              "path": "llmlint.yml",
+              "ref": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+              "version": null,
+              "pin": null,
+              "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml"
+            },
+            "line": 6,
+            "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml#L6"
+          }
+        ],
+        "digest": "549c27039df581f2db85f1005ec16b6b68765bcee78ce9c89cc5521c350ed58e"
+      },
+      {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+        "name": "errors_say_what_to_do",
+        "description": "An error a person can see says what went wrong and what they can do next. A bare code or a restated exception fails.",
+        "agent": "specialist",
+        "judges": 1,
+        "files": {"include": ["src/**"], "exclude": ["src/generated/**"]},
+        "relevance": true,
+        "rationale": true,
+        "require_line_attribution": true,
+        "source": {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.example.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v2.0.0",
+          "version": "2.0.0",
+          "pin": "2",
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.0.0/rules/shared.yml"
+        },
+        "line": 9,
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.0.0/rules/shared.yml#L9",
+        "overrides": [],
+        "digest": "3fc18e08ce5cece7c00e90f0b53e54e8362a219a029774d3aac759c2ad50dd87"
+      },
+      {
+        "id": "github.example.com/acme/storefront/llmlint.yml#money_is_exact",
+        "name": "money_is_exact",
+        "description": "An amount of money is held and computed as a whole number of cents, never as a floating-point number.",
+        "agent": "specialist",
+        "judges": 1,
+        "files": {"include": ["src/**/*.ts"], "exclude": []},
+        "relevance": "The change holds or computes an amount of money.",
+        "rationale": true,
+        "require_line_attribution": false,
+        "source": {
+          "id": "github.example.com/acme/storefront/llmlint.yml",
+          "kind": "file",
+          "repository": "github.example.com/acme/storefront",
+          "path": "llmlint.yml",
+          "ref": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+          "version": null,
+          "pin": null,
+          "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml"
+        },
+        "line": 9,
+        "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml#L9",
+        "overrides": [],
+        "digest": "a611685b5ba86a3c6ddd805d904fa66cd2af4cf41959395327ad141b294ad3f3"
+      }
+    ]
+  },
+  "outcomes": [
+    {
+      "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+      "outcome": "pass",
+      "rationale": "The guide's thirty days and its unworn condition are what src/returns.ts checks.",
+      "votes": {"total": 3, "hold": 3},
+      "judges": [
+        {
+          "relevant": true,
+          "holds": true,
+          "rationale": "The guide's thirty days and its unworn condition are what src/returns.ts checks.",
+          "violations": []
+        },
+        {"relevant": true, "holds": true, "rationale": "The guide states the window the code uses.", "violations": []},
+        {"relevant": true, "holds": true, "rationale": null, "violations": []}
+      ],
+      "violations": [],
+      "skip_reason": null,
+      "conversations": [0, 1, 2]
+    },
+    {
+      "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+      "outcome": "skipped",
+      "rationale": null,
+      "votes": null,
+      "judges": [],
+      "violations": [],
+      "skip_reason": "no files matched",
+      "conversations": []
+    },
+    {
+      "rule_id": "github.example.com/acme/storefront/llmlint.yml#money_is_exact",
+      "outcome": "skipped",
+      "rationale": null,
+      "votes": null,
+      "judges": [],
+      "violations": [],
+      "skip_reason": "no files matched",
+      "conversations": []
+    }
+  ],
+  "errors": [],
+  "conversations": [
+    {
+      "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+      "harness": "claude-code",
+      "model": "example-model",
+      "session": "5d0c1a52-0000-4000-8000-000000000011",
+      "project": "/srv/example/storefront",
+      "history_dir": "/srv/example/home/.local/state/oneharness/history",
+      "history_ids": ["019fbe00-0000-7000-8000-000000000011"],
+      "state": "recorded"
+    },
+    {
+      "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+      "harness": "claude-code",
+      "model": "example-model",
+      "session": "5d0c1a52-0000-4000-8000-000000000012",
+      "project": "/srv/example/storefront",
+      "history_dir": "/srv/example/home/.local/state/oneharness/history",
+      "history_ids": ["019fbe00-0000-7000-8000-000000000012"],
+      "state": "recorded"
+    },
+    {
+      "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+      "harness": "claude-code",
+      "model": "example-model",
+      "session": "5d0c1a52-0000-4000-8000-000000000013",
+      "project": "/srv/example/storefront",
+      "history_dir": "/srv/example/home/.local/state/oneharness/history",
+      "history_ids": ["019fbe00-0000-7000-8000-000000000013"],
+      "state": "recorded"
+    }
+  ]
+}

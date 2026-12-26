@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "repository": "github.example.com/acme/storefront",
+  "sources": [
+    {
+      "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+      "kind": "plugin",
+      "repository": "github.example.com/acme/shared-rules",
+      "path": "rules/shared.yml",
+      "ref": "v2.1.0",
+      "version": "2.1.0",
+      "pin": "2",
+      "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+    },
+    {
+      "id": "github.example.com/acme/storefront/llmlint.yml",
+      "kind": "file",
+      "repository": "github.example.com/acme/storefront",
+      "path": "llmlint.yml",
+      "ref": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+      "version": null,
+      "pin": null,
+      "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml"
+    }
+  ],
+  "agents": [
+    {"name": "default", "framing": ""},
+    {"name": "specialist", "framing": "You review code that handles money and the messages a shopper reads."}
+  ],
+  "rules": [
+    {
+      "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+      "name": "docs_match_behavior",
+      "description": "Every statement a README or a guide makes about behavior the change touches is still true after it: a limit, a default, an option or an output that changed is changed there too.",
+      "agent": "default",
+      "judges": 3,
+      "files": {"include": ["**/*.md", "src/**"], "exclude": []},
+      "relevance": true,
+      "rationale": true,
+      "require_line_attribution": true,
+      "source": {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+        "kind": "plugin",
+        "repository": "github.example.com/acme/shared-rules",
+        "path": "rules/shared.yml",
+        "ref": "v2.1.0",
+        "version": "2.1.0",
+        "pin": "2",
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+      },
+      "line": 4,
+      "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4",
+      "overrides": [
+        {
+          "field": "judges",
+          "source": {
+            "id": "github.example.com/acme/storefront/llmlint.yml",
+            "kind": "file",
+            "repository": "github.example.com/acme/storefront",
+            "path": "llmlint.yml",
+            "ref": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+            "version": null,
+            "pin": null,
+            "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml"
+          },
+          "line": 6,
+          "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml#L6"
+        }
+      ],
+      "digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+    },
+    {
+      "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+      "name": "errors_say_what_to_do",
+      "description": "An error a person can see says what went wrong and what they can do next. A bare code or a restated exception fails.",
+      "agent": "specialist",
+      "judges": 1,
+      "files": {"include": ["src/**"], "exclude": ["src/generated/**"]},
+      "relevance": true,
+      "rationale": true,
+      "require_line_attribution": true,
+      "source": {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+        "kind": "plugin",
+        "repository": "github.example.com/acme/shared-rules",
+        "path": "rules/shared.yml",
+        "ref": "v2.1.0",
+        "version": "2.1.0",
+        "pin": "2",
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+      },
+      "line": 12,
+      "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12",
+      "overrides": [],
+      "digest": "3fc18e08ce5cece7c00e90f0b53e54e8362a219a029774d3aac759c2ad50dd87"
+    },
+    {
+      "id": "github.example.com/acme/storefront/llmlint.yml#money_is_exact",
+      "name": "money_is_exact",
+      "description": "An amount of money is held and computed as a whole number of cents, never as a floating-point number.",
+      "agent": "specialist",
+      "judges": 1,
+      "files": {"include": ["src/**/*.ts"], "exclude": []},
+      "relevance": "The change holds or computes an amount of money.",
+      "rationale": true,
+      "require_line_attribution": false,
+      "source": {
+        "id": "github.example.com/acme/storefront/llmlint.yml",
+        "kind": "file",
+        "repository": "github.example.com/acme/storefront",
+        "path": "llmlint.yml",
+        "ref": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "version": null,
+        "pin": null,
+        "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml"
+      },
+      "line": 9,
+      "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml#L9",
+      "overrides": [],
+      "digest": "a611685b5ba86a3c6ddd805d904fa66cd2af4cf41959395327ad141b294ad3f3"
+    }
+  ]
+}

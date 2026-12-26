@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "directory": "/srv/example/home/.local/share/llmlint/history",
+  "bytes": 48640,
+  "runs": 3,
+  "diff_bytes": 1536,
+  "oldest": "2026-06-12T08:00:00Z",
+  "newest": "2026-07-05T14:22:10Z",
+  "repositories": [
+    {"repository": "github.example.com/acme/storefront", "runs": 2, "bytes": 46592},
+    {"repository": null, "runs": 1, "bytes": 2048}
+  ],
+  "discovered": [
+    {"name": "build-server", "bytes": 20480},
+    {"name": "laptop-archive", "bytes": 12288}
+  ]
+}

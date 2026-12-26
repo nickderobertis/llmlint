@@ -1,0 +1,271 @@
+{
+  "schema_version": 1,
+  "id": "20260705T142210Z-3a4b5",
+  "timestamp": "2026-07-05T14:22:10Z",
+  "command": "lint",
+  "llmlint_version": "0.5.0",
+  "exit_code": 1,
+  "repository": "github.example.com/acme/storefront",
+  "directory": "/srv/example/storefront",
+  "counts": {"pass": 1, "fail": 1, "not_relevant": 1, "skipped": 0, "ignored": 0, "errored": 0},
+  "diff": {
+    "base": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+    "head": null,
+    "base_url": "https://github.example.com/acme/storefront/commit/6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+    "head_url": null,
+    "compare_url": null,
+    "files": [{"path": "src/cart.ts", "added": 4, "removed": 2}],
+    "patch": true
+  },
+  "labels": {"branch": "raise-cart-limit"},
+  "harness_labels": {"team": "checkout"},
+  "recorded": "full",
+  "discovered_by": "local",
+  "rule_set": {
+    "schema_version": 1,
+    "repository": "github.example.com/acme/storefront",
+    "sources": [
+      {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+        "kind": "plugin",
+        "repository": "github.example.com/acme/shared-rules",
+        "path": "rules/shared.yml",
+        "ref": "v2.1.0",
+        "version": "2.1.0",
+        "pin": "2",
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+      },
+      {
+        "id": "github.example.com/acme/storefront/llmlint.yml",
+        "kind": "file",
+        "repository": "github.example.com/acme/storefront",
+        "path": "llmlint.yml",
+        "ref": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "version": null,
+        "pin": null,
+        "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml"
+      }
+    ],
+    "agents": [
+      {"name": "default", "framing": ""},
+      {"name": "specialist", "framing": "You review code that handles money and the messages a shopper reads."}
+    ],
+    "rules": [
+      {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+        "name": "docs_match_behavior",
+        "description": "Every statement a README or a guide makes about behavior the change touches is still true after it: a limit, a default, an option or an output that changed is changed there too.",
+        "agent": "default",
+        "judges": 3,
+        "files": {"include": ["**/*.md", "src/**"], "exclude": []},
+        "relevance": true,
+        "rationale": true,
+        "require_line_attribution": true,
+        "source": {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.example.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v2.1.0",
+          "version": "2.1.0",
+          "pin": "2",
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+        },
+        "line": 4,
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4",
+        "overrides": [
+          {
+            "field": "judges",
+            "source": {
+              "id": "github.example.com/acme/storefront/llmlint.yml",
+              "kind": "file",
+              "repository": "github.example.com/acme/storefront",
+              "path": "llmlint.yml",
+              "ref": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+              "version": null,
+              "pin": null,
+              "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml"
+            },
+            "line": 6,
+            "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml#L6"
+          }
+        ],
+        "digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+      },
+      {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+        "name": "errors_say_what_to_do",
+        "description": "An error a person can see says what went wrong and what they can do next. A bare code or a restated exception fails.",
+        "agent": "specialist",
+        "judges": 1,
+        "files": {"include": ["src/**"], "exclude": ["src/generated/**"]},
+        "relevance": true,
+        "rationale": true,
+        "require_line_attribution": true,
+        "source": {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.example.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v2.1.0",
+          "version": "2.1.0",
+          "pin": "2",
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+        },
+        "line": 12,
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12",
+        "overrides": [],
+        "digest": "3fc18e08ce5cece7c00e90f0b53e54e8362a219a029774d3aac759c2ad50dd87"
+      },
+      {
+        "id": "github.example.com/acme/storefront/llmlint.yml#money_is_exact",
+        "name": "money_is_exact",
+        "description": "An amount of money is held and computed as a whole number of cents, never as a floating-point number.",
+        "agent": "specialist",
+        "judges": 1,
+        "files": {"include": ["src/**/*.ts"], "exclude": []},
+        "relevance": "The change holds or computes an amount of money.",
+        "rationale": true,
+        "require_line_attribution": false,
+        "source": {
+          "id": "github.example.com/acme/storefront/llmlint.yml",
+          "kind": "file",
+          "repository": "github.example.com/acme/storefront",
+          "path": "llmlint.yml",
+          "ref": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+          "version": null,
+          "pin": null,
+          "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml"
+        },
+        "line": 9,
+        "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml#L9",
+        "overrides": [],
+        "digest": "a611685b5ba86a3c6ddd805d904fa66cd2af4cf41959395327ad141b294ad3f3"
+      }
+    ]
+  },
+  "outcomes": [
+    {
+      "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+      "outcome": "fail",
+      "rationale": "The change raises the cart's limit from 20 lines to 50, and README.md still tells a shopper that a cart holds 20.",
+      "votes": {"total": 3, "hold": 1},
+      "judges": [
+        {
+          "relevant": true,
+          "holds": false,
+          "rationale": "The change raises the cart's limit from 20 lines to 50, and README.md still tells a shopper that a cart holds 20.",
+          "violations": [
+            {
+              "file": "src/cart.ts",
+              "line": 3,
+              "end_line": null,
+              "message": "The limit is 50 lines now, and README.md still says 20."
+            }
+          ]
+        },
+        {
+          "relevant": true,
+          "holds": true,
+          "rationale": "No document in the change describes the cart.",
+          "violations": []
+        },
+        {
+          "relevant": true,
+          "holds": false,
+          "rationale": "README.md states the old limit.",
+          "violations": [
+            {
+              "file": "README.md",
+              "line": 14,
+              "end_line": 15,
+              "message": "\"A cart holds 20 lines\" is no longer true."
+            }
+          ]
+        }
+      ],
+      "violations": [
+        {
+          "file": "src/cart.ts",
+          "line": 3,
+          "end_line": null,
+          "message": "The limit is 50 lines now, and README.md still says 20."
+        },
+        {
+          "file": "README.md",
+          "line": 14,
+          "end_line": 15,
+          "message": "\"A cart holds 20 lines\" is no longer true."
+        }
+      ],
+      "skip_reason": null,
+      "conversations": [0, 1, 2]
+    },
+    {
+      "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+      "outcome": "pass",
+      "rationale": "The new message names the limit and tells the shopper to remove a line.",
+      "votes": {"total": 1, "hold": 1},
+      "judges": [],
+      "violations": [],
+      "skip_reason": null,
+      "conversations": [3]
+    },
+    {
+      "rule_id": "github.example.com/acme/storefront/llmlint.yml#money_is_exact",
+      "outcome": "not_relevant",
+      "rationale": "The change counts lines and holds no amount of money.",
+      "votes": {"total": 1, "hold": 0},
+      "judges": [],
+      "violations": [],
+      "skip_reason": null,
+      "conversations": [3]
+    }
+  ],
+  "errors": [],
+  "conversations": [
+    {
+      "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+      "harness": "claude-code",
+      "model": "example-model",
+      "session": "5d0c1a52-0000-4000-8000-000000000001",
+      "project": "/srv/example/storefront",
+      "history_dir": "/srv/example/home/.local/state/oneharness/history",
+      "history_ids": ["019fd3a0-0000-7000-8000-000000000001", "019fd3a0-0000-7000-8000-000000000002"],
+      "state": "recorded"
+    },
+    {
+      "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+      "harness": "claude-code",
+      "model": "example-model",
+      "session": "5d0c1a52-0000-4000-8000-000000000002",
+      "project": "/srv/example/storefront",
+      "history_dir": "/srv/example/home/.local/state/oneharness/history",
+      "history_ids": ["019fd3a0-0000-7000-8000-000000000003"],
+      "state": "recorded"
+    },
+    {
+      "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+      "harness": "claude-code",
+      "model": "example-model",
+      "session": "5d0c1a52-0000-4000-8000-000000000003",
+      "project": "/srv/example/storefront",
+      "history_dir": "/srv/example/home/.local/state/oneharness/history",
+      "history_ids": ["019fd3a0-0000-7000-8000-000000000004"],
+      "state": "recorded"
+    },
+    {
+      "rules": [
+        "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+        "github.example.com/acme/storefront/llmlint.yml#money_is_exact"
+      ],
+      "harness": "codex",
+      "model": "example-model-large",
+      "session": "5d0c1a52-0000-4000-8000-000000000004",
+      "project": "/srv/example/storefront",
+      "history_dir": "/srv/example/home/.local/state/oneharness/history",
+      "history_ids": ["019fd3a0-0000-7000-8000-000000000005"],
+      "state": "recorded"
+    }
+  ]
+}

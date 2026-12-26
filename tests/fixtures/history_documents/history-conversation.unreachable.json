@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "run": "20260702T164500Z-2e3f4",
+  "index": 0,
+  "conversation": {
+    "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+    "harness": "claude-code",
+    "model": "example-model",
+    "session": "5d0c1a52-0000-4000-8000-000000000021",
+    "project": "/srv/example/laptop/shared-rules",
+    "history_dir": "/srv/example/laptop/home/.local/state/oneharness/history",
+    "history_ids": ["019fc490-0000-7000-8000-000000000021"],
+    "state": "recorded"
+  },
+  "records": null,
+  "unavailable": "unreachable"
+}

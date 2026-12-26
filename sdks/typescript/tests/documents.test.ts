@@ -19,7 +19,7 @@ test("a renamed member, a member of the wrong type and an unknown word are each 
   };
   const errors = exampleTypeErrors(TYPES, new Map(Object.entries(altered)));
   for (const [name, member] of [
-    ["history-list", "'count'"],
+    ["history-list", '"count"'],
     ["history-prune", "'string'"],
     ["history-refresh", '"fine"'],
   ] as const) {

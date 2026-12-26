@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "diff": {
+    "schema_version": 1,
+    "run": "20260706T091244Z-4c5d6",
+    "diff": {
+      "base": "eb816a893aae8be06f29f75da9115c70a1c73ebe",
+      "head": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+      "base_url": "https://github.example.com/acme/billing/commit/eb816a893aae8be06f29f75da9115c70a1c73ebe",
+      "head_url": "https://github.example.com/acme/billing/commit/86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+      "compare_url": "https://github.example.com/acme/billing/compare/eb816a893aae8be06f29f75da9115c70a1c73ebe...86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+      "files": [
+        {"path": "docs/discount-flow.png", "added": null, "removed": null},
+        {"path": "src/discounts.py", "added": 12, "removed": 3}
+      ],
+      "patch": false
+    },
+    "patch": null,
+    "unavailable": "not-recorded"
+  }
+}

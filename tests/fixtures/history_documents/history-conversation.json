@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "run": "20260705T142210Z-3a4b5",
+  "index": 0,
+  "conversation": {
+    "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+    "harness": "claude-code",
+    "model": "example-model",
+    "session": "5d0c1a52-0000-4000-8000-000000000001",
+    "project": "/srv/example/storefront",
+    "history_dir": "/srv/example/home/.local/state/oneharness/history",
+    "history_ids": ["019fd3a0-0000-7000-8000-000000000001", "019fd3a0-0000-7000-8000-000000000002"],
+    "state": "recorded"
+  },
+  "records": [
+    {
+      "schema_version": "1.1",
+      "history_id": "019fd3a0-0000-7000-8000-000000000001",
+      "session": "judge-the-change-20260705T142211Z-4242",
+      "name": "judge-the-change",
+      "project": "/srv/example/storefront",
+      "timestamp": "2026-07-05T14:22:11Z",
+      "harness": "claude-code",
+      "harness_id": "claude-code",
+      "model": "example-model",
+      "prompt": "Judge the change against each rule.\n\n1. docs_match_behavior: Every statement a README or a guide makes about behavior the change touches is still true after it: a limit, a default, an option or an output that changed is changed there too.\n\nThe change raises MAX_LINES in src/cart.ts from 20 to 50.",
+      "permission_mode": "read-only",
+      "status": "ok",
+      "exit_code": 0,
+      "duration_ms": 9120,
+      "finished_at": "2026-07-05T14:22:20Z",
+      "text": "README.md still says 20 lines, so the rule does not hold.",
+      "text_source": "stream-json:result",
+      "usage": {
+        "input_tokens": 2140,
+        "output_tokens": 96,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "cost_usd": 0.0081
+      },
+      "session_id": "5d0c1a52-0000-4000-8000-000000000001",
+      "events": [
+        {
+          "kind": "message",
+          "index": 0,
+          "started_at": null,
+          "finished_at": null,
+          "duration_ms": null,
+          "status": null,
+          "name": null,
+          "input": null,
+          "output": "The limit changed. I will look for where it is documented.",
+          "tool_call_id": null
+        },
+        {
+          "kind": "tool_call",
+          "index": 1,
+          "started_at": "2026-07-05T14:22:14.120Z",
+          "finished_at": "2026-07-05T14:22:14.310Z",
+          "duration_ms": 190,
+          "status": "completed",
+          "timing_source": "stdout_observed",
+          "name": "Read",
+          "input": {"file_path": "README.md"},
+          "output": null,
+          "tool_call_id": "call-1"
+        },
+        {
+          "kind": "tool_result",
+          "index": 2,
+          "started_at": null,
+          "finished_at": null,
+          "duration_ms": null,
+          "status": "completed",
+          "name": "Read",
+          "input": null,
+          "output": "14\tA cart holds 20 lines. To buy more,\n15\tplace a second order.",
+          "tool_call_id": "call-1"
+        }
+      ],
+      "failure_kind": null
+    },
+    {
+      "schema_version": "1.1",
+      "history_id": "019fd3a0-0000-7000-8000-000000000002",
+      "session": "judge-the-change-20260705T142211Z-4242",
+      "name": "judge-the-change",
+      "project": "/srv/example/storefront",
+      "timestamp": "2026-07-05T14:22:20Z",
+      "harness": "claude-code",
+      "harness_id": "claude-code",
+      "model": "example-model",
+      "prompt": "Answer with the JSON the schema asks for, and nothing else.",
+      "permission_mode": "read-only",
+      "status": "ok",
+      "exit_code": 0,
+      "duration_ms": 2310,
+      "finished_at": "2026-07-05T14:22:22Z",
+      "text": "{\"docs_match_behavior\": {\"rationale\": \"The change raises the cart's limit from 20 lines to 50, and README.md still tells a shopper that a cart holds 20.\", \"holds\": false, \"violations\": [{\"file\": \"src/cart.ts\", \"line\": 3, \"message\": \"The limit is 50 lines now, and README.md still says 20.\"}]}}",
+      "text_source": "stream-json:result",
+      "usage": {
+        "input_tokens": 60,
+        "output_tokens": 88,
+        "cache_read_tokens": 2236,
+        "cache_write_tokens": 0,
+        "cost_usd": 0.0022
+      },
+      "session_id": "5d0c1a52-0000-4000-8000-000000000001",
+      "events": null,
+      "failure_kind": null
+    }
+  ],
+  "unavailable": null
+}

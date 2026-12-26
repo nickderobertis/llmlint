@@ -1,0 +1,147 @@
+{
+  "schema_version": 1,
+  "discovery": [
+    {
+      "name": "build-server",
+      "state": "ok",
+      "reason": null,
+      "retry_after_seconds": null,
+      "missing_env": [],
+      "last_reached": "2026-07-06T12:00:00Z",
+      "more": false
+    },
+    {
+      "name": "laptop-archive",
+      "state": "unavailable",
+      "reason": "auth",
+      "retry_after_seconds": null,
+      "missing_env": ["LAPTOP_ARCHIVE_ACCOUNT"],
+      "last_reached": "2026-07-03T18:00:00Z",
+      "more": true
+    }
+  ],
+  "definition": {
+    "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+    "name": "docs_match_behavior",
+    "description": "Every statement a README or a guide makes about behavior the change touches is still true after it: a limit, a default, an option or an output that changed is changed there too.",
+    "agent": "default",
+    "judges": 1,
+    "files": {"include": ["**/*.md", "src/**"], "exclude": []},
+    "relevance": true,
+    "rationale": true,
+    "require_line_attribution": true,
+    "source": {
+      "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+      "kind": "plugin",
+      "repository": "github.example.com/acme/shared-rules",
+      "path": "rules/shared.yml",
+      "ref": "v2.1.0",
+      "version": "2.1.0",
+      "pin": "2",
+      "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+    },
+    "line": 4,
+    "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4",
+    "overrides": [],
+    "digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+  },
+  "versions": [
+    {
+      "digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e",
+      "description": "Every statement a README or a guide makes about behavior the change touches is still true after it: a limit, a default, an option or an output that changed is changed there too.",
+      "first_seen": "2026-07-02T16:45:00Z",
+      "last_seen": "2026-07-06T09:12:44Z"
+    },
+    {
+      "digest": "549c27039df581f2db85f1005ec16b6b68765bcee78ce9c89cc5521c350ed58e",
+      "description": "Documentation matches what the code does.",
+      "first_seen": "2026-07-01T10:15:30Z",
+      "last_seen": "2026-07-01T10:15:30Z"
+    }
+  ],
+  "counts": {"pass": 3, "fail": 1, "not_relevant": 0, "skipped": 0, "ignored": 0, "errored": 0},
+  "evaluations": [
+    {
+      "run": "20260706T091244Z-4c5d6",
+      "timestamp": "2026-07-06T09:12:44Z",
+      "repository": "github.example.com/acme/billing",
+      "diff": {
+        "base": "eb816a893aae8be06f29f75da9115c70a1c73ebe",
+        "head": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+        "base_url": "https://github.example.com/acme/billing/commit/eb816a893aae8be06f29f75da9115c70a1c73ebe",
+        "head_url": "https://github.example.com/acme/billing/commit/86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+        "compare_url": "https://github.example.com/acme/billing/compare/eb816a893aae8be06f29f75da9115c70a1c73ebe...86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+        "files": [
+          {"path": "docs/discount-flow.png", "added": null, "removed": null},
+          {"path": "src/discounts.py", "added": 12, "removed": 3}
+        ],
+        "patch": false
+      },
+      "outcome": "pass",
+      "rationale": "docs/discounts.md leaves the rate to the code and names no number the change makes wrong.",
+      "violations": [],
+      "definition_digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+    },
+    {
+      "run": "20260705T142210Z-3a4b5",
+      "timestamp": "2026-07-05T14:22:10Z",
+      "repository": "github.example.com/acme/storefront",
+      "diff": {
+        "base": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "head": null,
+        "base_url": "https://github.example.com/acme/storefront/commit/6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "head_url": null,
+        "compare_url": null,
+        "files": [{"path": "src/cart.ts", "added": 4, "removed": 2}],
+        "patch": true
+      },
+      "outcome": "fail",
+      "rationale": "The change raises the cart's limit from 20 lines to 50, and README.md still tells a shopper that a cart holds 20.",
+      "violations": [
+        {
+          "file": "src/cart.ts",
+          "line": 3,
+          "end_line": null,
+          "message": "The limit is 50 lines now, and README.md still says 20."
+        },
+        {
+          "file": "README.md",
+          "line": 14,
+          "end_line": 15,
+          "message": "\"A cart holds 20 lines\" is no longer true."
+        }
+      ],
+      "definition_digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+    },
+    {
+      "run": "20260702T164500Z-2e3f4",
+      "timestamp": "2026-07-02T16:45:00Z",
+      "repository": "github.example.com/acme/shared-rules",
+      "diff": null,
+      "outcome": "pass",
+      "rationale": "README.md lists the two rules the file declares, each with the files it covers.",
+      "violations": [],
+      "definition_digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+    },
+    {
+      "run": "20260701T101530Z-1c2d3",
+      "timestamp": "2026-07-01T10:15:30Z",
+      "repository": "github.example.com/acme/storefront",
+      "diff": {
+        "base": "97b9cc58424cb3ff29aa92993514c6f61e301a03",
+        "head": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "base_url": "https://github.example.com/acme/storefront/commit/97b9cc58424cb3ff29aa92993514c6f61e301a03",
+        "head_url": "https://github.example.com/acme/storefront/commit/6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "compare_url": "https://github.example.com/acme/storefront/compare/97b9cc58424cb3ff29aa92993514c6f61e301a03...6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "files": [{"path": "docs/returns.md", "added": 9, "removed": 0}],
+        "patch": true
+      },
+      "outcome": "pass",
+      "rationale": "The guide's thirty days and its unworn condition are what src/returns.ts checks.",
+      "violations": [],
+      "definition_digest": "549c27039df581f2db85f1005ec16b6b68765bcee78ce9c89cc5521c350ed58e"
+    }
+  ],
+  "next_cursor": null,
+  "total": 4
+}
