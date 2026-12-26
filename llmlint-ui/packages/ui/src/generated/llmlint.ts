@@ -1,7 +1,18 @@
 // Written by scripts/generate.ts from tests/fixtures/document_schemas/bundle.json. Do not edit.
 import type { SchemaBundle } from "../shared/check.ts";
 
-export const SCHEMAS: SchemaBundle = {
+export type SchemaName =
+  | "history-overview"
+  | "history-list"
+  | "history-run"
+  | "history-diff"
+  | "history-conversation"
+  | "history-rules"
+  | "history-rule"
+  | "history-usage"
+  | "history-prune";
+
+export const SCHEMAS: SchemaBundle<SchemaName> = {
  "properties": {
   "history-overview": {
    "$ref": "#/$defs/HistoryOverview"

@@ -1,7 +1,17 @@
 // Written by scripts/generate.ts from llmlint-test/schemas/documents/bundle.json. Do not edit.
 import type { SchemaBundle } from "../shared/check.ts";
 
-export const SCHEMAS: SchemaBundle = {
+export type SchemaName =
+  | "test-suites"
+  | "test-suite"
+  | "test-cases"
+  | "test-case"
+  | "test-evaluations"
+  | "test-lint"
+  | "test-usage"
+  | "test-prune";
+
+export const SCHEMAS: SchemaBundle<SchemaName> = {
  "properties": {
   "test-suites": {
    "$ref": "#/$defs/TestSuites"

@@ -100,8 +100,8 @@ export const wordOf = <Word extends string>(words: { readonly [Each in Word]: tr
 export const TEXT_OR_NULL = typed("string", "null");
 
 /** Schemas by document name, and what they refer to. */
-export interface SchemaBundle {
-  readonly properties: Schemas;
+export interface SchemaBundle<Name extends string> {
+  readonly properties: { readonly [Each in Name]: Schema };
   readonly $defs: Schemas;
 }
 

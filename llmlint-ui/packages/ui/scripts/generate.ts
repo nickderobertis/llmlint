@@ -82,7 +82,11 @@ function written(bundle: string, documents: RegExp): string {
   return `// Written by scripts/generate.ts from ${bundle}. Do not edit.
 import type { SchemaBundle } from "../shared/check.ts";
 
-export const SCHEMAS: SchemaBundle = ${JSON.stringify({ properties, $defs: kept }, null, 1)};
+export type SchemaName =${Object.keys(properties)
+    .map((name) => `\n  | "${name}"`)
+    .join("")};
+
+export const SCHEMAS: SchemaBundle<SchemaName> = ${JSON.stringify({ properties, $defs: kept }, null, 1)};
 `;
 }
 
