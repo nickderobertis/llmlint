@@ -1,0 +1,1081 @@
+/* Generated from the tool's schema bundle. Do not edit. */
+
+/**
+ * A rule's id: the id of the source that declares it, `#`, and its name.
+ * One definition is one rule in every repository that uses it. Nothing
+ * stands before the `#` where the source was never recorded.
+ */
+export type RuleId = string;
+/**
+ * A rule's verdict.
+ */
+export type Verdict = "pass" | "fail";
+/**
+ * Which side of a change a place is on.
+ */
+export type Side = "after" | "before";
+/**
+ * Whether a discovery plugin answered.
+ */
+export type DiscoveryState = "ok" | "unavailable";
+/**
+ * Why a discovery plugin is unavailable.
+ */
+export type DiscoveryReason =
+  | "not-yet-reached"
+  | "not-started"
+  | "crashed"
+  | "timed-out"
+  | "invalid-answer"
+  | "unsupported-version"
+  | "config"
+  | "auth"
+  | "rate-limited"
+  | "unavailable";
+/**
+ * A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).
+ */
+export type Timestamp = string;
+/**
+ * Whether the harness kept a conversation.
+ */
+export type ConversationState = "recorded" | "not-recorded";
+/**
+ * One expectation of a case, and what llmlint said.
+ */
+export type Expectation =
+  | {
+      rule: RuleRef;
+      /**
+       * Whether it held; `null` when the case ended before it was decided.
+       */
+      met: boolean | null;
+      /**
+       * The outcome llmlint gave the rule.
+       */
+      actual: Outcome | null;
+      /**
+       * The rationale llmlint gave.
+       */
+      rationale: string | null;
+      /**
+       * The violations llmlint gave.
+       */
+      violations: Violation[];
+      /**
+       * Why it did or did not hold.
+       */
+      reason: string | null;
+      /**
+       * Every place llmlint named, for `at` alone.
+       */
+      cited: Place[];
+      kind: "result";
+      expected: Verdict;
+    }
+  | {
+      rule: RuleRef;
+      /**
+       * Whether it held; `null` when the case ended before it was decided.
+       */
+      met: boolean | null;
+      /**
+       * The outcome llmlint gave the rule.
+       */
+      actual: Outcome | null;
+      /**
+       * The rationale llmlint gave.
+       */
+      rationale: string | null;
+      /**
+       * The violations llmlint gave.
+       */
+      violations: Violation[];
+      /**
+       * Why it did or did not hold.
+       */
+      reason: string | null;
+      /**
+       * Every place llmlint named, for `at` alone.
+       */
+      cited: Place[];
+      kind: "relevant";
+      expected: boolean;
+    }
+  | {
+      rule: RuleRef;
+      /**
+       * Whether it held; `null` when the case ended before it was decided.
+       */
+      met: boolean | null;
+      /**
+       * The outcome llmlint gave the rule.
+       */
+      actual: Outcome | null;
+      /**
+       * The rationale llmlint gave.
+       */
+      rationale: string | null;
+      /**
+       * The violations llmlint gave.
+       */
+      violations: Violation[];
+      /**
+       * Why it did or did not hold.
+       */
+      reason: string | null;
+      /**
+       * Every place llmlint named, for `at` alone.
+       */
+      cited: Place[];
+      kind: "rationale";
+      expected: string;
+    }
+  | {
+      rule: RuleRef;
+      /**
+       * Whether it held; `null` when the case ended before it was decided.
+       */
+      met: boolean | null;
+      /**
+       * The outcome llmlint gave the rule.
+       */
+      actual: Outcome | null;
+      /**
+       * The rationale llmlint gave.
+       */
+      rationale: string | null;
+      /**
+       * The violations llmlint gave.
+       */
+      violations: Violation[];
+      /**
+       * Why it did or did not hold.
+       */
+      reason: string | null;
+      /**
+       * Every place llmlint named, for `at` alone.
+       */
+      cited: Place[];
+      kind: "at";
+      expected: Place;
+    };
+/**
+ * What kind of file declares a rule.
+ */
+export type SourceKind = "plugin" | "file";
+/**
+ * How a rule came out of a run.
+ */
+export type Outcome = "pass" | "fail" | "not_relevant" | "skipped" | "ignored" | "errored";
+/**
+ * The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:
+ * two evaluations with one digest judged the same wording.
+ */
+export type Digest = string;
+/**
+ * What part of a case's lint run to read.
+ */
+export type LintPart = "run" | "diff" | "conversation";
+/**
+ * Why llmlint could not be asked about a case's lint run.
+ */
+export type LintUnavailable = "no-lint-run" | "missing" | "older-llmlint" | "unreachable";
+/**
+ * What llmlint-test writes to a discovery plugin, as one JSON document on its
+ * standard input.
+ */
+export type TestDiscoveryRequest =
+  | {
+      request: "discover";
+      schema_version: 1;
+      /**
+       * The `cursor` the plugin last answered with; `null` the first time.
+       */
+      cursor: string | null;
+    }
+  | {
+      request: "read";
+      schema_version: 1;
+      /**
+       * The suite run's id.
+       */
+      suite: string;
+      /**
+       * The case's name.
+       */
+      case: string;
+      what: LintPart;
+      /**
+       * Which of the lint run's `conversations`, from 0; `null` for a `run` or
+       * a `diff`.
+       */
+      index: number | null;
+    };
+/**
+ * What a discovery plugin writes back, as one JSON document on its standard
+ * output. Which answer it is shows in its members: `error` is read first, then
+ * `lint`.
+ */
+export type TestDiscoveryAnswer = TestDiscoveryRefusal | TestRead | TestDiscovered;
+/**
+ * What kept a discovery plugin from answering.
+ */
+export type DiscoveryErrorKind = "config" | "auth" | "rate-limited" | "unavailable";
+
+/**
+ * Every llmlint-test document, by name.
+ */
+export interface Documents {
+  "rule-examples": RuleExamples;
+  "test-suites": TestSuites;
+  "test-suite": TestSuite;
+  "test-cases": TestCases;
+  "test-case": TestCase;
+  "test-evaluations": TestEvaluations;
+  "test-lint": TestLint;
+  "test-usage": TestUsage;
+  "test-prune": TestPrune;
+  "test-refresh": TestRefresh;
+  "test-discovery-request": TestDiscoveryRequest;
+  "test-discovery-answer": TestDiscoveryAnswer;
+}
+/**
+ * Passing and failing examples of rules, complete on its own.
+ */
+export interface RuleExamples {
+  schema_version: 1;
+  examples: Example[];
+}
+/**
+ * One case and what its expectations say of one rule, for showing the rule by.
+ */
+export interface Example {
+  /**
+   * The rule's id; `null` for a rule no config declares.
+   */
+  rule_id: RuleId | null;
+  /**
+   * The rule's name.
+   */
+  rule: string;
+  /**
+   * What the rule should say of the change.
+   */
+  verdict: Verdict;
+  /**
+   * The case's name.
+   */
+  case: string;
+  /**
+   * The commit's subject line.
+   */
+  subject: string | null;
+  /**
+   * The repository, as `host/owner/name`.
+   */
+  repository: string | null;
+  commit: string;
+  /**
+   * The commit's parent; `null` for a root commit.
+   */
+  base: string | null;
+  /**
+   * The pull request whose history holds the commit, where the case names one.
+   */
+  pull_request: number | null;
+  /**
+   * Where a person can read the commit.
+   */
+  url: string | null;
+  /**
+   * The paths the commit changed.
+   */
+  files: string[];
+  /**
+   * The commit's own change, as a diff.
+   */
+  patch: string;
+  /**
+   * Where the case expects the rule to be violated, empty when it says
+   * nothing.
+   */
+  at: Place[];
+  /**
+   * What the case expects the rule's rationale to say, empty when it says
+   * nothing.
+   */
+  rationales: string[];
+}
+/**
+ * A place in a commit's change.
+ */
+export interface Place {
+  path: string;
+  start: Position;
+  end: Position;
+  side: Side;
+  /**
+   * What stands there, read from the commit and never written by a person.
+   */
+  text: string;
+}
+/**
+ * One end of a place.
+ */
+export interface Position {
+  /**
+   * Counted from 1.
+   */
+  line: number;
+  /**
+   * Counted from 1; `null` when the place is whole lines.
+   */
+  column: number | null;
+}
+/**
+ * A page of suite runs, newest first.
+ */
+export interface TestSuites {
+  schema_version: 1;
+  discovery: Discovery[];
+  rows: SuiteRow[];
+  /**
+   * Asks for the next page; `null` on the last.
+   */
+  next_cursor: string | null;
+  /**
+   * How many rows every page holds together.
+   */
+  total: number;
+}
+/**
+ * One registered discovery plugin: a program supplying history from somewhere
+ * other than this machine's files. It never holds the plugin's own error text
+ * or a variable's value.
+ */
+export interface Discovery {
+  /**
+   * The name it is registered under.
+   */
+  name: string;
+  state: DiscoveryState;
+  /**
+   * Why it is unavailable; `null` when `ok`.
+   */
+  reason: DiscoveryReason | null;
+  /**
+   * How long it asked to be left alone.
+   */
+  retry_after_seconds: number | null;
+  /**
+   * The names of the variables its entry asks for that are not set.
+   */
+  missing_env: string[];
+  /**
+   * When it last answered; `null` if never.
+   */
+  last_reached: Timestamp | null;
+  /**
+   * Whether the last refresh stopped with more to fetch.
+   */
+  more: boolean;
+}
+/**
+ * One execution of llmlint-test.
+ */
+export interface SuiteRow {
+  id: string;
+  started: Timestamp;
+  finished: Timestamp | null;
+  /**
+   * The repository, as `host/owner/name`.
+   */
+  repository: string | null;
+  /**
+   * The directory it ran in.
+   */
+  directory: string | null;
+  /**
+   * llmlint-test's version.
+   */
+  tool_version: string;
+  llmlint_version: string | null;
+  /**
+   * The labels the harness's own history holds for it.
+   */
+  harness_labels: {
+    [k: string]: string;
+  };
+  /**
+   * How many cases it ran. A `test-suite` holds the cases themselves too, as
+   * `cases`.
+   */
+  case_count: number;
+  /**
+   * How many of them answered as expected.
+   */
+  passed_count: number;
+  /**
+   * The discovery plugin it came through, `local` being this machine's own
+   * history. llmlint-test writes the registered name over whatever a
+   * `test-discovery-answer` gives.
+   */
+  discovered_by: string;
+}
+/**
+ * One suite run, with every case it ran.
+ */
+export interface TestSuite {
+  schema_version: 1;
+  id: string;
+  started: Timestamp;
+  finished: Timestamp | null;
+  /**
+   * The repository, as `host/owner/name`.
+   */
+  repository: string | null;
+  /**
+   * The directory it ran in.
+   */
+  directory: string | null;
+  /**
+   * llmlint-test's version.
+   */
+  tool_version: string;
+  llmlint_version: string | null;
+  /**
+   * The labels the harness's own history holds for it.
+   */
+  harness_labels: {
+    [k: string]: string;
+  };
+  /**
+   * How many cases it ran. A `test-suite` holds the cases themselves too, as
+   * `cases`.
+   */
+  case_count: number;
+  /**
+   * How many of them answered as expected.
+   */
+  passed_count: number;
+  /**
+   * The discovery plugin it came through, `local` being this machine's own
+   * history. llmlint-test writes the registered name over whatever a
+   * `test-discovery-answer` gives.
+   */
+  discovered_by: string;
+  /**
+   * Every case it ran, in the order it ran them; `case_count` is how many.
+   */
+  cases: CaseRun[];
+}
+/**
+ * One case, as one suite run ran it.
+ */
+export interface CaseRun {
+  name: string;
+  /**
+   * The commit's subject line.
+   */
+  subject: string | null;
+  commit: string;
+  /**
+   * The commit's parent; `null` for a root commit.
+   */
+  base: string | null;
+  /**
+   * The pull request whose history holds the commit, where the case names one.
+   */
+  pull_request: number | null;
+  /**
+   * Where a person can read the commit.
+   */
+  url: string | null;
+  /**
+   * llmlint-test's own word for how it ended: shown, never interpreted.
+   */
+  status: string;
+  /**
+   * Why it ended without the result its status implies, as the report says
+   * it; `null` when there is nothing to say.
+   */
+  reason: string | null;
+  /**
+   * Whether it answered as expected.
+   */
+  passed: boolean;
+  seconds: number;
+  /**
+   * The id of its llmlint run; `null` where llmlint never ran.
+   */
+  lint_run: string | null;
+  conversations: CaseConversation[];
+  expectations: Expectation[];
+}
+/**
+ * One conversation of a case's lint run, briefly.
+ */
+export interface CaseConversation {
+  /**
+   * Which of the lint run's `conversations`, from 0.
+   */
+  index: number;
+  /**
+   * The rules judged in it.
+   */
+  rules: RuleId[];
+  state: ConversationState;
+}
+/**
+ * A rule, as a test names it.
+ */
+export interface RuleRef {
+  /**
+   * The rule's id, which joins its tests to its history; `null` for a rule no
+   * config declares.
+   */
+  id: RuleId | null;
+  name: string;
+  /**
+   * The file that declares it.
+   */
+  source: Source | null;
+  /**
+   * Where a person can read it.
+   */
+  url: string | null;
+}
+/**
+ * The file that declares a rule.
+ */
+export interface Source {
+  /**
+   * `host/owner/name/path` where the file lives in a hosted repository,
+   * whether it was read from a checkout or from a plugin address naming that
+   * repository; else the plugin address without its pin; else `local:` and
+   * the absolute path.
+   */
+  id: string;
+  kind: SourceKind;
+  /**
+   * The hosted repository, as `host/owner/name`.
+   */
+  repository: string | null;
+  /**
+   * The file's path: in its repository, else on its machine.
+   */
+  path: string | null;
+  /**
+   * The commit, branch or tag the file was read at.
+   */
+  ref: string | null;
+  /**
+   * The version the file declares.
+   */
+  version: string | null;
+  /**
+   * The version the config asked for (the `1` of `…@1`).
+   */
+  pin: string | null;
+  /**
+   * Where a person can read the file.
+   */
+  url: string | null;
+}
+/**
+ * One place a rule was violated, as the judge reported it.
+ */
+export interface Violation {
+  /**
+   * The file, relative to the run's directory.
+   */
+  file: string | null;
+  /**
+   * The first line, counted from 1.
+   */
+  line: number | null;
+  /**
+   * The last line, where the violation spans several.
+   */
+  end_line: number | null;
+  /**
+   * What is wrong there.
+   */
+  message: string | null;
+}
+/**
+ * A page of cases, with how each has fared.
+ */
+export interface TestCases {
+  schema_version: 1;
+  discovery: Discovery[];
+  rows: CaseRow[];
+  /**
+   * Asks for the next page; `null` on the last.
+   */
+  next_cursor: string | null;
+  /**
+   * How many rows every page holds together.
+   */
+  total: number;
+}
+/**
+ * One case and how it has fared.
+ */
+export interface CaseRow {
+  name: string;
+  /**
+   * The repository, as `host/owner/name`.
+   */
+  repository: string | null;
+  /**
+   * The commit's subject line.
+   */
+  subject: string | null;
+  commit: string;
+  /**
+   * The commit's parent; `null` for a root commit.
+   */
+  base: string | null;
+  /**
+   * The pull request whose history holds the commit, where the case names one.
+   */
+  pull_request: number | null;
+  /**
+   * Where a person can read the commit.
+   */
+  url: string | null;
+  /**
+   * The rules it expects something of.
+   */
+  rules: RuleRef[];
+  /**
+   * How its latest run ended, in llmlint-test's own word: shown, never
+   * interpreted.
+   */
+  status: string;
+  /**
+   * Whether its latest run answered as expected.
+   */
+  passed: boolean;
+  /**
+   * When its latest run was.
+   */
+  last_run: Timestamp;
+  /**
+   * Its newest 20 runs, oldest first.
+   */
+  recent: RecentCase[];
+}
+/**
+ * One run of a case, briefly.
+ */
+export interface RecentCase {
+  /**
+   * The suite run's id.
+   */
+  suite: string;
+  timestamp: Timestamp;
+  /**
+   * llmlint-test's own word for how it ended: shown, never interpreted.
+   */
+  status: string;
+  passed: boolean;
+}
+/**
+ * One case and a page of its runs, newest first.
+ */
+export interface TestCase {
+  schema_version: 1;
+  discovery: Discovery[];
+  name: string;
+  /**
+   * The repository, as `host/owner/name`.
+   */
+  repository: string | null;
+  /**
+   * The commit's subject line.
+   */
+  subject: string | null;
+  commit: string;
+  /**
+   * The commit's parent; `null` for a root commit.
+   */
+  base: string | null;
+  /**
+   * The pull request whose history holds the commit, where the case names one.
+   */
+  pull_request: number | null;
+  /**
+   * Where a person can read the commit.
+   */
+  url: string | null;
+  /**
+   * The rules it expects something of.
+   */
+  rules: RuleRef[];
+  /**
+   * How its latest run ended, in llmlint-test's own word: shown, never
+   * interpreted.
+   */
+  status: string;
+  /**
+   * Whether its latest run answered as expected.
+   */
+  passed: boolean;
+  /**
+   * When its latest run was.
+   */
+  last_run: Timestamp;
+  /**
+   * Its newest 20 runs, oldest first.
+   */
+  recent: RecentCase[];
+  runs: CaseRunInSuite[];
+  /**
+   * Asks for the next page of `runs`; `null` on the last.
+   */
+  next_cursor: string | null;
+  /**
+   * How many `runs` every page holds together.
+   */
+  total: number;
+}
+/**
+ * One run of one case, with the suite run it was part of.
+ */
+export interface CaseRunInSuite {
+  /**
+   * The suite run's id.
+   */
+  suite: string;
+  timestamp: Timestamp;
+  name: string;
+  /**
+   * The commit's subject line.
+   */
+  subject: string | null;
+  commit: string;
+  /**
+   * The commit's parent; `null` for a root commit.
+   */
+  base: string | null;
+  /**
+   * The pull request whose history holds the commit, where the case names one.
+   */
+  pull_request: number | null;
+  /**
+   * Where a person can read the commit.
+   */
+  url: string | null;
+  /**
+   * llmlint-test's own word for how it ended: shown, never interpreted.
+   */
+  status: string;
+  /**
+   * Why it ended without the result its status implies, as the report says
+   * it; `null` when there is nothing to say.
+   */
+  reason: string | null;
+  /**
+   * Whether it answered as expected.
+   */
+  passed: boolean;
+  seconds: number;
+  /**
+   * The id of its llmlint run; `null` where llmlint never ran.
+   */
+  lint_run: string | null;
+  conversations: CaseConversation[];
+  expectations: Expectation[];
+}
+/**
+ * Every time a test judged one rule: a page of them, newest first.
+ */
+export interface TestEvaluations {
+  schema_version: 1;
+  discovery: Discovery[];
+  rule: RuleRef;
+  /**
+   * Its wordings, newest first.
+   */
+  versions: RuleVersion[];
+  counts: Counts;
+  evaluations: TestEvaluation[];
+  /**
+   * Asks for the next page of `evaluations`; `null` on the last.
+   */
+  next_cursor: string | null;
+  /**
+   * How many `evaluations` every page holds together.
+   */
+  total: number;
+}
+/**
+ * One wording a rule has had.
+ */
+export interface RuleVersion {
+  digest: Digest;
+  description: string;
+  first_seen: Timestamp;
+  last_seen: Timestamp;
+}
+/**
+ * How many times each outcome occurred.
+ */
+export interface Counts {
+  pass: number;
+  fail: number;
+  not_relevant: number;
+  skipped: number;
+  ignored: number;
+  errored: number;
+}
+/**
+ * One time a test judged a rule.
+ */
+export interface TestEvaluation {
+  /**
+   * The suite run's id.
+   */
+  suite: string;
+  /**
+   * The case's name.
+   */
+  case: string;
+  timestamp: Timestamp;
+  /**
+   * The repository, as `host/owner/name`.
+   */
+  repository: string | null;
+  commit: string;
+  /**
+   * Where a person can read the commit.
+   */
+  url: string | null;
+  /**
+   * The paths the commit changed.
+   */
+  files: string[];
+  outcome: Outcome;
+  rationale: string | null;
+  violations: Violation[];
+  /**
+   * Which wording was judged.
+   */
+  definition_digest: Digest | null;
+}
+/**
+ * The lint run behind one case of one suite run, or a part of it.
+ */
+export interface TestLint {
+  schema_version: 1;
+  /**
+   * The suite run's id.
+   */
+  suite: string;
+  /**
+   * The case's name.
+   */
+  case: string;
+  /**
+   * Which of `run`, `diff` and `conversation` is given.
+   */
+  what: LintPart;
+  run: LlmlintRun | null;
+  diff: LlmlintDiff | null;
+  conversation: LlmlintConversation | null;
+  /**
+   * Why none is given; `null` when one is.
+   */
+  unavailable: LintUnavailable | null;
+  /**
+   * The llmlint version `older-llmlint` asks for.
+   */
+  needs: string | null;
+}
+/**
+ * llmlint's own `history-run` document, as llmlint wrote it; `llmlint schema history-run` describes it.
+ */
+export interface LlmlintRun {
+  [k: string]: unknown;
+}
+/**
+ * llmlint's own `history-diff` document, as llmlint wrote it; `llmlint schema history-diff` describes it.
+ */
+export interface LlmlintDiff {
+  [k: string]: unknown;
+}
+/**
+ * llmlint's own `history-conversation` document, as llmlint wrote it; `llmlint schema history-conversation` describes it.
+ */
+export interface LlmlintConversation {
+  [k: string]: unknown;
+}
+/**
+ * The disk suite runs take: this machine's own, and apart from it what is
+ * indexed from each discovery plugin.
+ */
+export interface TestUsage {
+  schema_version: 1;
+  /**
+   * The history directory.
+   */
+  directory: string;
+  bytes: number;
+  suites: number;
+  /**
+   * The part of `bytes` that the suites' lint runs take.
+   */
+  lint_bytes: number;
+  /**
+   * When the oldest suite run was; `null` when there is none.
+   */
+  oldest: Timestamp | null;
+  /**
+   * When the newest suite run was; `null` when there is none.
+   */
+  newest: Timestamp | null;
+  repositories: RepositoryTestUsage[];
+  discovered: DiscoveredUsage[];
+}
+/**
+ * The disk one repository's suite runs take.
+ */
+export interface RepositoryTestUsage {
+  /**
+   * The repository, as `host/owner/name`.
+   */
+  repository: string | null;
+  suites: number;
+  bytes: number;
+}
+/**
+ * The disk what is indexed from one discovery plugin takes.
+ */
+export interface DiscoveredUsage {
+  /**
+   * The discovery plugin's name.
+   */
+  name: string;
+  bytes: number;
+}
+/**
+ * What a prune removes.
+ */
+export interface TestPrune {
+  schema_version: 1;
+  suites: number;
+  /**
+   * The suites' lint runs.
+   */
+  runs: number;
+  bytes: number;
+  /**
+   * Whether it was removed, rather than only counted.
+   */
+  applied: boolean;
+}
+/**
+ * Where each discovery plugin stands after being asked for what is new.
+ */
+export interface TestRefresh {
+  schema_version: 1;
+  discovery: Discovery[];
+}
+/**
+ * The answer to any request a discovery plugin cannot serve.
+ */
+export interface TestDiscoveryRefusal {
+  schema_version: 1;
+  error: DiscoveryError;
+}
+/**
+ * A discovery plugin's failure to answer.
+ */
+export interface DiscoveryError {
+  kind: DiscoveryErrorKind;
+  /**
+   * How long to leave it alone.
+   */
+  retry_after_seconds: number | null;
+}
+/**
+ * The answer to a `read`.
+ */
+export interface TestRead {
+  schema_version: 1;
+  lint: TestLint;
+}
+/**
+ * What a discovery plugin found: its answer to `discover`.
+ */
+export interface TestDiscovered {
+  schema_version: 1;
+  /**
+   * Suite runs recorded since the request's `cursor`.
+   */
+  suites: TestSuite[];
+  /**
+   * Every rule judged in those suite runs, one no case expects anything of
+   * included.
+   */
+  evaluations: RuleEvaluation[];
+  /**
+   * The wording behind every `definition_digest` in `evaluations`: an answer
+   * naming one it does not carry here, for that rule, is refused.
+   */
+  wordings: Wording[];
+  /**
+   * What the next `discover` should carry to get only what is newer.
+   */
+  cursor: string | null;
+  /**
+   * Whether there is already more to ask for.
+   */
+  more: boolean;
+}
+/**
+ * One time a test judged a rule, with the rule.
+ */
+export interface RuleEvaluation {
+  rule: RuleRef;
+  /**
+   * The suite run's id.
+   */
+  suite: string;
+  /**
+   * The case's name.
+   */
+  case: string;
+  timestamp: Timestamp;
+  /**
+   * The repository, as `host/owner/name`.
+   */
+  repository: string | null;
+  commit: string;
+  /**
+   * Where a person can read the commit.
+   */
+  url: string | null;
+  /**
+   * The paths the commit changed.
+   */
+  files: string[];
+  outcome: Outcome;
+  rationale: string | null;
+  violations: Violation[];
+  /**
+   * Which wording was judged.
+   */
+  definition_digest: Digest | null;
+}
+/**
+ * The text behind one `definition_digest`.
+ */
+export interface Wording {
+  rule: RuleRef;
+  digest: Digest;
+  description: string;
+}

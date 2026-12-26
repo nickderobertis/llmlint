@@ -1,0 +1,14 @@
+{
+  "name": "@llmlint/sdk",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The documents llmlint's rules, runs and rule history are written in, as TypeScript types.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "@llmlint/typescript-tools": "workspace:*"
+  }
+}

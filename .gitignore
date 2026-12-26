@@ -31,5 +31,6 @@
 /shots/review/
 /site/
 __pycache__/
-/node_modules
+# At the root, and the links bun makes in each workspace member.
+node_modules/
 /.nx

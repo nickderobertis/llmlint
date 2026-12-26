@@ -38,6 +38,7 @@
       "Bash(just test-packaging)",
       "Bash(just lint)",
       "Bash(just lint --all)",
+      "Bash(just typecheck)",
       "Bash(just format)",
       "Bash(just fmt-check)",
       "Bash(just upgrade)",

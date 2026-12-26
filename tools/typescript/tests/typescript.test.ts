@@ -1,0 +1,98 @@
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { compileTypes, exampleTypeErrors, exampleTypeErrorsIn, generate } from "../src/index.ts";
+
+const BUNDLE = {
+  title: "Documents",
+  type: "object",
+  properties: { note: { $ref: "#/$defs/Note" }, wish: { $ref: "#/$defs/Wish" } },
+  required: ["note", "wish"],
+  $defs: {
+    Author: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+    Note: {
+      type: "object",
+      properties: {
+        author: { $ref: "#/$defs/Author", description: "Who wrote it." },
+        text: { type: ["string", "null"] },
+      },
+      required: ["author", "text"],
+    },
+    Wish: {
+      type: "object",
+      properties: { id: { type: "integer" } },
+      required: ["id"],
+      oneOf: [
+        {
+          type: "object",
+          properties: { kind: { const: "big" }, size: { type: "integer" } },
+          required: ["kind", "size"],
+        },
+        { type: "object", properties: { kind: { const: "small" } }, required: ["kind"] },
+      ],
+    },
+  },
+};
+
+let directory: string;
+let types: string;
+beforeEach(async () => {
+  directory = mkdtempSync(join(tmpdir(), "llmlint-types-"));
+  types = join(directory, "documents.ts");
+  writeFileSync(types, await compileTypes(JSON.stringify(BUNDLE)));
+});
+afterEach(() => rmSync(directory, { recursive: true, force: true }));
+
+test("each shape is declared once, under its own name", () => {
+  const declared = [...readFileSync(types, "utf8").matchAll(/^export (?:interface|type) (\w+)/gm)].map(
+    ([, name]) => name,
+  );
+  expect(declared.sort()).toEqual(["Author", "Documents", "Note", "Wish"]);
+});
+
+test("examples are held to every member, a union's shared ones included", () => {
+  const errors = (name: string, text: string) => exampleTypeErrors(types, new Map([[name, text]]));
+  expect(errors("note", '{"author": {"name": "a"}, "text": null}')).toEqual([]);
+  expect(errors("wish.small", '{"id": 1, "kind": "small"}')).toEqual([]);
+  expect(errors("note.short", '{"author": {"name": "a"}}')[0]).toStartWith("note.short: Property 'text' is missing");
+  expect(errors("wish", '{"kind": "small"}')[0]).toContain("'id'");
+  expect(errors("nothing", "{}")[0]).toContain("'nothing'");
+});
+
+test("a directory's examples are all read, and an empty one is refused", () => {
+  expect(() => exampleTypeErrorsIn(types, directory)).toThrow("no example documents");
+  writeFileSync(join(directory, "note.json"), '{"author": {"name": 1}, "text": "t"}');
+  writeFileSync(join(directory, "wish.json"), '{"id": 1, "kind": "big", "size": 2}');
+  expect(exampleTypeErrorsIn(types, directory)).toEqual(["note: Type 'number' is not assignable to type 'string'."]);
+});
+
+test("--check passes on what was written and fails, naming the fix, once either side changes", async () => {
+  const bundle = join(directory, "bundle.json");
+  const files = { bundle, types, regenerate: "the generator" };
+  const said = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    writeFileSync(bundle, JSON.stringify(BUNDLE));
+    expect(await generate(files, [])).toBe(0);
+    expect(await generate(files, ["--check"])).toBe(0);
+    expect(said).not.toHaveBeenCalled();
+
+    const written = readFileSync(types, "utf8");
+    writeFileSync(types, written.replace("text:", "words:"));
+    expect(await generate(files, ["--check"])).toBe(1);
+    expect(said.mock.lastCall?.[0]).toContain("run the generator and commit it");
+
+    writeFileSync(types, written);
+    writeFileSync(bundle, JSON.stringify(BUNDLE).replaceAll('"text"', '"words"'));
+    expect(await generate(files, ["--check"])).toBe(1);
+
+    expect(await generate(files, ["--chek"])).toBe(2);
+    expect(readFileSync(types, "utf8")).toBe(written);
+  } finally {
+    said.mockRestore();
+  }
+});
+
+test("a schema that is no bundle is refused", () => {
+  expect(compileTypes('{"title": "RuleSet"}')).rejects.toThrow("not a schema bundle");
+});

@@ -145,7 +145,7 @@ test("the check recipe runs every gate target, the workflow lint, both coverage 
   const justfile = readFileSync(join(REPO, "justfile"), "utf8");
   const recipe = justfile.slice(justfile.indexOf("\ncheck *flags:") + 1);
   const body = recipe.slice(0, recipe.indexOf("\n\n"));
-  const targets = "-t format lint lint-workflows build test doc coverage budgets budgets-host";
+  const targets = "-t format lint lint-workflows typecheck build test doc coverage budgets budgets-host";
   expect(body).toContain(`bash scripts/nx run-many --all ${targets};`);
   expect(body).toContain(`bash scripts/nx affected --base="$tier" ${targets};`);
 });

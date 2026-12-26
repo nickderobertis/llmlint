@@ -1,0 +1,56 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "typescript-tools",
+  "//": "What the two TypeScript SDKs' checks share: the generator that writes a package's types from its tool's schema bundle (with the --check that fails on drift), and the type check of example documents against them. It reads no bundle and no example of its own: each SDK names its own, so neither tool's documents reach the other's package.",
+  "projectType": "library",
+  "tags": ["type:tooling"],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/biome.json",
+      "sharedGlobals",
+      "js"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome format tools/typescript"
+      },
+      "configurations": {
+        "write": {
+          "command": "biome format --write tools/typescript"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome check --error-on-warnings tools/typescript"
+      },
+      "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --build tools/typescript"
+      },
+      "cache": true,
+      "inputs": ["default", "^default"],
+      "outputs": ["{workspaceRoot}/dist/typescript/tools-typescript"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "bun test",
+        "cwd": "tools/typescript"
+      },
+      "inputs": ["default", "^default"],
+      "//": "The generator and the example check over a bundle made up here. bunfig.toml holds src/ to 95% lines."
+    }
+  }
+}

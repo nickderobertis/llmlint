@@ -937,7 +937,7 @@ impl GateRepo {
 /// and every affected project's onebudgetspec budgets, host-labelled ones too.
 #[cfg(unix)]
 const GATE_TARGETS: &str =
-    "-t format lint lint-workflows build test doc coverage budgets budgets-host";
+    "-t format lint lint-workflows typecheck build test doc coverage budgets budgets-host";
 
 /// The onebudgetspec targets the `budgets` recipe runs at its tier.
 #[cfg(unix)]
@@ -1027,6 +1027,7 @@ fn every_gate_recipe_takes_the_same_tier() {
         ("lint-workflows", "-t lint-workflows"),
         ("fmt-check", "-t format"),
         ("format", "-t format --configuration=write"),
+        ("typecheck", "-t typecheck"),
         ("doc", "-t doc"),
         ("budgets", BUDGET_TARGETS),
         (

@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../../dist/typescript/tools-typescript"
+  },
+  "include": ["src", "scripts", "tests"]
+}

@@ -105,9 +105,9 @@ budgets-host:
     @bash scripts/nx run-many --all -t budgets-host
 
 # llmlint: ignore-block[diagnostics_error_or_absent] compiler warnings already fail these gates: their `lint` target is `cargo clippy --all-targets -- -D warnings` over every crate, which compiles and denies the same diagnostics the build and test targets would emit; forcing RUSTFLAGS here would also rebuild every artifact the cache and the cross jobs share
-# Full quality gate: format check (cargo fmt, shfmt), clippy, shellcheck and the
-# project-boundary check, actionlint, build, every project's tests (unit, e2e,
-# the offline release-targets and script journeys) with the Rust coverage-measured
+# Full quality gate: format check (cargo fmt, shfmt, biome), clippy, shellcheck,
+# biome and the project-boundary check, actionlint, tsc, build, every project's
+# tests (unit, e2e, the offline release-targets and script journeys) with the Rust coverage-measured
 # ones under cargo-llvm-cov and the script journeys under bashcov, docs, and the
 # coverage targets: the 95% Rust line floor over the union, and the shell line
 # floor over the merged shell records. The affected tier by default; `just check
@@ -116,9 +116,9 @@ budgets-host:
 check *flags:
     @tier="$(bash scripts/nx-tier.sh "$@")"; \
     if [ "$tier" = all ]; then \
-      bash scripts/nx run-many --all -t format lint lint-workflows build test doc coverage budgets budgets-host; \
+      bash scripts/nx run-many --all -t format lint lint-workflows typecheck build test doc coverage budgets budgets-host; \
     else \
-      bash scripts/nx affected --base="$tier" -t format lint lint-workflows build test doc coverage budgets budgets-host; \
+      bash scripts/nx affected --base="$tier" -t format lint lint-workflows typecheck build test doc coverage budgets budgets-host; \
     fi
     @[ ! -f budgets.yaml ] || "$(bash scripts/bun.sh path)" x onebudgetspec check budgets.yaml
     @echo "check: ok"
@@ -179,6 +179,16 @@ lint *flags:
       bash scripts/nx run-many --all -t lint; \
     else \
       bash scripts/nx affected --base="$tier" -t lint; \
+    fi
+
+# Type-check the TypeScript projects (tsc; bun runs their code without checking it).
+[positional-arguments]
+typecheck *flags:
+    @tier="$(bash scripts/nx-tier.sh "$@")"; \
+    if [ "$tier" = all ]; then \
+      bash scripts/nx run-many --all -t typecheck; \
+    else \
+      bash scripts/nx affected --base="$tier" -t typecheck; \
     fi
 
 # Format the affected projects in place — cargo fmt and shfmt (`--all` for every
@@ -313,11 +323,12 @@ deps-check *projects:
     IFS=,; bash scripts/nx run-many -t supply-chain --projects="$*"
 
 # Upgrade dependencies in both Cargo workspaces (the root one and llmlint-test's,
-# which has its own lockfile), then re-run the gate as a full sweep (an upgrade
-# can reach anything).
+# which has its own lockfile) and the bun workspace, then re-run the gate as a
+# full sweep (an upgrade can reach anything).
 upgrade:
     cargo update
     cargo update --manifest-path llmlint-test/Cargo.toml
+    "$(bash scripts/bun.sh path)" update
     @just check --all
 
 # Build under the declared MSRV (advisory; needs the 1.85 toolchain installed).

@@ -1,0 +1,14 @@
+{
+  "name": "@llmlint/test-sdk",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The documents llmlint-test's suite runs, cases and examples are written in, as TypeScript types.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "@llmlint/typescript-tools": "workspace:*"
+  }
+}

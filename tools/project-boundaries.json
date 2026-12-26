@@ -5,6 +5,7 @@
     { "sourceTag": "type:contract", "onlyDependOnTags": ["type:contract"] },
     { "sourceTag": "type:fixture", "onlyDependOnTags": ["type:app", "type:contract"] },
     { "sourceTag": "type:tooling", "onlyDependOnTags": ["type:app", "type:contract", "type:tooling"] },
+    { "sourceTag": "type:sdk", "onlyDependOnTags": ["type:contract", "type:tooling"] },
     { "sourceTag": "type:e2e", "onlyDependOnTags": ["type:app", "type:contract", "type:fixture"] },
     { "sourceTag": "type:external", "onlyDependOnTags": ["type:app", "type:contract", "type:fixture", "type:tooling"] },
     { "sourceTag": "type:live", "onlyDependOnTags": ["type:app", "type:contract"] },
