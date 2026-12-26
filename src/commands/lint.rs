@@ -117,7 +117,7 @@ pub(crate) fn run_loaded(
     let cli_files = files::from_cli(&cwd, &args.files);
     check_cli_files(&cwd, &cli_files, &args, &config)?;
 
-    let settings = history::resolve(&config, args.recording.history);
+    let settings = history::resolve(&config, args.recording.request());
     let command = CommandName::try_from(command.to_string()).map_err(Error::Io)?;
     let identity = Identity {
         command: &command,

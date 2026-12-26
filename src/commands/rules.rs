@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-use crate::cli::{RulesArgs, RulesFormat};
+use crate::cli::{RulesArgs, RulesAsked, RulesFormat};
 use crate::commands::{history_text, ignores, lint};
 use crate::domain::config::{validate, Config, RelevanceMode, Rule};
 use crate::domain::ignore;
@@ -32,7 +32,7 @@ use crate::io::plugins::PluginResolution;
 use crate::io::{env, files};
 
 pub fn run(args: RulesArgs) -> Result<i32> {
-    if args.all {
+    if args.all == RulesAsked::All {
         return all(&args);
     }
     let cwd = lint::resolve_cwd(&args.cwd)?;

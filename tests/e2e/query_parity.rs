@@ -521,6 +521,23 @@ fn the_lists_say_for_a_person_what_their_documents_hold() {
         line(&rules, "money_is_exact")[5..8],
         ["1", "evaluation", "F"]
     );
+    for sort in ["newest", "name", "failed", "evaluated"] {
+        let names = |rules: &Value| -> Vec<String> {
+            let rows = rules["rows"].as_array().unwrap().iter();
+            rows.map(|row| row["definition"]["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let list = ["history", "rules", "--sort", sort];
+        let whole = machine.ask(&list);
+        let mut page = machine.ask(&[&list[..], &["--limit", "1"]].concat());
+        let mut paged = names(&page);
+        while let Some(next) = page["next_cursor"].as_str().map(String::from) {
+            page = machine.ask(&[&list[..], &["--limit", "1", "--cursor", &next]].concat());
+            assert_eq!(page["total"], 2);
+            paged.extend(names(&page));
+        }
+        assert_eq!(paged, names(&whole), "{sort}");
+    }
     let page = machine.text(&["history", "rules", "--limit", "1"]);
     assert!(page.contains("1 of 2 shown"), "{page}");
 }
@@ -547,6 +564,28 @@ fn a_conversation_nothing_can_read_is_an_answer_that_says_so() {
             warned.contains("could not run /nonexistent/oneharness"),
             "{warned}"
         );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_transcript_that_is_none_is_unreadable() {
+    use std::os::unix::fs::PermissionsExt;
+    let machine = Machine::new();
+    let (run, _) = asked_of(&machine);
+    let oneharness = machine.p.path().join("oneharness");
+    for printed in ["[]", "no transcript", "{}"] {
+        fs::write(&oneharness, format!("#!/bin/sh\necho '{printed}'\n")).unwrap();
+        fs::set_permissions(&oneharness, fs::Permissions::from_mode(0o755)).unwrap();
+        for format in ["json", "human"] {
+            let mut command = machine.llmlint(machine.p.path());
+            command.env("LLMLINT_ONEHARNESS_BIN", &oneharness);
+            command.args(["history", "conversation", &run, "0", "--format", format]);
+            let out = command.output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(said.contains("unreadable"), "{printed} {format}: {said}");
+        }
     }
 }
 

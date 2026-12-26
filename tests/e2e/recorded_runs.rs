@@ -251,7 +251,11 @@ fn a_run_is_found_by_the_labels_and_the_session_it_was_judged_under() {
         }
         recorded(command)
     };
-    let ours = run(Some("pipeline=p1,node=build"), &["--label", "turn=1"]);
+    // What oneharness would refuse is no label, and leaves its neighbours alone.
+    let ours = run(
+        Some("pipeline=p1,bad,=x,two words=3,node=build"),
+        &["--label", "turn=1"],
+    );
     let theirs = run(Some("pipeline=p2,node=build"), &[]);
     let nobodys = run(None, &[]);
 

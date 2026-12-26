@@ -187,6 +187,14 @@ fn a_damaged_store_answers_with_what_is_left_of_it() {
         assert_eq!(left["repository"], Value::Null);
     }
 
+    // While what one run needs is unknown, a prune keeps every shared file.
+    let shared = |store: &Path| [tree(&store.join("texts")), tree(&store.join("patches"))];
+    let before = shared(&store);
+    machine.ask(&["history", "prune", "--run", &runs[3], "--yes"]);
+    assert!(!machine.runs(&[]).contains(&runs[3]));
+    assert_eq!(shared(&store), before);
+    let runs = &runs[..3];
+
     // A name in a stored file is never followed out of the store.
     let secret = machine.p.path().join("secret.txt");
     fs::write(&secret, "outside").unwrap();
@@ -210,7 +218,7 @@ fn a_damaged_store_answers_with_what_is_left_of_it() {
     let next = shop.lint(&[], verdicts());
     assert!(!store.join("partial/abandoned.json").exists());
     let listed: BTreeSet<String> = machine.runs(&[]).into_iter().collect();
-    assert_eq!(listed, runs.into_iter().chain([next]).collect());
+    assert_eq!(listed, runs.iter().cloned().chain([next]).collect());
 }
 
 #[cfg(unix)]
@@ -665,6 +673,47 @@ fn lint_config_records_by_the_same_settings() {
         run["rule_set"]["sources"][0]["id"],
         "github.com/nickderobertis/llmlint/assets/config_lint.yml"
     );
+}
+
+#[test]
+fn lint_config_takes_each_setting_from_the_nearest_config_that_has_it() {
+    let machine = Machine::new();
+    let rules = format!("rules:\n  - {{ name: errors_say, description: \"{RULE}\" }}\n");
+    let outer = format!("version: 1\nhistory:\n  enabled: false\n  diffs: false\n{rules}");
+    let files = [
+        ("llmlint.yml", outer.as_str()),
+        (
+            "inner/llmlint.yml",
+            "version: 1\nhistory:\n  enabled: true\n",
+        ),
+        ("inner/broken/llmlint.yml", "history: [not, a, mapping\n"),
+    ];
+    let shop = machine.repository("shop", "https://github.com/acme/shop", &files);
+    let lint_config = |directory: &str| {
+        let path = shop.path.join(directory).join("llmlint.yml");
+        let text = fs::read_to_string(&path).unwrap() + "# Changed.\n";
+        fs::write(path, text).unwrap();
+        let mut command = shop.command(&["lint-config", "--diff"], json!({}));
+        command
+            .current_dir(shop.path.join(directory))
+            .output()
+            .unwrap();
+        machine.runs(&[]).len()
+    };
+    assert_eq!(lint_config(""), 0, "the outer config records nothing");
+    assert_eq!(lint_config("inner"), 1, "the nearer one records");
+    assert_eq!(
+        lint_config("inner/broken"),
+        2,
+        "one that does not parse says nothing"
+    );
+    for run in machine.runs(&[]) {
+        let diff = machine.ask(&["history", "diff", &run]);
+        assert_eq!(
+            diff["diff"]["patch"], false,
+            "and the outer one's diffs still holds"
+        );
+    }
 }
 
 #[cfg(unix)]

@@ -8,7 +8,6 @@ use crate::cli::{
 };
 use crate::commands::{history_text, lint};
 use crate::errors::{Error, Result};
-use crate::history::documents::PruneMode;
 use crate::history::query::{
     Filters, Page, PruneQuery, PruneRuns, RuleQuery, RulesQuery, RunsQuery,
 };
@@ -97,10 +96,7 @@ fn prune(args: PruneArgs) -> Result<i32> {
     let query = PruneQuery {
         runs,
         repository: args.repository,
-        mode: match args.yes {
-            true => PruneMode::Applied,
-            false => PruneMode::Counted,
-        },
+        mode: args.yes,
     };
     let pruned = open(&args.ask)?.prune(&query)?;
     print(&args.ask, &pruned, || history_text::prune(&pruned, &query))

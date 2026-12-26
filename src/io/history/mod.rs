@@ -39,13 +39,21 @@ pub struct Settings {
     pub diffs: PatchRetention,
 }
 
+/// Whether a run was itself told to record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordingRequest {
+    /// `--history` was given.
+    ByFlag,
+    None,
+}
+
 /// Resolve the effective results-logging settings from `config`, into which the
 /// `LLMLINT_*` variables and then the flags were folded, so the flag wins over
 /// the environment and the environment over the config. The legacy
 /// `LLMLINT_NO_HISTORY=1` is honored only when neither `LLMLINT_HISTORY_ENABLED`
-/// nor `--history` (`asked_for`) says otherwise.
-pub fn resolve(config: &Config, asked_for: bool) -> Settings {
-    let legacy_off = !asked_for
+/// nor a `request` of the run's own says otherwise.
+pub fn resolve(config: &Config, request: RecordingRequest) -> Settings {
+    let legacy_off = request == RecordingRequest::None
         && env_flag("LLMLINT_NO_HISTORY")
         && std::env::var_os("LLMLINT_HISTORY_ENABLED").is_none();
     Settings {
@@ -647,7 +655,7 @@ mod tests {
         let before = std::env::var_os("LLMLINT_NO_HISTORY");
         std::env::remove_var("LLMLINT_NO_HISTORY");
         let mut config = Config::default();
-        let settings = resolve(&config, false);
+        let settings = resolve(&config, RecordingRequest::None);
         assert!(settings.enabled);
         assert_eq!(settings.max_runs, MaxRuns::Unlimited);
         assert_eq!(settings.diffs, PatchRetention::Kept);
@@ -659,13 +667,13 @@ mod tests {
             dir: Some("/srv/example/history".into()),
         };
         std::env::set_var("LLMLINT_NO_HISTORY", "1");
-        let settings = resolve(&config, false);
+        let settings = resolve(&config, RecordingRequest::None);
         assert!(!settings.enabled);
         assert_eq!(settings.dir, Some(PathBuf::from("/srv/example/history")));
         assert_eq!(settings.max_runs, "3".parse().unwrap());
         assert_eq!(settings.diffs, PatchRetention::NotKept);
         // A `--history` flag is above it.
-        assert!(resolve(&config, true).enabled);
+        assert!(resolve(&config, RecordingRequest::ByFlag).enabled);
         match before {
             Some(value) => std::env::set_var("LLMLINT_NO_HISTORY", value),
             None => std::env::remove_var("LLMLINT_NO_HISTORY"),

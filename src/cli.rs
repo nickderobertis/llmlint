@@ -3,14 +3,16 @@
 
 use std::path::PathBuf;
 
+use clap::builder::TypedValueParser;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::domain::labels::{self, Label};
 use crate::history::documents::{
-    DocumentName, Outcome, PageCursor, RepositoryId, RunId, SessionId, SourceId,
+    DocumentName, Outcome, PageCursor, PruneMode, RepositoryId, RunId, SessionId, SourceId,
 };
 use crate::history::query::{EvaluationSort, Moment, RuleSelector, RuleSort, RunSelector, RunSort};
 use crate::io::diff::DiffBackend;
+use crate::io::history::RecordingRequest;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -377,6 +379,14 @@ fn chosen(on: bool, off: bool) -> Option<bool> {
 }
 
 impl RecordingArgs {
+    /// Whether this run was told to record itself.
+    pub fn request(&self) -> RecordingRequest {
+        match chosen(self.history, self.no_history) {
+            Some(true) => RecordingRequest::ByFlag,
+            _ => RecordingRequest::None,
+        }
+    }
+
     /// Lay these options over `settings`, which hold every lower layer.
     pub fn apply(&self, settings: &mut crate::domain::config::HistoryCfg) {
         settings.enabled = chosen(self.history, self.no_history).or(settings.enabled);
@@ -926,8 +936,13 @@ pub struct RulesArgs {
     /// List every rule the configs in force declare, with its text, source and
     /// line, whatever files it covers: the `rule-set` document. Needs no recorded
     /// run.
-    #[arg(long = "all", conflicts_with = "exclude")]
-    pub all: bool,
+    #[arg(
+        long = "all",
+        conflicts_with = "exclude",
+        action = clap::ArgAction::SetTrue,
+        value_parser = clap::builder::BoolValueParser::new().map(RulesAsked::from),
+    )]
+    pub all: RulesAsked,
 
     /// Accepted with `--all`, as every history question takes it. The rules come
     /// from the configs, so the history in DIR is not opened.
@@ -949,6 +964,25 @@ pub struct RulesArgs {
     /// Directory to resolve config discovery and paths from. Default: cwd.
     #[arg(long = "cwd", value_name = "DIR")]
     pub cwd: Option<PathBuf>,
+}
+
+/// Which rules `llmlint rules` lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RulesAsked {
+    /// Those that would judge the paths given.
+    #[default]
+    Judging,
+    /// Every rule declared.
+    All,
+}
+
+impl From<bool> for RulesAsked {
+    fn from(all: bool) -> Self {
+        match all {
+            true => RulesAsked::All,
+            false => RulesAsked::Judging,
+        }
+    }
 }
 
 /// How `llmlint rules` prints its document.
@@ -1264,8 +1298,12 @@ pub struct PruneArgs {
     pub repository: Option<RepositoryId>,
 
     /// Remove them. Without it nothing is removed.
-    #[arg(long = "yes")]
-    pub yes: bool,
+    #[arg(
+        long = "yes",
+        action = clap::ArgAction::SetTrue,
+        value_parser = clap::builder::BoolValueParser::new().map(PruneMode::from),
+    )]
+    pub yes: PruneMode,
 
     #[command(flatten)]
     pub ask: AskArgs,
