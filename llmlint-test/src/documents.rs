@@ -16,8 +16,10 @@
 //! - A whole llmlint document held here ([`LlmlintRun`] and its like) is carried
 //!   as llmlint wrote it: the schema names the `llmlint schema` that describes
 //!   it and copies nothing. The small shapes both tools use ([`Source`],
-//!   [`Discovery`], [`Counts`], …) are declared again, and a journey holds each
-//!   equal to what the built `llmlint schema` prints.
+//!   [`SourceId`], [`Discovery`], [`Counts`], …) are declared again, and the gate
+//!   holds each, pattern and all, equal to what the built `llmlint schema` prints
+//!   (`every_shape_declared_in_both_tools_is_the_one_the_built_llmlint_prints`, in
+//!   `tests/e2e/journeys/schema.rs`).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
