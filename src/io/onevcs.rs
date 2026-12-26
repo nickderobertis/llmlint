@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -53,6 +53,7 @@ impl Onevcs {
     fn ask(&self, requests: Vec<Value>) -> std::result::Result<Vec<Option<Url>>, String> {
         let count = requests.len();
         let asked = json!({"schema_version": WIRE_VERSION, "requests": requests}).to_string();
+        let started = Instant::now();
         let mut child = Command::new(&self.bin)
             .arg("link")
             .stdin(Stdio::piped())
@@ -86,7 +87,8 @@ impl Onevcs {
         if !status.success() {
             return Err("this onevcs could not answer `onevcs link`".to_string());
         }
-        let said = receive.recv_timeout(TIMEOUT).map_err(|_| late())?;
+        let left = TIMEOUT.saturating_sub(started.elapsed());
+        let said = receive.recv_timeout(left).map_err(|_| late())?;
         let answers: Answers = serde_json::from_slice(&said)
             .ok()
             .filter(|a: &Answers| a.schema_version == WIRE_VERSION && a.answers.len() == count)

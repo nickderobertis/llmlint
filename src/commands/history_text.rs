@@ -128,7 +128,6 @@ fn mark(outcome: Outcome) -> char {
 
 const LEGEND: &str = ". passed   F failed   o not relevant   - skipped   i ignored   ! errored";
 
-/// Text on one line.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

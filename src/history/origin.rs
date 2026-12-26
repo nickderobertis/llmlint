@@ -35,7 +35,6 @@ pub(crate) struct Summary {
     pub records: Vec<HistoryRecordId>,
 }
 
-/// Add one `outcome`.
 pub(crate) fn count(counts: &mut Counts, outcome: Outcome) {
     *match outcome {
         Outcome::Pass => &mut counts.pass,

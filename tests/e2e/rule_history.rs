@@ -326,6 +326,29 @@ fn a_busy_rule_says_how_much_of_it_is_shown() {
     let narrow = show("6");
     assert!(narrow.contains("\n...FoF\n"), "{narrow}");
     assert!(narrow.contains("(latest 6 of 8 shown)"), "{narrow}");
+    // Without one set, the terminal's own.
+    #[cfg(target_os = "linux")]
+    {
+        let ask = machine.llmlint(&shop.path);
+        let mut terminal = Command::new("script");
+        terminal.current_dir(&shop.path).env_remove("COLUMNS");
+        for (name, value) in ask.get_envs() {
+            match value {
+                Some(value) => terminal.env(name, value),
+                None => terminal.env_remove(name),
+            };
+        }
+        let asked = format!(
+            "stty rows 24 cols 7; '{}' history rule errors_say",
+            ask.get_program().display()
+        );
+        let out = terminal
+            .args(["-qc", &asked, "/dev/null"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("(latest 7 of 8 shown)"), "{text}");
+    }
     // A width that is none is passed over.
     for no_width in ["0", "wide", ""] {
         assert!(show(no_width).contains("(all 8 shown)"), "{no_width:?}");

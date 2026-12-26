@@ -77,6 +77,7 @@ jsonschema.workspace = true
 members = [
     "tests/mock-oneharness",
     "tests/e2e",
+    # llmlint: ignore[new_command_or_client_gets_its_own_project] the onevcs client is one subprocess call behind the crate's own LinkResolver trait, and this is the project of its own its real-tool suite needs
     "tests/e2e/released",
     "tests/history-scale",
     "tests/fingerprint-version",

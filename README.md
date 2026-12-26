@@ -857,7 +857,8 @@ llmlint history --label session=abc   # only runs carrying that label (see below
 Everything stays on your machine, in the platform's per-user **data** directory
 (`~/.local/share/llmlint/history` on Linux and macOS,
 `%LOCALAPPDATA%\llmlint\data\history` on Windows; `$XDG_DATA_HOME` is honored),
-in files only your account can read. llmlint sends none of it anywhere. For each
+in files only your account can read (on Windows, a directory you choose passes on
+its own permissions instead). llmlint sends none of it anywhere. For each
 run it keeps:
 
 - how every rule came out, with votes, rationales and violations;

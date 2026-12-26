@@ -92,6 +92,14 @@ fn an_answer_without_links_is_whole_and_says_why_once() {
             Some("echo '{\"schema_version\":1,\"answers\":[]}'"),
             "something else",
         ),
+        // Listing the one run asks for three addresses.
+        (
+            "newer",
+            Some("echo '{\"schema_version\":2,\"answers\":[{\"url\":null},{\"url\":null},{\"url\":null}]}'"),
+            "something else",
+        ),
+        // It ends at once, and leaves something holding its output open.
+        ("lingering", Some("sleep 60 &"), "did not answer within 5 seconds"),
         (
             "silent",
             Some("sleep 60"),
@@ -119,7 +127,11 @@ fn an_answer_without_links_is_whole_and_says_why_once() {
                     String::from_utf8(out.stdout).unwrap()
                 };
                 // The text alone is enough of the one that is waited out.
-                let asked = if name == "silent" { 0 } else { questions.len() };
+                let asked = if ["lingering", "silent"].contains(&name) {
+                    0
+                } else {
+                    questions.len()
+                };
                 for (question, expected) in questions.iter().zip(whole).take(asked) {
                     let answer: Value = serde_json::from_str(&ask(question, "json")).unwrap();
                     assert_eq!(&answer, expected, "{name} {question:?}");

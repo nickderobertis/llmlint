@@ -403,9 +403,9 @@ impl Store {
     /// until the file returned is dropped.
     fn prepare(&self) -> Result<File> {
         if !self.directory.exists() {
-            private_directory(&self.directory)?;
+            unix_private_directory(&self.directory)?;
         }
-        private_directory(&self.directory.join(STORE))?;
+        unix_private_directory(&self.directory.join(STORE))?;
         let lock = self.lock()?;
         match lock.lock() {
             Ok(()) => {}
@@ -427,7 +427,7 @@ impl Store {
             "index",
             "index/rules",
         ] {
-            private_directory(&self.at(name))?;
+            unix_private_directory(&self.at(name))?;
         }
         // Nobody else is writing, so whatever is still partial was abandoned.
         for (name, _) in files_in(&self.at("partial"))? {
@@ -446,7 +446,7 @@ impl Store {
 
     fn lock(&self) -> Result<File> {
         let path = self.at("lock");
-        private_options()
+        unix_private_options()
             .create(true)
             .append(true)
             .open(&path)
@@ -458,7 +458,7 @@ impl Store {
         let failed = |e| io_err(format!("writing {}", path.display()), e);
         let name = path.file_name().unwrap_or_default();
         let partial = self.at("partial").join(name);
-        let mut file = private_options()
+        let mut file = unix_private_options()
             .create(true)
             .write(true)
             .truncate(true)
@@ -711,7 +711,7 @@ impl Store {
             }
             text.push_str(&line_text(line)?);
         }
-        private_options()
+        unix_private_options()
             .create(true)
             .append(true)
             .open(&path)
@@ -723,7 +723,7 @@ impl Store {
     /// not be allowed to write, and its answer does not need it to.
     fn offer_to_index(&self, lines: &[(Line, Arc<RuleList>)]) {
         let Ok(lock) = self.lock() else { return };
-        if lock.try_lock().is_ok() && private_directory(&self.at("index/rules")).is_ok() {
+        if lock.try_lock().is_ok() && unix_private_directory(&self.at("index/rules")).is_ok() {
             let _ = self.append_to_index(lines);
         }
     }
@@ -1198,17 +1198,18 @@ fn tree_size(directory: &Path) -> Result<u64> {
     Ok(total)
 }
 
-/// How a file only this account can open is opened. Windows gives a file the
-/// permissions of the user's own data directory, which are already that.
-fn private_options() -> OpenOptions {
+/// How a file of the history is opened: on Unix, for this account alone. Windows
+/// gives it what its directory passes on, which in the user's own data directory is
+/// the same; one placed in a shared directory is as open as that is.
+fn unix_private_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options
 }
 
-/// Make sure `path` is a directory only this account can open.
-fn private_directory(path: &Path) -> Result<()> {
+/// Make sure `path` is a directory, on Unix one only this account can open.
+fn unix_private_directory(path: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
