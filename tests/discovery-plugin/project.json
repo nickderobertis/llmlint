@@ -1,0 +1,31 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "discovery-plugin",
+  "//": "The test discovery plugin: a program over a folder of made-up history documents, which llmlint's journeys and anybody else's register as a person would, and the README's worked example. A script, so nothing builds it and nothing of llmlint is linked: it knows the contract alone. It holds no test of its own; the journeys that run it are llmlint-e2e's.",
+  "projectType": "application",
+  "tags": ["type:fixture"],
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*", "{workspaceRoot}/biome.json", "sharedGlobals", "js"]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome format tests/discovery-plugin"
+      },
+      "configurations": {
+        "write": {
+          "command": "biome format --write tests/discovery-plugin"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome check --error-on-warnings tests/discovery-plugin"
+      },
+      "cache": true,
+      "inputs": ["default"]
+    }
+  }
+}

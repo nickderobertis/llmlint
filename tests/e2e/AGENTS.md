@@ -877,6 +877,28 @@ resolves the oneharness the test put on PATH.
   gives one document on the command line and from `llmlint::history::History`, valid
   under its schema. Over 155 known evaluations a cursor gives each exactly once,
   whatever the page size, by default within 90 days and by dates beyond them.
+- **Discovery plugins** (`discovery_plugins.rs`, over `tests/discovery-plugin/`). After
+  a refresh, by command, by `--refresh` or from Rust, a plugin's runs and a rule no
+  run has judged are in the overview, runs, rules and rule answers, one shared rule
+  has one history, `--discovered-by` narrows each, and a diff and a conversation read
+  back as given. With none registered no text or document shows a sign of one and
+  `--refresh` changes no byte. Each kind of failure leaves what was there and names
+  itself, once; what the plugin wrote to standard error is nowhere. Two that hang are
+  waited out together, for the real 30 seconds, while every question answers as before
+  and starts nothing, and nothing they started is left, nor after Ctrl-C. Paths that
+  are a pipe nobody writes to are never opened and a real session never read. A run
+  given three ways counts once; ids and files only their own machine has stay apart.
+  Prune refuses a plugin's run; taking an entry out of the config deletes its index,
+  and leaving it out of a call does not. A refresh goes on from the last cursor, a
+  torn answer moves nothing, a damaged index is asked for again, and one out of time
+  says there is more. Flag, variable, config and library give one answer from any
+  directory; a repository's or rule set's entry is refused by file and line, as is a
+  malformed one, without repeating a value. The program sees its arguments as written
+  and only the variables it names. Both sides keep to the printed schemas, and the
+  README's example is run from the README.
+- **Discovery as a library** (`discovery_library.rs`): a program linking only
+  `llmlint::discovery` (`discovery_library/notes.rs`) gets the same refresh, cursor,
+  limits, kinds of failure and index for documents of its own, apart from llmlint's.
 
 History beside released tools is `released/AGENTS.md`.
 

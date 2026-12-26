@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "run": "20260604T070000Z-0b1c2d3e-ffeeddccbbaa998877665544",
+  "index": 0,
+  "conversation": {
+    "rules": ["local:/srv/example/notes/llmlint.yml#links_resolve"],
+    "harness": "claude-code",
+    "model": "example-model",
+    "session": "judge-the-change-3",
+    "project": "/srv/example/build/ledger",
+    "history_dir": "/srv/example/build/history",
+    "history_ids": ["019fd7c0-0000-7000-8000-000000000003"],
+    "state": "recorded"
+  },
+  "records": [
+    {
+      "schema_version": "1.1",
+      "history_id": "019fd7c0-0000-7000-8000-000000000003",
+      "session": "judge-the-change-3",
+      "project": "/srv/example/build/ledger",
+      "timestamp": "2026-06-04T07:00:00Z",
+      "harness": "claude-code",
+      "model": "example-model",
+      "prompt": "Judge the change against each rule.",
+      "status": "ok",
+      "text": "{\"links_resolve\": {\"holds\": true}}",
+      "events": null
+    }
+  ],
+  "unavailable": null
+}

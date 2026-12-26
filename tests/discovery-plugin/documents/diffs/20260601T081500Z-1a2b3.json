@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "run": "20260601T081500Z-1a2b3",
+  "diff": {
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "base_url": null,
+    "head_url": null,
+    "compare_url": null,
+    "files": [
+      {
+        "path": "src/totals.py",
+        "added": 1,
+        "removed": 1
+      }
+    ],
+    "patch": false
+  },
+  "patch": null,
+  "unavailable": "not-recorded"
+}

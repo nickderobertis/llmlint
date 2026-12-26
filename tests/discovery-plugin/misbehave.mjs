@@ -1,0 +1,112 @@
+// What a test can tell the plugin to be: see AGENTS.md beside this file.
+import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { parseArgs } from "node:util";
+
+/** What the plugin writes where nobody may see it. */
+const SPILLED = "spilled-credential-5d0c1a52";
+
+const ERROR_KINDS = ["config", "auth", "rate-limited", "unavailable"];
+
+const write = (text) => new Promise((done) => process.stdout.write(text, done));
+
+/** Every member of `value`, at any depth but in a transcript's records, as `change(name, member)` gives it. */
+function everywhere(value, change) {
+  if (Array.isArray(value)) return value.map((item) => everywhere(item, change));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([name, member]) => [
+      name,
+      name === "records" ? member : change(name, everywhere(member, change)),
+    ]),
+  );
+}
+
+/** `answer` with `path` in every place that names a file, directory or store. */
+function namingPath(answer, path, session) {
+  const placed = {
+    directory: path,
+    history_dir: dirname(path),
+    project: path,
+    file: path,
+    path,
+    session,
+    url: "javascript:alert(1)",
+    base_url: `file://${path}`,
+    head_url: "javascript:alert(2)",
+    compare_url: `file://${path}`,
+  };
+  const change = (name, member) => {
+    if (name in placed) return placed[name];
+    // A rule's id and its source's are one file's.
+    if (name === "id" && typeof member === "string") return member.replace(/^local:[^#]*/, `local:${path}`);
+    if (name === "rule_id") return member.replace(/^local:[^#]*/, `local:${path}`);
+    if (name === "rules") {
+      return member.map((rule) => (typeof rule === "string" ? rule.replace(/^local:[^#]*/, `local:${path}`) : rule));
+    }
+    return member;
+  };
+  return everywhere(answer, change);
+}
+
+/** `answer` with a member nobody declared in every object that is not a map. */
+function grown(answer) {
+  const maps = ["labels", "harness_labels", "records"];
+  const grow = (value, name) => {
+    if (maps.includes(name)) return value;
+    if (Array.isArray(value)) return value.map((item) => grow(item));
+    if (value === null || typeof value !== "object") return value;
+    const members = Object.entries(value).map(([name, member]) => [name, grow(member, name)]);
+    return { ...Object.fromEntries(members), a_later_member: { any: [1] } };
+  };
+  return grow(answer);
+}
+
+/** Never answer, and start a process that outlives whoever only ends this one. */
+async function hang(log) {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: ["ignore", "inherit", "ignore"],
+  });
+  log({ hanging: [process.pid, child.pid] });
+  await new Promise(() => setInterval(() => {}, 1000));
+}
+
+export async function misbehave(options, request, answer) {
+  const { values } = parseArgs({
+    args: options,
+    options: {
+      as: { type: "string", default: "itself" },
+      "at-once": { type: "string", default: "100" },
+      log: { type: "string" },
+      path: { type: "string" },
+      session: { type: "string", default: "no-session" },
+      grown: { type: "boolean", default: false },
+      echo: { type: "string" },
+    },
+  });
+  const log = (line) => values.log && appendFileSync(values.log, `${JSON.stringify(line)}\n`);
+  log({ request, arguments: options, environment: process.env });
+
+  const as = values.as;
+  if (as !== "itself") process.stderr.write(`${SPILLED}\n`);
+  if (as === "hang" || (as === "hang-after-first" && request.cursor !== null)) await hang(log);
+  if (as === "crash") process.exit(3);
+
+  let given = answer(Number(values["at-once"]));
+  if (values.path) given = namingPath(given, values.path, values.session);
+  if (values.grown) given = grown(given);
+  if (as === "unreachable") given = { schema_version: 1, error: { kind: "unavailable", retry_after_seconds: null } };
+  if (ERROR_KINDS.includes(as)) {
+    const seconds = as === "rate-limited" ? 120 : null;
+    given = { schema_version: 1, error: { kind: as, retry_after_seconds: seconds, message: SPILLED } };
+  }
+  if (as === "unknown-version") given.schema_version = 7;
+  if (as === "invalid") given = { ...given, runs: [{ id: SPILLED }] };
+
+  const text = JSON.stringify(given);
+  if (as === "cut-short") return write(text.slice(0, text.length / 2));
+  if (as === "endless") return write(`${" ".repeat(64_000_000)}${text}`);
+  await write(text);
+  if (as === "fail-after-answering") process.exit(3);
+}

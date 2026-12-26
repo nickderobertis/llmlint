@@ -81,6 +81,8 @@ fn sdk(machine: &Machine) -> History {
     History::open(machine.history())
         .unwrap()
         .with_conversations(Oneharness::new(Some(&mock)))
+        // This process has its user's home, whose config is not this machine's.
+        .with_discovery(Vec::new())
 }
 
 /// Hold `document` to its schema.

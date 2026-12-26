@@ -31,12 +31,19 @@ pub struct Checkout<'a> {
 
 impl Machine {
     pub fn new() -> Self {
-        Machine { p: Project::new() }
+        let machine = Machine { p: Project::new() };
+        fs::create_dir_all(machine.home()).unwrap();
+        machine
     }
 
     /// The history every command here records into and asks.
     pub fn history(&self) -> PathBuf {
         self.p.history_dir()
+    }
+
+    /// The home directory every command here has, whose config is the user-level one.
+    pub fn home(&self) -> PathBuf {
+        self.p.path().join("home")
     }
 
     /// A new repository `name` whose `origin` is `address`, holding `files` in one
@@ -71,6 +78,9 @@ impl Machine {
         command
             .current_dir(directory)
             .env("LLMLINT_ONEHARNESS_BIN", mock_path())
+            // Windows calls it by the second.
+            .env("HOME", self.home())
+            .env("USERPROFILE", self.home())
             // Rule sets come from a host on this machine.
             .env("NO_PROXY", "*")
             .env("no_proxy", "*")

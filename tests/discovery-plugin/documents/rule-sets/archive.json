@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "repository": "github.com/acme/archive",
+  "sources": [
+    {
+      "id": "github.com/acme/archive/llmlint.yml",
+      "kind": "file",
+      "repository": "github.com/acme/archive",
+      "path": "llmlint.yml",
+      "ref": "cccccccccccccccccccccccccccccccccccccccc",
+      "version": null,
+      "pin": null,
+      "url": null
+    }
+  ],
+  "agents": [
+    {
+      "name": "default",
+      "framing": ""
+    }
+  ],
+  "rules": [
+    {
+      "id": "github.com/acme/archive/llmlint.yml#dates_carry_a_zone",
+      "name": "dates_carry_a_zone",
+      "description": "Every date written to the archive names its time zone.",
+      "agent": "default",
+      "judges": 1,
+      "files": {
+        "include": ["src/**"],
+        "exclude": []
+      },
+      "relevance": true,
+      "rationale": true,
+      "require_line_attribution": false,
+      "source": {
+        "id": "github.com/acme/archive/llmlint.yml",
+        "kind": "file",
+        "repository": "github.com/acme/archive",
+        "path": "llmlint.yml",
+        "ref": "cccccccccccccccccccccccccccccccccccccccc",
+        "version": null,
+        "pin": null,
+        "url": null
+      },
+      "line": 6,
+      "url": null,
+      "overrides": [],
+      "digest": "46e36fb593cb476579a7ed227fb24a8fa99c4c54fcf1f7da3446c67d82718abc"
+    }
+  ]
+}

@@ -6,6 +6,7 @@
       "llmlint-test/sdks/typescript/**",
       "tools/typescript/**",
       "llmlint-ui/packages/**",
+      "tests/discovery-plugin/**",
       "!**/node_modules",
       "!llmlint-ui/packages/ui/dist",
       "!llmlint-ui/packages/ui-e2e/test-results",

@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "id": "20260601T081500Z-1a2b3",
+  "timestamp": "2026-06-01T08:15:00Z",
+  "command": "lint",
+  "llmlint_version": "0.4.25",
+  "exit_code": 0,
+  "repository": "github.com/acme/ledger",
+  "directory": "/srv/example/build/ledger",
+  "counts": {
+    "pass": 1,
+    "fail": 0,
+    "not_relevant": 0,
+    "skipped": 0,
+    "ignored": 0,
+    "errored": 0
+  },
+  "diff": {
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "base_url": null,
+    "head_url": null,
+    "compare_url": null,
+    "files": [
+      {
+        "path": "src/totals.py",
+        "added": 1,
+        "removed": 1
+      }
+    ],
+    "patch": false
+  },
+  "labels": {},
+  "harness_labels": {},
+  "recorded": "full",
+  "discovered_by": "local",
+  "rule_set": {
+    "schema_version": 1,
+    "repository": "github.com/acme/ledger",
+    "sources": [
+      {
+        "id": "github.com/acme/shared-rules/rules/shared.yml",
+        "kind": "plugin",
+        "repository": "github.com/acme/shared-rules",
+        "path": "rules/shared.yml",
+        "ref": "v1",
+        "version": "1.2",
+        "pin": "1",
+        "url": null
+      }
+    ],
+    "agents": [
+      {
+        "name": "default",
+        "framing": ""
+      }
+    ],
+    "rules": [
+      {
+        "id": "github.com/acme/shared-rules/rules/shared.yml#errors_say",
+        "name": "errors_say",
+        "description": "An error a person can see says what they can do next.",
+        "agent": "default",
+        "judges": 1,
+        "files": {
+          "include": ["src/**"],
+          "exclude": []
+        },
+        "relevance": true,
+        "rationale": true,
+        "require_line_attribution": false,
+        "source": {
+          "id": "github.com/acme/shared-rules/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v1",
+          "version": "1.2",
+          "pin": "1",
+          "url": null
+        },
+        "line": 5,
+        "url": null,
+        "overrides": [],
+        "digest": "2249835f671c0013eaacaf75142361a944bf048eb2ba4403c642799398d34c19"
+      }
+    ]
+  },
+  "outcomes": [
+    {
+      "rule_id": "github.com/acme/shared-rules/rules/shared.yml#errors_say",
+      "outcome": "pass",
+      "rationale": "The error names the file to fix.",
+      "votes": {
+        "total": 1,
+        "hold": 1
+      },
+      "judges": [],
+      "violations": [],
+      "skip_reason": null,
+      "conversations": [0]
+    }
+  ],
+  "errors": [],
+  "conversations": [
+    {
+      "rules": ["github.com/acme/shared-rules/rules/shared.yml#errors_say"],
+      "harness": "claude-code",
+      "model": null,
+      "session": null,
+      "project": null,
+      "history_dir": null,
+      "history_ids": [],
+      "state": "not-recorded"
+    }
+  ]
+}
