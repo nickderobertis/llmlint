@@ -11700,26 +11700,9 @@ fn pointer_id(line: &str) -> String {
     rest[..rest.find('`').expect("closing backtick")].to_string()
 }
 
-/// Run ids sort chronologically only to the second (the sub-second suffix is not
-/// monotonic), so journeys asserting newest-first order start each run in a
-/// fresh second.
-fn wait_for_next_second() {
-    let secs = || {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-    };
-    let start = secs();
-    while secs() == start {
-        thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
-/// Run a labelled (or, with no labels, unlabelled) passing lint in a fresh
-/// second and return its pointer line.
+/// Run a labelled (or, with no labels, unlabelled) passing lint and return its
+/// pointer line, once the next run is sure to be later.
 fn labelled_run(p: &Project, verdicts: &Path, labels: &[&str]) -> String {
-    wait_for_next_second();
     let mut c = p.lint();
     for l in labels {
         c.arg("--label").arg(l);
@@ -11727,7 +11710,9 @@ fn labelled_run(p: &Project, verdicts: &Path, labels: &[&str]) -> String {
     let out = c.env("LLMLINT_MOCK_VERDICTS", verdicts).output().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "stderr:\n{stderr}");
-    pointer_line(&stderr)
+    let pointer = pointer_line(&stderr);
+    history_support::wait_past(&pointer_id(&pointer));
+    pointer
 }
 
 /// `history <args> --format json`, asserting success and parsing stdout.

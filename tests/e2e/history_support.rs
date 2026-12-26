@@ -174,12 +174,16 @@ pub fn recorded(mut command: Command) -> String {
         .as_str()
         .unwrap_or_else(|| panic!("not recorded: {}", String::from_utf8_lossy(&out.stderr)))
         .to_string();
-    // Runs are in order of the clock, which a host may set back: the next one
-    // recorded is only later once the clock is past this one.
-    while generate_id(SystemTime::now()).unwrap() <= id {
+    wait_past(&id);
+    id
+}
+
+/// Wait until a run would sort after run `id`. Runs are in order of the clock, which
+/// a host may set back.
+pub fn wait_past(id: &str) {
+    while generate_id(SystemTime::now()).unwrap().as_str() <= id {
         thread::sleep(Duration::from_millis(5));
     }
-    id
 }
 
 /// A code host on this machine: `GET <path>` answers with the text put there.
