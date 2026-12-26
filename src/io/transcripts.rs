@@ -14,6 +14,22 @@ pub struct Oneharness {
     client: Client,
 }
 
+/// How `oneharness history show` writes a session.
+#[derive(Debug, Clone, Copy)]
+enum Format {
+    Json,
+    Text,
+}
+
+impl Format {
+    fn as_str(self) -> &'static str {
+        match self {
+            Format::Json => "json",
+            Format::Text => "text",
+        }
+    }
+}
+
 /// What oneharness says of a session it has no file for.
 const NO_SESSION: &str = "no matching history session found";
 
@@ -28,7 +44,7 @@ impl Oneharness {
     fn show(
         &self,
         conversation: &Conversation,
-        format: &str,
+        format: Format,
     ) -> std::result::Result<Vec<u8>, Unavailable> {
         let (Some(session), Some(project), Some(directory)) = (
             &conversation.session,
@@ -41,7 +57,7 @@ impl Oneharness {
             .args(["history", "show", session.as_str()])
             .args(["--project", project.as_str()])
             .args(["--history-dir", directory.as_str()])
-            .args(["--format", format])
+            .args(["--format", format.as_str()])
             .stdin(Stdio::null())
             .output()
             .map_err(|e| {
@@ -66,7 +82,7 @@ impl Oneharness {
 
 impl ConversationReader for Oneharness {
     fn records(&self, conversation: &Conversation) -> std::result::Result<Vec<Value>, Unavailable> {
-        let records: Vec<Value> = serde_json::from_slice(&self.show(conversation, "json")?)
+        let records: Vec<Value> = serde_json::from_slice(&self.show(conversation, Format::Json)?)
             .map_err(|_| Unavailable::Unreadable)?;
         // A session is recorded with its first record, so one with none is damaged.
         if records.is_empty() {
@@ -78,7 +94,7 @@ impl ConversationReader for Oneharness {
     fn text(&self, conversation: &Conversation) -> std::result::Result<String, Unavailable> {
         // The text of a damaged session only says that it has no records.
         self.records(conversation)?;
-        let text = self.show(conversation, "text")?;
+        let text = self.show(conversation, Format::Text)?;
         Ok(String::from_utf8_lossy(&text).into_owned())
     }
 }

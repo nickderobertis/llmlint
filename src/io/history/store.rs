@@ -37,12 +37,13 @@ use crate::domain::config::MaxRuns;
 use crate::domain::labels::Labels;
 use crate::errors::{io_err, Error, Result};
 use crate::history::documents::{
-    Digest, Directory, DiscoveredBy, HistoryRecordId, HistoryRun, Judge, JudgeOutcome, LabelKey,
-    LabelValue, Outcome, PatchRetention, PruneMode, Recorded, RepositoryId, RuleId, RuleOutcome,
-    RuleSet, RunId, RunRow, SchemaVersion, SessionId, ToolVersion, Unavailable, Violation, Votes,
+    Counts, Digest, Directory, DiscoveredBy, HistoryRecordId, HistoryRun, Judge, JudgeOutcome,
+    LabelKey, LabelValue, Outcome, PatchRetention, PruneMode, Recorded, RepositoryId, RuleId,
+    RuleOutcome, RuleSet, RunId, RunRow, SchemaVersion, SessionId, ToolVersion, Unavailable,
+    Violation, Votes,
 };
 use crate::history::identity::sha256;
-use crate::history::origin::{Declared, Home, Summary};
+use crate::history::origin::{count, Declared, Home, Summary};
 use crate::history::query::PruneRuns;
 use crate::history::recording::{Position, Recording};
 
@@ -68,8 +69,10 @@ pub struct Store {
 /// Everything recorded about a run beside its record.
 #[derive(Debug, Serialize, Deserialize)]
 struct Facts {
-    /// The run, each description and framing standing as the name of its text.
+    /// The run, its rule set's [`texts_of`] left empty.
     run: HistoryRun,
+    /// The name of each of those texts, in their order.
+    texts: Vec<Digest>,
     position: Option<Position>,
     /// The name of its diff's text, where that is kept.
     patch: Option<Digest>,
@@ -315,16 +318,15 @@ impl Store {
             _ => None,
         };
         let mut run = run_of(recording, &id, &timestamp, diffs)?;
-        let mut texts = BTreeSet::new();
+        let mut texts = Vec::new();
         if let Some(rule_set) = &mut run.rule_set {
             for text in texts_of(rule_set) {
-                let name = self.share_text(text)?;
-                *text = name.as_str().to_string();
-                texts.insert(name);
+                texts.push(self.share_text(&std::mem::take(text))?);
             }
         }
         let facts = Facts {
             run,
+            texts,
             position: recording.position.clone(),
             patch,
         };
@@ -336,7 +338,7 @@ impl Store {
         self.write(&self.record_file(&id), record.as_bytes())?;
 
         let sizes = (record.len() as u64, packed.len() as u64);
-        let (line, list) = line_of(&facts.run, facts.patch.clone(), texts, sizes);
+        let (line, list) = line_of(&facts.run, facts.patch.clone(), &facts.texts, sizes);
         self.append_to_index(&[(line.clone(), Arc::new(list))])?;
         if let MaxRuns::Newest(count) = limit {
             let home = Home::of(&line.row);
@@ -368,7 +370,8 @@ impl Store {
             Ok(()) => {}
             // A filesystem with no locks still keeps the run: each file is moved into
             // place whole, and the index is checked against the runs on every read. No
-            // journey has one: a test would have to mount it, which needs root.
+            // journey has one, since a test would have to mount it, which needs root;
+            // `strace -f -e inject=flock:error=EOPNOTSUPP llmlint …` shows it instead.
             Err(e) if e.kind() == ErrorKind::Unsupported => {}
             Err(e) => return Err(io_err(format!("locking {}", self.at("lock").display()), e)),
         }
@@ -464,7 +467,7 @@ impl Store {
             close(&self.older_file(id));
             close(&self.directory);
             self.write(&self.record_file(id), &bytes)?;
-            let (line, list) = line_of(&run, None, BTreeSet::new(), (bytes.len() as u64, 0));
+            let (line, list) = line_of(&run, None, &[], (bytes.len() as u64, 0));
             lines.push((line, Arc::new(list)));
         }
         self.append_to_index(&lines)
@@ -476,8 +479,8 @@ impl Store {
         if let Some(facts) = self.facts(id) {
             let mut run = facts.run;
             if let Some(rule_set) = &mut run.rule_set {
-                for text in texts_of(rule_set) {
-                    let path = self.text_file(&held(text)?);
+                for (text, name) in texts_of(rule_set).zip(&facts.texts) {
+                    let path = self.text_file(name);
                     *text = fs::read_to_string(&path)
                         .map_err(|e| io_err(format!("reading {}", path.display()), e))?;
                 }
@@ -494,8 +497,14 @@ impl Store {
         if !is_id(id) || !self.record_file(id).is_file() {
             return None;
         }
-        let facts: Facts = unpack_json(&self.facts_file(id))?;
-        (facts.run.row.id.as_str() == id).then_some(facts)
+        let mut facts: Facts = unpack_json(&self.facts_file(id))?;
+        let texts = facts.run.rule_set.iter_mut().flat_map(texts_of).count();
+        if facts.run.row.id.as_str() != id || texts != facts.texts.len() {
+            return None;
+        }
+        // Counts are what the outcomes say, whatever the file does.
+        facts.run.count_outcomes();
+        Some(facts)
     }
 
     /// The text of the diff run `id` judged.
@@ -568,7 +577,7 @@ impl Store {
                     .ok()
                     .and_then(|bytes| older_run(id, &bytes));
                 if let Some(run) = run {
-                    let (line, list) = line_of(&run, None, BTreeSet::new(), (size, 0));
+                    let (line, list) = line_of(&run, None, &[], (size, 0));
                     found.push((line, Arc::new(list)));
                 }
             }
@@ -579,7 +588,11 @@ impl Store {
         let mut shared: HashMap<Digest, Shared> = HashMap::new();
         let mut entries: Vec<Entry> = found
             .into_iter()
-            .map(|(line, list)| {
+            .map(|(mut line, list)| {
+                line.row.counts = Counts::default();
+                for outcome in line.outcomes.0.iter().flatten() {
+                    count(&mut line.row.counts, *outcome);
+                }
                 let (declared, texts) = shared
                     .entry(line.rules.clone())
                     .or_insert_with(|| {
@@ -617,12 +630,8 @@ impl Store {
         let record = fs::read(self.record_file(id)).ok()?;
         let older = older_run(id, &record)?;
         let (line, list) = match self.facts(id) {
-            Some(mut facts) => {
-                let named = facts.run.rule_set.iter_mut().flat_map(texts_of);
-                let texts = named.filter_map(|name| held(name).ok()).collect();
-                line_of(&facts.run, facts.patch, texts, sizes)
-            }
-            None => line_of(&older, None, BTreeSet::new(), sizes),
+            Some(facts) => line_of(&facts.run, facts.patch, &facts.texts, sizes),
+            None => line_of(&older, None, &[], sizes),
         };
         Some((line, Arc::new(list)))
     }
@@ -1014,7 +1023,7 @@ fn texts_of(rule_set: &mut RuleSet) -> impl Iterator<Item = &mut String> {
 fn line_of(
     run: &HistoryRun,
     patch: Option<Digest>,
-    texts: BTreeSet<Digest>,
+    texts: &[Digest],
     sizes: (u64, u64),
 ) -> (Line, RuleList) {
     let came_out: HashMap<&RuleId, Outcome> = run
@@ -1034,7 +1043,10 @@ fn line_of(
             .map(|o| (o.rule_id.clone(), None))
             .collect(),
     };
-    let list = RuleList { rules, texts };
+    let list = RuleList {
+        rules,
+        texts: texts.iter().cloned().collect(),
+    };
     let named = sha256(format!("{:?}{:?}", list.rules, list.texts).as_bytes());
     let line = Line {
         row: run.row.clone(),

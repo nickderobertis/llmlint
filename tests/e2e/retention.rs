@@ -141,6 +141,11 @@ fn a_damaged_store_answers_with_what_is_left_of_it() {
     );
     fs::write(&index, &damaged).unwrap();
     assert_eq!(machine.ask(&["history", "runs"]), whole);
+    // Counts that say something else than the outcomes beside them.
+    let contradicting = text.replace("\"pass\":1,\"fail\":0", "\"pass\":0,\"fail\":1");
+    assert_ne!(contradicting, text);
+    fs::write(&index, contradicting).unwrap();
+    assert_eq!(machine.ask(&["history", "runs"]), whole);
     fs::write(&index, text).unwrap();
     fs::remove_dir_all(store.join("index/rules")).unwrap();
     assert_eq!(machine.ask(&["history", "runs"]), whole);
@@ -192,12 +197,13 @@ fn a_damaged_store_answers_with_what_is_left_of_it() {
         .read_to_string(&mut plain)
         .unwrap();
     let mut value: Value = serde_json::from_str(&plain).unwrap();
-    value["run"]["rule_set"]["rules"][0]["description"] = json!(secret);
+    value["texts"][0] = json!(secret);
     let mut packed = flate2::write::GzEncoder::new(Vec::new(), Default::default());
     packed.write_all(value.to_string().as_bytes()).unwrap();
     fs::write(&facts, packed.finish().unwrap()).unwrap();
-    let refused = machine.refusal(&["history", "run", &runs[2]]);
-    assert!(!refused.contains("outside"), "{refused}");
+    let answer = machine.ask(&["history", "run", &runs[2]]);
+    assert_eq!(answer["recorded"], "outcomes-only", "{answer:#}");
+    assert!(!answer.to_string().contains("outside"), "{answer:#}");
 
     // What a writer stopped midway left is cleared by the next, and nothing else.
     fs::write(store.join("partial/abandoned.json"), "{").unwrap();
@@ -380,6 +386,17 @@ fn usage_is_what_is_on_disk_and_a_prune_removes_only_what_nothing_else_needs() {
     assert_eq!(prune(&machine, &["--keep", "1"]), 1);
     assert_eq!(machine.runs(&[]).len(), 2);
 
+    let text = machine.text(&["history", "usage"]);
+    let left = usage(&machine);
+    assert!(
+        text.starts_with(left["directory"].as_str().unwrap()),
+        "{text}"
+    );
+    assert!(text.contains(" in 2 runs, "), "{text}");
+    for row in left["repositories"].as_array().unwrap() {
+        let named = format!("{}  ", row["repository"].as_str().unwrap());
+        assert!(text.lines().any(|line| line.starts_with(&named)), "{text}");
+    }
     let nothing = machine.refusal(&["history", "prune", "--yes"]);
     assert!(nothing.contains("--before"), "{nothing}");
 }

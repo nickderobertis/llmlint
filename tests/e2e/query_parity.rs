@@ -471,6 +471,85 @@ fn every_question_and_filter_has_one_answer() {
 }
 
 #[test]
+fn the_lists_say_for_a_person_what_their_documents_hold() {
+    let machine = Machine::new();
+    for list in ["overview", "runs"] {
+        assert_eq!(machine.text(&["history", list]), "No runs match.\n");
+    }
+    assert_eq!(machine.text(&["history", "rules"]), "No rules match.\n");
+    let (run, _) = asked_of(&machine);
+    let line = |text: &str, start: &str| {
+        let found = text
+            .lines()
+            .find(|line| line.trim_start().starts_with(start));
+        let found = found.unwrap_or_else(|| panic!("no {start:?} in:\n{text}"));
+        found
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+
+    // 131 runs within the 90 days: 45 of them the shop's, the real one included.
+    let overview = machine.text(&["history", "overview"]);
+    assert_eq!(line(&overview, REPOSITORIES[0])[1..3], ["45", "2"]);
+    assert_eq!(line(&overview, "131 runs")[2..4], ["2", "rules"]);
+
+    let runs = machine.text(&["history", "runs", "--limit", "2"]);
+    let real = runs.lines().find(|line| line.contains(&run)).unwrap();
+    assert!(real.contains(REPOSITORIES[0]), "{runs}");
+    assert!(real.contains("..working tree  1 of 1 failed"), "{runs}");
+    assert!(runs.contains("2 of 131 shown. More: --limit 131"), "{runs}");
+
+    let rules = machine.text(&["history", "rules"]);
+    let source = "github.com/acme/shared-rules/rules/shared.yml";
+    assert!(
+        rules.contains(&format!("{source}  version 1.2 (asked for @1)")),
+        "{rules}"
+    );
+    let seeded = line(&rules, "errors_say");
+    assert_eq!(
+        seeded[1..],
+        ["22", "of", "44", "failed", "130", "evaluations"]
+            .into_iter()
+            .chain([seeded[7].as_str(), &seeded[8], &seeded[9]])
+            .collect::<Vec<_>>()
+    );
+    // The latest 20 outcomes, oldest first: the seeds go through all six in turn.
+    assert_eq!(seeded[7], "F.!i-oF.!i-oF.!i-oF.");
+    assert_eq!(
+        line(&rules, "money_is_exact")[5..8],
+        ["1", "evaluation", "F"]
+    );
+    let page = machine.text(&["history", "rules", "--limit", "1"]);
+    assert!(page.contains("1 of 2 shown"), "{page}");
+}
+
+#[test]
+fn a_conversation_nothing_can_read_is_an_answer_that_says_so() {
+    let machine = Machine::new();
+    let (run, _) = asked_of(&machine);
+    for (format, said) in [
+        ("json", "\"unavailable\": \"unreadable\""),
+        ("human", "unreadable"),
+    ] {
+        let mut command = machine.llmlint(machine.p.path());
+        command.env("LLMLINT_ONEHARNESS_BIN", "/nonexistent/oneharness");
+        command.args(["history", "conversation", &run, "0", "--format", format]);
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(said),
+            "{out:?}"
+        );
+        let warned = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            warned.contains("could not run /nonexistent/oneharness"),
+            "{warned}"
+        );
+    }
+}
+
+#[test]
 fn a_search_reads_what_judges_said() {
     let machine = Machine::new();
     let (run, _) = asked_of(&machine);
