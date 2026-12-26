@@ -20,8 +20,34 @@ export interface Schemas {
   readonly [name: string]: Schema;
 }
 
+/** Carries a schema's type, and is never there: only the functions below make a schema that has it. */
+declare const OF: unique symbol;
+
 /** A schema of exactly `T`: one of a wider or a narrower type is no other's, `null` included. */
-export type Exact<T> = Schema & { readonly of?: (value: T) => T };
+export type Exact<T> = Schema & { readonly [OF]: (value: T) => T };
+
+// Each function below says in its own type what its keywords allow, which is all that OF records.
+const exact = <T>(schema: Schema) => schema as Exact<T>;
+
+interface TypeOf {
+  string: string;
+  number: number;
+  integer: number;
+  null: null;
+}
+
+/** A value of one of some types, by JSON Schema's names for them. */
+export const typed = <const Name extends keyof TypeOf>(...names: Name[]) => exact<TypeOf[Name]>({ type: names });
+
+export const ANYTHING = exact<unknown>({});
+
+export const listOf = <T>(items: Exact<T>) => exact<readonly T[]>({ type: "array", items });
+
+export const orNull = <T>(schema: Exact<T>) => exact<T | null>({ anyOf: [schema, { type: "null" }] });
+
+/** Members of any name, each a `T`. */
+export const namedOf = <T>(member: Exact<T>) =>
+  exact<Readonly<Record<string, T>>>({ type: "object", patternProperties: { "": member } });
 
 /** The schema of a member that may be absent. */
 export interface Optional<T> {
@@ -41,21 +67,20 @@ export function schemaOf<T extends object>(
   },
 ): Exact<T> {
   const entries: [string, Schema | Optional<unknown>][] = Object.entries(members);
-  return {
+  return exact({
     type: "object",
     required: entries.flatMap(([name, member]) => ("optional" in member ? [] : [name])),
     properties: Object.fromEntries(
       entries.map(([name, member]) => [name, "optional" in member ? member.optional : member]),
     ),
-  };
+  });
 }
 
 /** The schema of one of some words, every one of `Word` among them. */
-export const wordOf = <Word extends string>(words: { readonly [Each in Word]: true }): Exact<Word> => ({
-  enum: Object.keys(words),
-});
+export const wordOf = <Word extends string>(words: { readonly [Each in Word]: true }) =>
+  exact<Word>({ enum: Object.keys(words) });
 
-export const TEXT_OR_NULL: Exact<string | null> = { type: ["string", "null"] };
+export const TEXT_OR_NULL = typed("string", "null");
 
 /** Schemas by document name, and what they refer to. */
 export interface SchemaBundle {

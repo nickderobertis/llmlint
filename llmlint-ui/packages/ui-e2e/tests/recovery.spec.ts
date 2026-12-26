@@ -1,5 +1,16 @@
 // What a person sees when an answer is lost, late or old, over the real page and its real requests.
-import { filePatch, RULES, RUN, testExample, violation } from "@llmlint/ui-fixtures";
+import {
+  caseRun,
+  daysAgo,
+  expects,
+  filePatch,
+  RULES,
+  RUN,
+  repo,
+  suite,
+  testExample,
+  violation,
+} from "@llmlint/ui-fixtures";
 import type { Page } from "@playwright/test";
 import { copied, expect, type Journey, test } from "../support/journey.ts";
 
@@ -99,6 +110,43 @@ test("a list read whole stops at a page that is lost, and goes on when asked", a
   journey.server.intercept = undefined;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("article")).toHaveCount(122);
+});
+
+test("a rule's cases are gathered from every page, and one that is lost is asked for again", async ({
+  page,
+  journey,
+}) => {
+  const { tests } = journey.server.history;
+  if (!tests) throw new Error("the workshop holds tests");
+  const cases = Array.from({ length: 60 }, (_, index) =>
+    caseRun(`gathered_${index + 1}`, expects(RULES.images, "fail", { said: "fail", why: "No words for it." })),
+  );
+  tests.suites.unshift(suite("suite-of-many", daysAgo(0.5), repo("storefront"), cases));
+  journey.server.intercept = ({ path }) =>
+    path.startsWith("/tests/suite?") ? lost("the suite run is being written") : undefined;
+  await journey.explorer(`/rules/${encodeURIComponent(RULES.images.id)}`);
+  await expect(page.getByRole("alert")).toContainText("Could not read the test cases: the suite run is being written");
+  journey.server.intercept = undefined;
+  await page.getByRole("button", { name: "Try again" }).click();
+  // One leads, and all the others are a press away, those past the first page of 50 among them.
+  await page.getByRole("button", { name: "Show the other 59 test cases" }).click();
+  await expect(page.getByRole("region", { name: "Test cases" }).getByRole("article")).toHaveCount(60);
+});
+
+test("a case whose newest run never reached llmlint shows the diff an older one judged", async ({ page, journey }) => {
+  const { tests } = journey.server.history;
+  if (!tests) throw new Error("the workshop holds tests");
+  const never = caseRun("bare_failure_text", expects(RULES.errors, "fail", { said: null }), {
+    status: "errored",
+    reason: "the disk was full",
+    lint_run: null,
+  });
+  tests.suites.unshift(suite("suite-cut-short", daysAgo(0.5), repo("storefront"), [never]));
+  await journey.explorer(`/cases/case/${encodeURIComponent(repo("storefront"))}/bare_failure_text`);
+  await expect(page.getByRole("region", { name: "Newest run" })).toContainText(
+    "Ended before llmlint judged it: the disk was full",
+  );
+  await expect(page.getByRole("region", { name: "Diff", exact: true })).toContainText("Something went wrong");
 });
 
 test("a filter keeps the last answer until its own is there, and another rule shows none of it", async ({

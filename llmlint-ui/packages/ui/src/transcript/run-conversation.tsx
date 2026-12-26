@@ -3,7 +3,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useConversation } from "../data/provider.tsx";
 import type { HistoryConversation } from "../data/types.ts";
 import { nameInId } from "../runs/outcome-list.tsx";
-import { checkOf, type Exact, type Optional, schemaOf, TEXT_OR_NULL } from "../shared/check.ts";
+import { ANYTHING, checkOf, listOf, namedOf, orNull, schemaOf, TEXT_OR_NULL, typed } from "../shared/check.ts";
 import { counted, NOT_RECORDED } from "../shared/format.ts";
 import { Asked, ConversationNotRecorded } from "../shared/parts.tsx";
 import { cx, type Styled } from "../shared/ui.tsx";
@@ -52,30 +52,27 @@ export function RunConversation({ conversation, run, index = 0, source, classNam
 
 type HistoryEvent = NonNullable<HistoryRecordLike["events"]>[number];
 
-const TEXT: Exact<string> = { type: "string" };
-const MAYBE_TEXT: Optional<string | null> = { optional: TEXT_OR_NULL };
-const MAYBE_NUMBER: Optional<number | null> = { optional: { type: ["number", "null"] } };
+const TEXT = typed("string");
+const MAYBE_TEXT = { optional: TEXT_OR_NULL };
+const MAYBE_NUMBER = { optional: typed("number", "null") };
 
-const EVENTS: Exact<readonly HistoryEvent[] | null> = {
-  type: ["array", "null"],
-  items: schemaOf<HistoryEvent>({
-    index: { type: "integer" },
-    input: { optional: {} },
-    kind: TEXT,
-    name: MAYBE_TEXT,
-    output: MAYBE_TEXT,
-  }),
-};
+const EVENT = schemaOf<HistoryEvent>({
+  index: typed("integer"),
+  input: { optional: ANYTHING },
+  kind: TEXT,
+  name: MAYBE_TEXT,
+  output: MAYBE_TEXT,
+});
 
 /** What @oneharness/ui draws a turn from: it checks nothing itself, and leaves that to whoever has the records. */
 const recordCheck = checkOf<HistoryRecordLike>(
   schemaOf<HistoryRecordLike>({
     duration_ms: MAYBE_NUMBER,
-    events: { optional: EVENTS },
+    events: { optional: orNull(listOf(EVENT)) },
     failure_kind: MAYBE_TEXT,
     finished_at: MAYBE_TEXT,
     harness: TEXT,
-    labels: { optional: { type: ["object", "null"], patternProperties: { "": TEXT } } },
+    labels: { optional: orNull(namedOf(TEXT)) },
     model: MAYBE_TEXT,
     model_ms: MAYBE_NUMBER,
     name: TEXT,
