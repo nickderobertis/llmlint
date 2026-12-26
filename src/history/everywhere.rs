@@ -234,10 +234,16 @@ impl Origin for Everywhere<'_> {
             (None, Recorded::Full) => without(None),
             (None, Recorded::OutcomesOnly) => without(Some(Unavailable::NotRecorded)),
             (Some(_), _) => match self.read::<ReadDiff>(found, ReadPart::Diff, None) {
-                Ok(answer) if answer.diff.run == found.theirs => HistoryDiff {
-                    run: id.clone(),
-                    ..answer.diff
-                },
+                Ok(ReadDiff { diff, .. })
+                    if diff.run == found.theirs
+                        // The text, or why there is none.
+                        && (diff.patch.is_some() != diff.unavailable.is_some()) =>
+                {
+                    HistoryDiff {
+                        run: id.clone(),
+                        ..diff
+                    }
+                }
                 Ok(_) => without(Some(Unavailable::Unreadable)),
                 Err(why) => without(Some(why)),
             },

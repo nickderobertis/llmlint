@@ -36,33 +36,46 @@ impl<'de> Deserialize<'de> for Found {
 
 impl Discovered for Found {
     fn check(&self) -> Result<(), Invalid> {
-        for run in &self.runs {
-            let held = run.conversations.len();
-            let declared: Option<HashSet<&RuleId>> = run
-                .rule_set
-                .as_ref()
-                .map(|set| set.rules.iter().map(|rule| &rule.id).collect());
-            let mut told: HashSet<&RuleId> = HashSet::new();
-            for outcome in &run.outcomes {
-                let known = declared
-                    .as_ref()
-                    .is_none_or(|rules| rules.contains(&outcome.rule_id));
-                if !known || !told.insert(&outcome.rule_id) {
-                    return Err(Invalid(format!(
-                        "run {} has an outcome of {} it cannot have",
-                        run.row.id.as_str(),
-                        outcome.rule_id.as_str()
-                    )));
-                }
-                if let Some(index) = outcome.conversations.iter().find(|i| **i as usize >= held) {
-                    return Err(Invalid(format!(
-                        "run {} has no conversation {index}",
-                        run.row.id.as_str()
-                    )));
-                }
+        for set in &self.rule_sets {
+            declared(set)?;
+        }
+        self.runs.iter().try_for_each(check_run)
+    }
+}
+
+/// The rules of `set`, each declared once.
+fn declared(set: &RuleSet) -> Result<HashSet<&RuleId>, Invalid> {
+    let mut rules = HashSet::new();
+    for rule in &set.rules {
+        if !rules.insert(&rule.id) {
+            let id = rule.id.as_str();
+            return Err(Invalid(format!("a rule set declares {id} twice")));
+        }
+    }
+    Ok(rules)
+}
+
+/// Hold everything `run` names by id or by place to what it has.
+fn check_run(run: &HistoryRun) -> Result<(), Invalid> {
+    let wrong = |what: String| Err(Invalid(format!("run {}: {what}", run.row.id.as_str())));
+    let declared = run.rule_set.as_ref().map(declared).transpose()?;
+    let known = |id: &RuleId| declared.as_ref().is_none_or(|rules| rules.contains(id));
+    let mut told: HashSet<&RuleId> = HashSet::new();
+    for outcome in &run.outcomes {
+        let id = &outcome.rule_id;
+        if !known(id) || !told.insert(id) {
+            return wrong(format!("{} is not one of its rules, once", id.as_str()));
+        }
+        for index in &outcome.conversations {
+            if *index as usize >= run.conversations.len() {
+                return wrong(format!("it has no conversation {index}"));
             }
         }
-        Ok(())
+    }
+    let judged = run.conversations.iter().flat_map(|c| &c.rules);
+    match judged.into_iter().find(|id| !known(id)) {
+        Some(id) => wrong(format!("a conversation judged {}", id.as_str())),
+        None => Ok(()),
     }
 }
 

@@ -1288,6 +1288,10 @@ fn a_malformed_entry_is_refused_by_the_layer_it_is_in_and_repeats_no_value() {
         ),
         (entry(json!({"command": ["~/program"]})), "absolute path"),
         (
+            entry(json!({"command": ["/srv/a", "b\u{0}c"]})),
+            "NUL character",
+        ),
+        (
             entry(json!({"env": [format!("A_TOKEN={secret}")]})),
             "never a value",
         ),
@@ -1345,11 +1349,16 @@ fn a_malformed_entry_is_refused_by_the_layer_it_is_in_and_repeats_no_value() {
         refused.contains("no JSON") && refused.contains("--discovery"),
         "{refused}"
     );
-    for list in ["{}", "nope"] {
+    let mut lists: Vec<std::ffi::OsString> = vec!["{}".into(), "nope".into()];
+    // Only Unix lets a variable hold what is no text.
+    if cfg!(unix) {
+        lists.push(no_text());
+    }
+    for list in lists {
         let mut command = machine.llmlint(machine.p.path());
-        command.env("LLMLINT_HISTORY_DISCOVERY", list);
+        command.env("LLMLINT_HISTORY_DISCOVERY", &list);
         let out = command.args(["history", "runs"]).output().unwrap();
-        assert_eq!(out.status.code(), Some(2), "{list}: {out:?}");
+        assert_eq!(out.status.code(), Some(2), "{list:?}: {out:?}");
     }
 
     // A config that is no YAML, or wrong beside its entries, repeats none of them.
@@ -1371,6 +1380,14 @@ fn a_malformed_entry_is_refused_by_the_layer_it_is_in_and_repeats_no_value() {
     // One broken elsewhere, naming no plugin, leaves past runs readable as ever.
     fs::write(machine.home().join(".llmlint.yml"), "rules: {{{\n").unwrap();
     assert_eq!(names(&machine.ask(&["history", "runs"])), ["local"]);
+}
+
+/// An environment variable's value that is no UTF-8 text, on Unix.
+fn no_text() -> std::ffi::OsString {
+    #[cfg(unix)]
+    return std::os::unix::ffi::OsStringExt::from_vec(b"[]\xff".to_vec());
+    #[cfg(not(unix))]
+    unreachable!("asked for on Unix alone")
 }
 
 /// The document `llmlint schema <name>` prints takes, asked of the binary.
@@ -1535,6 +1552,12 @@ fn an_answer_that_contradicts_itself_is_refused_whole() {
             let again = run["outcomes"][0].clone();
             run["outcomes"].as_array_mut().unwrap().push(again);
         },
+        |run: &mut Value| run["conversations"][0]["rules"] = json!([UNJUDGED_RULE]),
+        |run: &mut Value| {
+            let again = run["rule_set"]["rules"][0].clone();
+            let rules = run["rule_set"]["rules"].as_array_mut().unwrap();
+            rules.push(again);
+        },
     ] {
         let machine = Machine::new();
         let mut run = document("runs", &format!("{JUDGED}.json"));
@@ -1546,6 +1569,27 @@ fn an_answer_that_contradicts_itself_is_refused_whole() {
         assert_eq!(other["reason"], "invalid-answer");
         assert_eq!(other["last_reached"], Value::Null);
         assert_eq!(machine.runs(&SINCE), Vec::<String>::new());
+    }
+
+    // As is one whose envelope is not what it must be.
+    let machine = Machine::new();
+    for answer in [
+        json!({"runs": [], "rule_sets": [], "cursor": null, "more": false}),
+        json!({"schema_version": "1", "runs": [], "rule_sets": [], "cursor": null, "more": false}),
+        json!({"schema_version": 1, "runs": [], "rule_sets": [], "more": false}),
+        json!({"schema_version": 1, "runs": [], "rule_sets": [], "cursor": 4, "more": false}),
+        json!({"schema_version": 1, "runs": [], "rule_sets": [], "cursor": null}),
+        json!({"schema_version": 1, "runs": [], "rule_sets": [], "cursor": null, "more": "no"}),
+        json!({"schema_version": 1, "runs": [], "cursor": null, "more": false}),
+        json!({"schema_version": 1, "error": {"kind": "tired", "retry_after_seconds": null}}),
+        json!({"schema_version": 1, "error": null}),
+        json!([]),
+    ] {
+        let exactly = ["--answer", &answer.to_string()];
+        register(&machine, &[plugin("other-machine", &exactly)]);
+        let refresh = machine.ask(&["history", "refresh"]);
+        let other = state(&refresh, "other-machine");
+        assert_eq!(other["reason"], "invalid-answer", "{answer}");
     }
 
     // The text behind a run is held to the run asked about, and to its own form.
@@ -1579,16 +1623,38 @@ fn an_answer_that_contradicts_itself_is_refused_whole() {
     given["unavailable"] = Value::Null;
     let file = folder.join("conversations").join(&conversation);
     fs::write(file, given.to_string()).unwrap();
-    let diff = document("diffs", &format!("{JUDGED}.json"));
-    fs::write(
-        folder.join(format!("diffs/{JUDGED}.json")),
-        diff.to_string(),
-    )
-    .unwrap();
+    let mut diff = document("diffs", &format!("{JUDGED}.json"));
+    let file = folder.join(format!("diffs/{JUDGED}.json"));
+    let refused = || {
+        let diff = machine.ask(&["history", "diff", JUDGED]);
+        assert_eq!(diff["unavailable"], "unreadable");
+        assert_eq!(diff["patch"], Value::Null);
+    };
+    fs::write(&file, diff.to_string()).unwrap();
     assert_eq!(answers(&["--as", "of-another"]), "unreadable");
-    let diff = machine.ask(&["history", "diff", JUDGED]);
-    assert_eq!(diff["unavailable"], "unreadable");
-    assert_eq!(diff["patch"], Value::Null);
+    refused();
+    register(&machine, &[over(&folder, "other-machine", &[])]);
+    diff["unavailable"] = json!("missing");
+    fs::write(&file, diff.to_string()).unwrap();
+    refused();
+
+    // A record in a form unknown here, and one with events, are both shown to a person.
+    let shown = |record: Value| -> String {
+        let mut given = given.clone();
+        given["records"] = json!([record]);
+        let file = folder.join("conversations").join(&conversation);
+        fs::write(file, given.to_string()).unwrap();
+        machine.text(&["history", "conversation", JUDGED, "0"])
+    };
+    let unknown = shown(json!({"harness": "claude-code", "said": "in a later form"}));
+    assert!(unknown.contains("in a later form"), "{unknown}");
+    let events = json!([{"tool": "Read", "input": "src/import.py"}]);
+    let read = shown(json!({"prompt": "Judge.", "events": events, "text": "It fails."}));
+    let at = |text: &str| {
+        let found = read.find(text);
+        found.unwrap_or_else(|| panic!("no {text}: {read}"))
+    };
+    assert!(at("Judge.") < at("src/import.py") && at("src/import.py") < at("It fails."));
 }
 
 /// Addresses are built from facts; only where none can be does a plugin's own stay.

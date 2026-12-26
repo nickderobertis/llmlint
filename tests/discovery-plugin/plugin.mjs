@@ -40,9 +40,11 @@ function readPart({ run, what, index }) {
 }
 
 function answer(request, atOnce = RUNS_AT_ONCE) {
+  const { request: kind, cursor, run, what, index } = request;
   if (request.schema_version === VERSION) {
-    if (request.request === "discover") return discover(request, atOnce);
-    if (request.request === "read" && ["diff", "conversation"].includes(request.what)) return readPart(request);
+    if (kind === "discover" && (cursor === null || typeof cursor === "string")) return discover(request, atOnce);
+    const named = what === "diff" || (what === "conversation" && Number.isInteger(index));
+    if (kind === "read" && typeof run === "string" && named) return readPart(request);
   }
   return { error: { kind: "config", retry_after_seconds: null } };
 }

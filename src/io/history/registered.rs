@@ -39,8 +39,12 @@ pub(crate) enum ByUserLevelConfig {
 
 pub(crate) fn registered() -> Result<Registered> {
     if let Some(list) = std::env::var_os(VARIABLE).filter(|list| !list.is_empty()) {
+        let list = list.to_str().ok_or_else(|| Error::Env {
+            var: VARIABLE.to_string(),
+            message: "it is no UTF-8 text".to_string(),
+        })?;
         return Ok(Registered {
-            plugins: from_variable(&list.to_string_lossy())?,
+            plugins: from_variable(list)?,
             by_user_level_config: ByUserLevelConfig::No,
         });
     }

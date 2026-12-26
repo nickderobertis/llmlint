@@ -83,6 +83,7 @@ export async function misbehave(options, request, answer) {
       session: { type: "string", default: "no-session" },
       grown: { type: "boolean", default: false },
       echo: { type: "string" },
+      answer: { type: "string" },
     },
   });
   const log = (line) => values.log && appendFileSync(values.log, `${JSON.stringify(line)}\n`);
@@ -92,6 +93,8 @@ export async function misbehave(options, request, answer) {
   if (as !== "itself") process.stderr.write(`${SPILLED}\n`);
   if (as === "hang" || (as === "hang-after-first" && request.cursor !== null)) await hang(log);
   if (as === "crash") process.exit(3);
+
+  if (values.answer !== undefined) return write(values.answer);
 
   let given = answer(Number(values["at-once"]));
   if (values.path) given = namingPath(given, values.path, values.session);

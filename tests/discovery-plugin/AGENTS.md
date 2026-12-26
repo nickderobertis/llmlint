@@ -17,6 +17,7 @@ Options, each given in the entry's `command`:
   cursor to get it by), `of-another` (another run's text), or an error kind (`config`,
   `auth`, `rate-limited`, `unavailable`). Each also writes a marked credential to
   standard error, and beside an error's kind, for a test to look for.
+- `--answer TEXT`: that, exactly, whatever is asked.
 - `--at-once N`: runs in one answer, the rest left as `more`.
 - `--path FILE` and `--session ID`: name that file in every path, directory and
   store, that session in every conversation, and `file:` and `javascript:` addresses.
