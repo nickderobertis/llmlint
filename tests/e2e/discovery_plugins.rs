@@ -834,6 +834,12 @@ fn one_run_reached_several_ways_is_counted_once_and_two_machines_files_stay_two(
     );
     let theirs = machine.ask(&["history", "rule", own[1], SINCE[0], SINCE[1]]);
     assert_eq!(theirs["total"], 1);
+    // Everywhere the run names that rule, by the same id.
+    let run = theirs["evaluations"][0]["run"].as_str().unwrap();
+    let run = machine.ask(&["history", "run", run]);
+    assert_eq!(run["outcomes"][0]["rule_id"], own[1]);
+    assert_eq!(run["rule_set"]["rules"][0]["id"], own[1]);
+    assert_eq!(run["conversations"][0]["rules"], json!([own[1]]));
 }
 
 #[test]
