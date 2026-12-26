@@ -1,4 +1,13 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "tsdown";
+
+const { exports }: { exports: Record<string, unknown> } = JSON.parse(
+  readFileSync(new URL("package.json", import.meta.url), "utf8"),
+);
+/** The entry points package.json exports: those that name a module, not a file as it is. */
+const entries = Object.keys(exports).flatMap((path) =>
+  typeof exports[path] === "string" ? [] : [path.replace("./", "")],
+);
 
 export default defineConfig({
   clean: true,
@@ -7,15 +16,7 @@ export default defineConfig({
   deps: { dts: { alwaysBundle: ["@llmlint/sdk", "@llmlint/test-sdk"] } },
   dts: true,
   // Each entry point can be imported alone; what two share is split into common chunks.
-  entry: {
-    data: "src/data/index.ts",
-    rules: "src/rules/index.ts",
-    runs: "src/runs/index.ts",
-    history: "src/history/index.ts",
-    tests: "src/tests/index.ts",
-    transcript: "src/transcript/index.ts",
-    explorer: "src/explorer/index.ts",
-  },
+  entry: Object.fromEntries(entries.map((name) => [name, `src/${name}/index.ts`])),
   format: ["esm"],
   fixedExtension: true,
   platform: "browser",

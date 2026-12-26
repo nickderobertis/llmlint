@@ -4,7 +4,13 @@ import { BRAND_EXAMPLES, BRAND_RULES, example } from "@llmlint/ui-fixtures";
 import { expect, test } from "@playwright/test";
 import { BARE, PACKAGE, PAGES, run } from "../support/consumer.ts";
 
-const ENTRIES = ["data", "rules", "runs", "history", "tests", "explorer", "transcript"];
+const { exports }: { exports: Record<string, unknown> } = JSON.parse(
+  readFileSync(join(PACKAGE, "package.json"), "utf8"),
+);
+/** Every entry point package.json exports as a module. */
+const ENTRIES = Object.keys(exports).flatMap((path) =>
+  typeof exports[path] === "string" ? [] : [path.replace("./", "")],
+);
 /** Words no part of the package but `/tests` may hold: they are llmlint-test's own. */
 const TESTS_OWN =
   /llmlint-test|test-sdk|\bTestSuite|\bTestCase|\bSuiteRow|\bCaseRun|\bRuleExamples|suite run|test case|\/tests\//i;
@@ -19,6 +25,7 @@ const documents = JSON.stringify({ ruleSet: BRAND_RULES, examples: BRAND_EXAMPLE
 
 test("each entry point but the transcript imports alone and renders on a server without the optional peer", () => {
   expect(readdirSync(join(BARE, "node_modules"))).not.toContain("@oneharness");
+  expect(ENTRIES).toEqual(expect.arrayContaining(["data", "explorer", "tests", "transcript"]));
   for (const entry of ENTRIES.filter((name) => name !== "transcript")) {
     const names = answer(
       BARE,
