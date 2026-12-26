@@ -960,7 +960,6 @@ macro_rules! documents {
                 }
             }
 
-            /// Read `document` and write it again.
             #[cfg(test)]
             fn round_trip(self, document: &Value) -> serde_json::Result<Value> {
                 match self {
