@@ -35,7 +35,11 @@ export function DiffView({ diff, run, marks, focus, source, className, className
     <div className={cx("llmlint-view llmlint-diff-view", className)}>
       {facts?.base && facts.head ? (
         <p>
-          <ExternalLink url={facts.compare_url} className="llmlint-code-text" label="The whole change">
+          <ExternalLink
+            url={facts.compare_url}
+            className="llmlint-code-text"
+            label={`${shortCommit(facts.base)}…${shortCommit(facts.head)}, the whole change`}
+          >
             {shortCommit(facts.base)}…{shortCommit(facts.head)}
           </ExternalLink>
         </p>

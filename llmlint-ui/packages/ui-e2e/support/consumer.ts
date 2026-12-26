@@ -1,16 +1,21 @@
 // The packed consumers every journey here drives: @llmlint/ui as `bun pm pack` packs it, installed
-// into fresh projects of their own. `pages` has the optional peer and holds the browser pages
+// into fresh projects of their own, outside this repository, whose own node_modules would otherwise
+// answer for a package the consumer lacks. `pages` has the optional peer and holds the browser pages
 // (consumer/*.html), built by Vite as a consumer's own build would; `bare` has React alone.
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PROJECT = fileURLToPath(new URL("..", import.meta.url));
 /** The package under test. */
 export const PACKAGE = join(PROJECT, "..", "ui");
-const WORK = join(PROJECT, ".consumer");
+/** Where global setup builds them, which it tells the journeys' own processes. */
+const WORK_VARIABLE = "LLMLINT_UI_E2E_CONSUMERS";
+process.env[WORK_VARIABLE] ??= mkdtempSync(join(tmpdir(), "llmlint-ui-e2e-"));
+const WORK = process.env[WORK_VARIABLE];
 /** The consumer with every peer, and its built pages. */
 export const PAGES = join(WORK, "pages");
 const DIST = join(PAGES, "dist");
@@ -51,8 +56,6 @@ export async function buildConsumer(): Promise<void> {
   if (!existsSync(join(PACKAGE, "dist", "explorer.mjs"))) {
     throw new Error("packages/ui has no build: run `bash scripts/nx run ui:build`, then rerun");
   }
-  rmSync(WORK, { recursive: true, force: true });
-  mkdirSync(WORK, { recursive: true });
   run(bun, ["pm", "pack", "--destination", WORK, "--quiet"], PACKAGE);
   const tarball = readdirSync(WORK).find((name) => name.endsWith(".tgz"));
   if (!tarball) throw new Error(`bun pm pack wrote no tarball into ${WORK}`);
@@ -83,6 +86,11 @@ export async function buildConsumer(): Promise<void> {
       rollupOptions: { input: Object.fromEntries(pages.map((page) => [page, join(PAGES, page)])) },
     },
   });
+}
+
+/** Remove what {@link buildConsumer} made. */
+export function removeConsumer(): void {
+  rmSync(WORK, { recursive: true, force: true });
 }
 
 const TYPES: Record<string, string> = {

@@ -793,6 +793,10 @@ svg[data-outcome],
   border-block-start: 1px solid var(--llmlint-color-line);
 }
 
+.llmlint-run-rule-why {
+  flex: 1 0 100%;
+}
+
 .llmlint-run-rule .llmlint-outcome {
   min-width: 7rem;
 }
@@ -880,7 +884,7 @@ svg[data-outcome],
   overflow-wrap: anywhere;
   padding-inline: 5ch var(--llmlint-space-2);
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 2400px;
+  contain-intrinsic-block-size: auto 2376px;
 }
 
 .llmlint-diff-gap {
@@ -1096,6 +1100,10 @@ del.llmlint-diff-word {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
   }
+}
+
+.llmlint-case-more {
+  min-block-size: 1.45em;
 }
 
 .llmlint-case-newest {

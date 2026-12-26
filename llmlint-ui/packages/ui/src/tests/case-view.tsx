@@ -3,7 +3,7 @@ import { PatchExcerpt } from "../diff/patch.tsx";
 import { SourceLink, SourceName } from "../rules/source.tsx";
 import { SourceNotices } from "../shared/discovery.tsx";
 import { formatSeconds, NOT_RECORDED } from "../shared/format.ts";
-import { Asked, type Dates, DatesChoice, More, RepositoryName, sinceOf, When } from "../shared/parts.tsx";
+import { ALWAYS, Asked, type Dates, DatesChoice, More, RepositoryName, sinceOf, When } from "../shared/parts.tsx";
 import { type Column, Table } from "../shared/table.tsx";
 import { cx, OwnLink, type Styled } from "../shared/ui.tsx";
 import {
@@ -35,14 +35,14 @@ export interface CaseViewProps extends Styled<CaseViewPart> {
 /** One test case: what was expected of which rule, what llmlint said and why, where, and every run of it. */
 export function CaseView({ case: given, name, repository, className, classNames }: CaseViewProps): ReactNode {
   const [dates, setDates] = useState<{ dates: Dates; since: string | undefined }>({ dates: "90", since: undefined });
-  const asked = useTestCase(
-    given || name === undefined
-      ? undefined
-      : { name, ...(repository ? { repository } : {}), ...(dates.since ? { since: dates.since } : {}) },
-  );
+  const query = given || name === undefined ? undefined : { name, ...(repository ? { repository } : {}) };
+  const asked = useTestCase(query && { ...query, ...(dates.since ? { since: dates.since } : {}) });
+  // Its newest run stands whenever that was, whichever dates its list of runs is narrowed to.
+  const always = useTestCase(query && { ...query, since: ALWAYS });
   const shown = given ?? asked.data;
   const runs = given ? given.runs : asked.pages.flatMap((page) => page.runs);
-  const newest = runs[0];
+  const ever = given ? given.runs : always.pages.flatMap((page) => page.runs);
+  const newest = ever[0];
   if (!shown) return <Asked asked={asked} what="the test case" />;
   return (
     <article className={cx("llmlint-view llmlint-case-view", className)} aria-label={`Test case ${shown.name}`}>
@@ -67,7 +67,7 @@ export function CaseView({ case: given, name, repository, className, classNames 
           </li>
         ))}
       </ul>
-      {newest ? <Newest run={newest} runs={runs} classNames={classNames} /> : null}
+      {newest ? <Newest run={newest} runs={ever} classNames={classNames} /> : null}
       <section className={cx("llmlint-card", classNames?.runs)} aria-label="Runs of this case">
         <div className="llmlint-controls">
           <h2 className="llmlint-eyebrow">Runs</h2>

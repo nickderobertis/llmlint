@@ -17,9 +17,7 @@ export type RenderLink = (props: LinkProps) => ReactNode;
 
 /** Something of llmlint's a view can lead to. */
 export type Target =
-  | { view: "rules" }
   | { view: "rule"; rule: string }
-  | { view: "runs" }
   /** `at` is a line of the run's diff, `part` a section of the run. */
   | { view: "run"; run: string; at?: { path: string; line: number }; part?: "diff" }
   | { view: "conversation"; run: string; index: number; rule?: string };

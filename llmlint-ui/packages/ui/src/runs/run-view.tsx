@@ -16,7 +16,7 @@ import { cx, OwnLink, type Styled } from "../shared/ui.tsx";
 import { Commit } from "./change.tsx";
 import { DiffView, pathIn } from "./diff-view.tsx";
 import { OutcomeBar } from "./outcome-bar.tsx";
-import { type MarkedRules, nameInId, OutcomeList } from "./outcome-list.tsx";
+import { Conversations, type MarkedRules, nameInId, OutcomeList, Reason } from "./outcome-list.tsx";
 
 /** The parts of a {@link RunView} a consumer can class. */
 export type RunViewPart = "heading" | "result" | "failures" | "diff" | "ruleSet";
@@ -282,6 +282,13 @@ function RunRules({ run, marked }: { run: HistoryRun; marked: MarkedRules | unde
                   </OwnLink>
                   {marked?.rules.includes(rule.id) ? <span className="llmlint-pill">{marked.label}</span> : null}
                   <SourceLink source={rule.source} line={rule.line} url={rule.url} />
+                  {/* What needs a person is told in full among the failures. */}
+                  {outcome && !NOTABLE.some((each) => each === outcome.outcome) ? (
+                    <div className="llmlint-quiet llmlint-run-rule-why">
+                      <Reason outcome={outcome} />
+                      <Conversations run={run.id} outcome={outcome} conversations={run.conversations} />
+                    </div>
+                  ) : null}
                 </li>
               );
             })}

@@ -52,6 +52,12 @@ export function StoragePanel({
 }): ReactNode {
   const [asking, setAsking] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+  // The page takes focus only once the dialog over it is gone.
+  useEffect(() => {
+    if (asked.current && !asking) opener.current?.focus();
+    asked.current = asking;
+  }, [asking]);
   const most = Math.max(1, ...facts.repositories.map((each) => each.bytes));
   const plural = `${noun}s`;
   const columns: Column<StorageFacts["repositories"][number]>[] = [
@@ -124,7 +130,6 @@ export function StoragePanel({
           onClose={(removed) => {
             setAsking(false);
             if (removed) onRemoved();
-            opener.current?.focus();
           }}
         />
       ) : null}

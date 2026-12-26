@@ -161,7 +161,7 @@ export function caseMarks(
     each.said.map((place) =>
       markOf(place, {
         tone,
-        title: `llmlint pointed here${when}${named ? ` for ${each.rule.name}` : ""}`,
+        title: `llmlint pointed here${named ? ` for ${each.rule.name}` : ""}${when}`,
         note: messageAt(place, each, from) ?? each.rationale,
       }),
     );

@@ -8,7 +8,6 @@
   "namedInputs": {
     "default": [
       "{projectRoot}/**/*",
-      "!{projectRoot}/.consumer/**/*",
       "!{projectRoot}/test-results/**/*",
       "{workspaceRoot}/tsconfig.base.json",
       "{workspaceRoot}/biome.json",

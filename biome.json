@@ -8,7 +8,6 @@
       "llmlint-ui/packages/**",
       "!**/node_modules",
       "!llmlint-ui/packages/ui/dist",
-      "!llmlint-ui/packages/ui-e2e/.consumer",
       "!**/src/generated"
     ]
   },

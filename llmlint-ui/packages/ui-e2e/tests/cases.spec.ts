@@ -1,0 +1,125 @@
+import { LONG_PATH, RULES, workshopHistory } from "@llmlint/ui-fixtures";
+import type { Locator, Page } from "@playwright/test";
+import { expect, overflowing, test } from "../support/journey.ts";
+
+const casePage = (name: string) => `/cases/case/${encodeURIComponent("github.example.com/acme/storefront")}/${name}`;
+const rowsOf = (page: Page, name: string): Locator =>
+  page
+    .getByRole("table", { name })
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell") });
+
+// llmlint: ignore-block[e2e_uses_accessible_selectors] an outline is a drawn mark hidden from assistive technology, which is told of the place by the note under it; only its class names it
+const outlineOn = (line: Locator) => line.locator("..").locator(".llmlint-diff-outline");
+const rangesOn = (line: Locator) => line.locator(".llmlint-diff-range");
+// llmlint: ignore-end[e2e_uses_accessible_selectors]
+
+test("the cases not as expected come first, and one opens to everything its document has", async ({
+  page,
+  journey,
+}) => {
+  await journey.explorer("/cases");
+  const rows = rowsOf(page, "Test cases, those not as expected first");
+  await expect(rows.first()).toContainText("Not as expected");
+  const results = await rows.allInnerTexts();
+  const lastWrong = results.findLastIndex((text) => text.includes("Not as expected"));
+  expect(results.slice(0, lastWrong + 1).every((text) => text.includes("Not as expected"))).toBe(true);
+  expect(lastWrong).toBe(3);
+  await expect(rows.filter({ hasText: "icon_only_button" })).toContainText("from acme/shared-rules v2.1.0");
+  await expect(rows.filter({ hasText: "price_with_code" })).not.toContainText("from acme");
+
+  await page.getByRole("link", { name: "icon_only_button" }).click();
+  const [newest] = workshopHistory().tests?.suites ?? [];
+  const document = newest?.cases.find((each) => each.name === "icon_only_button");
+  await expect(page.getByRole("link", { name: `Commit ${document?.commit.slice(0, 7)}` }).first()).toHaveAttribute(
+    "href",
+    document?.url ?? "",
+  );
+  await expect(page.getByRole("list", { name: "Rules" })).toContainText("buttons_have_labels");
+  await expect(page.getByRole("list", { name: "Rules" })).toContainText("plugin v2.1.0");
+  await expect(page.getByRole("list", { name: "Rules" }).getByRole("link", { name: /definition/ })).toHaveAttribute(
+    "href",
+    RULES.buttons.url ?? "",
+  );
+  const said = page.getByRole("region", { name: "Newest run" });
+  await expect(said).toContainText("Expected fail, at line 13; said pass, so it named no line");
+  await expect(said).toContainText("The bin icon makes the button’s purpose clear.");
+  await expect(rowsOf(page, "Runs of this case, newest first")).toHaveCount(2);
+});
+
+test("a wrong pass marks where the case says and where an earlier run pointed, apart", async ({ page, journey }) => {
+  await journey.explorer(casePage("icon_only_button"));
+  const diff = page.getByRole("region", { name: "Diff", exact: true });
+  await expect(diff.getByRole("note")).toHaveText([
+    /The case says the rule fails here.*A bin icon alone gives the button no name\./,
+    /llmlint pointed here on Jun 21, in an earlier run.*“Save for later” does not say which item\./,
+  ]);
+  const expected = outlineOn(diff.getByRole("code").filter({ hasText: "<BinIcon/>" }));
+  const earlier = outlineOn(diff.getByRole("code").filter({ hasText: "Save for later" }));
+  await expect(expected).toHaveCSS("border-left-style", "solid");
+  await expect(earlier).toHaveCSS("border-left-style", "dashed");
+});
+
+test("a range within one line is outlined round its characters alone, its changed words still marked", async ({
+  page,
+  journey,
+}) => {
+  await journey.explorer(casePage("names_the_way_on"));
+  const diff = page.getByRole("region", { name: "Diff", exact: true });
+  const line = diff.getByRole("code").filter({ hasText: "Try another card" });
+  await expect(rangesOn(line)).toHaveText("Card declined. Try another card.");
+  await expect(rangesOn(line)).toHaveCSS("outline-style", "solid");
+  await expect(rangesOn(line).getByRole("insertion")).toHaveText(" Try another card.");
+  await expect(rangesOn(line).getByRole("insertion")).toHaveCSS("text-decoration-line", "underline");
+  await expect(diff.getByRole("note").filter({ hasText: "The case says" })).toContainText("Line 19, characters 9–40");
+});
+
+for (const width of [1440, 390]) {
+  test(`a range over two lines and a path of 200 characters show whole at ${width} px`, async ({ page, journey }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await journey.explorer(casePage("advice_over_lines"));
+    const diff = page.getByRole("region", { name: "Diff", exact: true });
+    const lines = diff.getByRole("code");
+    await expect(rangesOn(lines.filter({ hasText: "Your card was declined" }))).toHaveText(
+      '"Your card was declined.",',
+    );
+    await expect(rangesOn(lines.filter({ hasText: "Try another card" }))).toHaveText('"Try another card."');
+    await expect(diff.getByRole("note").first()).toContainText("Line 5, character 5 to line 6, character 23");
+    expect(LONG_PATH).toHaveLength(200);
+    await expect(page.getByRole("region", { name: "Newest run" }).getByText(LONG_PATH, { exact: true })).toBeVisible();
+    expect(await overflowing(page, page.getByRole("main"))).toEqual([]);
+  });
+}
+
+test("a fail is at its line, a pass about it, and one about something else names no line", async ({
+  page,
+  journey,
+}) => {
+  const words = {
+    bare_failure_text: "Expected fail, at line 30; said fail, at line 30",
+    names_the_way_on: "Expected pass, about line 19; said pass, about line 19",
+    passes_for_another_reason: "Expected pass, about line 15; said pass, about something else",
+  };
+  for (const [name, text] of Object.entries(words)) {
+    await journey.explorer(casePage(name));
+    await expect(page.getByRole("region", { name: "Newest run" }).getByText(text, { exact: true })).toBeVisible();
+  }
+});
+
+test("a recorded run opens the lint run behind it and its conversation, and leads back to its suite run", async ({
+  page,
+  journey,
+}) => {
+  await journey.explorer(casePage("bare_failure_text"));
+  const runs = rowsOf(page, "Runs of this case, newest first");
+  await runs.getByRole("link", { name: "Lint run of bare_failure_text" }).click();
+  const run = page.getByRole("article", { name: "Run" });
+  await expect(run.getByRole("region", { name: "Result" })).toContainText("1 of 2 failed");
+  await expect(run.getByRole("region", { name: "Diff", exact: true })).toContainText("Something went wrong");
+  await page.goBack();
+  await runs.getByRole("link", { name: "Conversation" }).click();
+  await expect(page.getByText("README.md still says 20 lines, so the rule does not hold.")).toBeVisible();
+  await page.goBack();
+  await runs.getByRole("link", { name: "Suite run" }).click();
+  await expect(page.getByRole("article", { name: "Suite run" })).toContainText("4 of 8 cases as expected");
+});

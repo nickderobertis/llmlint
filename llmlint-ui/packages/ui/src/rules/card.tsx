@@ -16,7 +16,7 @@ export interface RuleCardProps extends Styled<RuleCardPart> {
   rule: RuleDefinition | string;
   /** How deep in the page its name stands as a heading; 3 by default. */
   level?: 2 | 3 | 4;
-  /** Drawn at its end, such as `RuleExamples`. */
+  /** Drawn at its end, such as examples of the rule. */
   children?: ReactNode;
 }
 

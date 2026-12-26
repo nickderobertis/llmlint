@@ -1,0 +1,98 @@
+import { bytesOf, LONG_REPOSITORY } from "@llmlint/ui-fixtures";
+import { expect, overflowing, test } from "../support/journey.ts";
+
+const prunes = (asked: readonly { method: string; path: string; body: unknown }[]) =>
+  asked.filter(({ method }) => method === "POST").map(({ path, body }) => ({ path, body }));
+
+test("a removal is previewed and then confirmed for one tool, and leaves the other's figures", async ({
+  page,
+  journey,
+}) => {
+  await journey.explorer("/storage");
+  const llmlint = page.getByRole("region", { name: "llmlint storage" });
+  const tests = page.getByRole("region", { name: "llmlint-test storage" });
+  await expect(tests).toContainText("32 suite runs");
+  const testsBefore = await tests.innerText();
+  const runs = journey.server.history.runs.length;
+  await llmlint.getByRole("button", { name: "Remove old runs" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Older than" }).selectOption({ label: "90 days" });
+  await dialog.getByRole("combobox", { name: "In", exact: true }).selectOption({ label: "acme/docs" });
+  const before = "2026-04-07T15:00:00Z";
+  const going = journey.server.history.runs.filter(
+    (run) => run.repository?.endsWith("/docs") && Date.parse(run.timestamp) < Date.parse(before),
+  ).length;
+  await expect(dialog).toContainText(`Remove ${going} of llmlint’s runs?`);
+  await expect(dialog).toContainText(
+    `This frees ${((going * bytesOf()) / 1_000_000).toFixed(1)} MB. ${runs - going} of llmlint’s runs stay.`,
+  );
+  const query = { before, repository: "github.example.com/acme/docs" };
+  expect(prunes(journey.server.asked).at(-1)).toEqual({ path: "/prune", body: { ...query, apply: false } });
+  expect(journey.server.history.runs).toHaveLength(runs);
+  await dialog.getByRole("button", { name: `Remove ${going} llmlint runs` }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(llmlint).toContainText(`in ${runs - going} runs`);
+  expect(prunes(journey.server.asked).at(-1)).toEqual({ path: "/prune", body: { ...query, apply: true } });
+  expect(prunes(journey.server.asked).some(({ path }) => path === "/tests/prune")).toBe(false);
+  expect(await tests.innerText()).toBe(testsBefore);
+
+  const llmlintBefore = await llmlint.innerText();
+  await tests.getByRole("button", { name: "Remove old suite runs" }).click();
+  await expect(dialog).toContainText("of llmlint-test’s suite runs?");
+  await dialog.getByRole("button", { name: /^Remove \d+ llmlint-test suite runs$/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(tests).not.toContainText("32 suite runs");
+  expect(prunes(journey.server.asked).slice(-2)).toEqual([
+    { path: "/tests/prune", body: { before: "2026-06-06T15:00:00Z", apply: false } },
+    { path: "/tests/prune", body: { before: "2026-06-06T15:00:00Z", apply: true } },
+  ]);
+  expect(await llmlint.innerText()).toBe(llmlintBefore);
+});
+
+test("the dialog works by keyboard, and Escape closes it with nothing removed", async ({ page, journey }) => {
+  await journey.explorer("/storage");
+  const opener = page.getByRole("button", { name: "Remove old runs" });
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(/Remove \d+ of llmlint’s runs\?/);
+  await expect(dialog.getByRole("combobox", { name: "Older than" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  expect(prunes(journey.server.asked).every(({ body }) => (body as { apply: boolean }).apply === false)).toBe(true);
+});
+
+test("a refused removal shows the server's words and keeps the dialog", async ({ page, journey }) => {
+  journey.server.intercept = ({ method, body }) =>
+    method === "POST" && (body as { apply: boolean }).apply
+      ? {
+          status: 403,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ error: { code: "removal-off", message: "this server removes nothing" } }),
+        }
+      : undefined;
+  await journey.explorer("/storage");
+  await page.getByRole("button", { name: "Remove old runs" }).click();
+  await page.getByRole("button", { name: /^Remove \d+ llmlint runs$/ }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText("this server removes nothing");
+});
+
+test.describe("over 40 repositories", () => {
+  test.use({ history: "busy" });
+  for (const width of [1440, 390]) {
+    test(`every name shows whole at ${width} px`, async ({ page, journey }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await journey.explorer("/storage");
+      for (const tool of ["llmlint", "llmlint-test"]) {
+        const table = page.getByRole("table", { name: `${tool} by repository`, exact: true });
+        await expect(table.getByRole("row")).toHaveCount(41);
+        await expect(table.getByText(LONG_REPOSITORY.replace(/^[^/]+\//, ""), { exact: true })).toBeVisible();
+      }
+      expect(await overflowing(page, page.getByRole("main"))).toEqual([]);
+    });
+  }
+});

@@ -59,12 +59,8 @@ export function pathOf(segments: readonly string[], parameters: Record<string, s
 /** The address of something of llmlint's; `undefined` where its view is not offered. */
 export function targetPath(target: Target, offered: readonly ExplorerView[]): string | undefined {
   switch (target.view) {
-    case "rules":
-      return isView("rules", offered) ? pathOf(["rules"]) : undefined;
     case "rule":
       return isView("rules", offered) ? pathOf(["rules", target.rule]) : undefined;
-    case "runs":
-      return isView("runs", offered) ? pathOf(["runs"]) : undefined;
     case "run": {
       const { at, part } = target;
       const parameters = {

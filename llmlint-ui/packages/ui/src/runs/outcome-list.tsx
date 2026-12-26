@@ -62,7 +62,6 @@ export function OutcomeList({
     <ul className={cx("llmlint-outcome-list", className)}>
       {outcomes.map((outcome) => {
         const rule = rules.get(outcome.rule_id);
-        const { votes, skip_reason } = outcome;
         return (
           <li key={outcome.rule_id} className={classNames?.item} data-outcome={outcome.outcome}>
             <p className="llmlint-verdict">
@@ -75,16 +74,7 @@ export function OutcomeList({
               {marked?.rules.includes(outcome.rule_id) ? <span className="llmlint-pill">{marked.label}</span> : null}
               {rule ? <span className="llmlint-quiet llmlint-verdict-source">{sourceName(rule.source)}</span> : null}
             </p>
-            <p className={classNames?.rationale}>
-              {outcome.rationale ??
-                (skip_reason ? SKIPPED[skip_reason] : <span className="llmlint-quiet">Reason not recorded</span>)}
-              {votes && votes.total > 1 ? (
-                <span className="llmlint-quiet">
-                  {" "}
-                  {votes.hold} of {counted(votes.total, "judge")} found that it holds.
-                </span>
-              ) : null}
-            </p>
+            <Reason outcome={outcome} className={classNames?.rationale} />
             {outcome.violations.length > 0 ? (
               <ul className="llmlint-violations" aria-label="Where">
                 {outcome.violations.map((violation, index) => (
@@ -107,6 +97,22 @@ export function OutcomeList({
         );
       })}
     </ul>
+  );
+}
+
+/** Why a rule came out as it did, as far as that was recorded. */
+export function Reason({ outcome, className }: { outcome: RuleOutcome; className?: string | undefined }): ReactNode {
+  const { rationale, votes, skip_reason } = outcome;
+  return (
+    <p className={className}>
+      {rationale ?? (skip_reason ? SKIPPED[skip_reason] : <span className="llmlint-quiet">Reason not recorded</span>)}
+      {votes && votes.total > 1 ? (
+        <span className="llmlint-quiet">
+          {" "}
+          {votes.hold} of {counted(votes.total, "judge")} found that it holds.
+        </span>
+      ) : null}
+    </p>
   );
 }
 
@@ -145,7 +151,8 @@ function Place({
   );
 }
 
-function Conversations({
+/** What leads to the conversations a rule was judged in. */
+export function Conversations({
   run,
   outcome,
   conversations,

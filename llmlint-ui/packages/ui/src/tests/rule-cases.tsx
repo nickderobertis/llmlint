@@ -4,7 +4,7 @@ import { globMatcher } from "../diff/marks.ts";
 import { PatchExcerpt } from "../diff/patch.tsx";
 import { counted } from "../shared/format.ts";
 import { Glyph } from "../shared/glyph.tsx";
-import { Asked, RepositoryName, When } from "../shared/parts.tsx";
+import { ALWAYS, Asked, RepositoryName, When } from "../shared/parts.tsx";
 import { cx, OwnLink, type Styled } from "../shared/ui.tsx";
 import { caseMarks, earlierNaming, expectedText, namedNowhere, saidText } from "./expected.ts";
 import { LintUnavailable } from "./lint-unavailable.tsx";
@@ -39,6 +39,7 @@ export function RuleCases({ rule, files, className, classNames }: RuleCasesProps
           </div>
           <div className="llmlint-card" aria-hidden="true" />
         </div>
+        <div className="llmlint-case-more" />
       </div>
     );
   }
@@ -62,13 +63,15 @@ export function RuleCases({ rule, files, className, classNames }: RuleCasesProps
       <div className="llmlint-case-room" data-grown={grown ? "" : undefined}>
         {led.map(card)}
       </div>
-      {rest.length === 0 ? null : every ? (
-        <div className="llmlint-case-rest">{rest.map(card)}</div>
-      ) : (
-        <button type="button" className="llmlint-link" onClick={() => setEvery(true)}>
-          Show the other {counted(rest.length, "test case")}
-        </button>
-      )}
+      {every ? <div className="llmlint-case-rest">{rest.map(card)}</div> : null}
+      {/* Its line is held before the cases are here, and where there are no others. */}
+      <div className="llmlint-case-more">
+        {rest.length === 0 || every ? null : (
+          <button type="button" className="llmlint-link" onClick={() => setEvery(true)}>
+            Show the other {counted(rest.length, "test case")}
+          </button>
+        )}
+      </div>
     </section>
   );
 }
@@ -154,7 +157,9 @@ export function useCaseMarks(
   rule?: string,
 ) {
   const wanted = namedNowhere(run);
-  const history = useTestCase(wanted ? { name, ...(repository === null ? {} : { repository }) } : undefined);
+  const history = useTestCase(
+    wanted ? { name, since: ALWAYS, ...(repository === null ? {} : { repository }) } : undefined,
+  );
   const runs = history.pages.flatMap((page) => page.runs);
   const earlier = wanted ? earlierNaming(runs) : undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: an earlier run is told apart by when it was

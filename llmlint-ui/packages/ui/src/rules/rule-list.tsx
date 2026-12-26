@@ -81,7 +81,11 @@ export function RuleList({
             onChange={(event) => change({ search: event.target.value })}
           />
           <RepositoryChoice
-            repositories={repositories.data?.repositories.map((each) => each.repository) ?? []}
+            repositories={[
+              ...(repositories.data?.repositories.map((each) => each.repository) ?? []),
+              // A repository whose rules no run has judged is known by them alone.
+              ...rows.flatMap((row) => row.repositories),
+            ]}
             value={filters.repository}
             onChange={(repository) => change({ repository })}
           />

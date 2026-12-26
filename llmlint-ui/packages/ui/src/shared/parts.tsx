@@ -137,10 +137,13 @@ export type Dates = "7" | "30" | "90" | "365" | "all";
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/** Before any run there is. */
+export const ALWAYS = "1970-01-01T00:00:00Z";
+
 /** The first moment `dates` cover. The last 90 days are what a question covers without one. */
 export function sinceOf(dates: Dates, now = Date.now()): string | undefined {
   if (dates === "90") return undefined;
-  if (dates === "all") return "1970-01-01T00:00:00Z";
+  if (dates === "all") return ALWAYS;
   return `${new Date(now - Number(dates) * DAY).toISOString().slice(0, 19)}Z`;
 }
 

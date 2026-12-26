@@ -118,6 +118,9 @@ test("a 4 MB diff and a line of 100,000 characters are readable at once, and say
   const small = page.getByRole("region", { name: "src/small.ts" });
   const plain = await colourOf(small);
   await expect.poll(() => colourAt(lineOf(small, "const first"), "const")).not.toBe(plain);
-  await page.keyboard.press("End");
-  await expect(generated.getByText('"generated entry 61999"')).toBeInViewport();
+  // The page grows as what is near is laid out, so its end may take more than one press.
+  await expect(async () => {
+    await page.keyboard.press("End");
+    await expect(generated.getByText('"generated entry 61999"')).toBeInViewport({ timeout: 1_000 });
+  }).toPass();
 });
