@@ -78,6 +78,11 @@ impl Labels {
         self.0.insert(label.key, label.value);
     }
 
+    /// Each label's key and value, in sorted key order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
     /// Whether this set contains every `filter` label with an equal value.
     pub fn matches(&self, filter: &[Label]) -> bool {
         filter
@@ -178,6 +183,15 @@ pub fn parse_env(text: &str) -> Result<Vec<Label>> {
     }
     text.split(',')
         .map(|e| parse_entry(e.trim(), ENV_VAR))
+        .collect()
+}
+
+/// The labels in an `ONEHARNESS_HISTORY_LABELS` value, which is oneharness's to
+/// check: an entry its grammar would refuse is passed over.
+pub fn from_harness(text: &str) -> Labels {
+    text.split(',')
+        .filter_map(|entry| entry.trim().split_once('='))
+        .filter_map(|(key, value)| validate(key.trim(), value.trim()).ok())
         .collect()
 }
 

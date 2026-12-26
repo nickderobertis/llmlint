@@ -109,7 +109,7 @@ impl<'de> Deserialize<'de> for CacheSchema {
 const ENTRY_PREFIX: &str = "v";
 
 /// A parsed `plugins:` entry.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginRef {
     /// A local config file (path resolved relative to the including file).
     Local(PathBuf),

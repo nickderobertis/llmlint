@@ -29,6 +29,17 @@ pub struct TermContext {
     pub no_color: bool,
 }
 
+/// The columns a line on stdout has: `COLUMNS` where it is set, else the terminal's,
+/// else 100.
+pub fn width() -> usize {
+    let set = std::env::var("COLUMNS").ok().and_then(|w| w.parse().ok());
+    let terminal = || {
+        let (_, columns) = console::Term::stdout().size_checked()?;
+        Some(usize::from(columns))
+    };
+    set.filter(|w| *w > 0).or_else(terminal).unwrap_or(100)
+}
+
 impl TermContext {
     /// `true` when color/animation are acceptable on styling grounds alone
     /// (`NO_COLOR` unset and `TERM` not `dumb`).

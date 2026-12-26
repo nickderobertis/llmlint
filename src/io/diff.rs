@@ -7,14 +7,16 @@
 //! source) drops in as a new `DiffBackend` variant + `DiffProvider` impl without
 //! touching the call sites — `lint` only ever talks to the trait.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use clap::ValueEnum;
 
 use crate::errors::{Error, Result};
+use crate::history::documents::CommitId;
 use crate::io::files;
+use crate::io::repository::commit;
 
 /// Which diff backend to use. Parsed from `--diff <BACKEND>` (bare `--diff`
 /// defaults to [`DiffBackend::Git`]). Lives here, next to the implementations,
@@ -70,9 +72,21 @@ pub fn git_command(program: &str, dir: &Path) -> Command {
     command
 }
 
+/// The commits a diff is between, each `None` where there is none to name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoints {
+    /// The commit the change is taken from.
+    pub base: Option<CommitId>,
+    /// The commit judged, `None` for the working tree.
+    pub head: Option<CommitId>,
+}
+
 /// Source of per-file diffs. Implementations live behind this trait so the rest
 /// of llmlint (planning, prompt render) is independent of any one VCS.
 pub trait DiffProvider {
+    /// The commits the diff of `files` is between.
+    fn endpoints(&self, root: &Path, files: &[PathBuf]) -> Endpoints;
+
     /// Compute the unified diff of each file in `files` (paths relative to
     /// `root`). Returns a map from file path to its diff text; a file with no
     /// changes is **absent** from the map (no entry, not an empty string). An
@@ -209,9 +223,85 @@ impl GitDiff {
         let mb = String::from_utf8_lossy(&output.stdout).trim().to_string();
         (!mb.is_empty()).then_some(mb)
     }
+
+    /// The revision argument `git diff` gets.
+    ///
+    /// An explicit **range** (`A..B`/`A...B`) is the caller's own choice of
+    /// semantics — passed to git untouched. A **plain ref** gets three-dot /
+    /// merge-base semantics (see `merge_base`): the diff is taken from where
+    /// the branch diverged, not the base tip, so base-branch drift after the
+    /// fork isn't reported as this branch's changes. If no merge base exists
+    /// (disjoint histories) or one can't be computed, it falls back to a
+    /// two-dot diff against the ref itself, so an unrelated base stays
+    /// diffable and a bad ref still surfaces its error at the `git diff` step.
+    ///
+    /// The implicit default diffs the worktree against `HEAD`, but an unborn
+    /// HEAD has no commit, so it diffs the staged index against the empty tree
+    /// (`git diff --cached`) instead of fataling.
+    fn base_arg(&self, root: &Path) -> String {
+        match &self.base {
+            Some(rev) if rev.contains("..") => rev.clone(),
+            Some(rev) => self.merge_base(root, rev).unwrap_or_else(|| rev.clone()),
+            None if self.rev_exists(root, "HEAD") => "HEAD".to_string(),
+            None => "--cached".to_string(),
+        }
+    }
+
+    /// The commits the diff of `files` is between. The head is `None` where the
+    /// working tree was judged: always against the default base, and against a
+    /// named one when a judged file differs from `HEAD`.
+    fn endpoints(&self, root: &Path, files: &[PathBuf]) -> Endpoints {
+        let named = |rev: &str| commit(root, if rev.is_empty() { "HEAD" } else { rev });
+        match &self.base {
+            Some(range) if range.contains("...") => {
+                let (from, to) = range.split_once("...").expect("the range has its dots");
+                let head = named(to);
+                let base = head.as_ref().and_then(|head| {
+                    let from = named(from)?;
+                    let shared = self
+                        .git(root, &["merge-base", from.as_str(), head.as_str()])
+                        .ok()?;
+                    CommitId::try_from(shared.trim().to_string()).ok()
+                });
+                Endpoints { base, head }
+            }
+            Some(range) if range.contains("..") => {
+                let (from, to) = range.split_once("..").expect("the range has its dots");
+                Endpoints {
+                    base: named(from),
+                    head: named(to),
+                }
+            }
+            Some(_) => Endpoints {
+                base: named(&self.base_arg(root)),
+                head: (!self.any_uncommitted(root, files))
+                    .then(|| named("HEAD"))
+                    .flatten(),
+            },
+            None => Endpoints {
+                base: named("HEAD"),
+                head: None,
+            },
+        }
+    }
+
+    /// Whether any of `files` differs from `HEAD`; also when git cannot say.
+    fn any_uncommitted(&self, root: &Path, files: &[PathBuf]) -> bool {
+        self.git(root, &["diff", "--name-only", "--relative", "-z", "HEAD"])
+            .map_or(true, |changed| {
+                let changed: BTreeSet<&str> = changed.split('\0').collect();
+                files
+                    .iter()
+                    .any(|file| changed.contains(files::to_slash(file).as_str()))
+            })
+    }
 }
 
 impl DiffProvider for GitDiff {
+    fn endpoints(&self, root: &Path, files: &[PathBuf]) -> Endpoints {
+        GitDiff::endpoints(self, root, files)
+    }
+
     fn diffs(&self, root: &Path, files: &[PathBuf]) -> Result<BTreeMap<PathBuf, String>> {
         self.diffs_with_renames(root, files, &|_, _| Ok(true))
     }
@@ -231,26 +321,7 @@ impl DiffProvider for GitDiff {
                 message: format!("{} is not inside a git work tree", root.display()),
             });
         }
-        // Pick the base.
-        //
-        // An explicit **range** (`A..B`/`A...B`) is the caller's own choice of
-        // semantics — passed to git untouched. A **plain ref** gets three-dot /
-        // merge-base semantics (see `merge_base`): the diff is taken from where
-        // the branch diverged, not the base tip, so base-branch drift after the
-        // fork isn't reported as this branch's changes. If no merge base exists
-        // (disjoint histories) or one can't be computed, it falls back to a
-        // two-dot diff against the ref itself, so an unrelated base stays
-        // diffable and a bad ref still surfaces its error at the `git diff` step.
-        //
-        // The implicit default diffs the worktree against `HEAD`, but an unborn
-        // HEAD has no commit, so it diffs the staged index against the empty tree
-        // (`git diff --cached`) instead of fataling.
-        let base_arg = match &self.base {
-            Some(rev) if rev.contains("..") => rev.clone(),
-            Some(rev) => self.merge_base(root, rev).unwrap_or_else(|| rev.clone()),
-            None if self.rev_exists(root, "HEAD") => "HEAD".to_string(),
-            None => "--cached".to_string(),
-        };
+        let base_arg = self.base_arg(root);
 
         // Detect across the whole range, before applying any target pathspec.
         // Disable copies explicitly even when the user's git config enables them.

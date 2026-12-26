@@ -29,7 +29,11 @@ pub fn run(args: LintConfigArgs) -> Result<i32> {
 
     // Load the bundled config-lint plugin as this run's config — no discovery, no
     // network. It resolves offline from the embedded copy.
-    let loaded = configfs::load_config_lint(&cwd)?;
+    let mut loaded = configfs::load_config_lint(&cwd)?;
+    loaded
+        .config
+        .history
+        .merge_under(configfs::history_settings(&cwd));
     validate(&loaded.config)?;
 
     // Phase 1 — the comment check. Resolve the config-lint target files exactly as

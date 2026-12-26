@@ -16,6 +16,7 @@
 //! Nothing here knows of rule tests: llmlint-test declares its own documents.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -76,10 +77,21 @@ fn written<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 
 /// A string held to one pattern, which is both its check and its JSON Schema.
 /// Patterns keep to what `fancy-regex` and ECMA-262 read alike.
+/// Its values compare as text; the `unordered` form leaves that to the type.
 macro_rules! patterned {
     ($(#[doc = $doc:literal])+ $name:ident, $pattern:expr) => {
+        patterned!(
+            unordered: #[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
+            $(#[doc = $doc])+ $name, $pattern
+        );
+    };
+    (
+        unordered: $(#[derive($($derived:ident),+)])?
+        $(#[doc = $doc:literal])+ $name:ident, $pattern:expr
+    ) => {
         $(#[doc = $doc])+
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+        $(#[derive($($derived),+)])?
+        #[derive(Debug, Clone, Serialize, Deserialize)]
         #[serde(try_from = "String", into = "String")]
         pub struct $name(String);
 
@@ -223,6 +235,7 @@ flag!(
 );
 
 patterned!(
+    unordered:
     /// A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).
     Timestamp,
     concat!(
@@ -233,6 +246,44 @@ patterned!(
         r"T(?:[01][0-9]|2[0-3]):[0-5][0-9]:(?:[0-5][0-9]|60)(?:\.[0-9]+)?Z$"
     )
 );
+
+impl Timestamp {
+    /// The moment as a text that sorts by time, one moment having one: `10Z` is
+    /// `10.0Z` and comes before `10.5Z`, which the timestamps' own texts deny.
+    pub(crate) fn sortable(&self) -> &str {
+        let text = self.0.trim_end_matches('Z');
+        match text.contains('.') {
+            true => text.trim_end_matches('0').trim_end_matches('.'),
+            false => text,
+        }
+    }
+}
+
+impl PartialEq for Timestamp {
+    fn eq(&self, other: &Self) -> bool {
+        self.sortable() == other.sortable()
+    }
+}
+
+impl Eq for Timestamp {}
+
+impl PartialOrd for Timestamp {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Timestamp {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.sortable().cmp(other.sortable())
+    }
+}
+
+impl std::hash::Hash for Timestamp {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.sortable().hash(state);
+    }
+}
 
 patterned!(
     /// A rule's id: the id of the source that declares it, `#`, and its name.
@@ -919,6 +970,28 @@ pub struct HistoryRun {
     pub conversations: Vec<Conversation>,
 }
 
+impl RuleId {
+    /// The id of the source that declares it, empty where that was never recorded.
+    pub fn source(&self) -> &str {
+        self.0.rsplit_once('#').map_or("", |(source, _)| source)
+    }
+
+    /// The rule's name.
+    pub fn name(&self) -> &str {
+        self.0.rsplit_once('#').map_or("", |(_, name)| name)
+    }
+}
+
+impl HistoryRun {
+    /// Set its `counts` from its `outcomes`.
+    pub(crate) fn count_outcomes(&mut self) {
+        self.row.counts = Counts::default();
+        for outcome in &self.outcomes {
+            super::origin::count(&mut self.row.counts, outcome.outcome);
+        }
+    }
+}
+
 /// Why something a run points to cannot be given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -1418,6 +1491,15 @@ mod tests {
         ] {
             assert!(!is_one(moment), "{moment}");
         }
+    }
+
+    #[test]
+    fn timestamps_compare_by_time() {
+        let at = |text: &str| Timestamp::try_from(format!("2026-07-05T14:{text}Z")).unwrap();
+        let ordered = ["22:09.9", "22:10", "22:10.05", "22:10.5", "22:11", "23:00"];
+        assert!(ordered.windows(2).all(|two| at(two[0]) < at(two[1])));
+        assert_eq!(at("22:10"), at("22:10.00"));
+        assert_eq!(at("22:10.5"), at("22:10.50"));
     }
 
     /// A change is named by full commit ids: a branch or a shortened id would name

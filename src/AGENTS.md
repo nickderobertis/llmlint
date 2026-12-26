@@ -146,7 +146,24 @@ environment's chosen oneharness is never shadowed.
   command uses, so the two never disagree. `check-version-bump` with a versioned
   config and no repository is exit 2, never a silent pass.
 - **History** writes are best-effort: a failure is a stderr warning, never a
-  different exit code, and stdout stays the report channel. Run labels' grammar
+  different exit code, and stdout stays the report channel. It is recorded before
+  the report is printed, which names it (`history_id`).
+- **Every question reads history through one seam**, `history::origin::Origin`,
+  which knows nothing of files: `history::answer` builds each document over it, and
+  `io::history::local` is its one implementation. Another place history can come
+  from is another `Origin`. A question is a method of `history::History`, and the
+  command line only parses flags for it and prints, so the two cannot answer
+  differently; a filter or question added to one is added to both.
+- **The store's layout is private to `io::history::store`**, whose head describes
+  it. An older llmlint shares the directory and deletes the `*.json` directly in
+  it, so nothing of ours goes there. A run exists once its record does; the index
+  is a cache that any read may rebuild. A change an older llmlint would misread
+  raises `FORM`, which makes that llmlint refuse and name the version to use.
+- **A rule is its declaring file and its name** (`history::identity`): the hosted
+  repository's file, whether read from a checkout or from an address naming that
+  repository. Changing how an id is made splits every rule's history in two.
+- **Links and transcripts are other programs' answers**: `onevcs link` once per
+  answer, oneharness's own store once per transcript. Neither can fail an answer. Run labels' grammar
   lives only in `domain::labels` and their contract is the README's "Labelling
   runs", which onejudge parses. The record is pinned by
   `tests/fixtures/history_record/`; change its shape, bump

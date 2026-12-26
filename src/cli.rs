@@ -3,10 +3,16 @@
 
 use std::path::PathBuf;
 
+use clap::builder::TypedValueParser;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use crate::history::documents::DocumentName;
+use crate::domain::labels::{self, Label};
+use crate::history::documents::{
+    DocumentName, Outcome, PageCursor, PruneMode, RepositoryId, RunId, SessionId, SourceId,
+};
+use crate::history::query::{EvaluationSort, Moment, RuleSelector, RuleSort, RunSelector, RunSort};
 use crate::io::diff::DiffBackend;
+use crate::io::history::RecordingRequest;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -90,6 +96,11 @@ pub enum Command {
     /// terminal report omits. Drill in with `--status`/`--rule` filters, narrow to
     /// labelled runs with `--label KEY=VALUE`, print the record's path with
     /// `--path`, or emit `--format json`.
+    ///
+    /// The subcommands ask about all runs at once: what each repository, rule and
+    /// run came to, the diff and the conversation behind a verdict, and how much
+    /// space it all takes. Each prints its document of `llmlint schema` with
+    /// `--format json`, and covers the last 90 days unless given dates.
     History(HistoryArgs),
     /// Report the on-disk plugin cache: per cached plugin, its URL, its version
     /// pin, the version it resolved to, when the origin last confirmed it, and
@@ -128,7 +139,7 @@ pub enum Command {
     /// confirmation times contribute nothing, so the same judge in two worktrees
     /// prints the same digest. Recording-only settings, which cannot change a
     /// verdict, are left out too: llmlint's `history.enabled`,
-    /// `history.max_runs` and `history.dir` (and `LLMLINT_HISTORY_*`,
+    /// `history.max_runs`, `history.diffs` and `history.dir` (and `LLMLINT_HISTORY_*`,
     /// `LLMLINT_NO_HISTORY`), and oneharness's `history`, `history_dir`,
     /// `history_pointer_file` and `history_labels`.
     ///
@@ -279,11 +290,8 @@ pub struct LintArgs {
     #[arg(long = "diff-base", value_name = "REF", requires = "diff")]
     pub diff_base: Option<String>,
 
-    /// Do not log this run's results to disk (overrides the config's
-    /// `history.enabled`). Results logging is on by default: each run is saved so
-    /// its full results can be retrieved later with `llmlint history <id>`.
-    #[arg(long = "no-history", action = clap::ArgAction::SetTrue)]
-    pub no_history: bool,
+    #[command(flatten)]
+    pub recording: RecordingArgs,
 
     /// Attach a caller-supplied label to this run's history record; repeatable.
     /// Split on the first `=`: KEY is 1-64 ASCII letters, digits, `.`, `_`, or
@@ -324,19 +332,81 @@ pub struct LintArgs {
     pub unknown_rule_ignores: Option<crate::domain::ignore::UnknownRules>,
 }
 
+/// How a run is kept in history: the options `lint` and `lint-config` share, each
+/// above its `LLMLINT_HISTORY_*` variable and its `history` setting.
+// llmlint: ignore-block[invalid_states_unrepresentable] clap gives each of two opposite flags a field of its own, as `--rationales` has; `overrides_with` keeps clap from setting both, and `chosen` makes the one choice before anything else reads them
+#[derive(Args, Debug, Default, Clone)]
+pub struct RecordingArgs {
+    /// Record this run, whatever `history.enabled` says. Recording is on by
+    /// default: a run's full results can be read later with `llmlint history <id>`.
+    #[arg(long = "history", overrides_with = "no_history", action = clap::ArgAction::SetTrue)]
+    pub history: bool,
+
+    /// Do not record this run. The inverse of `--history`.
+    #[arg(long = "no-history", overrides_with = "history", action = clap::ArgAction::SetTrue)]
+    pub no_history: bool,
+
+    /// Record into this directory (overrides `history.dir`). A directory is a
+    /// whole history of its own: `llmlint history <question> --dir <DIR>` asks it.
+    #[arg(long = "history-dir", value_name = "DIR")]
+    pub history_dir: Option<PathBuf>,
+
+    /// Keep only the newest N runs of this repository, or `none` for every run
+    /// (overrides `history.max_runs`; default `none`).
+    #[arg(long = "history-max-runs", value_name = "N|none", value_parser = str::parse::<crate::domain::config::MaxRuns>)]
+    pub history_max_runs: Option<crate::domain::config::MaxRuns>,
+
+    /// Keep the text of the diff judged (the default), whatever `history.diffs`
+    /// says.
+    #[arg(long = "history-diffs", overrides_with = "no_history_diffs", action = clap::ArgAction::SetTrue)]
+    pub history_diffs: bool,
+
+    /// Keep which files changed and not the diff's text. The inverse of
+    /// `--history-diffs`.
+    #[arg(long = "no-history-diffs", overrides_with = "history_diffs", action = clap::ArgAction::SetTrue)]
+    pub no_history_diffs: bool,
+}
+// llmlint: ignore-end[invalid_states_unrepresentable]
+
+/// The choice two opposite flags make, or `None` when neither was given. Each
+/// overrides the other, so at most one is set: the last on the command line.
+fn chosen(on: bool, off: bool) -> Option<bool> {
+    match (on, off) {
+        (_, true) => Some(false),
+        (true, false) => Some(true),
+        (false, false) => None,
+    }
+}
+
+impl RecordingArgs {
+    /// Whether this run was told to record itself.
+    pub fn request(&self) -> RecordingRequest {
+        match chosen(self.history, self.no_history) {
+            Some(true) => RecordingRequest::ByFlag,
+            _ => RecordingRequest::None,
+        }
+    }
+
+    /// Lay these options over `settings`, which hold every lower layer.
+    pub fn apply(&self, settings: &mut crate::domain::config::HistoryCfg) {
+        settings.enabled = chosen(self.history, self.no_history).or(settings.enabled);
+        settings.max_runs = self.history_max_runs.or(settings.max_runs);
+        settings.diffs = chosen(self.history_diffs, self.no_history_diffs)
+            .map(Into::into)
+            .or(settings.diffs);
+        if let Some(dir) = &self.history_dir {
+            settings.dir = Some(dir.display().to_string());
+        }
+    }
+}
+
 impl LintArgs {
     /// The rationale choice from the CLI, or `None` when neither
     /// `--rationales`/`--no-rationales` was given (so the config decides). The
     /// two flags `overrides_with` each other, so the last one on the command
     /// line wins and at most one bool is set.
     pub fn rationales(&self) -> Option<bool> {
-        if self.no_rationales {
-            Some(false)
-        } else if self.rationales {
-            Some(true)
-        } else {
-            None
-        }
+        chosen(self.rationales, self.no_rationales)
     }
 }
 
@@ -687,10 +757,8 @@ pub struct LintConfigArgs {
     #[arg(long = "diff-base", value_name = "REF", requires = "diff")]
     pub diff_base: Option<String>,
 
-    /// Do not log this run's results to disk (overrides the config's
-    /// `history.enabled`).
-    #[arg(long = "no-history", action = clap::ArgAction::SetTrue)]
-    pub no_history: bool,
+    #[command(flatten)]
+    pub recording: RecordingArgs,
 }
 
 impl LintConfigArgs {
@@ -716,7 +784,7 @@ impl LintConfigArgs {
             cwd: self.cwd,
             diff: self.diff,
             diff_base: self.diff_base,
-            no_history: self.no_history,
+            recording: self.recording,
             ..Default::default()
         }
     }
@@ -851,7 +919,7 @@ pub struct WhereArgs {
 }
 
 #[derive(Args, Debug, Default)]
-#[command(group(clap::ArgGroup::new("target").required(true).args(["files", "diff"])))]
+#[command(group(clap::ArgGroup::new("target").required(true).args(["files", "diff", "all"])))]
 pub struct RulesArgs {
     /// Paths to list the rules for (relative to the working directory, or
     /// absolute); they need not exist. Matched as path strings exactly as `lint`
@@ -864,6 +932,22 @@ pub struct RulesArgs {
     /// else `HEAD`). Deleted paths contribute no rule.
     #[arg(long = "diff", value_name = "BASE", num_args = 0..=1)]
     pub diff: Option<Option<String>>,
+
+    /// List every rule the configs in force declare, with its text, source and
+    /// line, whatever files it covers: the `rule-set` document. Needs no recorded
+    /// run.
+    #[arg(
+        long = "all",
+        conflicts_with = "exclude",
+        action = clap::ArgAction::SetTrue,
+        value_parser = clap::builder::BoolValueParser::new().map(RulesAsked::from),
+    )]
+    pub all: RulesAsked,
+
+    /// Accepted with `--all`, as every history question takes it. The rules come
+    /// from the configs, so the history in DIR is not opened.
+    #[arg(long = "dir", value_name = "DIR", requires = "all")]
+    pub dir: Option<PathBuf>,
 
     /// Glob(s) to exclude, added to the config's `files.exclude`; repeatable.
     #[arg(long = "exclude", value_name = "GLOB")]
@@ -882,13 +966,35 @@ pub struct RulesArgs {
     pub cwd: Option<PathBuf>,
 }
 
+/// Which rules `llmlint rules` lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RulesAsked {
+    /// Those that would judge the paths given.
+    #[default]
+    Judging,
+    /// Every rule declared.
+    All,
+}
+
+impl From<bool> for RulesAsked {
+    fn from(all: bool) -> Self {
+        match all {
+            true => RulesAsked::All,
+            false => RulesAsked::Judging,
+        }
+    }
+}
+
 /// How `llmlint rules` prints its document.
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RulesFormat {
-    /// The `RulesDocument` JSON (`schema_version` 1).
+    /// The document as JSON: a `RulesDocument` (`schema_version` 1), or with
+    /// `--all` a `rule-set`.
     Json,
-    /// A Markdown section: one subsection per agent with its framing, then each
-    /// of its rules as a heading with its description.
+    /// Text for a person: a Markdown section with one subsection per agent with its
+    /// framing, then each of its rules as a heading with its description, or with
+    /// `--all` each rule set with its rules.
+    #[value(alias = "human")]
     Markdown,
 }
 
@@ -921,7 +1027,11 @@ pub struct DoctorArgs {
 }
 
 #[derive(Args, Debug, Default)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct HistoryArgs {
+    #[command(subcommand)]
+    pub question: Option<HistoryQuestion>,
+
     /// The run id to show (or `latest` for the most recent run). Omit to list
     /// recent runs instead.
     #[arg(value_name = "ID")]
@@ -967,6 +1077,236 @@ pub struct HistoryArgs {
     /// Default: cwd.
     #[arg(long = "cwd", value_name = "DIR")]
     pub cwd: Option<PathBuf>,
+}
+
+/// A question about the runs recorded.
+#[derive(Subcommand, Debug)]
+pub enum HistoryQuestion {
+    /// Every repository recorded, with its runs, its rules and how many of them
+    /// failed when last evaluated.
+    Overview(OverviewArgs),
+    /// The runs, newest first.
+    Runs(RunsArgs),
+    /// One run whole: what it judged, every rule in force and how each came out.
+    Run(RunArgs),
+    /// The change one run judged, with its text.
+    Diff(RunArgs),
+    /// The whole transcript behind a verdict, from oneharness's own history.
+    Conversation(ConversationArgs),
+    /// Every rule recorded, with how each has fared.
+    Rules(RuleListArgs),
+    /// One rule's history: when it was judged, on what change, and how it came out.
+    Rule(RuleArgs),
+    /// How much disk the history takes, and whose runs take it.
+    Usage(AskArgs),
+    /// Remove runs, and the texts and diffs no other run needs. Says what it would
+    /// remove, and removes nothing, until given `--yes`.
+    Prune(PruneArgs),
+}
+
+/// What every history question takes.
+#[derive(Args, Debug, Default, Clone)]
+pub struct AskArgs {
+    /// Output format. `human` (default) is for a person; `json` prints the
+    /// question's document (`llmlint schema` lists them).
+    #[arg(long = "format", value_enum, default_value_t = OutputFormat::Human)]
+    pub format: OutputFormat,
+
+    /// Ask the history in this directory, overriding `LLMLINT_HISTORY_DIR`, the
+    /// config `history.dir` and the platform default.
+    #[arg(long = "dir", value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+
+    /// Directory to resolve config discovery from (to read `history.dir`).
+    /// Default: cwd.
+    #[arg(long = "cwd", value_name = "DIR")]
+    pub cwd: Option<PathBuf>,
+}
+
+/// Read a flag's value as `T` holds it.
+fn held<T: TryFrom<String, Error = String>>(text: &str) -> std::result::Result<T, String> {
+    T::try_from(text.to_string())
+}
+
+fn label(text: &str) -> std::result::Result<Label, String> {
+    labels::parse_entry(text, labels::FLAG).map_err(|e| e.to_string())
+}
+
+fn outcome(text: &str) -> std::result::Result<Outcome, String> {
+    serde_json::from_value(serde_json::Value::from(text.replace('-', "_")))
+        .map_err(|_| "expected pass, fail, not_relevant, skipped, ignored or errored".to_string())
+}
+
+/// Which runs count.
+#[derive(Args, Debug, Default, Clone)]
+pub struct RunFilterArgs {
+    /// Only this repository (`host/owner/name`); repeatable, any of them.
+    #[arg(long = "repository", value_name = "REPOSITORY", value_parser = held::<RepositoryId>)]
+    pub repository: Vec<RepositoryId>,
+
+    /// Only runs labelled KEY=VALUE, by `lint --label` or in the harness's own
+    /// history (`ONEHARNESS_HISTORY_LABELS`); repeatable, all of them.
+    #[arg(long = "label", value_name = "KEY=VALUE", value_parser = label)]
+    pub label: Vec<Label>,
+
+    /// Only runs this oneharness session judged in, by its name or by the id of one
+    /// of its records.
+    #[arg(long = "session", value_name = "SESSION", value_parser = held::<SessionId>)]
+    pub session: Option<SessionId>,
+
+    /// Only what holds this text, in any letter case.
+    #[arg(long = "search", value_name = "TEXT")]
+    pub search: Option<String>,
+
+    /// From this day or UTC moment on (`2026-07-05`, `2026-07-05T14:22:10Z`).
+    /// Without it and `--until`, the last 90 days.
+    #[arg(long = "since", value_name = "DATE", value_parser = str::parse::<Moment>)]
+    pub since: Option<Moment>,
+
+    /// Up to and including this day or UTC moment.
+    #[arg(long = "until", value_name = "DATE", value_parser = str::parse::<Moment>)]
+    pub until: Option<Moment>,
+}
+
+/// Which evaluations count.
+#[derive(Args, Debug, Default, Clone)]
+pub struct EvaluationFilterArgs {
+    /// Only rules this file declares, by its id as `history rules` gives it;
+    /// repeatable, any of them.
+    #[arg(long = "source", value_name = "SOURCE", value_parser = held::<SourceId>)]
+    pub source: Vec<SourceId>,
+
+    /// Only this rule, by id or name; repeatable, any of them.
+    #[arg(long = "rule", value_name = "RULE", value_parser = str::parse::<RuleSelector>)]
+    pub rule: Vec<RuleSelector>,
+
+    /// Only rules that came out this way: `pass`, `fail`, `not_relevant`,
+    /// `skipped`, `ignored` or `errored`; repeatable, any of them.
+    #[arg(long = "outcome", value_name = "OUTCOME", value_parser = outcome)]
+    pub outcome: Vec<Outcome>,
+}
+
+/// Which page of a list to give.
+#[derive(Args, Debug, Default, Clone)]
+pub struct PageArgs {
+    /// Start after the page that gave this as its `next_cursor`.
+    #[arg(long = "cursor", value_name = "CURSOR", value_parser = held::<PageCursor>)]
+    pub cursor: Option<PageCursor>,
+
+    /// Give at most this many (default 100).
+    #[arg(long = "limit", value_name = "N")]
+    pub limit: Option<std::num::NonZeroUsize>,
+}
+
+#[derive(Args, Debug)]
+pub struct OverviewArgs {
+    #[command(flatten)]
+    pub runs: RunFilterArgs,
+    #[command(flatten)]
+    pub evaluations: EvaluationFilterArgs,
+    #[command(flatten)]
+    pub ask: AskArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct RunsArgs {
+    #[command(flatten)]
+    pub runs: RunFilterArgs,
+    #[command(flatten)]
+    pub evaluations: EvaluationFilterArgs,
+    /// The order of the list.
+    #[arg(long = "sort", value_enum, default_value_t)]
+    pub sort: RunSort,
+    #[command(flatten)]
+    pub page: PageArgs,
+    #[command(flatten)]
+    pub ask: AskArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct RunArgs {
+    /// The run's id, or `latest`.
+    #[arg(value_name = "ID", value_parser = str::parse::<RunSelector>)]
+    pub id: RunSelector,
+    #[command(flatten)]
+    pub ask: AskArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct ConversationArgs {
+    /// The run's id, or `latest`.
+    #[arg(value_name = "ID", value_parser = str::parse::<RunSelector>)]
+    pub id: RunSelector,
+    /// Which of the run's `conversations`, from 0.
+    #[arg(value_name = "INDEX")]
+    pub index: u32,
+    #[command(flatten)]
+    pub ask: AskArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct RuleListArgs {
+    #[command(flatten)]
+    pub runs: RunFilterArgs,
+    #[command(flatten)]
+    pub evaluations: EvaluationFilterArgs,
+    /// The order of the list.
+    #[arg(long = "sort", value_enum, default_value_t)]
+    pub sort: RuleSort,
+    #[command(flatten)]
+    pub page: PageArgs,
+    #[command(flatten)]
+    pub ask: AskArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct RuleArgs {
+    /// The rule's id, or its name where only one rule has it.
+    #[arg(value_name = "RULE", value_parser = str::parse::<RuleSelector>)]
+    pub rule: RuleSelector,
+    #[command(flatten)]
+    pub runs: RunFilterArgs,
+    /// Only evaluations that came out this way; repeatable, any of them.
+    #[arg(long = "outcome", value_name = "OUTCOME", value_parser = outcome)]
+    pub outcome: Vec<Outcome>,
+    /// The order of the evaluations.
+    #[arg(long = "sort", value_enum, default_value_t)]
+    pub sort: EvaluationSort,
+    #[command(flatten)]
+    pub page: PageArgs,
+    #[command(flatten)]
+    pub ask: AskArgs,
+}
+
+#[derive(Args, Debug)]
+#[command(group(clap::ArgGroup::new("which").required(true).args(["before", "keep", "run"])))]
+pub struct PruneArgs {
+    /// Runs before this day or UTC moment.
+    #[arg(long = "before", value_name = "DATE", value_parser = str::parse::<Moment>)]
+    pub before: Option<Moment>,
+
+    /// All but the newest N runs of each repository.
+    #[arg(long = "keep", value_name = "N")]
+    pub keep: Option<usize>,
+
+    /// These runs, by id. One that is not there counts as removed.
+    #[arg(long = "run", value_name = "ID", num_args = 1.., value_parser = held::<RunId>)]
+    pub run: Vec<RunId>,
+
+    /// Only this repository's runs (`host/owner/name`).
+    #[arg(long = "repository", value_name = "REPOSITORY", value_parser = held::<RepositoryId>)]
+    pub repository: Option<RepositoryId>,
+
+    /// Remove them. Without it nothing is removed.
+    #[arg(
+        long = "yes",
+        action = clap::ArgAction::SetTrue,
+        value_parser = clap::builder::BoolValueParser::new().map(PruneMode::from),
+    )]
+    pub yes: PruneMode,
+
+    #[command(flatten)]
+    pub ask: AskArgs,
 }
 
 #[derive(Args, Debug)]

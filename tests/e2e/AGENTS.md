@@ -698,7 +698,7 @@ resolves the oneharness the test put on PATH.
   array of run summaries when listing); an unknown id — and `latest` on an empty
   store — are clear exit-2 errors, while a bare listing of an empty store reports
   it (exit 0). `history.enabled: false`, `--no-history`, and `LLMLINT_NO_HISTORY=1`
-  all suppress logging (no record, no hint); `history.max_runs: N` prunes to the
+  all suppress logging (no record, no hint); `history.max_runs: N` prunes a repository to the
   newest N records (0 is a config error); an explicit `--dir`/`LLMLINT_HISTORY_DIR`
   redirects where records go and are read from. The e2e harness points
   `LLMLINT_HISTORY_DIR` at a per-project temp dir so runs never touch the real user
@@ -846,6 +846,39 @@ resolves the oneharness the test put on PATH.
   broken one beside it changes nothing); with no name it prints the bundle, whose
   types say what each document's own schema says; an unknown name is exit 2 with
   nothing on stdout, listing the names.
+- **What a run records** (`recorded_runs.rs`). `history run` lists every rule in
+  force with its file and line, those skipped or not selected included, and an
+  override names both files; a rule no judge answered for is `errored`. `rules
+  --all` answers with no history, and a rule and a repository last judged long ago
+  stay listed. A run is found by `ONEHARNESS_HISTORY_LABELS` and by its session. Ids
+  of one second differ in their random end, and everything names `local`. A
+  directory given by `--history-dir` is a history of its own for every question. A
+  store in a newer form is refused by every command, naming the version that reads
+  it, and not a byte of it changes; the lint itself still reports.
+- **One rule's history** (`rule_history.rs`). Two repositories fetching one rule set
+  over HTTP share a rule, and a third's own rule of the same name stays apart; each
+  evaluation carries its change, committed or not, and the patch reads back whole.
+  The same file from its own checkout is the same rule. Wordings that alternate
+  name the one judged by, in the document and in each row of the text. The strip
+  says how many of how many it shows, and "N of M failed" counts passed and failed.
+- **Keeping and removing** (`retention.rs`). 112 runs ending eight at a time are all
+  kept; a torn or foreign file is passed over; a deleted index changes no answer.
+  An older llmlint's record shows as outcomes only, and outlives its own file.
+  Usage is the bytes on disk; a prune without `--yes` changes nothing and says
+  exactly what `--yes` then removes, by id, date and count, keeping what another run
+  shares; a run already gone is no error. A limit is one repository's. Each history
+  setting is given by flag, environment and config, each layer lifting the one
+  below, and `where` names the layer; `lint-config` records by them too. Under
+  `umask 000`, and in an older llmlint's open directory, nothing is open to others.
+- **Links that cannot be had** (`history_links.rs`): no onevcs, one without `link`,
+  one that fails, answers nonsense or too little, or never answers. The whole answer
+  comes with one stated reason, and an origin's credential is nowhere.
+- **One answer to a question** (`query_parity.rs`). Every question, order and filter
+  gives one document on the command line and from `llmlint::history::History`, valid
+  under its schema. Over 155 known evaluations a cursor gives each exactly once,
+  whatever the page size, by default within 90 days and by dates beyond them.
+
+History beside released tools is `released/AGENTS.md`.
 
 ## Unit vs e2e
 

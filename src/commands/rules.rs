@@ -11,24 +11,30 @@
 //! and a whole-file `ignore-file` honored for a path that exists. `--diff` takes
 //! the targets `lint --diff` keeps — the glob walk narrowed by the same
 //! `lint::target_diffs` and `lint::is_changed` — so a deleted path adds no
-//! rule. No harness is resolved or spawned and no model is called.
+//! rule. `--all` instead lists every rule those configs declare, whatever it
+//! covers, as the `rule-set` document. No harness is resolved or spawned and no model is called.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-use crate::cli::{RulesArgs, RulesFormat};
-use crate::commands::{ignores, lint};
+use crate::cli::{RulesArgs, RulesAsked, RulesFormat};
+use crate::commands::{history_text, ignores, lint};
 use crate::domain::config::{validate, Config, RelevanceMode, Rule};
 use crate::domain::ignore;
 use crate::domain::rule_listing::{AgentName, RuleEntry, RuleName, RulesDocument};
 use crate::errors::{Error, Result};
+use crate::history::declared_rules;
 use crate::io::configfs;
 use crate::io::diff::DiffBackend;
+use crate::io::onevcs::Onevcs;
 use crate::io::plugins::PluginResolution;
 use crate::io::{env, files};
 
 pub fn run(args: RulesArgs) -> Result<i32> {
+    if args.all == RulesAsked::All {
+        return all(&args);
+    }
     let cwd = lint::resolve_cwd(&args.cwd)?;
     let named = files::from_cli(&cwd, &args.files);
     // Named paths relevance-gate the subtree cascade exactly as `lint FILES` does;
@@ -115,12 +121,7 @@ pub fn run(args: RulesArgs) -> Result<i32> {
         },
     );
 
-    let format = args.format.unwrap_or(if std::io::stdout().is_terminal() {
-        RulesFormat::Markdown
-    } else {
-        RulesFormat::Json
-    });
-    match format {
+    match format_of(&args) {
         RulesFormat::Json => println!(
             "{}",
             serde_json::to_string_pretty(&doc).map_err(|e| Error::Io(e.to_string()))?
@@ -128,6 +129,29 @@ pub fn run(args: RulesArgs) -> Result<i32> {
         RulesFormat::Markdown => print!("{}", doc.to_markdown()),
     }
     Ok(0)
+}
+
+/// `--all`: every rule the configs in force declare, as the `rule-set` document.
+fn all(args: &RulesArgs) -> Result<i32> {
+    let cwd = lint::resolve_cwd(&args.cwd)?;
+    let answer = declared_rules(&cwd, &args.config, &Onevcs::default())?;
+    match format_of(args) {
+        RulesFormat::Json => println!(
+            "{}",
+            serde_json::to_string_pretty(&answer.document).map_err(|e| Error::Io(e.to_string()))?
+        ),
+        RulesFormat::Markdown => print!("{}", history_text::rule_set(&answer)),
+    }
+    Ok(0)
+}
+
+/// The format asked for, else the one that suits where the output goes.
+fn format_of(args: &RulesArgs) -> RulesFormat {
+    args.format.unwrap_or(if std::io::stdout().is_terminal() {
+        RulesFormat::Markdown
+    } else {
+        RulesFormat::Json
+    })
 }
 
 /// Drop each existing path a rule's whole-file `ignore-file` directive exempts,

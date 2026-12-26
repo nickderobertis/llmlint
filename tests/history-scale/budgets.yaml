@@ -1,0 +1,25 @@
+# What history costs. `history-scale:test` measures both figures and leaves them
+# in telemetry/history.json. Basis, disk: arithmetic on records and diffs
+# measured on 2026-12-25 came to about 79 KB a run, and 100 leaves room for the
+# index and the added facts. Basis, questions: design, one second being the first
+# view bound this family of tools holds.
+schema_version: 1
+budgets:
+  - id: llmlint-history-kb-per-run
+    description: >-
+      Kilobytes the history directory grows by per recorded run over 200 real runs, each judging 60 rules and its own
+      114 KB diff of real source text. Protects how much disk keeping every run takes.
+    measure: reported
+    command: [node, budgets/history.mjs, --telemetry, telemetry/history.json, --metric, kb-per-run]
+    unit: kb
+    direction: max
+    threshold: 100
+  - id: llmlint-history-query-seconds
+    description: >-
+      Seconds from starting the command to its exit, for the slowest of the runs, one run, rules, one rule and overview
+      questions over 10,000 recorded runs. Protects how long a person or an agent at the command line waits.
+    measure: reported
+    command: [node, budgets/history.mjs, --telemetry, telemetry/history.json, --metric, query-seconds]
+    unit: seconds
+    direction: max
+    threshold: 1

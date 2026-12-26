@@ -222,13 +222,22 @@
           ]
         },
         "max_runs": {
-          "description": "How many of the most recent runs to keep (default 100). After each run the\noldest records beyond this count are pruned. Must be >= 1.",
+          "description": "How many of its most recent runs each repository keeps: a whole number of\nat least 1, or `none` (the default) for every run. After each run the oldest\nruns of that run's own repository beyond this count are removed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MaxRuns"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diffs": {
+          "description": "Whether to keep the text of each diff judged (default `true`). Set `false`\nto keep only which files changed and by how many lines.",
           "type": [
-            "integer",
+            "boolean",
             "null"
-          ],
-          "format": "uint",
-          "minimum": 1
+          ]
         },
         "dir": {
           "description": "Directory the JSON records are written to. Defaults to the platform\nper-user data directory for llmlint (e.g. `~/.local/share/llmlint/history`\non Linux, `%LOCALAPPDATA%\\llmlint\\data\\history` on Windows). The\n`LLMLINT_HISTORY_DIR` environment variable overrides this.",
@@ -239,6 +248,19 @@
         }
       },
       "additionalProperties": false
+    },
+    "MaxRuns": {
+      "description": "How many runs of one repository history keeps, or `none` for every run.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "string",
+          "const": "none"
+        }
+      ]
     },
     "Agent": {
       "description": "A group of rules sharing reviewer context and harness/model/batch config.",

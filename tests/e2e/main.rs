@@ -22,11 +22,17 @@ use tempfile::TempDir;
 
 mod fingerprint;
 mod fingerprint_judgment;
+mod history_links;
+mod history_support;
 mod judge_reply;
 mod placeholder_rationale;
 mod prompt_size;
+mod query_parity;
 mod reading_other_rules;
+mod recorded_runs;
+mod retention;
 mod rule_file_filters;
+mod rule_history;
 mod rules;
 mod schema;
 mod shared_rule_sets;
@@ -11130,9 +11136,15 @@ fn history_project() -> (Project, PathBuf) {
     (p, verdicts)
 }
 
+/// Where a run's record is, as `llmlint history ID --path` says.
+fn record_path(p: &Project, id: &str) -> PathBuf {
+    let out = p.bare().args(["history", id, "--path"]).output().unwrap();
+    PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
+}
+
 /// Count the JSON records written under a project's isolated history dir.
 fn history_record_count(p: &Project) -> usize {
-    match fs::read_dir(p.history_dir()) {
+    match fs::read_dir(p.history_dir().join("store/runs")) {
         Ok(rd) => rd
             .flatten()
             .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("json"))
@@ -11688,26 +11700,9 @@ fn pointer_id(line: &str) -> String {
     rest[..rest.find('`').expect("closing backtick")].to_string()
 }
 
-/// Run ids sort chronologically only to the second (the sub-second suffix is not
-/// monotonic), so journeys asserting newest-first order start each run in a
-/// fresh second.
-fn wait_for_next_second() {
-    let secs = || {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-    };
-    let start = secs();
-    while secs() == start {
-        thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
-/// Run a labelled (or, with no labels, unlabelled) passing lint in a fresh
-/// second and return its pointer line.
+/// Run a labelled (or, with no labels, unlabelled) passing lint and return its
+/// pointer line.
 fn labelled_run(p: &Project, verdicts: &Path, labels: &[&str]) -> String {
-    wait_for_next_second();
     let mut c = p.lint();
     for l in labels {
         c.arg("--label").arg(l);
@@ -11792,15 +11787,13 @@ fn labelled_runs_are_recorded_pointed_at_and_filtered_in_history() {
     let rec = history_json(&p, &[&id2]);
     let keys: Vec<&String> = rec["labels"].as_object().unwrap().keys().collect();
     assert_eq!(keys, vec!["session", "turn"]);
-    let stored = fs::read_to_string(p.history_dir().join(format!("{id2}.json"))).unwrap();
+    let stored = fs::read_to_string(record_path(&p, &id2)).unwrap();
     assert_eq!(rec, serde_json::from_str::<Value>(&stored).unwrap());
     let rec = history_json(&p, &[&id3]);
     assert!(rec.get("labels").is_none(), "{rec}");
-    assert!(
-        !fs::read_to_string(p.history_dir().join(format!("{id3}.json")))
-            .unwrap()
-            .contains("\"labels\"")
-    );
+    assert!(!fs::read_to_string(record_path(&p, &id3))
+        .unwrap()
+        .contains("\"labels\""));
 
     // The human listing and single-run view show the labels.
     p.bare()
@@ -12039,7 +12032,7 @@ fn ungrammatical_labels_in_a_stored_record_are_not_trusted() {
     // the grammar again, so a bad pair never matches a filter or reaches a view.
     let (p, verdicts) = label_project();
     let id = pointer_id(&labelled_run(&p, &verdicts, &["session=abc"]));
-    let path = p.history_dir().join(format!("{id}.json"));
+    let path = record_path(&p, &id);
     let mut record: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     record["labels"] = serde_json::json!({
         "session": "abc", "-bad": "x", "turn": 3, "ctl": "a\u{7}b"
@@ -12110,7 +12103,10 @@ fn label_docs_restate_the_grammar_and_pointer_they_document() {
         .output()
         .unwrap();
     let line = pointer_line(&String::from_utf8_lossy(&out.stderr));
-    let example = line.replace(&pointer_id(&line), "20260704T153000Z-1a2b3");
+    let example = line.replace(
+        &pointer_id(&line),
+        "20260704T153000Z-0001a2b3-5f0c2d9e71b84a6603cd19fe",
+    );
     assert!(
         readme.contains(&example),
         "README example pointer drifted from: {example}"

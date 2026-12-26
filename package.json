@@ -8,7 +8,8 @@
     "tools/typescript",
     "llmlint-ui/packages/ui",
     "llmlint-ui/packages/ui-fixtures",
-    "llmlint-ui/packages/ui-e2e"
+    "llmlint-ui/packages/ui-e2e",
+    "tests/history-scale"
   ],
   "devDependencies": {
     "@biomejs/biome": "2.5.10",

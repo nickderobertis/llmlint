@@ -1,0 +1,21 @@
+# History beside released tools: an older llmlint sharing the directory, the
+# released oneharness's own store of conversations, and the released onevcs's
+# links. `just bootstrap` installs them under .dev/. Its own project
+# (`project.json`), apart from the offline journeys in tests/e2e, because it
+# drives real installed host tools. Test-only; never published.
+[package]
+name = "llmlint-e2e-released"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[test]]
+name = "released"
+path = "released.rs"
+
+[dev-dependencies]
+assert_cmd.workspace = true
+llmlint.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

@@ -55,6 +55,10 @@ the domain entries and `answer_settings`; raise it when the mock follows a newer
 (read from `llmlint-test/oneharness-version`), which `just bootstrap` installs for
 llmlint-test's judge-report reconciliation (`llmlint-test/AGENTS.md`).
 
+`install-released.sh` installs the two other released tools the gate drives, at
+the justfile's `onevcs-cli-version` and `older-llmlint-cli-version` pins, for
+`llmlint-e2e-released`.
+
 ## Running
 
 `just test-oneharness` runs this project's `network` target (`network.sh`).
