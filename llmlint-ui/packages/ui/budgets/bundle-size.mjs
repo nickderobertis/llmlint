@@ -10,6 +10,7 @@
 // Usage: node budgets/bundle-size.mjs   (from llmlint-ui/packages/ui, after its build)
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -35,7 +36,8 @@ function exported() {
 
 /** The gzipped bytes of one production bundle that uses everything in `files`. */
 function bundled(files, external = [...LEFT_OUT, `${GRAMMARS}*`], holds = []) {
-  const work = mkdtempSync(join(root, "dist", ".size-"));
+  // Not in `dist`, which the journeys may be packing at the same time.
+  const work = mkdtempSync(join(tmpdir(), "llmlint-ui-size-"));
   try {
     const path = (file) => JSON.stringify(file.replaceAll("\\", "/"));
     const scripts = files.filter(({ file }) => !file.endsWith(".css"));
