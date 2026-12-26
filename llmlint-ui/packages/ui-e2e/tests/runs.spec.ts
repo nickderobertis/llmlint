@@ -113,6 +113,19 @@ for (const width of [387, 772]) {
   });
 }
 
+test("a run lays itself out again as its width changes", async ({ page, journey }) => {
+  await journey.gallery(`view=run&id=${RUN.six}&full=x`);
+  const diff = page.getByRole("region", { name: "Diff", exact: true });
+  const line = page.getByRole("link", { name: "Diff: 1 file, +8 −2" });
+  await expect(diff).toBeVisible();
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect(diff).toHaveCount(0);
+  await expect(line).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(diff).toBeVisible();
+  await expect(line).toHaveCount(0);
+});
+
 test("a product may show three failures first, and the rest from a link in place", async ({ page, journey }) => {
   await journey.gallery(`view=run&id=${RUN.ten}&width=387&initial=3&full=x`);
   const failures = page.getByRole("region", { name: "Failures" });

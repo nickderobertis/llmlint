@@ -116,6 +116,20 @@ test.describe("with an llmlint-test this page cannot read", () => {
   });
 });
 
+test("an llmlint-test that could not be asked about shows no sign until Refresh finds it", async ({
+  page,
+  journey,
+}) => {
+  journey.server.intercept = ({ path }) => (path === "/tests" ? "hang up" : undefined);
+  await journey.explorer("/runs");
+  await expect(page.getByRole("table")).toBeVisible();
+  await expect(tabs(page)).toHaveText(["Overview", "Rules", "Runs", "Storage"]);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  journey.server.intercept = undefined;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(tabs(page)).toHaveText(["Overview", "Rules", "Runs", "Test cases", "Storage"]);
+});
+
 test("with an llmlint-test that never answers, every page of llmlint's is whole and can be used", async ({
   page,
   journey,

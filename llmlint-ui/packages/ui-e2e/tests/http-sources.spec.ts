@@ -2,11 +2,17 @@
 // against a server that answers the app's routes alone and refuses any filter a route does not take.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { PageQuery } from "@llmlint/ui/data";
+import type { TestPageQuery } from "@llmlint/ui/tests";
 import { createAnswers, NOW, RULES, RUN, repo, serveHistory, workshopHistory } from "@llmlint/ui-fixtures";
 import { expect, test } from "@playwright/test";
 import { BARE, runAside } from "../support/consumer.ts";
 
-const list = {
+/** Every filter of a query, so that one added to its type is one this test has to send, and the
+ * server, which refuses any it does not know, has to take. */
+type Every<Query> = { [Name in keyof Query]-?: NonNullable<Query[Name]> };
+
+const list: Every<PageQuery> = {
   repository: repo("storefront"),
   discovered_by: "local",
   source: RULES.errors.source.id,
@@ -21,7 +27,7 @@ const list = {
   cursor: "after-0",
   limit: 5,
 };
-const tests = {
+const tests: Every<TestPageQuery> = {
   repository: repo("storefront"),
   discovered_by: "local",
   rule: RULES.errors.id,

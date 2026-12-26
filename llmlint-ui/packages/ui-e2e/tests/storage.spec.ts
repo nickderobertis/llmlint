@@ -98,6 +98,38 @@ test("a count that is refused offers no removal, and another choice counts again
   await expect(dialog.getByRole("button", { name: /^Remove \d+ llmlint runs$/ })).toBeEnabled();
 });
 
+for (const [how, late] of [
+  ["answered", () => undefined],
+  ["refused", () => refusal("too slow")],
+] as const) {
+  test(`a count ${how} after another choice was made changes nothing`, async ({ page, journey }) => {
+    let answer = (): void => undefined;
+    const held = new Promise<undefined>((done) => {
+      answer = () => done(undefined);
+    });
+    let counts = 0;
+    journey.server.intercept = ({ body }) => {
+      if (!isPrune(body)) return undefined;
+      counts += 1;
+      return counts === 1 ? held.then(late) : undefined;
+    };
+    await journey.explorer("/storage");
+    await page.getByRole("button", { name: "Remove old runs" }).click();
+    const dialog = page.getByRole("dialog");
+    const { runs } = journey.server.history;
+    const old = runs.filter((run) => Date.parse(run.timestamp) < Date.parse("2026-04-07T15:00:00Z")).length;
+    await dialog.getByRole("combobox", { name: "Older than" }).selectOption({ label: "90 days" });
+    await expect(dialog).toContainText(`Remove ${old} of llmlint’s runs?`);
+    const first = page.waitForResponse("**/api/prune");
+    answer();
+    await first;
+    await page.waitForLoadState("networkidle");
+    await expect(dialog).toContainText(`Remove ${old} of llmlint’s runs?`);
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: `Remove ${old} llmlint runs` })).toBeEnabled();
+  });
+}
+
 test.describe("over 40 repositories", () => {
   test.use({ history: "busy" });
   for (const width of [1440, 390]) {
