@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.25](https://github.com/nickderobertis/llmlint/compare/v0.4.24...v0.4.25) - 2026-12-26
+
+### Added
+
+- *(history)* declare the documents llmlint and llmlint-test each answer with ([#366](https://github.com/nickderobertis/llmlint/pull/366))
+
 ## [0.4.24](https://github.com/nickderobertis/llmlint/compare/v0.4.23...v0.4.24) - 2026-12-22
 
 ### Added
