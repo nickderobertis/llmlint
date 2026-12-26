@@ -73,6 +73,17 @@ test("the text copied from a diff is the diff's own", async ({ page, journey }) 
   expect(`${await copied(page, file)}\n`).toBe(PAYMENT_PATCH);
 });
 
+test("a grammar that does not load leaves its file plain, readable and copied as it is", async ({ page, journey }) => {
+  await page.route(/\/assets\/rust-[^/]*\.js$/, (route) => route.abort());
+  await journey.gallery(`view=diff&id=${RUN.languages}`);
+  const python = page.getByRole("region", { name: "src/limits.py" });
+  const plain = await colourOf(python);
+  await expect.poll(() => colourAt(lineOf(python, "20"), "def")).not.toBe(plain);
+  const rust = page.getByRole("region", { name: "src/limits.rs" });
+  expect(await colourAt(lineOf(rust, "50"), "const")).toBe(plain);
+  expect(LANGUAGES_PATCH).toContain(await copied(page, rust));
+});
+
 test("only the words that differ are marked, by more than colour, and told to a screen reader", async ({
   page,
   journey,

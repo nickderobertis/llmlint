@@ -3,6 +3,10 @@
 // one minified production bundle. React and @oneharness/ui are left out, and so are the grammars,
 // which load on demand; the highlighter itself and the word diff are counted.
 //
+// No test covers it: one would make the same bundles to say the same number. What holds the number is
+// checked on every run instead: the whole must be larger than each part and hold the highlighter, the
+// word diff and the stylesheet, so an entry point dropped from the bundle fails here.
+//
 // Usage: node budgets/bundle-size.mjs   (from llmlint-ui/packages/ui, after its build)
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -30,7 +34,7 @@ function exported() {
 }
 
 /** The gzipped bytes of one production bundle that uses everything in `files`. */
-function bundled(files, external = [...LEFT_OUT, `${GRAMMARS}*`]) {
+function bundled(files, external = [...LEFT_OUT, `${GRAMMARS}*`], holds = []) {
   const work = mkdtempSync(join(root, "dist", ".size-"));
   try {
     const path = (file) => JSON.stringify(file.replaceAll("\\", "/"));
@@ -56,9 +60,10 @@ function bundled(files, external = [...LEFT_OUT, `${GRAMMARS}*`]) {
         stdio: "pipe",
       },
     );
-    return readdirSync(join(work, "out"))
-      .map((name) => gzipSync(readFileSync(join(work, "out", name)), { level: 9 }).length)
-      .reduce((sum, bytes) => sum + bytes, 0);
+    const made = readdirSync(join(work, "out")).map((name) => readFileSync(join(work, "out", name)));
+    for (const words of holds)
+      if (!made.some((text) => text.includes(words))) throw Error(`the bundle holds no ${words}`);
+    return made.reduce((sum, text) => sum + gzipSync(text, { level: 9 }).length, 0);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -85,8 +90,11 @@ function largestGrammar(files) {
 try {
   const files = exported();
   const kb = (bytes) => (bytes / 1000).toFixed(1);
-  const all = bundled(files);
-  const alone = files.map((each) => `${each.name} ${kb(bundled([each]))} kB`);
+  // highlight.js's class prefix, the word diff's own marks and a token of the stylesheet.
+  const all = bundled(files, undefined, ["hljs-", "llmlint-diff-word", "--llmlint-color-page"]);
+  const sizes = files.map((each) => ({ name: each.name, bytes: bundled([each]) }));
+  if (sizes.some(({ bytes }) => bytes >= all)) throw Error("an entry point alone is larger than everything together");
+  const alone = sizes.map(({ name, bytes }) => `${name} ${kb(bytes)} kB`);
   const untested = bundled(files.filter(({ name }) => name !== "tests"));
   const grammar = largestGrammar(files);
   report(

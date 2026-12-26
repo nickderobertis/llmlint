@@ -85,7 +85,8 @@ console.log(JSON.stringify(answers));`,
     expect(asked).toHaveLength(QUESTIONS.length);
     const answer = createAnswers(workshopHistory());
     for (const [index, [, question, query, route]] of QUESTIONS.entries()) {
-      const { method, url } = asked[index] as (typeof asked)[number];
+      const { method, url } = asked[index] ?? {};
+      if (!url) throw new Error(`${question} asked nothing`);
       expect([method, url.pathname], question).toEqual(["GET", route]);
       expect([...url.searchParams].sort(), question).toEqual(parametersOf(query).sort());
       const given = answer({ method: "GET", path: `${url.pathname}${url.search}`, body: undefined });

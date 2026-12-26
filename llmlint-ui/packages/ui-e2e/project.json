@@ -1,7 +1,7 @@
 {
   "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "name": "ui-e2e",
-  "//": "The browser and package journeys over @llmlint/ui as it is packed and installed. A project of its own, so an edit to a journey rebuilds nothing. `test` installs the pinned Chromium first (a no-op when it is there) and is left out of check-portable: what a page shows does not depend on the platform.",
+  "//": "The browser and package journeys over @llmlint/ui as it is packed and installed. A project of its own, so an edit to a journey rebuilds nothing. `test` drives the Chromium `just ui-browser` installs, which ci.yml's gate runs where this project is selected, and is left out of check-portable: what a page shows does not depend on the platform.",
   "projectType": "application",
   "tags": ["type:e2e"],
   "implicitDependencies": ["ui", "ui-fixtures"],
@@ -48,8 +48,7 @@
     "test": {
       "executor": "nx:run-commands",
       "options": {
-        "commands": ["playwright install chromium", "playwright test"],
-        "parallel": false,
+        "command": "playwright test",
         "cwd": "llmlint-ui/packages/ui-e2e"
       },
       "dependsOn": [

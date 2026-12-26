@@ -27,10 +27,9 @@ test("a history gives each evaluation in order, with its wording, and Changed wh
   const rows = rowsOf(page);
   // The run with every outcome judged this rule too, after the ones below.
   await expect(rows).toHaveCount(ALTERNATING.length + 1);
-  const [first, ...rest] = await rows.all();
-  await expect(first as Locator).toContainText("“Payment failed” does not say what the shopper can do next.");
-  for (const [index, row] of rest.entries()) {
-    const { repository, result, old } = ALTERNATING[index] as (typeof ALTERNATING)[number];
+  await expect(rows.first()).toContainText("“Payment failed” does not say what the shopper can do next.");
+  for (const [index, { repository, result, old }] of ALTERNATING.entries()) {
+    const row = rows.nth(index + 1);
     await expect(row).toContainText(repository.replace(/^[^/]+\//, ""));
     await expect(row).toContainText(result === "fail" ? "Failed" : "Passed");
     await expect(row).toContainText(`Reason of evaluation ${index + 1}.`);
@@ -43,8 +42,7 @@ test("a history gives each evaluation in order, with its wording, and Changed wh
     /Reason of evaluation 2\./,
     /Reason of evaluation 5\./,
   ]);
-  const oldest = rest.at(-1) as Locator;
-  await oldest.getByRole("button", { name: "Wording of Jul 1" }).click();
+  await rows.last().getByRole("button", { name: "Wording of Jul 1" }).click();
   await expect(page.getByRole("blockquote")).toHaveText("An error says what went wrong.");
 });
 

@@ -55,6 +55,23 @@ const TEST_FILTERS = [
 
 type Query = Readonly<Record<string, string>>;
 
+/** Whether `value` is a moment there is, as RFC 3339 in UTC. */
+const isMoment = (value: unknown) =>
+  typeof value === "string" &&
+  /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value) &&
+  !Number.isNaN(Date.parse(value)) &&
+  new Date(value).toISOString().startsWith(value.slice(0, 19));
+
+/** What the filters of more than free text may hold. */
+const VALUES: Record<string, (value: string) => boolean> = {
+  since: isMoment,
+  until: isMoment,
+  outcome: (value) => Object.hasOwn(none(), value),
+  as_expected: (value) => value === "yes" || value === "no",
+  limit: (value) => /^[1-9]\d{0,5}$/.test(value),
+  index: (value) => /^\d{1,6}$/.test(value),
+};
+
 /** The parameters of a question, each one the route takes and each needed one there. */
 function queryOf(parameters: URLSearchParams, taken: readonly string[], needed: readonly string[] = []): Query {
   const query: Record<string, string> = {};
@@ -63,11 +80,9 @@ function queryOf(parameters: URLSearchParams, taken: readonly string[], needed: 
     query[name] = value;
   }
   for (const name of needed) if (!query[name]) throw new Refusal(400, "bad-query", `${name} is needed`);
-  for (const name of ["since", "until"]) {
+  for (const [name, holds] of Object.entries(VALUES)) {
     const value = query[name];
-    if (value !== undefined && !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) {
-      throw new Refusal(400, "bad-query", `${name} is no moment: ${value}`);
-    }
+    if (value !== undefined && !holds(value)) throw new Refusal(400, "bad-query", `${name} cannot be ${value}`);
   }
   return query;
 }
@@ -80,12 +95,15 @@ function within(now: string, query: Query): (timestamp: string) => boolean {
 
 function page<Row>(rows: readonly Row[], query: Query, size: number) {
   const from = query.cursor === undefined ? 0 : Number(/^after-(\d+)$/.exec(query.cursor)?.[1] ?? Number.NaN);
-  if (Number.isNaN(from)) throw new Refusal(400, "bad-cursor", `the cursor ${query.cursor} is not one of this list's`);
+  if (!Number.isSafeInteger(from))
+    throw new Refusal(400, "bad-cursor", `the cursor ${query.cursor} is not one of this list's`);
   const to = from + Number(query.limit ?? size);
   return { rows: rows.slice(from, to), next_cursor: to < rows.length ? `after-${to}` : null, total: rows.length };
 }
 
-const none = (): Counts => ({ pass: 0, fail: 0, not_relevant: 0, skipped: 0, ignored: 0, errored: 0 });
+function none(): Counts {
+  return { pass: 0, fail: 0, not_relevant: 0, skipped: 0, ignored: 0, errored: 0 };
+}
 
 function countsOf(rows: readonly { outcome: Outcome }[]): Counts {
   const counts = none();
@@ -555,6 +573,13 @@ export function prune(history: FixtureHistory, route: "/prune" | "/tests/prune",
   const { before, keep, repository, apply } = asked;
   if (typeof apply !== "boolean") throw new Refusal(400, "bad-query", "apply is true or false");
   if (before === undefined && keep === undefined) throw new Refusal(400, "bad-query", "before or keep is needed");
+  if (before !== undefined && !isMoment(before)) throw new Refusal(400, "bad-query", "before is a moment");
+  if (keep !== undefined && !(Number.isSafeInteger(keep) && Number(keep) >= 0)) {
+    throw new Refusal(400, "bad-query", "keep is a whole number");
+  }
+  if (repository !== undefined && typeof repository !== "string") {
+    throw new Refusal(400, "bad-query", "repository is a name");
+  }
   const old = <Run extends { repository: string | null; discovered_by: string }>(
     runs: readonly Run[],
     when: (run: Run) => string,

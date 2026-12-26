@@ -1,6 +1,16 @@
 import { bytesOf, LONG_REPOSITORY } from "@llmlint/ui-fixtures";
 import { expect, overflowing, test } from "../support/journey.ts";
 
+const isPrune = (body: unknown): body is { apply: boolean } =>
+  typeof body === "object" && body !== null && "apply" in body && typeof body.apply === "boolean";
+
+/** The server's own way to refuse a request. */
+const refusal = (message: string) => ({
+  status: 403,
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ error: { code: "removal-off", message } }),
+});
+
 const prunes = (asked: readonly { method: string; path: string; body: unknown }[]) =>
   asked.filter(({ method }) => method === "POST").map(({ path, body }) => ({ path, body }));
 
@@ -63,22 +73,29 @@ test("the dialog works by keyboard, and Escape closes it with nothing removed", 
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(opener).toBeFocused();
-  expect(prunes(journey.server.asked).every(({ body }) => (body as { apply: boolean }).apply === false)).toBe(true);
+  expect(prunes(journey.server.asked).every(({ body }) => isPrune(body) && !body.apply)).toBe(true);
 });
 
 test("a refused removal shows the server's words and keeps the dialog", async ({ page, journey }) => {
-  journey.server.intercept = ({ method, body }) =>
-    method === "POST" && (body as { apply: boolean }).apply
-      ? {
-          status: 403,
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ error: { code: "removal-off", message: "this server removes nothing" } }),
-        }
-      : undefined;
+  journey.server.intercept = ({ body }) =>
+    isPrune(body) && body.apply ? refusal("this server removes nothing") : undefined;
   await journey.explorer("/storage");
   await page.getByRole("button", { name: "Remove old runs" }).click();
   await page.getByRole("button", { name: /^Remove \d+ llmlint runs$/ }).click();
   await expect(page.getByRole("dialog").getByRole("alert")).toHaveText("this server removes nothing");
+});
+
+test("a count that is refused offers no removal, and another choice counts again", async ({ page, journey }) => {
+  journey.server.intercept = ({ body }) => (isPrune(body) ? refusal("the history is locked") : undefined);
+  await journey.explorer("/storage");
+  await page.getByRole("button", { name: "Remove old runs" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toHaveText("the history is locked");
+  await expect(dialog.getByRole("button", { name: /^Remove/ })).toBeDisabled();
+  journey.server.intercept = undefined;
+  await dialog.getByRole("combobox", { name: "Older than" }).selectOption({ label: "90 days" });
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /^Remove \d+ llmlint runs$/ })).toBeEnabled();
 });
 
 test.describe("over 40 repositories", () => {

@@ -234,6 +234,11 @@ coverage:
 shell-tools:
     @bash tools/shell/install-shell-tools.sh
 
+# Install the Chromium that @llmlint/ui's browser journeys (ui-e2e) drive, at the
+# version their pinned Playwright names; a no-op when it is there.
+ui-browser:
+    @"$(bash scripts/bun.sh path)" run --cwd llmlint-ui/packages/ui-e2e playwright install chromium
+
 # actionlint over every workflow (the ci-workflows project); part of `check`.
 # Fix a workflow finding at its site rather than suppress it.
 [positional-arguments]

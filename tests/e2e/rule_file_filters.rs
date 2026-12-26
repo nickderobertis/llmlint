@@ -368,3 +368,36 @@ fn a_set_or_inherited_include_cannot_bring_back_a_config_excluded_path() {
         &["src/a.rs", "src/skip.rs"],
     );
 }
+
+/// `file_globs.json` says what a glob covers. Whatever else matches a rule's globs, such as
+/// `@llmlint/ui`, is held to the same file, so it cannot drift from the real binary.
+#[test]
+fn the_published_glob_examples_are_what_a_rule_covers() {
+    let examples: Vec<Value> = serde_json::from_str(include_str!("file_globs.json")).unwrap();
+    assert!(!examples.is_empty());
+    for example in &examples {
+        let glob = example["glob"].as_str().unwrap();
+        let paths = |name: &str| -> Vec<&str> {
+            example[name]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|path| path.as_str().unwrap())
+                .collect()
+        };
+        let (covers, leaves) = (paths("covers"), paths("leaves"));
+        let p = Project::new();
+        p.write(
+            "llmlint.yml",
+            &format!(
+                "rules:\n  - name: covered\n    description: d\n    files:\n      include: [{glob:?}]\n"
+            ),
+        );
+        let named: Vec<&str> = covers.iter().chain(&leaves).copied().collect();
+        assert_eq!(
+            listed(&p, p.path(), "covered", &named),
+            covers.iter().map(|path| path.to_string()).collect(),
+            "{glob}"
+        );
+    }
+}

@@ -14,8 +14,13 @@ const PROJECT = fileURLToPath(new URL("..", import.meta.url));
 export const PACKAGE = join(PROJECT, "..", "ui");
 /** Where global setup builds them, which it tells the journeys' own processes. */
 const WORK_VARIABLE = "LLMLINT_UI_E2E_CONSUMERS";
-process.env[WORK_VARIABLE] ??= mkdtempSync(join(tmpdir(), "llmlint-ui-e2e-"));
+const PREFIX = join(tmpdir(), "llmlint-ui-e2e-");
+process.env[WORK_VARIABLE] ??= mkdtempSync(PREFIX);
 const WORK = process.env[WORK_VARIABLE];
+// It is removed whole at the end, so only a directory made here is taken.
+if (!/^[A-Za-z0-9]+$/.test(WORK.startsWith(PREFIX) ? WORK.slice(PREFIX.length) : "")) {
+  throw new Error(`${WORK_VARIABLE} is set by the run itself; unset it, then rerun`);
+}
 /** The consumer with every peer, and its built pages. */
 export const PAGES = join(WORK, "pages");
 const DIST = join(PAGES, "dist");
@@ -29,6 +34,7 @@ export function run(command: string, args: readonly string[], cwd: string): stri
   try {
     return execFileSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 90_000 });
   } catch (error) {
+    // What execFileSync throws carries these beside the message.
     const { code, stderr = "", stdout = "" } = error as { code?: string; stderr?: string; stdout?: string };
     const how = code === "ETIMEDOUT" ? "did not end within 90 s" : "failed";
     throw new Error(
@@ -46,8 +52,13 @@ export function runAside(command: string, args: readonly string[], cwd: string):
   });
 }
 
-const versionOf = (name: string) =>
-  (createRequire(join(PROJECT, "package.json"))(`${name}/package.json`) as { version: string }).version;
+function versionOf(name: string): string {
+  const manifest: unknown = createRequire(join(PROJECT, "package.json"))(`${name}/package.json`);
+  if (typeof manifest === "object" && manifest && "version" in manifest && typeof manifest.version === "string") {
+    return manifest.version;
+  }
+  throw new Error(`${name}'s package.json names no version; run \`bun install\`, then rerun`);
+}
 
 function install(directory: string, tarball: string, others: readonly string[]): void {
   mkdirSync(directory, { recursive: true });

@@ -29,6 +29,11 @@ test("a patch reads as its files, lines and numbers, whatever its lines look lik
   ]);
 });
 
+test("a patch cut short reads as far as its lines go", () => {
+  const file = only("--- a/x.ts\n+++ b/x.ts\n@@ -1,9 +1,9 @@\n one\n\n+two\ntruncated by a mail server\n");
+  expect(file.hunks[0]?.lines.map((line) => line.text)).toEqual(["one", "", "two"]);
+});
+
 test("a patch names files moved, added, removed, binary and with unusual names", () => {
   const files = parsePatch(
     [
@@ -99,17 +104,22 @@ test("an excerpt takes each place with two lines around it, joins near ones, and
   expect(excerpt([], [], () => true)).toEqual([]);
 });
 
-test("globs cover what llmlint's do", () => {
-  const covers = (include: string[], path: string, exclude: string[] = []) => globMatcher({ include, exclude })(path);
-  expect(covers(["**/*.md"], "README.md")).toBe(true);
-  expect(covers(["src/**"], "src/a/b.ts")).toBe(true);
-  expect(covers(["src/**"], "lib/a.ts")).toBe(false);
-  expect(covers(["*.ts"], "a/b.ts")).toBe(true);
-  expect(covers(["**/*.{ts,tsx}"], "a/b.tsx")).toBe(true);
-  expect(covers(["a?[0-9].t(x)"], "ab7.t(x)")).toBe(true);
-  expect(covers(["[!a]*"], "abc")).toBe(false);
-  expect(covers(["**/*"], "a.test.ts", ["**/*.test.*"])).toBe(false);
-  expect(covers(["[z-a]"], "b")).toBe(false);
+test("globs cover what llmlint's own matcher does", async () => {
+  // llmlint's e2e suite holds the same examples to the built binary.
+  const examples: { glob: string; covers: string[]; leaves: string[] }[] = await Bun.file(
+    new URL("../../../../tests/e2e/file_globs.json", import.meta.url),
+  ).json();
+  for (const { glob, covers, leaves } of examples) {
+    const covered = globMatcher({ include: [glob], exclude: [] });
+    expect(
+      covers.filter((path) => !covered(path)),
+      glob,
+    ).toEqual([]);
+    expect(leaves.filter(covered), glob).toEqual([]);
+  }
+  const tested = globMatcher({ include: ["**/*"], exclude: ["**/*.test.*"] });
+  expect([tested("a.ts"), tested("a.test.ts")]).toEqual([true, false]);
+  expect(globMatcher({ include: ["[z-a]"], exclude: [] })("b")).toBe(false);
   expect(globMatcher(undefined)("anything")).toBe(true);
 });
 
@@ -125,6 +135,10 @@ test("a file is coloured by its language, and not one that is unknown, too large
   expect(await colourFile({ ...file, path: "a.unknown" }, signal)).toBeUndefined();
   const large = only(filePatch("a.ts", { before: 0, after: 1, lines: Array(4_000).fill(`+${"word ".repeat(10)}`) }));
   expect(tooLarge(large)).toBe("file");
+  const leaving = new AbortController();
+  leaving.abort();
+  const long = only(filePatch("a.ts", { before: 0, after: 1, lines: Array(3_000).fill("+const word = `text here`;") }));
+  expect(await colourFile(long, leaving.signal)).toBeUndefined();
   expect(await colourFile(large, signal)).toBeUndefined();
 });
 

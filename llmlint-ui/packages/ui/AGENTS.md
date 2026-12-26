@@ -11,4 +11,4 @@
   the patch shown another way carries `data-llmlint-copy` (`src/diff/copy.ts`).
 - A filter is sent under its command-line name with `_` for `-` (`discovered_by`, `as_expected`).
 - `test/` runs in happy-dom, which lays nothing out: what depends on size, colour or focus order is
-  `ui-e2e`'s, over the packed package. Both read the histories in `ui-fixtures`.
+  `ui-e2e`'s, over the packed package (`just ui-browser` installs its browser). Both read the histories in `ui-fixtures`.

@@ -46,7 +46,9 @@ import { answering } from "./server.ts";
 
 const MARKUP = '<img src="x" onerror="globalThis.ran = true"><b>bold</b>';
 const history = workshopHistory();
-const six = history.runs.find((run) => run.id === RUN.six) as HistoryRun;
+const found = history.runs.find((run) => run.id === RUN.six);
+if (!found) throw new Error("the workshop holds a run of every outcome");
+const six: HistoryRun = found;
 
 const evaluationsOf = (change: Partial<HistoryRule> = {}): HistoryRule => ({ ...example("history-rule"), ...change });
 
@@ -204,14 +206,13 @@ test("a run view refuses a count of failures that is no whole number of at least
 
 test("each part a run cannot give says why, naming the source that holds it", async () => {
   const diff = { schema_version: 1 as const, run: six.id, diff: six.diff, patch: null };
-  const reasons = {
-    "not-recorded": "The diff’s text was not kept.",
-    missing: "The diff’s text is gone: its record was removed.",
-    unreadable: "The diff’s text cannot be read: its record is damaged.",
-    unreachable: "The diff’s text is held by the source archive, which cannot be reached now.",
-  } as const;
-  for (const [reason, said] of Object.entries(reasons)) {
-    const unavailable = reason as keyof typeof reasons;
+  const reasons = [
+    ["not-recorded", "The diff’s text was not kept."],
+    ["missing", "The diff’s text is gone: its record was removed."],
+    ["unreadable", "The diff’s text cannot be read: its record is damaged."],
+    ["unreachable", "The diff’s text is held by the source archive, which cannot be reached now."],
+  ] as const;
+  for (const [unavailable, said] of reasons) {
     const page = await render(<DiffView diff={{ ...diff, unavailable }} source="archive" />);
     expect(words(page)).toContain(said);
     expect(words(page)).toContain("src/checkout/payment.tsx +8 −2");
@@ -223,27 +224,26 @@ test("each part a run cannot give says why, naming the source that holds it", as
 });
 
 test("a source other than this machine is named with each reason it may be unavailable for", async () => {
-  const reasons = {
-    "not-yet-reached": "it has not been asked yet",
-    "not-started": "its program could not be started",
-    crashed: "its program stopped before it answered",
-    "timed-out": "it timed out",
-    "invalid-answer": "its answer could not be read",
-    "unsupported-version": "it answers in a version that cannot be read here",
-    config: "the variables A and B are not set",
-    unavailable: "the service behind it cannot be reached",
-  } as const;
-  const discovery = Object.keys(reasons).map((reason) =>
+  const reasons = [
+    ["not-yet-reached", "it has not been asked yet"],
+    ["not-started", "its program could not be started"],
+    ["crashed", "its program stopped before it answered"],
+    ["timed-out", "it timed out"],
+    ["invalid-answer", "its answer could not be read"],
+    ["unsupported-version", "it answers in a version that cannot be read here"],
+    ["config", "the variables A and B are not set"],
+    ["unavailable", "the service behind it cannot be reached"],
+  ] as const;
+  const discovery = reasons.map(([reason]) =>
     source(reason, {
       state: "unavailable",
-      reason: reason as keyof typeof reasons,
+      reason,
       missing_env: reason === "config" ? ["A", "B"] : [],
       last_reached: null,
     }),
   );
   const page = await render(<RunList runs={[]} discovery={discovery} />);
-  for (const said of Object.values(reasons))
-    expect(words(page)).toContain(`is unavailable: ${said}. It was never reached.`);
+  for (const [, said] of reasons) expect(words(page)).toContain(`is unavailable: ${said}. It was never reached.`);
 });
 
 test("a static source answers of its rules alone, and refuses a history", async () => {
@@ -491,7 +491,7 @@ test("lists narrow on their own over a source, with no page keeping what they ar
       </LlmlintTestDataProvider>
     </LlmlintDataProvider>,
   );
-  const part = (id: string) => page.querySelector(`#${id}`) as HTMLElement;
+  const part = (id: string) => page.querySelector(`#${id}`) ?? page;
   await type(part("rules"), "Search rules", "secrets");
   expect(part("rules").querySelectorAll("tbody tr")).toHaveLength(1);
   await choose(part("rules"), "Dates", "365");
@@ -535,7 +535,8 @@ test("an explanation opens while a pointer is over it, and stays once pressed", 
       conversation={{ ...unkept, conversation: { ...conversation.conversation, state: "not-recorded" } }}
     />,
   );
-  const button = page.querySelector("button") as HTMLButtonElement;
+  const button = page.querySelector("button");
+  if (!button) throw new Error("the explanation has a button");
   const open = () => page.querySelector('[role="tooltip"]') !== null;
   // React hears a pointer entering and leaving as it moves over and out.
   const move = (kind: "over" | "out") =>

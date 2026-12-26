@@ -1,5 +1,4 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { llmlintAnswer, prune, Refusal, testAnswer } from "./answers.ts";
 import type { FixtureHistory } from "./history.ts";
 
@@ -109,7 +108,7 @@ export async function serveHistory(
   files: (path: string) => { body: Buffer | string; type: string } | undefined = () => undefined,
 ): Promise<FixtureServer> {
   const answers = createAnswers(history);
-  const held = { asked: [] as Asked[], intercept: undefined as FixtureServer["intercept"] };
+  const held: Pick<FixtureServer, "asked" | "intercept"> = { asked: [], intercept: undefined };
   const respond = async (request: IncomingMessage, response: ServerResponse) => {
     const url = new URL(request.url ?? "/", "http://fixture.invalid");
     const { method = "GET" } = request;
@@ -133,8 +132,9 @@ export async function serveHistory(
     });
   });
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
-  const { port } = server.address() as AddressInfo;
-  const url = `http://127.0.0.1:${port}`;
+  const address = server.address();
+  if (typeof address !== "object" || !address) throw new Error("the server listens on no port");
+  const url = `http://127.0.0.1:${address.port}`;
   const served: FixtureServer = Object.assign(held, {
     url,
     api: `${url}/api`,

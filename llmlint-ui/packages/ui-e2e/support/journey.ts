@@ -81,18 +81,19 @@ export async function overflowing(page: Page, within: Locator): Promise<string[]
   return [...sideways, ...cut];
 }
 
-/** What a copy from the start of `first` to the end of `last` puts on the clipboard. */
+/** What a person copies who drags from the start of `first` to the end of `last`. */
 export async function copied(page: Page, first: Locator, last = first): Promise<string> {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  const end = await last.elementHandle();
-  await first.evaluate((element, until) => {
-    const range = document.createRange();
-    range.setStart(element, 0);
-    range.setEnd(until ?? element, (until ?? element).childNodes.length);
-    const selection = getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-  }, end);
+  await first.scrollIntoViewIfNeeded();
+  const start = await first.boundingBox();
+  if (!start) throw new Error("what to copy from is not on the page");
+  await page.mouse.move(start.x + 1, start.y + 8);
+  await page.mouse.down();
+  await last.scrollIntoViewIfNeeded();
+  const end = await last.boundingBox();
+  if (!end) throw new Error("what to copy to is not on the page");
+  await page.mouse.move(end.x + end.width - 3, end.y + end.height - 4, { steps: 4 });
+  await page.mouse.up();
   await page.keyboard.press("ControlOrMeta+c");
   return page.evaluate(() => navigator.clipboard.readText());
 }

@@ -1,4 +1,4 @@
-import { RULES, RUN } from "@llmlint/ui-fixtures";
+import { type FixtureHistory, RULES, RUN } from "@llmlint/ui-fixtures";
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/journey.ts";
 
@@ -58,12 +58,12 @@ test("Refresh asks again for what is on screen, and an idle page asks nothing", 
 const PAGES = ["", "/rules", rule, "/runs", `/runs/${RUN.six}`, "/storage"];
 
 for (const [name, query, change] of [
-  ["left out", "no-tests", (tests: unknown) => tests],
-  ["not installed", "", () => undefined],
+  ["left out", "no-tests", (tests: FixtureHistory["tests"]) => tests],
+  ["not installed", "", (): FixtureHistory["tests"] => undefined],
 ] as const) {
   test.describe(`with llmlint-test ${name}`, () => {
     test.use({
-      change: { to: (history) => ({ ...history, tests: change(history.tests) as typeof history.tests }) },
+      change: { to: (history) => ({ ...history, tests: change(history.tests) }) },
     });
     test("no view shows a sign of it, and nothing is asked beyond whether it is there", async ({ page, journey }) => {
       for (const address of PAGES) {
