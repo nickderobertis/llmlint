@@ -151,6 +151,25 @@ fn a_damaged_store_answers_with_what_is_left_of_it() {
     fs::remove_dir_all(store.join("index/rules")).unwrap();
     assert_eq!(machine.ask(&["history", "runs"]), whole);
 
+    // A list that lost its texts must not cost a run its own when another goes.
+    let lists: Vec<PathBuf> = tree(&store.join("index/rules"))
+        .into_iter()
+        .map(|f| f.0)
+        .collect();
+    for list in &lists {
+        let mut emptied: Value = serde_json::from_str(&fs::read_to_string(list).unwrap()).unwrap();
+        emptied["texts"] = json!([]);
+        fs::write(list, emptied.to_string()).unwrap();
+    }
+    shop.write("src/a.rs", "fn a() {}\n// one more\n");
+    let extra = shop.lint(&["--diff"], verdicts());
+    machine.ask(&["history", "prune", "--run", &extra, "--yes"]);
+    assert_eq!(
+        machine.ask(&["history", "run", &runs[0]])["recorded"],
+        "full"
+    );
+    assert_eq!(machine.ask(&["history", "runs"]), whole);
+
     // A diff's text: gone, then unreadable.
     let patches: Vec<PathBuf> = tree(&store.join("patches"))
         .into_iter()
@@ -484,6 +503,30 @@ fn a_limit_removes_only_its_own_repositorys_runs() {
     let of = |repository: &str| machine.runs(&["--repository", repository]);
     assert_eq!(of("github.com/acme/shop"), [ours[3].as_str(), &ours[2]]);
     assert_eq!(of("github.com/acme/billing").len(), others.len());
+}
+
+#[test]
+fn a_directory_in_no_hosted_repository_is_counted_on_its_own() {
+    let machine = Machine::new();
+    let config =
+        format!("version: 1\nrules:\n  - {{ name: errors_say, description: \"{RULE}\" }}\n");
+    let lint = |name: &str, args: &[&str]| {
+        let directory = machine.p.path().join(name);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("llmlint.yml"), &config).unwrap();
+        let mut command = machine.llmlint(&directory);
+        command.args(args);
+        recorded(command)
+    };
+    let one: Vec<String> = (0..3).map(|_| lint("one", &[])).collect();
+    let two: Vec<String> = (0..3)
+        .map(|_| lint("two", &["--history-max-runs", "2"]))
+        .collect();
+    let listed = || -> BTreeSet<String> { machine.runs(&[]).into_iter().collect() };
+    let kept = |runs: &[&[String]]| -> BTreeSet<String> { runs.concat().into_iter().collect() };
+    assert_eq!(listed(), kept(&[&one, &two[1..]]));
+    machine.ask(&["history", "prune", "--keep", "1", "--yes"]);
+    assert_eq!(listed(), kept(&[&one[2..], &two[2..]]));
 }
 
 /// Whether any file of the history holds `text`, compressed ones opened.

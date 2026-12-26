@@ -84,8 +84,9 @@ impl ConversationReader for Oneharness {
     fn records(&self, conversation: &Conversation) -> std::result::Result<Vec<Value>, Unavailable> {
         let records: Vec<Value> = serde_json::from_slice(&self.show(conversation, Format::Json)?)
             .map_err(|_| Unavailable::Unreadable)?;
-        // A session is recorded with its first record, so one with none is damaged.
-        if records.is_empty() {
+        // A session is recorded with its first record, so one with none is damaged; and
+        // a record is an object, whatever it holds.
+        if records.is_empty() || !records.iter().all(Value::is_object) {
             return Err(Unavailable::Unreadable);
         }
         Ok(records)

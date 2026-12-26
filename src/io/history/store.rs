@@ -148,6 +148,14 @@ struct RuleList {
     texts: BTreeSet<Digest>,
 }
 
+impl RuleList {
+    /// What it is kept as: the digest of what it holds.
+    fn name(&self) -> Digest {
+        let held = format!("{:?}{:?}", self.rules, self.texts);
+        Digest::try_from(sha256(held.as_bytes())).expect("a SHA-256 in hexadecimal is a digest")
+    }
+}
+
 /// One run as the index holds it.
 #[derive(Debug, Clone)]
 pub(crate) struct Entry {
@@ -677,8 +685,12 @@ impl Store {
         self.at("index").join("rules").join(name)
     }
 
+    /// The list of that name, which is the digest of what it holds: a prune trusts it
+    /// for which texts are still needed, so one that was changed is no list.
     fn rule_list(&self, name: &Digest) -> Option<RuleList> {
-        serde_json::from_slice(&fs::read(self.rule_list_file(name)).ok()?).ok()
+        let bytes = fs::read(self.rule_list_file(name)).ok()?;
+        let list: RuleList = serde_json::from_slice(&bytes).ok()?;
+        (list.name() == *name).then_some(list)
     }
 
     /// Add runs to the index, the store being held.
@@ -1083,10 +1095,9 @@ fn line_of(
         rules,
         texts: texts.iter().cloned().collect(),
     };
-    let named = sha256(format!("{:?}{:?}", list.rules, list.texts).as_bytes());
     let line = Line {
         row: run.row.clone(),
-        rules: Digest::try_from(named).expect("a SHA-256 in hexadecimal is a digest"),
+        rules: list.name(),
         outcomes: Outcomes(
             list.rules
                 .iter()

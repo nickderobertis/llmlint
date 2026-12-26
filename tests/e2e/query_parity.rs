@@ -574,7 +574,7 @@ fn a_transcript_that_is_none_is_unreadable() {
     let machine = Machine::new();
     let (run, _) = asked_of(&machine);
     let oneharness = machine.p.path().join("oneharness");
-    for printed in ["[]", "no transcript", "{}"] {
+    for printed in ["[]", "no transcript", "{}", "[{}, null]", "[42]"] {
         fs::write(&oneharness, format!("#!/bin/sh\necho '{printed}'\n")).unwrap();
         fs::set_permissions(&oneharness, fs::Permissions::from_mode(0o755)).unwrap();
         for format in ["json", "human"] {
