@@ -1,0 +1,1160 @@
+//! Where this machine's history is kept, and the only code that knows how.
+//!
+//! An llmlint before this layout lists and deletes the `*.json` directly inside
+//! the history directory, so runs live in a directory of their own beside them:
+//!
+//! ```text
+//! store/form.json          the layout's number, and the llmlint that can read it
+//! store/lock               held by whoever writes
+//! store/partial/           files being written, each moved into place whole
+//! store/runs/ID.json       the record `llmlint history ID` shows
+//! store/facts/ID.json.gz   everything else recorded about the run
+//! store/texts/SHA256       each distinct rule description and agent framing
+//! store/patches/SHA256.gz  each distinct diff
+//! store/index/             a summary of every run, derived from the above
+//! ```
+//!
+//! A run exists once its record does, and that is moved into place last. The index
+//! is a cache: every read checks it against the records present and reads again any
+//! run it lacks. Change the layout so that an older llmlint would misread it, and
+//! [`FORM`] goes up.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{build_record, format_timestamp, generate_id};
+use crate::domain::config::MaxRuns;
+use crate::domain::labels::Labels;
+use crate::errors::{io_err, Error, Result};
+use crate::history::documents::{
+    Directory, DiscoveredBy, HistoryRun, Judge, JudgeOutcome, LabelKey, LabelValue, Outcome,
+    PatchRetention, PruneMode, Recorded, RepositoryId, RuleId, RuleOutcome, RunId, RunRow,
+    SchemaVersion, Unavailable, Violation, Votes,
+};
+use crate::history::identity::sha256;
+use crate::history::origin::{read as held, Change, Declared, Home, Summary};
+use crate::history::query::PruneRuns;
+use crate::history::recording::{Position, Recording};
+
+/// The number of the layout this llmlint reads and writes.
+pub const FORM: u64 = 1;
+
+const STORE: &str = "store";
+
+/// What `form.json` holds.
+#[derive(Debug, Serialize, Deserialize)]
+struct Form {
+    form: u64,
+    /// The llmlint that wrote it, which can therefore read it.
+    llmlint: String,
+}
+
+/// One history directory.
+#[derive(Debug, Clone)]
+pub struct Store {
+    directory: PathBuf,
+}
+
+/// Everything recorded about a run beside its record.
+#[derive(Debug, Serialize, Deserialize)]
+struct Facts {
+    /// The run, each description and framing standing as the name of its text.
+    run: HistoryRun,
+    position: Option<Position>,
+    /// The name of its diff's text, where that is kept.
+    patch: Option<String>,
+}
+
+/// One run in the index.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Line {
+    id: String,
+    timestamp: String,
+    command: String,
+    llmlint_version: Option<String>,
+    exit_code: Option<i32>,
+    repository: Option<String>,
+    directory: Option<String>,
+    diff: Option<Change>,
+    labels: BTreeMap<String, String>,
+    harness_labels: BTreeMap<String, String>,
+    recorded: Recorded,
+    /// The name of its [`RuleList`].
+    rules: String,
+    /// One letter for each rule in that list.
+    outcomes: String,
+    sessions: Vec<String>,
+    patch: Option<String>,
+    /// The size of its record and of its facts, by which a file that changed since
+    /// is known.
+    sizes: (u64, u64),
+}
+
+/// The rules a run declares, and the shared texts it needs.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct RuleList {
+    rules: Vec<(String, Option<String>)>,
+    texts: BTreeSet<String>,
+}
+
+/// One run as the index holds it.
+#[derive(Debug, Clone)]
+pub(crate) struct Entry {
+    pub summary: Summary,
+    line: Line,
+    texts: Arc<BTreeSet<String>>,
+}
+
+/// The disk a history takes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Sizes {
+    pub total: u64,
+    pub diffs: u64,
+    /// Each repository's share: its runs' own files, and an even part of what it
+    /// shares. Together they are `total`.
+    pub repositories: BTreeMap<Option<String>, (u64, u64)>,
+}
+
+fn letter(outcome: Option<Outcome>) -> char {
+    match outcome {
+        None => '-',
+        Some(Outcome::Pass) => 'p',
+        Some(Outcome::Fail) => 'f',
+        Some(Outcome::NotRelevant) => 'n',
+        Some(Outcome::Skipped) => 's',
+        Some(Outcome::Ignored) => 'i',
+        Some(Outcome::Errored) => 'e',
+    }
+}
+
+fn outcome(letter: char) -> Option<Outcome> {
+    match letter {
+        'p' => Some(Outcome::Pass),
+        'f' => Some(Outcome::Fail),
+        'n' => Some(Outcome::NotRelevant),
+        's' => Some(Outcome::Skipped),
+        'i' => Some(Outcome::Ignored),
+        'e' => Some(Outcome::Errored),
+        _ => None,
+    }
+}
+
+/// A run id that is also a safe file name.
+fn is_id(text: &str) -> bool {
+    !text.starts_with('.')
+        && !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+impl Store {
+    /// The history in `directory`, which need not exist yet. Refused, and left as
+    /// it is, when a newer llmlint keeps it in a layout this one cannot read.
+    pub fn open(directory: &Path) -> Result<Store> {
+        let store = Store {
+            directory: directory.to_path_buf(),
+        };
+        store.check_form()?;
+        Ok(store)
+    }
+
+    fn check_form(&self) -> Result<()> {
+        let path = self.at("form.json");
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                return Ok(())
+            }
+            Err(e) => return Err(io_err(format!("reading {}", path.display()), e)),
+        };
+        let form: Form = serde_json::from_str(&text).map_err(|e| {
+            Error::History(format!(
+                "{} does not say which llmlint wrote the history beside it ({e}); restore it, or \
+                 choose another history directory",
+                path.display()
+            ))
+        })?;
+        if form.form > FORM {
+            return Err(Error::History(format!(
+                "the history in {} is kept in a form llmlint {} and later read, and this is \
+                 llmlint {}; upgrade llmlint, or choose another history directory",
+                self.directory.display(),
+                form.llmlint,
+                env!("CARGO_PKG_VERSION")
+            )));
+        }
+        Ok(())
+    }
+
+    /// The history directory.
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        self.directory.join(STORE).join(name)
+    }
+
+    fn record_file(&self, id: &str) -> PathBuf {
+        self.at("runs").join(format!("{id}.json"))
+    }
+
+    fn facts_file(&self, id: &str) -> PathBuf {
+        self.at("facts").join(format!("{id}.json.gz"))
+    }
+
+    fn patch_file(&self, name: &str) -> PathBuf {
+        self.at("patches").join(format!("{name}.gz"))
+    }
+
+    /// The record an older llmlint shares this directory with would list.
+    fn older_file(&self, id: &str) -> PathBuf {
+        self.directory.join(format!("{id}.json"))
+    }
+
+    /// The record of run `id`. Where an older llmlint wrote it, its own file as
+    /// long as that is there.
+    pub fn record_path(&self, id: &str) -> Option<PathBuf> {
+        if !is_id(id) {
+            return None;
+        }
+        [self.older_file(id), self.record_file(id)]
+            .into_iter()
+            .find(|path| path.is_file())
+    }
+
+    /// The path of every record, by id.
+    pub fn records(&self) -> Result<BTreeMap<String, PathBuf>> {
+        let mut records = BTreeMap::new();
+        for directory in [self.at("runs"), self.directory.clone()] {
+            for (name, _) in files_in(&directory)? {
+                if let Some(id) = name.strip_suffix(".json").filter(|id| is_id(id)) {
+                    records.insert(id.to_string(), directory.join(&name));
+                }
+            }
+        }
+        Ok(records)
+    }
+
+    /// Keep one run, and remove the oldest of its repository beyond `limit`.
+    /// Returns its id.
+    pub fn record(
+        &self,
+        recording: &Recording,
+        diffs: PatchRetention,
+        limit: MaxRuns,
+    ) -> Result<String> {
+        let _lock = self.prepare()?;
+        self.bring_in_older()?;
+        let id = generate_id(recording.at)?;
+        let timestamp = format_timestamp(recording.at);
+        let record = build_record(
+            &id,
+            &timestamp,
+            recording.command.as_str(),
+            &recording.directory,
+            recording.exit_code,
+            &recording.config_files,
+            &recording.labels,
+            &recording.report,
+        );
+        let record = serde_json::to_string_pretty(&record)
+            .map_err(|e| Error::Io(format!("serializing a run: {e}")))?
+            + "\n";
+
+        let patch = match (&recording.diff, diffs) {
+            (Some(diff), PatchRetention::Kept) => Some(self.share_patch(&diff.patch())?),
+            _ => None,
+        };
+        let mut run = run_of(recording, &id, &timestamp, diffs)?;
+        let mut texts = BTreeSet::new();
+        if let Some(rule_set) = &mut run.rule_set {
+            let described = rule_set.rules.iter_mut().map(|r| &mut r.description);
+            let framed = rule_set.agents.iter_mut().map(|a| &mut a.framing);
+            for text in described.chain(framed) {
+                *text = self.share_text(text)?;
+                texts.insert(text.clone());
+            }
+        }
+        let facts = Facts {
+            run,
+            position: recording.position.clone(),
+            patch,
+        };
+        let packed = pack(
+            &serde_json::to_vec(&facts)
+                .map_err(|e| Error::Io(format!("serializing a run's facts: {e}")))?,
+        )?;
+        self.write(&self.facts_file(&id), &packed)?;
+        self.write(&self.record_file(&id), record.as_bytes())?;
+
+        let sizes = (record.len() as u64, packed.len() as u64);
+        let (line, list) = line_of(&facts.run, facts.patch.clone(), texts, sizes);
+        self.append_to_index(&[(line.clone(), Arc::new(list))])?;
+        if let MaxRuns::Newest(count) = limit {
+            let home = summary(&line, &Arc::new(Declared::default())).home();
+            self.remove(PruneMode::Applied, |entries| {
+                entries
+                    .iter()
+                    // A run an older llmlint kept may belong to any repository.
+                    .filter(|e| e.line.recorded == Recorded::Full && e.summary.home() == home)
+                    .skip(count.get())
+                    .map(|e| e.line.id.clone())
+                    .collect()
+            })?;
+        }
+        Ok(id)
+    }
+
+    /// Make the store ready to write, and hold it against every other writer
+    /// until the file returned is dropped.
+    fn prepare(&self) -> Result<File> {
+        if !self.directory.exists() {
+            private_directory(&self.directory)?;
+        }
+        private_directory(&self.directory.join(STORE))?;
+        let lock = self.lock()?;
+        lock.lock()
+            .map_err(|e| io_err(format!("locking {}", self.at("lock").display()), e))?;
+        // Another llmlint may have moved the store on before it was held.
+        self.check_form()?;
+        for name in [
+            "partial",
+            "runs",
+            "facts",
+            "texts",
+            "patches",
+            "index",
+            "index/rules",
+        ] {
+            private_directory(&self.at(name))?;
+        }
+        // Nobody else is writing, so whatever is still partial was abandoned.
+        for (name, _) in files_in(&self.at("partial"))? {
+            let _ = fs::remove_file(self.at("partial").join(name));
+        }
+        if !self.at("form.json").exists() {
+            let form = Form {
+                form: FORM,
+                llmlint: env!("CARGO_PKG_VERSION").to_string(),
+            };
+            let form = serde_json::to_vec(&form).map_err(|e| Error::Io(e.to_string()))?;
+            self.write(&self.at("form.json"), &form)?;
+        }
+        Ok(lock)
+    }
+
+    fn lock(&self) -> Result<File> {
+        let path = self.at("lock");
+        private_options()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| io_err(format!("opening {}", path.display()), e))
+    }
+
+    /// Write a file whole: under a name of its own first, then moved into place.
+    fn write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+        let failed = |e| io_err(format!("writing {}", path.display()), e);
+        let name = path.file_name().unwrap_or_default();
+        let partial = self.at("partial").join(name);
+        let mut file = private_options()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&partial)
+            .map_err(failed)?;
+        file.write_all(bytes).map_err(failed)?;
+        drop(file);
+        fs::rename(&partial, path).map_err(failed)
+    }
+
+    fn share_text(&self, text: &str) -> Result<String> {
+        let name = sha256(text.as_bytes());
+        let path = self.at("texts").join(&name);
+        if !path.exists() {
+            self.write(&path, text.as_bytes())?;
+        }
+        Ok(name)
+    }
+
+    fn share_patch(&self, patch: &str) -> Result<String> {
+        let name = sha256(patch.as_bytes());
+        let path = self.patch_file(&name);
+        if !path.exists() {
+            self.write(&path, &pack(patch.as_bytes())?)?;
+        }
+        Ok(name)
+    }
+
+    /// Copy in each record an older llmlint left beside the store, since that
+    /// llmlint deletes down to a count of its own.
+    fn bring_in_older(&self) -> Result<()> {
+        let mut lines = Vec::new();
+        for (name, _) in files_in(&self.directory)? {
+            let Some(id) = name.strip_suffix(".json").filter(|id| is_id(id)) else {
+                continue;
+            };
+            if self.record_file(id).exists() {
+                continue;
+            }
+            let Ok(bytes) = fs::read(self.older_file(id)) else {
+                continue;
+            };
+            let Some(run) = older_run(id, &bytes) else {
+                continue;
+            };
+            // An older llmlint left both open to every account.
+            close(&self.older_file(id));
+            close(&self.directory);
+            self.write(&self.record_file(id), &bytes)?;
+            let (line, list) = line_of(&run, None, BTreeSet::new(), (bytes.len() as u64, 0));
+            lines.push((line, Arc::new(list)));
+        }
+        self.append_to_index(&lines)
+    }
+
+    /// Run `id` whole, or `None` when there is none.
+    pub fn run(&self, id: &str) -> Result<Option<HistoryRun>> {
+        if let Some(facts) = self.facts(id) {
+            let mut run = facts.run;
+            if let Some(rule_set) = &mut run.rule_set {
+                let described = rule_set.rules.iter_mut().map(|r| &mut r.description);
+                let framed = rule_set.agents.iter_mut().map(|a| &mut a.framing);
+                for text in described.chain(framed) {
+                    let path = self.at("texts").join(text.as_str());
+                    *text = fs::read_to_string(&path)
+                        .map_err(|e| io_err(format!("reading {}", path.display()), e))?;
+                }
+            }
+            return Ok(Some(run));
+        }
+        Ok(self
+            .record_path(id)
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|bytes| older_run(id, &bytes)))
+    }
+
+    fn facts(&self, id: &str) -> Option<Facts> {
+        if !is_id(id) || !self.record_file(id).is_file() {
+            return None;
+        }
+        let facts: Facts = unpack_json(&self.facts_file(id))?;
+        (facts.run.row.id.as_str() == id).then_some(facts)
+    }
+
+    /// The text of the diff run `id` judged.
+    pub fn patch(&self, id: &str) -> std::result::Result<String, Unavailable> {
+        let name = self
+            .facts(id)
+            .and_then(|facts| facts.patch)
+            .ok_or(Unavailable::NotRecorded)?;
+        let path = self.patch_file(&name);
+        if !path.exists() {
+            return Err(Unavailable::Missing);
+        }
+        unpack(&path)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .ok_or(Unavailable::Unreadable)
+    }
+
+    /// Every run, newest first, from the index where that has it whole.
+    pub(crate) fn entries(&self) -> Result<Vec<Entry>> {
+        let mut lists: HashMap<String, Option<Arc<RuleList>>> = HashMap::new();
+        let mut list = |name: &str| {
+            lists
+                .entry(name.to_string())
+                .or_insert_with(|| self.rule_list(name).map(Arc::new))
+                .clone()
+        };
+        let mut indexed: HashMap<String, Line> = HashMap::new();
+        if let Ok(text) = fs::read_to_string(self.at("index").join("runs.ndjson")) {
+            for line in text.lines() {
+                if let Ok(line) = serde_json::from_str::<Line>(line) {
+                    indexed.insert(line.id.clone(), line);
+                }
+            }
+        }
+
+        let facts: HashMap<String, u64> = files_in(&self.at("facts"))?.into_iter().collect();
+        let mut found: Vec<(Line, Arc<RuleList>)> = Vec::new();
+        let mut unindexed: Vec<(Line, Arc<RuleList>)> = Vec::new();
+        let mut stored: BTreeSet<String> = BTreeSet::new();
+        for (name, size) in files_in(&self.at("runs"))? {
+            let Some(id) = name.strip_suffix(".json").filter(|id| is_id(id)) else {
+                continue;
+            };
+            stored.insert(id.to_string());
+            let sizes = (
+                size,
+                facts.get(&format!("{id}.json.gz")).copied().unwrap_or(0),
+            );
+            let known = indexed
+                .remove(id)
+                .filter(|line| line.sizes == sizes)
+                .and_then(|line| {
+                    let list = list(&line.rules)?;
+                    (line.outcomes.len() == list.rules.len()).then_some((line, list))
+                });
+            match known {
+                Some(run) => found.push(run),
+                None => unindexed.extend(self.read_line(id, sizes)),
+            }
+        }
+        if !unindexed.is_empty() {
+            self.offer_to_index(&unindexed);
+            found.append(&mut unindexed);
+        }
+        for (name, size) in files_in(&self.directory)? {
+            let id = name.strip_suffix(".json").filter(|id| is_id(id));
+            if let Some(id) = id.filter(|id| !stored.contains(*id)) {
+                let run = fs::read(self.older_file(id))
+                    .ok()
+                    .and_then(|bytes| older_run(id, &bytes));
+                if let Some(run) = run {
+                    let (line, list) = line_of(&run, None, BTreeSet::new(), (size, 0));
+                    found.push((line, Arc::new(list)));
+                }
+            }
+        }
+
+        // Runs under one rule list share it, which questions over many runs rely on.
+        type Shared = (Arc<Declared>, Arc<BTreeSet<String>>);
+        let mut shared: HashMap<String, Shared> = HashMap::new();
+        let mut entries: Vec<Entry> = found
+            .into_iter()
+            .map(|(line, list)| {
+                let (declared, texts) = shared
+                    .entry(line.rules.clone())
+                    .or_insert_with(|| {
+                        let declared = Declared {
+                            rules: list.rules.clone(),
+                        };
+                        (Arc::new(declared), Arc::new(list.texts.clone()))
+                    })
+                    .clone();
+                Entry {
+                    summary: summary(&line, &declared),
+                    line,
+                    texts,
+                }
+            })
+            .collect();
+        entries
+            .sort_by(|a, b| (&b.line.timestamp, &b.line.id).cmp(&(&a.line.timestamp, &a.line.id)));
+        Ok(entries)
+    }
+
+    /// What the index should hold of a run it does not, from the run's own files.
+    fn read_line(&self, id: &str, sizes: (u64, u64)) -> Option<(Line, Arc<RuleList>)> {
+        let record = fs::read(self.record_file(id)).ok()?;
+        let older = older_run(id, &record)?;
+        let (line, list) = match self.facts(id) {
+            Some(facts) => {
+                let texts = facts
+                    .run
+                    .rule_set
+                    .iter()
+                    .flat_map(|set| {
+                        let described = set.rules.iter().map(|r| r.description.clone());
+                        described.chain(set.agents.iter().map(|a| a.framing.clone()))
+                    })
+                    .collect();
+                line_of(&facts.run, facts.patch, texts, sizes)
+            }
+            None => line_of(&older, None, BTreeSet::new(), sizes),
+        };
+        Some((line, Arc::new(list)))
+    }
+
+    fn rule_list_file(&self, name: &str) -> PathBuf {
+        self.at("index").join("rules").join(format!("{name}.json"))
+    }
+
+    fn rule_list(&self, name: &str) -> Option<RuleList> {
+        serde_json::from_slice(&fs::read(self.rule_list_file(name)).ok()?).ok()
+    }
+
+    /// Add runs to the index, the store being held.
+    fn append_to_index(&self, lines: &[(Line, Arc<RuleList>)]) -> Result<()> {
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let path = self.at("index").join("runs.ndjson");
+        let failed = |e| io_err(format!("writing {}", path.display()), e);
+        let mut text = String::new();
+        if !ends_whole(&path) {
+            text.push('\n');
+        }
+        for (line, list) in lines {
+            let file = self.rule_list_file(&line.rules);
+            if !file.exists() {
+                self.write(&file, &rule_list_bytes(list)?)?;
+            }
+            text.push_str(&line_text(line)?);
+        }
+        private_options()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .map_err(failed)
+    }
+
+    /// Save a reader's work for the next one, when nobody is writing. A reader may
+    /// not be allowed to write, and its answer does not need it to.
+    fn offer_to_index(&self, lines: &[(Line, Arc<RuleList>)]) {
+        let Ok(lock) = self.lock() else { return };
+        if lock.try_lock().is_ok() && private_directory(&self.at("index/rules")).is_ok() {
+            let _ = self.append_to_index(lines);
+        }
+    }
+
+    /// How much disk the history takes, and whose it is.
+    pub(crate) fn sizes(&self, entries: &[Entry]) -> Result<Sizes> {
+        let mut own: BTreeMap<Option<String>, (u64, u64)> = BTreeMap::new();
+        let mut patches: BTreeMap<&str, BTreeSet<&Option<String>>> = BTreeMap::new();
+        let mut texts: BTreeMap<&str, BTreeSet<&Option<String>>> = BTreeMap::new();
+        let older: HashMap<String, u64> = files_in(&self.directory)?
+            .into_iter()
+            .filter(|(name, _)| name.ends_with(".json"))
+            .collect();
+        for entry in entries {
+            let line = &entry.line;
+            let (runs, bytes) = own.entry(line.repository.clone()).or_default();
+            *runs += 1;
+            let stored = self.record_file(&line.id).exists();
+            *bytes += if stored {
+                line.sizes.0 + line.sizes.1
+            } else {
+                0
+            };
+            *bytes += older.get(&format!("{}.json", line.id)).unwrap_or(&0);
+            for name in entry.texts.iter() {
+                texts.entry(name).or_default().insert(&line.repository);
+            }
+            if let Some(name) = &line.patch {
+                patches.entry(name).or_default().insert(&line.repository);
+            }
+        }
+        let mut share = |users: &BTreeSet<&Option<String>>, size: u64| {
+            let count = users.len() as u64;
+            for (i, user) in users.iter().enumerate() {
+                let part = size / count + u64::from((i as u64) < size % count);
+                own.get_mut(*user).expect("every user has a run").1 += part;
+            }
+        };
+        for (name, size) in files_in(&self.at("texts"))? {
+            if let Some(users) = texts.get(name.as_str()) {
+                share(users, size);
+            }
+        }
+        for (name, size) in files_in(&self.at("patches"))? {
+            if let Some(users) = name.strip_suffix(".gz").and_then(|n| patches.get(n)) {
+                share(users, size);
+            }
+        }
+
+        let total = tree_size(&self.directory.join(STORE))? + older.values().sum::<u64>();
+        // What is left serves every run alike: the index, mostly.
+        let left = total.saturating_sub(own.values().map(|(_, bytes)| bytes).sum());
+        let runs = entries.len() as u64;
+        let mut rest = left;
+        for (count, bytes) in own.values_mut() {
+            let part = left * *count / runs;
+            *bytes += part;
+            rest -= part;
+        }
+        if let Some((_, bytes)) = own.values_mut().next() {
+            *bytes += rest;
+        }
+        Ok(Sizes {
+            total,
+            diffs: files_in(&self.at("patches"))?.iter().map(|(_, s)| s).sum(),
+            repositories: own,
+        })
+    }
+
+    /// Remove the runs `runs` names, of `repository` alone where one is given, or
+    /// count them. Returns how many runs and how many bytes.
+    pub fn prune(
+        &self,
+        runs: &PruneRuns,
+        repository: Option<&RepositoryId>,
+        mode: PruneMode,
+    ) -> Result<(u64, u64)> {
+        let _lock = match mode {
+            // Nothing recorded means nothing to remove, and nothing to create.
+            PruneMode::Applied if !self.directory.exists() => return Ok((0, 0)),
+            PruneMode::Applied => Some(self.prepare()?),
+            PruneMode::Counted => None,
+        };
+        self.remove(mode, |entries| {
+            let mut kept: BTreeMap<Home, usize> = BTreeMap::new();
+            entries
+                .iter()
+                .filter(|e| {
+                    repository.is_none_or(|r| e.line.repository.as_deref() == Some(r.as_str()))
+                })
+                .filter(|e| match runs {
+                    PruneRuns::Before(moment) => e.line.timestamp.as_str() < moment.start(),
+                    PruneRuns::Named(ids) => ids.contains(&e.line.id),
+                    PruneRuns::KeepNewest(count) => {
+                        let kept = kept.entry(e.summary.home()).or_default();
+                        *kept += 1;
+                        *kept > *count
+                    }
+                })
+                .map(|e| e.line.id.clone())
+                .collect()
+        })
+    }
+
+    /// Remove the runs `choose` names among all, newest first, and whatever no
+    /// other run needs. The store is held when `mode` removes.
+    fn remove(
+        &self,
+        mode: PruneMode,
+        choose: impl FnOnce(&[Entry]) -> BTreeSet<String>,
+    ) -> Result<(u64, u64)> {
+        let entries = self.entries()?;
+        let chosen = choose(&entries);
+        if chosen.is_empty() {
+            return Ok((0, 0));
+        }
+        let kept: Vec<&Entry> = entries
+            .iter()
+            .filter(|e| !chosen.contains(&e.line.id))
+            .collect();
+
+        let mut unneeded: Vec<(PathBuf, u64)> = Vec::new();
+        for id in &chosen {
+            for path in [
+                self.older_file(id),
+                self.record_file(id),
+                self.facts_file(id),
+            ] {
+                if let Ok(found) = fs::metadata(&path) {
+                    unneeded.push((path, found.len()));
+                }
+            }
+        }
+        // A run whose facts cannot be read may still need any of the shared files.
+        let all_known = kept
+            .iter()
+            .all(|e| e.line.recorded == Recorded::Full || !self.facts_file(&e.line.id).exists());
+        if all_known {
+            let texts: BTreeSet<&str> = kept
+                .iter()
+                .flat_map(|e| e.texts.iter().map(String::as_str))
+                .collect();
+            let patches: BTreeSet<&str> = kept
+                .iter()
+                .filter_map(|e| e.line.patch.as_deref())
+                .collect();
+            let lists: BTreeSet<&str> = kept.iter().map(|e| e.line.rules.as_str()).collect();
+            for (directory, suffix, needed) in [
+                ("texts", "", &texts),
+                ("patches", ".gz", &patches),
+                ("index/rules", ".json", &lists),
+            ] {
+                for (name, size) in files_in(&self.at(directory))? {
+                    if !needed.contains(name.strip_suffix(suffix).unwrap_or(&name)) {
+                        unneeded.push((self.at(directory).join(name), size));
+                    }
+                }
+            }
+        }
+
+        let index_path = self.at("index").join("runs.ndjson");
+        let mut index = String::new();
+        for entry in kept.iter().rev() {
+            if self.record_file(&entry.line.id).exists() {
+                index.push_str(&line_text(&entry.line)?);
+            }
+        }
+        let index_before = fs::metadata(&index_path).map_or(0, |found| found.len());
+        let bytes = (unneeded.iter().map(|(_, size)| size).sum::<u64>() + index_before)
+            .saturating_sub(index.len() as u64);
+        if mode == PruneMode::Applied {
+            for (path, _) in &unneeded {
+                match fs::remove_file(path) {
+                    Err(e) if e.kind() != ErrorKind::NotFound => {
+                        return Err(io_err(format!("removing {}", path.display()), e))
+                    }
+                    _ => {}
+                }
+            }
+            self.write(&index_path, index.as_bytes())?;
+        }
+        Ok((chosen.len() as u64, bytes))
+    }
+}
+
+/// The run a recording is, as documents give it.
+fn run_of(
+    recording: &Recording,
+    id: &str,
+    timestamp: &str,
+    diffs: PatchRetention,
+) -> Result<HistoryRun> {
+    let mut run = HistoryRun {
+        schema_version: SchemaVersion,
+        row: RunRow {
+            id: held(id)?,
+            timestamp: held(timestamp)?,
+            command: recording.command.clone(),
+            llmlint_version: Some(held(env!("CARGO_PKG_VERSION"))?),
+            exit_code: Some(recording.exit_code),
+            repository: recording.rule_set.repository.clone(),
+            directory: Directory::try_from(recording.directory.display().to_string()).ok(),
+            counts: Default::default(),
+            diff: recording.diff.as_ref().map(|diff| diff.facts(diffs)),
+            labels: labels_of(&recording.labels)?,
+            harness_labels: labels_of(&recording.harness_labels)?,
+            recorded: Recorded::Full,
+            discovered_by: DiscoveredBy::Local,
+        },
+        rule_set: Some(recording.rule_set.clone()),
+        outcomes: recording.outcomes.clone(),
+        errors: recording.report.run_errors.clone(),
+        conversations: recording.conversations.clone(),
+    };
+    run.count_outcomes();
+    Ok(run)
+}
+
+fn labels_of(labels: &Labels) -> Result<BTreeMap<LabelKey, LabelValue>> {
+    labels
+        .iter()
+        .map(|(k, v)| Ok((held(k)?, held(v)?)))
+        .collect()
+}
+
+/// A record an older llmlint wrote, with only what it says: `None` when `bytes`
+/// is no record of run `id`.
+fn older_run(id: &str, bytes: &[u8]) -> Option<HistoryRun> {
+    let record: Value = serde_json::from_slice(bytes).ok()?;
+    let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(String::from);
+    if text(&record, "id")? != id {
+        return None;
+    }
+    let labels = record.get("labels").and_then(Value::as_object);
+    let labels = labels
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| {
+            Some((
+                LabelKey::try_from(k.clone()).ok()?,
+                LabelValue::try_from(v.as_str()?.to_string()).ok()?,
+            ))
+        })
+        .collect();
+    let violations = |value: &Value| -> Vec<Violation> {
+        let listed = value.get("violations").and_then(Value::as_array);
+        let number = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64);
+        listed
+            .into_iter()
+            .flatten()
+            .map(|v| Violation {
+                file: text(v, "file").and_then(|f| f.try_into().ok()),
+                line: number(v, "line"),
+                end_line: number(v, "end_line"),
+                message: text(v, "message"),
+            })
+            .collect()
+    };
+    let judge = |value: &Value| -> Option<Judge> {
+        let relevant = value.get("relevant").and_then(Value::as_bool);
+        Some(Judge {
+            outcome: match (relevant, value.get("holds").and_then(Value::as_bool)?) {
+                (Some(false), _) => JudgeOutcome::NotRelevant,
+                (_, true) => JudgeOutcome::Pass,
+                (_, false) => JudgeOutcome::Fail,
+            },
+            rationale: text(value, "rationale"),
+            violations: Vec::new(),
+        })
+    };
+    let outcomes = record
+        .get("rules")?
+        .as_array()?
+        .iter()
+        .filter_map(|rule| {
+            let votes = |key: &str| {
+                let count = rule.get(key).and_then(Value::as_u64)?;
+                u32::try_from(count).ok()
+            };
+            Some(RuleOutcome {
+                rule_id: RuleId::try_from(format!("#{}", text(rule, "name")?)).ok()?,
+                outcome: serde_json::from_value(rule.get("outcome")?.clone()).ok()?,
+                rationale: text(rule, "rationale"),
+                votes: votes("votes_total")
+                    .filter(|total| *total > 0)
+                    .and_then(|total| {
+                        let hold = votes("votes_hold")?;
+                        Some(Votes { total, hold })
+                    }),
+                judges: rule
+                    .get("judges")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(judge)
+                    .collect(),
+                violations: violations(rule),
+                skip_reason: None,
+                conversations: Vec::new(),
+            })
+        })
+        .collect();
+    let mut run = HistoryRun {
+        schema_version: SchemaVersion,
+        row: RunRow {
+            id: RunId::try_from(id.to_string()).ok()?,
+            timestamp: text(&record, "timestamp")?.try_into().ok()?,
+            command: text(&record, "command")?.try_into().ok()?,
+            llmlint_version: text(&record, "llmlint_version").and_then(|v| v.try_into().ok()),
+            exit_code: record
+                .get("exit_code")
+                .and_then(Value::as_i64)
+                .and_then(|code| i32::try_from(code).ok()),
+            repository: None,
+            directory: text(&record, "cwd").and_then(|d| d.try_into().ok()),
+            counts: Default::default(),
+            diff: None,
+            labels,
+            harness_labels: BTreeMap::new(),
+            recorded: Recorded::OutcomesOnly,
+            discovered_by: DiscoveredBy::Local,
+        },
+        rule_set: None,
+        outcomes,
+        errors: record
+            .get("errors")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.as_str().map(String::from))
+            .collect(),
+        conversations: Vec::new(),
+    };
+    run.count_outcomes();
+    Some(run)
+}
+
+/// What the index holds of `run`.
+fn line_of(
+    run: &HistoryRun,
+    patch: Option<String>,
+    texts: BTreeSet<String>,
+    sizes: (u64, u64),
+) -> (Line, RuleList) {
+    let came_out: HashMap<&str, Outcome> = run
+        .outcomes
+        .iter()
+        .map(|o| (o.rule_id.as_str(), o.outcome))
+        .collect();
+    let rules: Vec<(String, Option<String>)> = match &run.rule_set {
+        Some(set) => set
+            .rules
+            .iter()
+            .map(|r| {
+                let digest = r.digest.as_str().to_string();
+                (r.id.as_str().to_string(), Some(digest))
+            })
+            .collect(),
+        None => run
+            .outcomes
+            .iter()
+            .map(|o| (o.rule_id.as_str().to_string(), None))
+            .collect(),
+    };
+    let sessions = run
+        .conversations
+        .iter()
+        .flat_map(|c| {
+            let session = c.session.iter().map(|s| s.as_str().to_string());
+            session.chain(c.history_ids.iter().map(|id| id.as_str().to_string()))
+        })
+        .collect();
+    let list = RuleList { rules, texts };
+    let row = &run.row;
+    let texts = |labels: &BTreeMap<LabelKey, LabelValue>| {
+        labels
+            .iter()
+            .map(|(k, v)| (k.as_str().to_string(), v.as_str().to_string()))
+            .collect()
+    };
+    let line = Line {
+        id: row.id.as_str().to_string(),
+        timestamp: row.timestamp.as_str().to_string(),
+        command: row.command.as_str().to_string(),
+        llmlint_version: row.llmlint_version.as_ref().map(|v| v.as_str().to_string()),
+        exit_code: row.exit_code,
+        repository: row.repository.as_ref().map(|r| r.as_str().to_string()),
+        directory: row.directory.as_ref().map(|d| d.as_str().to_string()),
+        diff: row.diff.as_ref().map(Change::of),
+        labels: texts(&row.labels),
+        harness_labels: texts(&row.harness_labels),
+        recorded: row.recorded,
+        rules: sha256(format!("{:?}{:?}", list.rules, list.texts).as_bytes()),
+        outcomes: list
+            .rules
+            .iter()
+            .map(|(id, _)| letter(came_out.get(id.as_str()).copied()))
+            .collect(),
+        sessions,
+        patch,
+        sizes,
+    };
+    (line, list)
+}
+
+fn summary(line: &Line, declared: &Arc<Declared>) -> Summary {
+    Summary {
+        id: line.id.clone(),
+        timestamp: line.timestamp.clone(),
+        command: line.command.clone(),
+        llmlint_version: line.llmlint_version.clone(),
+        exit_code: line.exit_code,
+        repository: line.repository.clone(),
+        directory: line.directory.clone(),
+        diff: line.diff.clone(),
+        labels: line.labels.clone(),
+        harness_labels: line.harness_labels.clone(),
+        recorded: line.recorded,
+        discovered_by: DiscoveredBy::Local,
+        declared: Arc::clone(declared),
+        outcomes: line.outcomes.chars().map(outcome).collect(),
+        sessions: line.sessions.clone(),
+    }
+}
+
+fn line_text(line: &Line) -> Result<String> {
+    serde_json::to_string(line)
+        .map(|text| text + "\n")
+        .map_err(|e| Error::Io(format!("serializing a run's summary: {e}")))
+}
+
+fn rule_list_bytes(list: &RuleList) -> Result<Vec<u8>> {
+    serde_json::to_vec(list).map_err(|e| Error::Io(format!("serializing a rule list: {e}")))
+}
+
+/// Whether what is appended to `path` starts a line of its own: a writer that was
+/// stopped midway leaves part of one.
+fn ends_whole(path: &Path) -> bool {
+    use std::io::{Seek, SeekFrom};
+    let mut last = [0u8; 1];
+    let Ok(mut file) = File::open(path) else {
+        return true;
+    };
+    match file.seek(SeekFrom::End(-1)) {
+        Ok(_) => file.read_exact(&mut last).is_ok() && last[0] == b'\n',
+        Err(_) => true,
+    }
+}
+
+fn pack(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(bytes)
+        .and_then(|()| encoder.finish())
+        .map_err(|e| io_err("compressing a run", e))
+}
+
+fn unpack(path: &Path) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    GzDecoder::new(fs::read(path).ok()?.as_slice())
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
+fn unpack_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_slice(&unpack(path)?).ok()
+}
+
+/// The name and size of each file directly in `directory`, none when it is absent.
+fn files_in(directory: &Path) -> Result<Vec<(String, u64)>> {
+    let failed = |e| io_err(format!("reading history dir {}", directory.display()), e);
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(failed(e)),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(failed)?;
+        // One removed since it was listed is simply no longer there.
+        let Ok(found) = entry.metadata() else {
+            continue;
+        };
+        if let (true, Ok(name)) = (found.is_file(), entry.file_name().into_string()) {
+            files.push((name, found.len()));
+        }
+    }
+    Ok(files)
+}
+
+fn tree_size(directory: &Path) -> Result<u64> {
+    let mut total = files_in(directory)?.iter().map(|(_, size)| size).sum();
+    if let Ok(entries) = fs::read_dir(directory) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                total += tree_size(&entry.path())?;
+            }
+        }
+    }
+    Ok(total)
+}
+
+/// How a file only this account can open is opened. Windows gives a file the
+/// permissions of the user's own data directory, which are already that.
+fn private_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+}
+
+/// Make sure `path` is a directory only this account can open.
+fn private_directory(path: &Path) -> Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(path)
+        .map_err(|e| io_err(format!("creating history dir {}", path.display()), e))?;
+    close(path);
+    Ok(())
+}
+
+/// Take every other account's access to `path` away. Best-effort: another
+/// account's file cannot be changed, and is not this run's to refuse over.
+fn close(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(found) = fs::metadata(path) {
+            let mode = found.permissions().mode();
+            if mode & 0o077 != 0 {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o700));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}

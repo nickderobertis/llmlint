@@ -53,6 +53,8 @@ tempfile.workspace = true
 ureq.workspace = true
 schemars.workspace = true
 ring.workspace = true
+flate2.workspace = true
+console.workspace = true
 
 [dev-dependencies]
 # Enable indicatif's `in_memory` feature in test builds only: it provides
@@ -156,10 +158,17 @@ ureq = { version = "~3.5", default-features = false, features = ["rustls", "rust
 # from the `Config` model, so the schema referenced by `llmlint init` can never
 # drift from the Rust types. Default features only (derive + std); emits 2020-12.
 schemars = "1"
-# SHA-256 for `llmlint fingerprint`'s digest. Already in the tree as rustls's
-# crypto provider (via ureq), so naming it adds no new `cargo deny` surface; only
-# its `digest` module is used.
+# SHA-256 for `llmlint fingerprint`'s digest and what history shares between runs,
+# and the random end of a run's id. Already in the tree as rustls's crypto
+# provider (via ureq), so naming it adds no new `cargo deny` surface; only its
+# `digest` and `rand` modules are used.
 ring = "0.17"
+# Compresses the diffs and facts run history keeps. Its default backend is pure
+# Rust (miniz_oxide), so no release target gains a C build.
+flate2 = "1"
+# The width of the terminal, for the one line of outcomes `llmlint history rule`
+# prints. Already in the tree as indicatif's backend.
+console = { version = "0.16", default-features = false }
 # Holds the example documents to the schemas `llmlint schema` prints. Test-only.
 jsonschema = { version = "0.56", default-features = false }
 assert_cmd = "2"

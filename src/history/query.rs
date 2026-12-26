@@ -1,0 +1,332 @@
+//! What a question about history narrows its answer to: the same filters the
+//! command line takes, as typed values. Pure.
+
+use std::num::NonZeroUsize;
+use std::str::FromStr;
+
+use clap::ValueEnum;
+
+use super::documents::{Outcome, PageCursor, RepositoryId, SessionId, SourceId, Timestamp};
+use crate::domain::labels::Label;
+use crate::errors::{Error, Result};
+
+/// The days counts and runs cover when a question names no dates.
+pub const DEFAULT_DAYS: u64 = 90;
+
+/// The rows a page holds when a question does not say.
+pub const DEFAULT_LIMIT: usize = 100;
+
+/// A day (`2026-07-05`) or a moment (`2026-07-05T14:22:10Z`), in UTC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Moment {
+    /// A whole day: its first second, held as a moment.
+    Day(Timestamp),
+    Instant(Timestamp),
+}
+
+impl Moment {
+    /// The first second of it.
+    pub fn start(&self) -> &str {
+        match self {
+            Moment::Day(at) | Moment::Instant(at) => at.as_str(),
+        }
+    }
+
+    /// The last second of it.
+    pub fn end(&self) -> String {
+        match self {
+            Moment::Day(at) => at.as_str().replace("T00:00:00Z", "T23:59:59Z"),
+            Moment::Instant(at) => at.as_str().to_string(),
+        }
+    }
+}
+
+impl FromStr for Moment {
+    type Err = String;
+
+    fn from_str(text: &str) -> std::result::Result<Self, String> {
+        if let Ok(day) = Timestamp::try_from(format!("{text}T00:00:00Z")) {
+            return Ok(Moment::Day(day));
+        }
+        Timestamp::try_from(text.to_string())
+            .map(Moment::Instant)
+            .map_err(|_| {
+                format!(
+                    "{text:?} is no date: give a day (2026-07-05) or a UTC moment \
+                     (2026-07-05T14:22:10Z)"
+                )
+            })
+    }
+}
+
+/// A rule, by its id or by its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleRef(String);
+
+impl RuleRef {
+    pub fn new(text: impl Into<String>) -> Self {
+        RuleRef(text.into())
+    }
+
+    /// The text it was given as.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether `id` (`<source id>#<name>`) is the rule, or one of that name.
+    pub fn is(&self, id: &str) -> bool {
+        if self.0.contains('#') {
+            self.0 == id
+        } else {
+            name_of(id) == self.0
+        }
+    }
+}
+
+/// The name in a rule's id.
+pub(crate) fn name_of(id: &str) -> &str {
+    id.rsplit_once('#').map_or(id, |(_, name)| name)
+}
+
+/// The source's id in a rule's id, empty where it was never recorded.
+pub(crate) fn source_of(id: &str) -> &str {
+    id.rsplit_once('#').map_or("", |(source, _)| source)
+}
+
+/// What to narrow an answer to. An empty filter narrows nothing; several values
+/// of one keep what matches any of them, except `labels`, which must all match.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filters {
+    pub repositories: Vec<RepositoryId>,
+    /// Rules declared by one of these files.
+    pub sources: Vec<SourceId>,
+    pub rules: Vec<RuleRef>,
+    pub outcomes: Vec<Outcome>,
+    /// Labels of the run, or of the harness's own history of it.
+    pub labels: Vec<Label>,
+    /// A session that judged in the run, or one of its records.
+    pub session: Option<SessionId>,
+    /// Text to find, in any letter case.
+    pub search: Option<String>,
+    /// With neither this nor `until`, the last [`DEFAULT_DAYS`] days.
+    pub since: Option<Moment>,
+    pub until: Option<Moment>,
+}
+
+/// Which page to give.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Page {
+    /// The `next_cursor` of the page before.
+    pub cursor: Option<PageCursor>,
+    /// How many rows, [`DEFAULT_LIMIT`] when unset.
+    pub limit: Option<NonZeroUsize>,
+}
+
+impl Page {
+    pub(crate) fn limit(&self) -> usize {
+        self.limit.map_or(DEFAULT_LIMIT, NonZeroUsize::get)
+    }
+}
+
+/// The order of a list of runs.
+#[derive(ValueEnum, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RunSort {
+    /// The latest first.
+    #[default]
+    Newest,
+    /// The earliest first.
+    Oldest,
+    /// The runs with the most failed rules first.
+    Failed,
+}
+
+/// The order of a list of rules.
+#[derive(ValueEnum, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RuleSort {
+    /// The most recently evaluated first.
+    #[default]
+    Newest,
+    /// By name.
+    Name,
+    /// The most often failed first.
+    Failed,
+    /// The most often evaluated first.
+    Evaluated,
+}
+
+/// The order of one rule's evaluations.
+#[derive(ValueEnum, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EvaluationSort {
+    /// The latest first.
+    #[default]
+    Newest,
+    /// The earliest first.
+    Oldest,
+}
+
+/// Which runs to list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunsQuery {
+    pub filters: Filters,
+    pub sort: RunSort,
+    pub page: Page,
+}
+
+/// Which rules to list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RulesQuery {
+    pub filters: Filters,
+    pub sort: RuleSort,
+    pub page: Page,
+}
+
+/// Which of one rule's evaluations to give.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleQuery {
+    /// The rule, by name only where one rule has that name.
+    pub rule: RuleRef,
+    pub filters: Filters,
+    pub sort: EvaluationSort,
+    pub page: Page,
+}
+
+/// Which runs a prune removes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PruneRuns {
+    /// Those before a moment.
+    Before(Moment),
+    /// All but the newest this many of each repository.
+    KeepNewest(usize),
+    /// These, one that is not there counting as already removed.
+    Named(Vec<String>),
+}
+
+/// What to prune, and whether to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PruneQuery {
+    pub runs: PruneRuns,
+    /// Only this repository's runs.
+    pub repository: Option<RepositoryId>,
+    pub mode: super::documents::PruneMode,
+}
+
+/// The first and last second an answer covers, either open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Window {
+    pub since: Option<String>,
+    pub until: Option<String>,
+}
+
+impl Window {
+    pub fn covers(&self, timestamp: &str) -> bool {
+        self.since.as_deref().is_none_or(|s| timestamp >= s)
+            && self.until.as_deref().is_none_or(|u| timestamp <= u)
+    }
+}
+
+/// Where a row stands in its list's order, ascending: a rank, a moment and an id,
+/// which together are unlike any other row's.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Place {
+    pub rank: i64,
+    pub moment: String,
+    pub id: String,
+}
+
+/// What a cursor holds: the window its first page covered, so that a later page
+/// covers the same, and the place of the last row given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Cursor {
+    pub window: Window,
+    pub last: Place,
+}
+
+impl Cursor {
+    pub fn encode(&self) -> Result<PageCursor> {
+        let text = [
+            self.window.since.as_deref().unwrap_or(""),
+            self.window.until.as_deref().unwrap_or(""),
+            &self.last.rank.to_string(),
+            &self.last.moment,
+            &self.last.id,
+        ]
+        .join("~");
+        PageCursor::try_from(text).map_err(Error::History)
+    }
+
+    pub fn decode(cursor: &PageCursor) -> Result<Cursor> {
+        let refused = || {
+            Error::History(format!(
+                "{:?} is no cursor of this list; give a page's `next_cursor` back as it came",
+                cursor.as_str()
+            ))
+        };
+        let parts: Vec<&str> = cursor.as_str().splitn(5, '~').collect();
+        let [since, until, rank, moment, id] = parts.as_slice() else {
+            return Err(refused());
+        };
+        let open = |text: &str| match text {
+            "" => Ok(None),
+            at => Timestamp::try_from(at.to_string())
+                .map(|at| Some(at.into()))
+                .map_err(|_| refused()),
+        };
+        Ok(Cursor {
+            window: Window {
+                since: open(since)?,
+                until: open(until)?,
+            },
+            last: Place {
+                rank: rank.parse().map_err(|_| refused())?,
+                moment: moment.to_string(),
+                id: id.to_string(),
+            },
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_day_covers_all_of_itself() {
+        let day: Moment = "2026-07-05".parse().unwrap();
+        assert_eq!(day.start(), "2026-07-05T00:00:00Z");
+        assert_eq!(day.end(), "2026-07-05T23:59:59Z");
+        let instant: Moment = "2026-07-05T14:22:10Z".parse().unwrap();
+        assert_eq!(instant.start(), instant.end());
+        for text in ["", "yesterday", "2026-02-30", "2026-07-05T14:22:10+01:00"] {
+            assert!(text.parse::<Moment>().is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_cursor_reads_back_whole_and_a_made_up_one_is_refused() {
+        let cursor = Cursor {
+            window: Window {
+                since: Some("2026-07-05T00:00:00Z".into()),
+                until: None,
+            },
+            last: Place {
+                rank: -3,
+                moment: "2026-07-05T14:22:10Z".into(),
+                id: "a~b".into(),
+            },
+        };
+        assert_eq!(Cursor::decode(&cursor.encode().unwrap()).unwrap(), cursor);
+        for text in ["nope", "x~~0~a~b", "~~many~a~b"] {
+            let cursor = PageCursor::try_from(text.to_string()).unwrap();
+            assert!(Cursor::decode(&cursor).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_rule_is_found_by_its_id_or_its_name() {
+        let id = "github.example.com/acme/shared-rules/a.yml#one";
+        assert!(RuleRef::new("one").is(id));
+        assert!(RuleRef::new(id).is(id));
+        assert!(!RuleRef::new("#one").is(id));
+        assert!(!RuleRef::new("two").is(id));
+    }
+}

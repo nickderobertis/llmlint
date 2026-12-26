@@ -1,0 +1,128 @@
+//! The [`LinkResolver`] that asks `onevcs link`, one process for a whole answer.
+
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use wait_timeout::ChildExt;
+
+use crate::history::documents::Url;
+use crate::history::links::{LinkRequest, LinkResolver, LinksUnavailable};
+use crate::history::MIN_ONEVCS;
+
+/// How long one answer waits for its links.
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Asks the `onevcs` on `PATH`, or another.
+#[derive(Debug, Clone)]
+pub struct Onevcs {
+    bin: PathBuf,
+}
+
+impl Default for Onevcs {
+    fn default() -> Self {
+        Onevcs::at("onevcs")
+    }
+}
+
+#[derive(Deserialize)]
+struct Answers {
+    answers: Vec<Answer>,
+}
+
+#[derive(Deserialize)]
+struct Answer {
+    url: Option<Url>,
+}
+
+impl Onevcs {
+    pub fn at(bin: impl Into<PathBuf>) -> Self {
+        Onevcs { bin: bin.into() }
+    }
+
+    fn ask(&self, requests: &Value) -> std::result::Result<Vec<Option<Url>>, String> {
+        let mut child = Command::new(&self.bin)
+            .arg("link")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => "onevcs is not on PATH".to_string(),
+                _ => format!("onevcs could not be started ({e})"),
+            })?;
+        let mut stdin = child.stdin.take().ok_or("onevcs took no input")?;
+        let mut stdout = child.stdout.take().ok_or("onevcs gave no output")?;
+        let asked = requests.to_string();
+        // Neither thread is joined: a process onevcs left behind can hold a pipe
+        // open past the time an answer waits.
+        thread::spawn(move || stdin.write_all(asked.as_bytes()));
+        let (send, receive) = mpsc::channel();
+        thread::spawn(move || {
+            let mut said = Vec::new();
+            let _ = stdout.read_to_end(&mut said);
+            let _ = send.send(said);
+        });
+        let late = || format!("onevcs did not answer within {} seconds", TIMEOUT.as_secs());
+        let status = match child.wait_timeout(TIMEOUT) {
+            Ok(Some(status)) => status,
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(late());
+            }
+        };
+        if !status.success() {
+            return Err("this onevcs could not answer `onevcs link`".to_string());
+        }
+        let said = receive.recv_timeout(TIMEOUT).map_err(|_| late())?;
+        let answers: Answers = serde_json::from_slice(&said)
+            .map_err(|_| "this onevcs answered `onevcs link` with something else".to_string())?;
+        Ok(answers.answers.into_iter().map(|a| a.url).collect())
+    }
+}
+
+impl LinkResolver for Onevcs {
+    fn resolve(
+        &self,
+        requests: &[LinkRequest],
+    ) -> std::result::Result<Vec<Option<Url>>, LinksUnavailable> {
+        let requests: Vec<Value> = requests.iter().map(wire).collect();
+        self.ask(&json!({"schema_version": 1, "requests": requests}))
+            .map_err(|why| {
+                LinksUnavailable(format!("{why}; links need onevcs {MIN_ONEVCS} or later"))
+            })
+    }
+}
+
+fn wire(request: &LinkRequest) -> Value {
+    match request {
+        LinkRequest::File {
+            repository,
+            revision,
+            path,
+            line,
+        } => {
+            let mut file = json!({
+                "kind": "file", "repository": repository, "revision": revision, "path": path,
+            });
+            if let Some(line) = line {
+                file["lines"] = json!([line, line]);
+            }
+            file
+        }
+        LinkRequest::Commit { repository, commit } => {
+            json!({"kind": "commit", "repository": repository, "commit": commit})
+        }
+        LinkRequest::Compare {
+            repository,
+            base,
+            head,
+        } => json!({"kind": "compare", "repository": repository, "base": base, "head": head}),
+    }
+}

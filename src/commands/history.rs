@@ -1,4 +1,5 @@
-//! `llmlint history`: inspect the results logged by past runs.
+//! `llmlint history [ID]`: inspect the results logged by past runs. The questions
+//! asked over many of them (`llmlint history rules`, …) are `history_questions`.
 //!
 //! With no id it lists recent runs; with an id (or `latest`) it shows that run's
 //! full results — the complete per-rule verdicts, votes, per-judge breakdown,
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::cli::{HistoryArgs, OutputFormat};
+use crate::commands::history_questions;
 use crate::domain::labels::{self, Label};
 use crate::errors::{Error, Result};
 use crate::io::{configfs, history};
@@ -26,6 +28,9 @@ use crate::io::{configfs, history};
 const VALID_STATUSES: &[&str] = &["pass", "fail", "skipped", "ignored", "not_relevant"];
 
 pub fn run(args: HistoryArgs) -> Result<i32> {
+    if let Some(question) = args.question {
+        return history_questions::run(question);
+    }
     let cwd = match &args.cwd {
         Some(d) => d.clone(),
         None => std::env::current_dir().map_err(|e| Error::Io(e.to_string()))?,
@@ -66,7 +71,6 @@ fn load_matching(dir: &Path, id: &str, filter: &[Label]) -> Result<history::Reco
     let described = describe_filter(filter);
     if id == "latest" {
         return history::all(dir)?
-            .into_iter()
             .find(|r| r.labels().matches(filter))
             .ok_or_else(|| {
                 Error::History(format!("no run matching {described} in {}", dir.display()))
@@ -95,9 +99,7 @@ fn resolve_dir(args: &HistoryArgs, cwd: &Path) -> Result<PathBuf> {
     let config = configfs::load(&[], cwd)
         .map(|l| l.config)
         .unwrap_or_default();
-    // `resolve` reads the env + config + default; `force_off` is irrelevant to
-    // where records live, so pass `false`.
-    history::resolve(&config, false).dir.ok_or_else(|| {
+    history::directory_over(&config).ok_or_else(|| {
         Error::History(
             "no history directory could be determined (set history.dir, \
              LLMLINT_HISTORY_DIR, or pass --dir)"
@@ -166,7 +168,6 @@ fn list(dir: &Path, args: &HistoryArgs, filter: &[Label]) -> Result<i32> {
     }
     let limit = args.limit.unwrap_or(20);
     let records: Vec<history::Record> = history::all(dir)?
-        .into_iter()
         .filter(|r| r.labels().matches(filter))
         .take(limit)
         .collect();

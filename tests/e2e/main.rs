@@ -11131,8 +11131,14 @@ fn history_project() -> (Project, PathBuf) {
 }
 
 /// Count the JSON records written under a project's isolated history dir.
+/// Where a run's record is, as `llmlint history ID --path` says.
+fn record_path(p: &Project, id: &str) -> PathBuf {
+    let out = p.bare().args(["history", id, "--path"]).output().unwrap();
+    PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
+}
+
 fn history_record_count(p: &Project) -> usize {
-    match fs::read_dir(p.history_dir()) {
+    match fs::read_dir(p.history_dir().join("store/runs")) {
         Ok(rd) => rd
             .flatten()
             .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("json"))
@@ -11792,15 +11798,13 @@ fn labelled_runs_are_recorded_pointed_at_and_filtered_in_history() {
     let rec = history_json(&p, &[&id2]);
     let keys: Vec<&String> = rec["labels"].as_object().unwrap().keys().collect();
     assert_eq!(keys, vec!["session", "turn"]);
-    let stored = fs::read_to_string(p.history_dir().join(format!("{id2}.json"))).unwrap();
+    let stored = fs::read_to_string(record_path(&p, &id2)).unwrap();
     assert_eq!(rec, serde_json::from_str::<Value>(&stored).unwrap());
     let rec = history_json(&p, &[&id3]);
     assert!(rec.get("labels").is_none(), "{rec}");
-    assert!(
-        !fs::read_to_string(p.history_dir().join(format!("{id3}.json")))
-            .unwrap()
-            .contains("\"labels\"")
-    );
+    assert!(!fs::read_to_string(record_path(&p, &id3))
+        .unwrap()
+        .contains("\"labels\""));
 
     // The human listing and single-run view show the labels.
     p.bare()
@@ -12039,7 +12043,7 @@ fn ungrammatical_labels_in_a_stored_record_are_not_trusted() {
     // the grammar again, so a bad pair never matches a filter or reaches a view.
     let (p, verdicts) = label_project();
     let id = pointer_id(&labelled_run(&p, &verdicts, &["session=abc"]));
-    let path = p.history_dir().join(format!("{id}.json"));
+    let path = record_path(&p, &id);
     let mut record: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     record["labels"] = serde_json::json!({
         "session": "abc", "-bad": "x", "turn": 3, "ctl": "a\u{7}b"

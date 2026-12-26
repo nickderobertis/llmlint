@@ -11,6 +11,7 @@ use indicatif::ProgressDrawTarget;
 use crate::cli::{ColorChoice, LintArgs, OutputFormat};
 use crate::commands::ignores;
 use crate::commands::progress::{LiveStatus, ProgressView};
+use crate::commands::recording::{self, Identity, Judged, Subject};
 use crate::domain::config::{validate, Config, RelevanceMode, Rule};
 use crate::domain::ignore::Suppressions;
 use crate::domain::labels::{self, Labels};
@@ -20,7 +21,9 @@ use crate::domain::template::{self};
 use crate::domain::verdict::{Outcome, RuleOutcome, RuleVerdict};
 use crate::domain::{applicability, attribution, diffmodel, ignore, promptsize, schema, vote};
 use crate::errors::{io_err, Error, Result};
+use crate::history::documents;
 use crate::io::configfs::RuleScope;
+use crate::io::rule_set::Declarations;
 use crate::io::{assets, configfs, diff, env, files, history, oneharness};
 
 const DEFAULT_BATCH_SIZE: usize = 20;
@@ -65,6 +68,11 @@ pub(crate) fn run_loaded(
     let mut scopes = loaded.scopes;
     let sources = loaded.sources;
     let plugins = loaded.plugins;
+    let declarations = Declarations {
+        provenance: loaded.provenance,
+        documents: loaded.documents,
+        local_files: loaded.local_files,
+    };
     let mut config = loaded.config;
     // Run labels are validated first, so a malformed one (from either layer) is
     // a usage error before anything is judged or recorded.
@@ -108,11 +116,42 @@ pub(crate) fn run_loaded(
     let cli_files = files::from_cli(&cwd, &args.files);
     check_cli_files(&cwd, &cli_files, &args, &config)?;
 
+    let settings = history::resolve(&config, args.recording.history);
+    let identity = Identity {
+        command,
+        config_files: &sources,
+        labels: &labels,
+    };
+    // Gathered only for a run that is kept, and never a reason to fail one.
+    let subject = |diffs: &BTreeMap<PathBuf, String>, judged: &BTreeSet<PathBuf>| {
+        settings.enabled.then(|| {
+            let diff = args.diff.map(|backend| {
+                let files: Vec<PathBuf> = judged.iter().cloned().collect();
+                let between =
+                    diff::provider(backend, config.diff_base.clone()).endpoints(&cwd, &files);
+                (
+                    between,
+                    diffs
+                        .iter()
+                        .filter(|(path, _)| judged.contains(*path))
+                        .collect(),
+                )
+            });
+            Subject::gather(&cwd, &config, &scopes, &declarations, diff)
+        })
+    };
+
     let selected = select_rules(&config, &args);
     if selected.is_empty() {
         let report = Report::new(Vec::new(), Vec::new());
+        let subject = subject(&BTreeMap::new(), &BTreeSet::new());
         return Ok(finish(
-            &report, &args, &cwd, &sources, command, &config, &labels,
+            &report,
+            &args,
+            &settings,
+            &identity,
+            subject,
+            Judged::default(),
         ));
     }
 
@@ -360,6 +399,12 @@ pub(crate) fn run_loaded(
     let global_model = config.oneharness.model.as_deref();
     let max_parallel = args.max_parallel.unwrap_or(DEFAULT_MAX_PARALLEL).max(1);
 
+    let subject = subject(&diffs, &targets);
+    let mut judged = Judged {
+        selected: selected.iter().map(|rule| rule.name.clone()).collect(),
+        ..Judged::default()
+    };
+
     // Each rule's verdicts, per judge index: a batch split to fit
     // `max_prompt_chars` answers a rule once per part, and those parts are one
     // judge's vote (merged by `votes`).
@@ -438,7 +483,6 @@ pub(crate) fn run_loaded(
                             timeout,
                             oh_config_ref,
                             global_model,
-                            want_trace,
                             diffs_ref,
                             suppressions_ref,
                             max_prompt_chars,
@@ -447,8 +491,11 @@ pub(crate) fn run_loaded(
                 })
                 .collect();
             for (run, handle) in wave.iter().zip(handles) {
-                let (trace, result) = handle.join().expect("judge thread panicked");
-                if let Some(trace) = trace {
+                let (attempts, result) = handle.join().expect("judge thread panicked");
+                let asked: Vec<String> = run.rules.iter().map(|r| r.name.clone()).collect();
+                let calls = attempts.iter().filter_map(|trace| trace.call.clone());
+                judged.calls.extend(calls.map(|call| (asked.clone(), call)));
+                if let Some(trace) = attempts.into_iter().last().filter(|_| want_trace) {
                     traces.push((judge_label(run), trace));
                 }
                 view.tick_run();
@@ -501,6 +548,13 @@ pub(crate) fn run_loaded(
         .iter()
         .map(|(name, by_judge)| vote::tally(name, &votes(by_judge)))
         .collect();
+    for (name, by_judge) in &verdicts {
+        let answers = votes(by_judge);
+        if answers.len() > 1 {
+            let found = answers.into_iter().map(|v| v.violations).collect();
+            judged.violations.insert(name.clone(), found);
+        }
+    }
     for o in &mut outcomes {
         if rationale_off.contains(&o.name) {
             o.rationale = None;
@@ -510,12 +564,16 @@ pub(crate) fn run_loaded(
         }
     }
     for skip in &the_plan.skipped {
+        let reason = recording::skip_reason(skip.reason);
+        judged.unasked.insert(skip.rule.clone(), reason);
         outcomes.push(match skip.reason {
             SkipReason::NoFiles => RuleOutcome::skipped(&skip.rule),
             SkipReason::AllFilesIgnored => RuleOutcome::ignored(&skip.rule),
         });
     }
     for name in &not_relevant {
+        let reason = documents::SkipReason::NeverRelevant;
+        judged.unasked.insert(name.clone(), reason);
         outcomes.push(RuleOutcome::not_relevant(name));
     }
 
@@ -533,81 +591,48 @@ pub(crate) fn run_loaded(
         .with_plan(the_plan.explanation.clone())
         .with_warnings(warnings);
     Ok(finish(
-        &report, &args, &cwd, &sources, command, &config, &labels,
+        &report, &args, &settings, &identity, subject, judged,
     ))
 }
 
-/// Emit the report, log the run's full results to disk (best-effort, when results
-/// logging is on), and return the process exit code. Shared by both `run_loaded`
-/// return paths so every completed run — including a zero-rule one — is both
-/// reported and recorded identically.
+/// Record the run (when results logging is on), emit the report, and return the
+/// process exit code. Shared by both `run_loaded` return paths so every completed
+/// run — including a zero-rule one — is both reported and recorded identically.
+///
+/// Recording is best-effort: any failure is a stderr warning, never a change to
+/// the lint's exit code — a broken history dir must not fail an otherwise-good
+/// run. It comes first because the JSON report names the record.
 fn finish(
     report: &Report,
     args: &LintArgs,
-    cwd: &Path,
-    sources: &[String],
-    command: &str,
-    config: &Config,
-    labels: &Labels,
+    settings: &history::Settings,
+    identity: &Identity,
+    subject: Option<Result<Subject>>,
+    judged: Judged,
 ) -> i32 {
     if args.format == OutputFormat::Human {
         for warning in &report.warnings {
             eprintln!("{}", warning.to_human());
         }
     }
-    emit(report, args.format, args.verbose, args.color);
-    let code = report.exit_code();
-    log_history(report, args, cwd, sources, command, config, labels, code);
-    code
-}
-
-/// Write this run's full results as a JSON record and, for the human report,
-/// print the run id + how to retrieve it. Logging is best-effort: any failure is
-/// a stderr warning, never a change to the lint's exit code — a broken history
-/// dir must not fail an otherwise-good run. Suppressed entirely when logging is
-/// off or no history directory can be determined.
-// Each argument is a distinct piece of run context the record carries (the
-// report, where and how it ran, its sources, labels, and exit code); bundling
-// them into a struct used only for this one call would add a type, not clarity.
-#[allow(clippy::too_many_arguments)]
-fn log_history(
-    report: &Report,
-    args: &LintArgs,
-    cwd: &Path,
-    sources: &[String],
-    command: &str,
-    config: &Config,
-    labels: &Labels,
-    exit_code: i32,
-) {
-    let settings = history::resolve(config, args.no_history);
-    if !settings.enabled {
-        return;
-    }
-    let Some(dir) = &settings.dir else {
-        eprintln!(
-            "llmlint: warning: results logging is on but no history directory could be \
-             determined (set history.dir or LLMLINT_HISTORY_DIR)"
-        );
-        return;
+    let recorded = subject.map(|subject| {
+        subject.and_then(|subject| recording::keep(settings, identity, subject, judged, report))
+    });
+    let id = match &recorded {
+        Some(Ok(id)) => Some(id.as_str()),
+        _ => None,
     };
-    let now = std::time::SystemTime::now();
-    let id = history::generate_id(now);
-    let timestamp = history::format_timestamp(now);
-    let record = history::build_record(
-        &id, &timestamp, command, cwd, exit_code, sources, labels, report,
-    );
-    match history::write_record(dir, &id, &record, settings.max_runs) {
-        Ok(_) => {
-            // The report on stdout stays the clean report/JSON channel; the note
-            // goes to stderr, and only for the human format (a JSON consumer reads
-            // the record file itself). This keeps stdout byte-identical to before.
-            if args.format == OutputFormat::Human {
-                eprintln!("{}", results_pointer(&id, labels));
-            }
+    emit(report, args.format, args.verbose, args.color, id);
+    match &recorded {
+        // The report on stdout stays the clean report/JSON channel; the note goes to
+        // stderr, and only for the human format (the JSON report holds the id).
+        Some(Ok(id)) if args.format == OutputFormat::Human => {
+            eprintln!("{}", results_pointer(id, identity.labels));
         }
-        Err(e) => eprintln!("llmlint: warning: could not log run results: {e}"),
+        Some(Err(e)) => eprintln!("llmlint: warning: could not log run results: {e}"),
+        _ => {}
     }
+    report.exit_code()
 }
 
 /// The stderr pointer to a run's full results. Unlabelled it is exactly
@@ -779,6 +804,7 @@ pub(crate) fn apply_cli_overrides(config: &mut Config, args: &LintArgs) -> Resul
     if args.max_prompt_chars.is_some() {
         config.max_prompt_chars = args.max_prompt_chars;
     }
+    args.recording.apply(&mut config.history);
     if args.unknown_rule_ignores.is_some() {
         config.unknown_rule_ignores = args.unknown_rule_ignores;
     }
@@ -1077,17 +1103,16 @@ fn execute(
     timeout: u64,
     oh_config: &[PathBuf],
     global_model: Option<&str>,
-    want_trace: bool,
     diffs: &BTreeMap<PathBuf, String>,
     suppressions: &BTreeMap<String, Suppressions>,
     max_prompt_chars: usize,
-) -> (Option<oneharness::RunTrace>, Result<JudgeAnswer>) {
+) -> (Vec<oneharness::RunTrace>, Result<JudgeAnswer>) {
     let files_str: Vec<String> = run.files.iter().map(|p| files::to_slash(p)).collect();
     let system = match render_system(run, diffs, suppressions) {
         Ok(s) => s,
         // A render failure happens before any oneharness call, so there is no
         // command to trace.
-        Err(e) => return (None, Err(e)),
+        Err(e) => return (Vec::new(), Err(e)),
     };
     let specs: Vec<schema::SchemaRule> = run
         .rules
@@ -1116,7 +1141,7 @@ fn execute(
     // wrong file"), re-ask with the exact per-file rule lists before falling back
     // to deterministic cleanup.
     let mut prompt = PROMPT_TRIGGER.to_string();
-    let mut last_trace;
+    let mut attempts = Vec::new();
     let mut verdicts;
     let mut attempt = 0;
     loop {
@@ -1132,16 +1157,11 @@ fn execute(
             oneharness_config: oh_config,
             no_config: false,
         };
-        let (trace, result) = if want_trace {
-            let (t, r) = client.run_with_trace(&req);
-            (Some(t), r)
-        } else {
-            (None, client.run(&req))
-        };
-        last_trace = trace;
+        let (trace, result) = client.run_with_trace(&req);
+        attempts.push(trace);
         verdicts = match result {
             Ok(v) => v,
-            Err(e) => return (last_trace, Err(e)),
+            Err(e) => return (attempts, Err(e)),
         };
         let problems = applicability::scope_problems(&scope, &verdicts);
         if problems.is_empty() || attempt >= MAX_REWORKS {
@@ -1173,10 +1193,16 @@ fn execute(
     // unanswered is reported, so neither can pass silently.
     let selected: Vec<&str> = run.rules.iter().map(|r| r.name.as_str()).collect();
     let gaps = applicability::hold_reply_to_batch(&selected, &mut verdicts);
-    (last_trace, Ok(JudgeAnswer { verdicts, gaps }))
+    (attempts, Ok(JudgeAnswer { verdicts, gaps }))
 }
 
-fn emit(report: &Report, format: OutputFormat, verbosity: u8, color: ColorChoice) {
+fn emit(
+    report: &Report,
+    format: OutputFormat,
+    verbosity: u8,
+    color: ColorChoice,
+    history_id: Option<&str>,
+) {
     match format {
         OutputFormat::Human => {
             // Resolve `--color` against the live stdout: `auto` colors only an
@@ -1209,7 +1235,8 @@ fn emit(report: &Report, format: OutputFormat, verbosity: u8, color: ColorChoice
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&report.to_output_json()).unwrap_or_default()
+                serde_json::to_string_pretty(&report.to_output_json(history_id))
+                    .unwrap_or_default()
             )
         }
     }

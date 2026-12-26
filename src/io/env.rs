@@ -54,6 +54,7 @@ pub const ENV_SETTINGS: &[(&str, &str)] = &[
     ("unknown_rule_ignores", "LLMLINT_UNKNOWN_RULE_IGNORES"),
     ("history.enabled", "LLMLINT_HISTORY_ENABLED"),
     ("history.max_runs", "LLMLINT_HISTORY_MAX_RUNS"),
+    ("history.diffs", "LLMLINT_HISTORY_DIFFS"),
     ("history.dir", "LLMLINT_HISTORY_DIR"),
 ];
 
@@ -194,8 +195,15 @@ fn apply_from(
         note(prov, "history.enabled", "LLMLINT_HISTORY_ENABLED");
     }
     if let Some(v) = get("LLMLINT_HISTORY_MAX_RUNS") {
-        config.history.max_runs = Some(parse_int("LLMLINT_HISTORY_MAX_RUNS", &v, 1)? as usize);
+        config.history.max_runs = Some(v.parse().map_err(|message| Error::Env {
+            var: "LLMLINT_HISTORY_MAX_RUNS".to_string(),
+            message,
+        })?);
         note(prov, "history.max_runs", "LLMLINT_HISTORY_MAX_RUNS");
+    }
+    if let Some(v) = get("LLMLINT_HISTORY_DIFFS") {
+        config.history.diffs = Some(parse_bool("LLMLINT_HISTORY_DIFFS", &v)?);
+        note(prov, "history.diffs", "LLMLINT_HISTORY_DIFFS");
     }
     if let Some(v) = get("LLMLINT_HISTORY_DIR") {
         config.history.dir = Some(v);
@@ -333,6 +341,7 @@ mod tests {
                 ("LLMLINT_MAX_PROMPT_CHARS", "250000"),
                 ("LLMLINT_HISTORY_ENABLED", "false"),
                 ("LLMLINT_HISTORY_MAX_RUNS", "7"),
+                ("LLMLINT_HISTORY_DIFFS", "no"),
                 ("LLMLINT_HISTORY_DIR", "/tmp/h"),
             ],
         )
@@ -346,7 +355,8 @@ mod tests {
         assert_eq!(config.diff_base.as_deref(), Some("main"));
         assert_eq!(config.max_prompt_chars, std::num::NonZeroU64::new(250_000));
         assert_eq!(config.history.enabled, Some(false));
-        assert_eq!(config.history.max_runs, Some(7));
+        assert_eq!(config.history.max_runs, Some("7".parse().unwrap()));
+        assert_eq!(config.history.diffs, Some(false));
         assert_eq!(config.history.dir.as_deref(), Some("/tmp/h"));
         assert_eq!(
             prov.settings["max_prompt_chars"],

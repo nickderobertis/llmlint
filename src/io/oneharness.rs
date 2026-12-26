@@ -21,6 +21,7 @@ use wait_timeout::ChildExt;
 
 use crate::domain::verdict::RuleVerdict;
 use crate::errors::{io_err, Error, Result};
+use crate::history::documents::{Directory, HistoryRecordId, ProjectId, SessionId};
 
 /// Default binary name, resolved on `PATH`.
 pub const DEFAULT_BIN: &str = "oneharness";
@@ -169,6 +170,84 @@ pub struct RunTrace {
     pub stdout: String,
     /// Raw stderr.
     pub stderr: String,
+    /// The call as history keeps it, once oneharness ran.
+    pub call: Option<JudgeCall>,
+}
+
+/// One call to a judge: which harness and model answered, and the session that
+/// holds the conversation where oneharness's own history is on.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct JudgeCall {
+    pub harness: Option<String>,
+    pub model: Option<String>,
+    pub session: Option<Session>,
+}
+
+/// A session in oneharness's history, by what `oneharness history show` opens it
+/// with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub name: SessionId,
+    pub project: ProjectId,
+    pub history_dir: Directory,
+    /// The ids of the records this call left in it.
+    pub records: Vec<HistoryRecordId>,
+}
+
+impl Session {
+    /// The session in `file`, which a report names as its `history_file`:
+    /// `<history dir>/<project>/<session>.jsonl`, each record naming its project in
+    /// full. A file whose records cannot be read (one sealed for a confidentiality
+    /// domain) is still known by where it is, and `cwd` is then its project.
+    fn in_file(file: &Path, cwd: &Path) -> Option<Session> {
+        #[derive(Deserialize)]
+        struct Record {
+            history_id: HistoryRecordId,
+            session: SessionId,
+            project: ProjectId,
+        }
+        let records: Vec<Record> = std::fs::read_to_string(file)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let (name, project) = match records.first() {
+            Some(record) => (record.session.clone(), record.project.clone()),
+            None => {
+                let project = std::path::absolute(cwd).ok()?.display().to_string();
+                (
+                    file.file_stem()?.to_str()?.to_string().try_into().ok()?,
+                    project.try_into().ok()?,
+                )
+            }
+        };
+        let history_dir = file.parent()?.parent()?.display().to_string();
+        Some(Session {
+            name,
+            project,
+            history_dir: history_dir.try_into().ok()?,
+            records: records.into_iter().map(|r| r.history_id).collect(),
+        })
+    }
+}
+
+/// What a report says of the call itself: nothing, for output that is no report.
+fn judge_call(stdout: &[u8], cwd: &Path) -> JudgeCall {
+    let Ok(report) = serde_json::from_slice::<Report>(stdout) else {
+        return JudgeCall::default();
+    };
+    // With no winner, the last harness tried is the one the call ended on.
+    let answered = select_winner_index(&report)
+        .and_then(|i| report.results.get(i))
+        .or(report.results.last());
+    JudgeCall {
+        harness: answered.and_then(|r| r.harness.clone()),
+        model: answered.and_then(|r| r.observed_model.clone().or(r.model.clone())),
+        session: report
+            .history_file
+            .as_deref()
+            .and_then(|file| Session::in_file(file, cwd)),
+    }
 }
 
 /// One judge invocation request.
@@ -203,6 +282,9 @@ struct Report {
     /// unavailable — this block is the authority on which entry is the winner.
     #[serde(default)]
     fallback: Option<Fallback>,
+    /// The file oneharness's own history recorded the call in, when that is on.
+    #[serde(default)]
+    history_file: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -218,6 +300,11 @@ struct RunResult {
     /// The harness this result is for; used to match the fallback winner.
     #[serde(default)]
     harness: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    /// The model the harness itself reported, over the one asked for.
+    #[serde(default)]
+    observed_model: Option<String>,
     #[serde(default)]
     status: Option<String>,
     #[serde(default)]
@@ -552,6 +639,7 @@ impl Client {
         trace.exit_code = capture.status.code();
         trace.stdout = String::from_utf8_lossy(&capture.stdout).into_owned();
         trace.stderr = String::from_utf8_lossy(&capture.stderr).into_owned();
+        trace.call = Some(judge_call(&capture.stdout, req.cwd));
 
         let verdicts = parse_verdicts(&capture, harness);
         (trace, verdicts)

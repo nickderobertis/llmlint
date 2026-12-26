@@ -158,7 +158,10 @@ impl Report {
     /// The `lint --format json` report: [`Report::to_json`] plus the top-level
     /// `warnings` array. Kept apart from `to_json`, which the history record
     /// folds in, so the record's shape is unchanged.
-    pub fn to_output_json(&self) -> Value {
+    ///
+    /// `history_id` is the id of the run's history record, and its key is left out
+    /// when the run was not recorded.
+    pub fn to_output_json(&self, history_id: Option<&str>) -> Value {
         let mut obj = self.to_json();
         if let Value::Object(map) = &mut obj {
             map.insert(
@@ -166,6 +169,9 @@ impl Report {
                 serde_json::to_value(&self.warnings)
                     .expect("a warning is strings and numbers, which always serialize"),
             );
+            if let Some(id) = history_id {
+                map.insert("history_id".to_string(), json!(id));
+            }
         }
         obj
     }

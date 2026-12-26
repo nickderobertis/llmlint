@@ -6,11 +6,13 @@
 //! deterministic (unique, valid, resolvable names) are enforced here; judgment
 //! about a rule's quality is left to the bundled config-lint plugin.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU64;
+use std::num::{NonZeroU64, NonZeroUsize};
+use std::str::FromStr;
 
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::domain::ignore::UnknownRules;
 use crate::domain::version::Version;
@@ -106,11 +108,15 @@ pub struct HistoryCfg {
     /// the feature off entirely; nothing is written and no run id is shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
-    /// How many of the most recent runs to keep (default 100). After each run the
-    /// oldest records beyond this count are pruned. Must be >= 1.
+    /// How many of its most recent runs each repository keeps: a whole number of
+    /// at least 1, or `none` (the default) for every run. After each run the oldest
+    /// runs of that run's own repository beyond this count are removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1))]
-    pub max_runs: Option<usize>,
+    pub max_runs: Option<MaxRuns>,
+    /// Whether to keep the text of each diff judged (default `true`). Set `false`
+    /// to keep only which files changed and by how many lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diffs: Option<bool>,
     /// Directory the JSON records are written to. Defaults to the platform
     /// per-user data directory for llmlint (e.g. `~/.local/share/llmlint/history`
     /// on Linux, `%LOCALAPPDATA%\llmlint\data\history` on Windows). The
@@ -119,11 +125,99 @@ pub struct HistoryCfg {
     pub dir: Option<String>,
 }
 
+/// How many runs of one repository history keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaxRuns {
+    /// Every run, spelled `none`.
+    Unlimited,
+    /// The newest this many.
+    Newest(NonZeroUsize),
+}
+
+impl MaxRuns {
+    const UNLIMITED: &'static str = "none";
+}
+
+impl FromStr for MaxRuns {
+    type Err = String;
+
+    fn from_str(text: &str) -> std::result::Result<Self, String> {
+        let text = text.trim();
+        if text == Self::UNLIMITED {
+            return Ok(MaxRuns::Unlimited);
+        }
+        let count: usize = text
+            .parse()
+            .map_err(|_| format!("expected a whole number or `none`, got {text:?}"))?;
+        NonZeroUsize::new(count)
+            .map(MaxRuns::Newest)
+            .ok_or_else(|| {
+                "history.max_runs is 0 (must be >= 1, or `none` for no limit; set \
+                 history.enabled: false to turn logging off)"
+                    .to_string()
+            })
+    }
+}
+
+impl Serialize for MaxRuns {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            MaxRuns::Unlimited => serializer.serialize_str(Self::UNLIMITED),
+            MaxRuns::Newest(count) => count.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MaxRuns {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct Visitor;
+        impl de::Visitor<'_> for Visitor {
+            type Value = MaxRuns;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a whole number of at least 1, or `none`")
+            }
+
+            fn visit_u64<E: de::Error>(self, count: u64) -> std::result::Result<MaxRuns, E> {
+                self.visit_str(&count.to_string())
+            }
+
+            fn visit_i64<E: de::Error>(self, count: i64) -> std::result::Result<MaxRuns, E> {
+                self.visit_str(&count.to_string())
+            }
+
+            fn visit_str<E: de::Error>(self, text: &str) -> std::result::Result<MaxRuns, E> {
+                text.parse().map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+impl JsonSchema for MaxRuns {
+    fn schema_name() -> Cow<'static, str> {
+        "MaxRuns".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "How many runs of one repository history keeps, or `none` for every run.",
+            "anyOf": [
+                {"type": "integer", "minimum": 1},
+                {"type": "string", "const": Self::UNLIMITED}
+            ]
+        })
+    }
+}
+
 impl HistoryCfg {
     /// Whether every field is unset — used both as the merge "is unset" test and
     /// by provenance to decide whether this config contributed a `history` block.
     pub fn is_empty(&self) -> bool {
-        self.enabled.is_none() && self.max_runs.is_none() && self.dir.is_none()
+        self.enabled.is_none()
+            && self.max_runs.is_none()
+            && self.diffs.is_none()
+            && self.dir.is_none()
     }
 
     /// Fill any unset field from `other` (a plugin's or more-distant config's
@@ -132,6 +226,7 @@ impl HistoryCfg {
     pub fn merge_under(&mut self, other: HistoryCfg) {
         self.enabled = self.enabled.or(other.enabled);
         self.max_runs = self.max_runs.or(other.max_runs);
+        self.diffs = self.diffs.or(other.diffs);
         self.dir = self.dir.take().or(other.dir);
     }
 }
@@ -460,10 +555,15 @@ impl Config {
         self.history.enabled.unwrap_or(true)
     }
 
+    /// Whether the text of a judged diff is kept: `history.diffs`, else `true`.
+    pub fn history_diffs(&self) -> bool {
+        self.history.diffs.unwrap_or(true)
+    }
+
     /// How many recent runs to keep after merging: the config's `history.max_runs`
     /// value, or `100` when unset.
-    pub fn history_max_runs(&self) -> usize {
-        self.history.max_runs.unwrap_or(100)
+    pub fn history_max_runs(&self) -> MaxRuns {
+        self.history.max_runs.unwrap_or(MaxRuns::Unlimited)
     }
 }
 
@@ -567,6 +667,7 @@ pub const SETTING_KEYS: &[&str] = &[
     "unknown_rule_ignores",
     "history.enabled",
     "history.max_runs",
+    "history.diffs",
     "history.dir",
 ];
 
@@ -672,6 +773,7 @@ impl ProvenanceBuilder {
             ("unknown_rule_ignores", cfg.unknown_rule_ignores.is_some()),
             ("history.enabled", cfg.history.enabled.is_some()),
             ("history.max_runs", cfg.history.max_runs.is_some()),
+            ("history.diffs", cfg.history.diffs.is_some()),
             ("history.dir", cfg.history.dir.is_some()),
         ];
         for (key, present) in settings {
@@ -1071,13 +1173,6 @@ pub fn validate(config: &Config) -> Result<()> {
         if agent.batch_size == Some(0) {
             problems.push(format!("agent {:?} has batch_size: 0 (must be >= 1)", name));
         }
-    }
-
-    if config.history.max_runs == Some(0) {
-        problems.push(
-            "history.max_runs is 0 (must be >= 1; set history.enabled: false to turn logging off)"
-                .to_string(),
-        );
     }
 
     if let Err(Error::InvalidConfig(problem)) = config.rationale_placeholder_refusal() {
@@ -1699,7 +1794,8 @@ mod tests {
             unknown_rule_ignores: Some(UnknownRules::Warn),
             history: HistoryCfg {
                 enabled: Some(true),
-                max_runs: Some(50),
+                max_runs: Some(newest(50)),
+                diffs: Some(true),
                 dir: Some("h".into()),
             },
             files: FileFilter {
@@ -1791,22 +1887,25 @@ mod tests {
     }
 
     #[test]
-    fn history_defaults_on_with_hundred_runs() {
-        // Unset -> logging on, keep the last 100.
+    fn history_defaults_on_and_keeps_every_run() {
+        // Unset -> logging on, every run and diff kept.
         let c = Config::default();
         assert!(c.history_enabled());
-        assert_eq!(c.history_max_runs(), 100);
+        assert_eq!(c.history_max_runs(), MaxRuns::Unlimited);
+        assert!(c.history_diffs());
         // Explicit values win.
         let c = Config {
             history: HistoryCfg {
                 enabled: Some(false),
-                max_runs: Some(5),
+                max_runs: Some(newest(5)),
+                diffs: Some(false),
                 dir: Some("/tmp/h".into()),
             },
             ..Default::default()
         };
         assert!(!c.history_enabled());
-        assert_eq!(c.history_max_runs(), 5);
+        assert_eq!(c.history_max_runs(), newest(5));
+        assert!(!c.history_diffs());
     }
 
     #[test]
@@ -1822,28 +1921,34 @@ mod tests {
         let plugin = Config {
             history: HistoryCfg {
                 enabled: Some(true), // clash -> root wins
-                max_runs: Some(7),
+                max_runs: Some(newest(7)),
+                diffs: Some(false),
                 dir: Some("/plugin/h".into()),
             },
             ..Default::default()
         };
         root.merge_plugin(plugin);
         assert_eq!(root.history.enabled, Some(false));
-        assert_eq!(root.history.max_runs, Some(7));
+        assert_eq!(root.history.max_runs, Some(newest(7)));
         assert_eq!(root.history.dir.as_deref(), Some("/plugin/h"));
     }
 
+    fn newest(count: usize) -> MaxRuns {
+        MaxRuns::Newest(NonZeroUsize::new(count).unwrap())
+    }
+
     #[test]
-    fn history_max_runs_zero_is_invalid() {
-        let c = Config {
-            history: HistoryCfg {
-                max_runs: Some(0),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let err = validate(&c).unwrap_err();
-        assert!(err.to_string().contains("history.max_runs is 0"));
+    fn max_runs_is_a_count_of_at_least_one_or_none() {
+        let read = |value: serde_json::Value| serde_json::from_value::<MaxRuns>(value);
+        assert_eq!(read(serde_json::json!(3)).unwrap(), newest(3));
+        assert_eq!(read(serde_json::json!("none")).unwrap(), MaxRuns::Unlimited);
+        for limit in [newest(3), MaxRuns::Unlimited] {
+            assert_eq!(read(serde_json::to_value(limit).unwrap()).unwrap(), limit);
+        }
+        let zero = read(serde_json::json!(0)).unwrap_err().to_string();
+        assert!(zero.contains("history.max_runs is 0"), "{zero}");
+        assert!(read(serde_json::json!("many")).is_err());
+        assert!(read(serde_json::json!(-1)).is_err());
     }
 
     #[test]
@@ -1861,7 +1966,8 @@ mod tests {
         let plugin = Config {
             history: HistoryCfg {
                 enabled: Some(false),
-                max_runs: Some(9),
+                max_runs: Some(newest(9)),
+                diffs: Some(false),
                 dir: Some("/h".into()),
             },
             ..Default::default()

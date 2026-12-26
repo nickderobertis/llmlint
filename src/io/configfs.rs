@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use ignore::WalkBuilder;
 use serde::Deserialize;
 
-use crate::domain::config::{Config, FileFilter, Provenance, ProvenanceBuilder, Rule};
-use crate::domain::version::VersionReq;
+use crate::domain::config::{Config, FileFilter, HistoryCfg, Provenance, ProvenanceBuilder, Rule};
+use crate::domain::version::{Version, VersionReq};
 use crate::errors::{io_err, Error, Result};
 use crate::io::assets;
 use crate::io::plugins::{self, PluginResolution, ResolveOpts};
@@ -59,6 +59,18 @@ pub struct Loaded {
     /// --sources` reports it, so a tool can resolve exactly the files a run
     /// reads without re-implementing discovery (llmlint-test does).
     pub local_files: Vec<LocalFile>,
+    /// What each entry of `sources` held when it was read, by that entry.
+    pub documents: BTreeMap<String, Document>,
+}
+
+/// One config file or plugin, as the load read it.
+#[derive(Debug, Clone)]
+pub struct Document {
+    pub text: String,
+    /// The address and pin of a plugin named by one; `None` for a local file.
+    pub address: Option<(String, Option<VersionReq>)>,
+    /// The version it declares.
+    pub version: Option<Version>,
 }
 
 /// One local file a config load read (see [`Loaded::local_files`]). A plugin
@@ -305,6 +317,11 @@ pub fn load_config_lint(cwd: &Path) -> Result<Loaded> {
         },
         origin: plugins::Origin::Bundled,
     };
+    let document = Document {
+        text: assets::CONFIG_LINT_PLUGIN.to_string(),
+        address: Some((assets::CONFIG_LINT_URL.to_string(), None)),
+        version: config.version.clone(),
+    };
     Ok(Loaded {
         config,
         sources: vec![assets::CONFIG_LINT_URL.to_string()],
@@ -312,7 +329,24 @@ pub fn load_config_lint(cwd: &Path) -> Result<Loaded> {
         plugins: vec![resolution],
         scopes,
         local_files: Vec::new(),
+        documents: BTreeMap::from([(assets::CONFIG_LINT_URL.to_string(), document)]),
     })
+}
+
+/// The `history` settings a run of `lint-config` in `cwd` records by: those of the
+/// configs at `cwd` and above, nearest first. The bundled rules are judged without
+/// the project's config, yet what a project says of its history holds for every run
+/// in it. A config that does not parse is `lint`'s to refuse, and one's plugins,
+/// which may need fetching, are not read.
+pub fn history_settings(cwd: &Path) -> HistoryCfg {
+    let mut settings = HistoryCfg::default();
+    for path in discover_all(cwd) {
+        let read = std::fs::read_to_string(&path).ok();
+        if let Some(config) = read.and_then(|text| parse(&text, "").ok()) {
+            settings.merge_under(config.history);
+        }
+    }
+    settings
 }
 
 /// Whether `file` (CLI-given, relative to `cwd` or absolute) lives under `dir`.
@@ -385,6 +419,7 @@ fn load_explicit(entries: &[PathBuf], cwd: &Path) -> Result<Loaded> {
         plugins: resolutions,
         scopes,
         local_files: locals,
+        documents: read.documents(),
     })
 }
 
@@ -643,6 +678,7 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
         plugins: resolutions,
         scopes,
         local_files: locals,
+        documents: read.documents(),
     })
 }
 
@@ -699,8 +735,26 @@ struct ReadOnce {
 
 struct ReadFile {
     text: String,
+    address: Option<(String, Option<VersionReq>)>,
+    version: Option<Version>,
     base_dir: Option<PathBuf>,
     settings_recorded: bool,
+}
+
+impl ReadOnce {
+    fn documents(self) -> BTreeMap<String, Document> {
+        self.files
+            .into_iter()
+            .map(|(SourceKey(key), file)| {
+                let document = Document {
+                    text: file.text,
+                    address: file.address,
+                    version: file.version,
+                };
+                (key, document)
+            })
+            .collect()
+    }
 }
 
 /// Fold a `cwd`-or-ancestor config's session-level settings under `session`
@@ -777,6 +831,14 @@ impl Node {
             Node::File(p) => normalize(p).display().to_string(),
             Node::Remote { key, .. } => key.clone(),
         })
+    }
+
+    /// A remote plugin's address and pin; `None` for a local file.
+    fn address(&self) -> Option<(String, Option<VersionReq>)> {
+        match self {
+            Node::File(_) => None,
+            Node::Remote { url, req, .. } => Some((url.clone(), req.clone())),
+        }
     }
 
     /// A local file's absolute, lexically normalized path; `None` for a remote
@@ -864,6 +926,8 @@ fn load_node(
             key.clone(),
             ReadFile {
                 text,
+                address: node.address(),
+                version: None,
                 base_dir,
                 settings_recorded: false,
             },
@@ -874,6 +938,7 @@ fn load_node(
         .get_mut(&key)
         .expect("the file was read above or by an earlier chain");
     let cfg = parse(&file.text, &origin)?;
+    file.version = cfg.version.clone();
     let base_dir = file.base_dir.clone();
     let child_specs = cfg.plugins.clone();
 

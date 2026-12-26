@@ -919,6 +919,16 @@ pub struct HistoryRun {
     pub conversations: Vec<Conversation>,
 }
 
+impl HistoryRun {
+    /// Set its `counts` from its `outcomes`.
+    pub(crate) fn count_outcomes(&mut self) {
+        self.row.counts = Counts::default();
+        for outcome in &self.outcomes {
+            super::origin::count(&mut self.row.counts, outcome.outcome);
+        }
+    }
+}
+
 /// Why something a run points to cannot be given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
