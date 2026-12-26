@@ -119,7 +119,7 @@
       "additionalProperties": false
     },
     "Expectation": {
-      "description": "One expectation about one rule: `rule`, and exactly one of `result`, `relevant` and `rationale`.",
+      "description": "One expectation about one rule: `rule`, and exactly one of `result`, `relevant`, `rationale` and `at`.",
       "oneOf": [
         {
           "description": "The rule was judged and passed or failed. A rule that was not judged\nfails this expectation.",
@@ -175,6 +175,24 @@
             "rationale"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "The place in the commit's change the rule's verdict must be about. Of a\nrule that failed, llmlint must name a line of it, beside any others. Of\na rule that passed, a judge decides whether its rationale is about what\nstands there, so a rule expected to pass needs rationales on.",
+          "type": "object",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/At"
+            },
+            "rule": {
+              "type": "string",
+              "pattern": "^(?:[A-Za-z][A-Za-z0-9_]*)$"
+            }
+          },
+          "required": [
+            "rule",
+            "at"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -190,6 +208,54 @@
           "description": "The rule was violated.",
           "type": "string",
           "const": "fail"
+        }
+      ]
+    },
+    "At": {
+      "description": "Where in the case's commit a rule's verdict must point.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "The file, by its name on `side`.",
+          "type": "string",
+          "pattern": "^(?:(?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*)$"
+        },
+        "range": {
+          "description": "The part of it: a line (`48`), lines (`45-48`), or characters\n(`48:14-27` within one line, `48:14-49:6` across lines), counted from 1\nwith both ends included. It may not end before it starts.",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "string",
+              "pattern": "^(?:([1-9][0-9]*)(?:-([1-9][0-9]*))?|([1-9][0-9]*):([1-9][0-9]*)-(?:([1-9][0-9]*):)?([1-9][0-9]*))$"
+            }
+          ]
+        },
+        "side": {
+          "description": "The side of the change the range is on: `before` names removed lines.",
+          "$ref": "#/$defs/Side"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "range"
+      ]
+    },
+    "Side": {
+      "description": "Which side of a change a place is on.",
+      "oneOf": [
+        {
+          "description": "The file as the change left it.",
+          "type": "string",
+          "const": "after"
+        },
+        {
+          "description": "The file before the change: removed lines.",
+          "type": "string",
+          "const": "before"
         }
       ]
     }

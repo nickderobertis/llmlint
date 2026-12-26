@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::at::At;
 use crate::error::{Error, Result};
 use crate::names::{
     CaseName, CommitId, ExpectationText, Glob, NonBlank, PullRequest, RepoDir, RepoFile, RuleName,
@@ -124,8 +125,8 @@ impl<'de> Deserialize<'de> for Expectation {
         let rule = RuleName::deserialize(rule).map_err(D::Error::custom)?;
         if fields.len() != 1 {
             return Err(D::Error::custom(format!(
-                "an expectation about rule {rule:?} gives exactly one of `result`, `relevant` \
-                 and `rationale`"
+                "an expectation about rule {rule:?} gives exactly one of `result`, `relevant`, \
+                 `rationale` and `at`"
             )));
         }
         let ask = Ask::deserialize(serde_json::Value::Object(fields))
@@ -182,8 +183,8 @@ impl JsonSchema for Expectation {
         }
         schema.insert(
             "description".to_string(),
-            "One expectation about one rule: `rule`, and exactly one of `result`, `relevant` \
-             and `rationale`."
+            "One expectation about one rule: `rule`, and exactly one of `result`, \
+             `relevant`, `rationale` and `at`."
                 .into(),
         );
         schema
@@ -231,6 +232,11 @@ pub enum Ask {
     /// What the rule's rationale should say, decided by a judge. Needs
     /// rationales on for the rule.
     Rationale(ExpectationText),
+    /// The place in the commit's change the rule's verdict must be about. Of a
+    /// rule that failed, llmlint must name a line of it, beside any others. Of
+    /// a rule that passed, a judge decides whether its rationale is about what
+    /// stands there, so a rule expected to pass needs rationales on.
+    At(At),
 }
 
 impl std::fmt::Display for Ask {
@@ -239,6 +245,7 @@ impl std::fmt::Display for Ask {
             Ask::Result(verdict) => write!(f, "result: {}", verdict.as_str()),
             Ask::Relevant(relevant) => write!(f, "relevant: {relevant}"),
             Ask::Rationale(text) => write!(f, "rationale: {text}"),
+            Ask::At(at) => write!(f, "at: {at}"),
         }
     }
 }
@@ -419,6 +426,11 @@ mod tests {
             Ask::Result(Verdict::Fail),
             Ask::Relevant(false),
             Ask::Rationale(ExpectationText::try_from("names the query").unwrap()),
+            Ask::At(At {
+                file: RepoFile::try_from("src/a.rs").unwrap(),
+                range: crate::at::Range::try_from("48:14-27").unwrap(),
+                side: crate::documents::Side::Before,
+            }),
         ] {
             written.expect.push(Expectation {
                 rule: RuleName::try_from("r").unwrap(),
@@ -431,6 +443,9 @@ mod tests {
             "result: fail",
             "relevant: false",
             "rationale: names the query",
+            "file: src/a.rs",
+            "range: 48:14-27",
+            "side: before",
         ] {
             assert!(text.contains(line), "{line}: {text}");
         }
@@ -469,6 +484,27 @@ mod tests {
             ("expect: [{rule: r, rationale: ''}]", "empty"),
             ("expect: [{rule: r, verdict: pass}]", "verdict"),
             ("expect: [{result: pass}]", "rule"),
+            (
+                "expect: [{rule: r, at: {file: a, range: 5-4}}]",
+                "ends before it starts",
+            ),
+            (
+                "expect: [{rule: r, at: {file: a, range: 0}}]",
+                "not a range",
+            ),
+            ("expect: [{rule: r, at: {file: a}}]", "range"),
+            (
+                "expect: [{rule: r, at: {file: ../a, range: 1}}]",
+                "names no file",
+            ),
+            (
+                "expect: [{rule: r, at: {file: a, range: 1, line: 2}}]",
+                "line",
+            ),
+            (
+                "expect: [{rule: r, at: {file: a, range: 1}, result: fail}]",
+                "exactly one of",
+            ),
             ("pull_request: 0", "nonzero"),
             ("pull_request: -1", "-1"),
             ("pull_request: twelve", "twelve"),

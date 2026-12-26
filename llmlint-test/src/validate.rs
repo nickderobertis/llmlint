@@ -10,6 +10,7 @@ use onevcs::history::{ChangeFetch, Commit};
 use onevcs::Sha;
 use serde::{Deserialize, Serialize};
 
+use crate::at::At;
 use crate::cases::Case;
 use crate::error::{Error, Result};
 use crate::names::{CaseName, CommitId, NonBlank, PullRequest, RuleName};
@@ -36,8 +37,10 @@ pub enum RefusalKind {
     NotACommit,
     /// An expectation names a rule no config declares today.
     UnknownRule,
-    /// A rationale expectation on a rule whose rationales are off.
+    /// An expectation decided from a rule's rationale, whose rationales are off.
     RationalesOff,
+    /// An `at` expectation names a place that is not in the commit's change.
+    PlaceNotInChange,
 }
 
 impl std::fmt::Display for RefusalKind {
@@ -415,6 +418,14 @@ pub fn unknown_rule(name: &CaseName, rule: &RuleName) -> Refusal {
     )
 }
 
+/// A refusal for a place the commit's change does not hold, saying `why`.
+pub fn place_not_in_change(name: &CaseName, rule: &RuleName, at: &At, why: &str) -> Refusal {
+    Refusal::new(
+        RefusalKind::PlaceNotInChange,
+        format!("case {name:?}: rule {rule:?} is expected at {at}: {why}"),
+    )
+}
+
 /// Which setting turned a rule's rationales off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RationalesOffBy {
@@ -424,8 +435,30 @@ pub enum RationalesOffBy {
     Run,
 }
 
-/// A refusal for a rationale expectation on a rule whose rationales are off.
-pub fn rationales_off(name: &CaseName, rule: &RuleName, by: RationalesOffBy) -> Refusal {
+/// An expectation only a rule's rationale can decide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeedsRationale {
+    /// A `rationale`.
+    Rationale,
+    /// An `at` on a rule the case expects to pass, of which llmlint names no
+    /// line.
+    PassingPlace,
+}
+
+/// A refusal for an expectation needing the rationale of a rule whose
+/// rationales are off.
+pub fn rationales_off(
+    name: &CaseName,
+    rule: &RuleName,
+    needs: NeedsRationale,
+    by: RationalesOffBy,
+) -> Refusal {
+    let expectation = match needs {
+        NeedsRationale::Rationale => format!("a rationale expectation on rule {rule:?}"),
+        NeedsRationale::PassingPlace => {
+            format!("an `at` expectation on rule {rule:?}, which the case expects to pass,")
+        }
+    };
     let why = if by == RationalesOffBy::Rule {
         format!(
             "rule {rule:?} turns its own rationale off (`rationale: false`), which wins over \
@@ -440,9 +473,6 @@ pub fn rationales_off(name: &CaseName, rule: &RuleName, by: RationalesOffBy) -> 
     };
     Refusal::new(
         RefusalKind::RationalesOff,
-        format!(
-            "case {name:?}: a rationale expectation on rule {rule:?} cannot be decided, \
-             because {why}"
-        ),
+        format!("case {name:?}: {expectation} cannot be decided, because {why}"),
     )
 }

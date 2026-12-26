@@ -24,15 +24,18 @@
 //! # Ok::<(), llmlint_test::Error>(())
 //! ```
 
+pub mod at;
 pub mod carry;
 pub mod cases;
 pub mod cli;
 pub mod documents;
 mod error;
+pub mod examples;
 pub mod judge;
 pub mod llmlint;
 pub mod locate;
 pub mod names;
+pub mod patch;
 pub mod place;
 mod process;
 pub mod repo;
@@ -51,7 +54,8 @@ use serde_json::Value;
 
 pub use documents::DocumentName;
 pub use error::{Error, IoAction, Program, Result};
-use names::{CaseName, PullRequest};
+pub use examples::Examples;
+use names::{CaseName, PullRequest, RuleName};
 pub use report::SuiteReport;
 pub use suite::Registered;
 
@@ -174,6 +178,23 @@ pub struct SuiteRequest {
     pub all_rules: bool,
 }
 
+/// `examples`: the verdicts the suite's cases expect, as examples to show each
+/// rule by. No model is asked.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExamplesRequest {
+    /// Where it runs, and the settings.
+    #[serde(flatten)]
+    pub options: Options,
+    /// Case filters: names, or globs over names. Each must select a case;
+    /// none selects every case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cases: Vec<String>,
+    /// The rules to give examples of; none gives every rule's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rule: Vec<RuleName>,
+}
+
 /// Which JSON Schema `schema` prints.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -209,6 +230,8 @@ pub enum Request {
     Check(SuiteRequest),
     /// Run every selected case.
     Run(SuiteRequest),
+    /// Give the suite's cases as examples of their rules.
+    Examples(ExamplesRequest),
     /// Print a JSON Schema.
     Schema(SchemaRequest),
 }
@@ -221,17 +244,20 @@ pub enum Response {
     Registered(Registered),
     /// `check`'s or `run`'s report.
     Report(SuiteReport),
+    /// `examples`' document, and the cases left out of it.
+    Examples(Examples),
     /// `schema`'s schema.
     Schema(Value),
 }
 
 impl Response {
     /// The exit code: a report's (1 on a failed, refused or errored case, or a
-    /// denied warning), else 0.
+    /// denied warning), 1 for examples a case was left out of, else 0.
     pub fn exit_code(&self) -> u8 {
         match self {
             Response::Report(report) => report.exit_code(),
-            _ => 0,
+            Response::Examples(examples) => examples.exit_code(),
+            Response::Registered(_) | Response::Schema(_) => 0,
         }
     }
 }
@@ -243,6 +269,7 @@ impl Request {
             Request::Register(request) => Response::Registered(register(request)?),
             Request::Check(request) => Response::Report(check(request)?),
             Request::Run(request) => Response::Report(run(request)?),
+            Request::Examples(request) => Response::Examples(examples(request)?),
             Request::Schema(request) => Response::Schema(schema(request.target)),
         })
     }
@@ -271,8 +298,8 @@ pub fn check(request: &SuiteRequest) -> Result<SuiteReport> {
     )
 }
 
-/// `run`: every selected case through llmlint and, for rationale
-/// expectations, the judge.
+/// `run`: every selected case through llmlint and, for the expectations only a
+/// rationale can decide, the judge.
 pub fn run(request: &SuiteRequest) -> Result<SuiteReport> {
     let mut ctx = request.options.context()?;
     if request.all_rules {
@@ -284,6 +311,12 @@ pub fn run(request: &SuiteRequest) -> Result<SuiteReport> {
         &request.cases,
         request.deny_warnings,
     )
+}
+
+/// `examples`: the cases as examples of their rules, with no model turn.
+pub fn examples(request: &ExamplesRequest) -> Result<Examples> {
+    let ctx = request.options.context()?;
+    examples::examples(&ctx, &request.cases, &request.rule)
 }
 
 /// The JSON Schema of the settings file, a case file, or the documents.
