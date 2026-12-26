@@ -54,6 +54,36 @@ console.log(renderToString(h(LlmlintExplorer, { source: createHttpSource({ baseU
   expect(html).not.toMatch(/<style|<link/);
 });
 
+test("the static sources answer what they hold, and refuse a history in words", () => {
+  const answers = answer(
+    BARE,
+    "static.mjs",
+    `import { createStaticSource } from "@llmlint/ui/data";
+import { createStaticTestSource } from "@llmlint/ui/tests";
+const { ruleSet, examples } = ${documents};
+const rules = createStaticSource({ ruleSet });
+const tests = createStaticTestSource({ examples });
+const names = async (query) => (await rules.rules(query)).rows.map((row) => row.definition.name);
+const refusal = (asked) => asked.then(() => "answered", (error) => error.message);
+console.log(JSON.stringify({
+  search: await names({ search: "GARDEN" }),
+  rule: await names({ rule: ruleSet.rules[0].id }),
+  source: await names({ source: "another" }),
+  history: await refusal(rules.runs({})),
+  tests: await refusal(tests.cases({})),
+  there: (await tests.availability()).state,
+}));`,
+  );
+  expect(JSON.parse(answers)).toEqual({
+    search: ["name_the_garden"],
+    rule: ["say_the_flavour"],
+    source: [],
+    history: "This page holds the rules alone, with no history of them",
+    tests: "This page holds examples alone, with no history of tests",
+    there: "absent",
+  });
+});
+
 test("the transcript needs the optional peer, and with it shows a recorded conversation", () => {
   writeFileSync(join(BARE, "transcript.mjs"), 'import "@llmlint/ui/transcript";');
   expect(() => run("node", ["transcript.mjs"], BARE)).toThrow(/@oneharness\/ui/);

@@ -42,6 +42,15 @@ test("an empty list of views is refused, and so is the test cases' alone without
   await expect(page.getByRole("alert")).toContainText("offers `cases` only with `tests`");
 });
 
+test("a product may keep the explorer's address in a place of its own", async ({ page, journey }) => {
+  await journey.explorer("", "own-address&at=/runs");
+  await page.getByRole("link", { name: "Today 10:12" }).click();
+  await expect(page).toHaveURL(new RegExp(`at=%2Fruns%2F${RUN.six}$`));
+  await expect(page.getByRole("article", { name: "Run" })).toContainText("2 of 4 failed");
+  await page.goBack();
+  await expect(page.getByRole("table", { name: "Runs, newest first" })).toBeVisible();
+});
+
 test("Refresh asks again for what is on screen, and an idle page asks nothing", async ({ page, journey }) => {
   await journey.explorer("/runs");
   await expect(page.getByRole("table").getByRole("row")).toHaveCount(51);

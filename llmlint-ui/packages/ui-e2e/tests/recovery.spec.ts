@@ -11,6 +11,51 @@ const lost = (what: string) => ({
 });
 const asks = (journey: Journey, path: string) => journey.server.asked.filter((each) => each.path === path).length;
 
+test("an answer that cannot be used says what is wrong with it, and is asked for again when a person says", async ({
+  page,
+  journey,
+}) => {
+  const run = journey.server.history.runs.find((each) => each.id === RUN.six);
+  const answered = (status: number, body: string) => ({ status, headers: {}, body });
+  const cases = [
+    ["hang up", /Could not reach \/api\/run: /],
+    [answered(200, "<html>a proxy</html>"), "/api/run answered 200 with no JSON"],
+    [answered(502, "{}"), "/api/run answered 502"],
+    [lost("the history is being written"), "the history is being written"],
+    [
+      answered(200, JSON.stringify({ ...run, schema_version: 2 })),
+      "a document of version 2, and this page reads version 1",
+    ],
+    [
+      answered(200, JSON.stringify({ ...run, counts: { ...run?.counts, fail: -1 } })),
+      "a document of another shape, at counts.fail",
+    ],
+  ] as const;
+  for (const [answer, said] of cases) {
+    // Another address first, so that the page is opened afresh each time.
+    await page.goto("about:blank");
+    journey.server.intercept = ({ path }) => (path.startsWith("/run?") ? answer : undefined);
+    await journey.gallery(`view=run&id=${RUN.six}`);
+    await expect(page.getByRole("alert")).toContainText(said);
+    journey.server.intercept = undefined;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("article", { name: "Run" })).toContainText("2 of 4 failed");
+  }
+});
+
+test("a conversation with damaged records shows those that can be read", async ({ page, journey }) => {
+  const [told] = journey.server.history.conversations[RUN.six] ?? [];
+  if (!told?.records) throw new Error("the workshop holds a conversation");
+  const [first, second] = told.records;
+  told.records = [{ ...Object(first), events: [null] }, second];
+  await journey.explorer(`/runs/${RUN.six}/conversations/0`);
+  await expect(page.getByText("Answer with the JSON the schema asks for")).toBeVisible();
+  await expect(page.getByText("Judge the change against each rule.")).toHaveCount(0);
+  told.records = [{ ...Object(first), events: [null] }];
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByText("The conversation’s records cannot be read.")).toBeVisible();
+});
+
 test("a next page that is lost keeps the rows, and is read when asked for again", async ({ page, journey }) => {
   await journey.explorer("/runs");
   await expect(rows(page)).toHaveCount(50);

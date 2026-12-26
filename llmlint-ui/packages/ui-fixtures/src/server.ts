@@ -85,8 +85,9 @@ export interface FixtureServer {
   history: FixtureHistory;
   /** Every request to the API, in order. */
   asked: Asked[];
-  /** Answers a request some other way while it is set: by hand, never, or as ever once a promise is kept. */
-  intercept: ((asked: Asked) => Answered | "never" | Promise<undefined> | undefined) | undefined;
+  /** Answers a request some other way while it is set: by hand, never, by hanging up, or as
+   * ever once a promise is kept. */
+  intercept: ((asked: Asked) => Answered | "never" | "hang up" | Promise<undefined> | undefined) | undefined;
   /** The files a page asks for that are not there. */
   withheld: RegExp | undefined;
   close: () => Promise<void>;
@@ -128,6 +129,10 @@ export async function serveHistory(
     held.asked.push(asked);
     const answered = (await served.intercept?.(asked)) ?? answers(asked);
     if (answered === "never") return;
+    if (answered === "hang up") {
+      request.socket.destroy();
+      return;
+    }
     response.writeHead(answered.status, answered.headers);
     response.end(answered.body);
   };

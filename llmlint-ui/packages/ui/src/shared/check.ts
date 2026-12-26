@@ -20,27 +20,42 @@ export interface Schemas {
   readonly [name: string]: Schema;
 }
 
+/** A schema of exactly `T`: one of a wider or a narrower type is no other's, `null` included. */
+export type Exact<T> = Schema & { readonly of?: (value: T) => T };
+
+/** The schema of a member that may be absent. */
+export interface Optional<T> {
+  readonly optional: Exact<T>;
+}
+
 /** The members a type names, without those its index signature lets be anything. */
 type Named<T> = keyof { [Name in keyof T as string extends Name ? never : Name]: T[Name] };
 
-/** The schema of a type no tool publishes one of: it names every member of `T`, so one that is
- * added, renamed or removed there stops this compiling. A member given as optional may be absent. */
+/**
+ * The schema of a type no tool publishes one of. It gives every member of `T` a schema of exactly
+ * its type, `Optional` where it may be absent, so any change to the type stops this compiling.
+ */
 export function schemaOf<T extends object>(
-  members: { readonly [Name in Named<T>]-?: Schema },
-  optional: readonly Named<T>[] = [],
-): Schema {
-  const names = Object.keys(members);
+  members: {
+    readonly [Name in Named<T>]-?: undefined extends T[Name] ? Optional<Exclude<T[Name], undefined>> : Exact<T[Name]>;
+  },
+): Exact<T> {
+  const entries: [string, Schema | Optional<unknown>][] = Object.entries(members);
   return {
     type: "object",
-    required: names.filter((name) => !optional.some((each) => each === name)),
-    properties: Object.fromEntries(Object.entries<Schema>(members)),
+    required: entries.flatMap(([name, member]) => ("optional" in member ? [] : [name])),
+    properties: Object.fromEntries(
+      entries.map(([name, member]) => [name, "optional" in member ? member.optional : member]),
+    ),
   };
 }
 
 /** The schema of one of some words, every one of `Word` among them. */
-export const wordOf = <Word extends string>(words: { readonly [Each in Word]: true }): Schema => ({
+export const wordOf = <Word extends string>(words: { readonly [Each in Word]: true }): Exact<Word> => ({
   enum: Object.keys(words),
 });
+
+export const TEXT_OR_NULL: Exact<string | null> = { type: ["string", "null"] };
 
 /** Schemas by document name, and what they refer to. */
 export interface SchemaBundle {
@@ -119,12 +134,14 @@ export function checkOf<T>(
     }
     if (!isRecord(value)) return undefined;
     const inside = (name: string) => (at ? `${at}.${name}` : name);
-    const others = Object.values(of.patternProperties ?? {});
+    const patterned = Object.entries(of.patternProperties ?? {});
     return (
       of.required?.filter((name) => !(name in value)).map(inside)[0] ??
       firstOf(Object.entries(value), ([name, each]) => {
-        const member = of.properties?.[name] ?? others[0];
-        return member && check(member, each, inside(name));
+        const member = of.properties?.[name] ?? patterned.find(([pattern]) => matches(pattern, name))?.[1];
+        // Where names are held to a pattern, one that fits none is wrong, not a later tool's.
+        if (!member) return patterned.length > 0 ? inside(name) : undefined;
+        return check(member, each, inside(name));
       })
     );
   };

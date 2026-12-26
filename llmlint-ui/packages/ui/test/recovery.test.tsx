@@ -241,6 +241,7 @@ test("an answer is refused for anything its schema does not allow, however deep,
     [runs({ counts: { ...row.counts, pass: 1.5 } }), "rows[0].counts.pass"],
     [runs({ timestamp: "yesterday" }), "rows[0].timestamp"],
     [runs({ labels: { team: 3 } }), "rows[0].labels.team"],
+    [runs({ labels: { "a team": "x" } }), "rows[0].labels.a team"],
     [["runs", { ...list, rows: null }], "rows"],
     [one({ outcomes: [{ ...outcome, outcome: "maybe" }] }), "outcomes[0].outcome"],
     [
