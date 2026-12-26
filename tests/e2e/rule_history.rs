@@ -167,6 +167,52 @@ fn raw_diff(directory: &Path, base: &str) -> String {
 }
 
 #[test]
+fn every_address_a_host_serves_a_file_at_is_the_file_in_its_checkout() {
+    let host = CodeHost::start();
+    let machine = Machine::new();
+    let source_and_ref = |directory: &Path| {
+        let mut command = machine.llmlint(directory);
+        let out = command
+            .args(["rules", "--all", "--format", "json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let set: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let source = &set["rules"][0]["source"];
+        (source["id"].clone(), source["ref"].clone())
+    };
+    let forms = [
+        ("acme/rules", "raw/v1", "v1"),
+        ("acme/rules", "raw/refs/heads/main", "main"),
+        ("acme/rules", "raw/refs/tags/v1", "v1"),
+        ("acme/rules", "raw/branch/main", "main"),
+        ("acme/rules", "raw/tag/v1", "v1"),
+        ("acme/rules", "raw/commit/0123abc", "0123abc"),
+        ("acme/team/rules", "-/raw/v1", "v1"),
+    ];
+    for (n, (repository, at, revision)) in forms.iter().enumerate() {
+        let address = format!("/{repository}/{at}/rules/shared.yml");
+        host.put(&address, &shared_rules(RULE));
+        let checkout = machine.repository(
+            &format!("checkout-{n}"),
+            &host.url(&format!("/{repository}.git")),
+            &[
+                ("rules/shared.yml", &shared_rules(RULE)),
+                ("llmlint.yml", &consumer("rules/shared.yml", "")),
+            ],
+        );
+        let user = machine.repository(
+            &format!("user-{n}"),
+            "https://github.com/acme/user",
+            &[("llmlint.yml", &consumer(&host.url(&address), ""))],
+        );
+        let (by_address, named) = source_and_ref(&user.path);
+        assert_eq!(by_address, source_and_ref(&checkout.path).0, "{address}");
+        assert_eq!(named, *revision, "{address}");
+    }
+}
+
+#[test]
 fn every_evaluation_names_the_wording_it_was_judged_by() {
     let host = CodeHost::start();
     let next = "/acme/shared-rules/raw/v2/rules/shared.yml";

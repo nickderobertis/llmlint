@@ -59,6 +59,9 @@ only; it never reimplements llmlint's own logic.
   binary was never executed — what a guard that must cost nothing needs to show.
   Pair it with a resolving control invocation, so an empty log can't mean "never
   wired".
+- `LLMLINT_MOCK_OBSERVED_MODEL=<name>` — the `observed_model` each result carries
+  beside its `model` (the `--model` given), as a harness that names the model that
+  answered does.
 - `LLMLINT_MOCK_HISTORY=<dir>` — turn on a stand-in for oneharness's own history:
   each `run` leaves a session file under `<dir>/project/` and names it as the
   report's `history_file`, and `history show <session> --project P --history-dir

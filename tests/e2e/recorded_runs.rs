@@ -454,6 +454,23 @@ fn a_history_a_newer_llmlint_changed_is_refused_and_left_alone() {
 }
 
 #[test]
+fn a_conversation_names_the_model_that_answered() {
+    let machine = Machine::new();
+    let shop = two_repositories(&machine);
+    let model = |observed: Option<&str>| {
+        let args = ["--rule", "money_is_exact", "--model", "asked-model"];
+        let mut command = shop.command(&args, json!({"money_is_exact": true}));
+        if let Some(observed) = observed {
+            command.env("LLMLINT_MOCK_OBSERVED_MODEL", observed);
+        }
+        let run = machine.ask(&["history", "run", &recorded(command)]);
+        run["conversations"][0]["model"].clone()
+    };
+    assert_eq!(model(Some("answering-model")), "answering-model");
+    assert_eq!(model(None), "asked-model");
+}
+
+#[test]
 fn a_change_names_the_commits_it_is_between() {
     let machine = Machine::new();
     let shop = two_repositories(&machine);

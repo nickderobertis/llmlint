@@ -1089,6 +1089,11 @@ fn main() {
         })
     };
 
+    // The model asked for, and the one a harness says answered.
+    let mut result = result;
+    result["model"] = json!(arg_value(&args, "--model"));
+    result["observed_model"] = json!(env::var("LLMLINT_MOCK_OBSERVED_MODEL").ok());
+
     // `LLMLINT_MOCK_FALLBACK=1` reproduces oneharness fallback mode (issue #146):
     // the primary harness (`codex`) is skipped as unavailable and listed *first*
     // in `results`, while the real verdict comes from the harness oneharness fell
