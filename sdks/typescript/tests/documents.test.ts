@@ -18,11 +18,11 @@ test("a renamed member, a member of the wrong type and an unknown word are each 
     "history-refresh": example("history-refresh").replace('"state": "ok"', '"state": "fine"'),
   };
   const errors = exampleTypeErrors(TYPES, new Map(Object.entries(altered)));
-  for (const [name, member] of [
-    ["history-list", '"count"'],
-    ["history-prune", "'string'"],
-    ["history-refresh", '"fine"'],
-  ] as const) {
+  for (const [name, member] of Object.entries({
+    "history-list": '"count"',
+    "history-prune": "'string'",
+    "history-refresh": '"fine"',
+  })) {
     expect(errors.some((error) => error.startsWith(`${name}: `) && error.includes(member))).toBe(true);
   }
 });

@@ -18,11 +18,11 @@ test("a renamed member, a member of the wrong type and an unknown word are each 
     "rule-examples": example("rule-examples").replace('"verdict": "fail"', '"verdict": "bad"'),
   };
   const errors = exampleTypeErrors(TYPES, new Map(Object.entries(altered)));
-  for (const [name, member] of [
-    ["test-suites", '"cases"'],
-    ["test-prune", "'string'"],
-    ["rule-examples", '"bad"'],
-  ] as const) {
+  for (const [name, member] of Object.entries({
+    "test-suites": '"cases"',
+    "test-prune": "'string'",
+    "rule-examples": '"bad"',
+  })) {
     expect(errors.some((error) => error.startsWith(`${name}: `) && error.includes(member))).toBe(true);
   }
 });

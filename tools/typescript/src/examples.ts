@@ -8,15 +8,15 @@ import ts from "typescript";
  * `examples` maps an example's name (`history-run.errored`) to its text; the part before the first
  * dot is its document's name. Each is compiled as a literal of its document's type, where a missing
  * member, an unknown one and a word outside a union are all errors: an imported `.json` would widen
- * its strings and let the last two through.
+ * its strings and let the last two through. Text that is not JSON throws.
  */
 export function exampleTypeErrors(types: string, examples: ReadonlyMap<string, string>): string[] {
   const module = `./${basename(types, ".ts")}.ts`;
   const sources = new Map(
-    [...examples].map(([name, text]) => {
+    [...examples].map(([name, text]): [string, string] => {
       const document = JSON.stringify(name.split(".")[0]);
-      const source = `import type { Documents } from ${JSON.stringify(module)};\nexport const example: Documents[${document}] = ${text.trim()};\n`;
-      return [join(dirname(types), `${name}.example.ts`), source] as const;
+      const source = `import type { Documents } from ${JSON.stringify(module)};\nexport const example: Documents[${document}] = ${literal(name, text)};\n`;
+      return [join(dirname(types), `${name}.example.ts`), source];
     }),
   );
   const options: ts.CompilerOptions = {
@@ -45,6 +45,15 @@ export function exampleTypeErrors(types: string, examples: ReadonlyMap<string, s
     const where = basename(diagnostic.file?.fileName ?? types, ".example.ts");
     return `${where}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")}`;
   });
+}
+
+/** An example's JSON as a TypeScript literal: parsed first, so no other TypeScript is compiled. */
+function literal(name: string, text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text));
+  } catch (cause) {
+    throw new Error(`${name}: not JSON: ${cause}`, { cause });
+  }
 }
 
 /** [`exampleTypeErrors`] over every `.json` file in `directory`. */

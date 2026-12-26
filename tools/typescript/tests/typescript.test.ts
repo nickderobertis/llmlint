@@ -60,6 +60,12 @@ test("examples are held to every member, a union's shared ones included", () => 
   expect(errors("nothing", "{}")[0]).toContain("'nothing'");
 });
 
+test("an example that is TypeScript but not JSON is refused by name", () => {
+  for (const text of ["null!", "{} as any", '{"id": 1, "kind": "small",}']) {
+    expect(() => exampleTypeErrors(types, new Map([["wish.odd", text]]))).toThrow("wish.odd: not JSON");
+  }
+});
+
 test("a directory's examples are all read, and an empty one is refused", () => {
   expect(() => exampleTypeErrorsIn(types, directory)).toThrow("no example documents");
   writeFileSync(join(directory, "note.json"), '{"author": {"name": 1}, "text": "t"}');
