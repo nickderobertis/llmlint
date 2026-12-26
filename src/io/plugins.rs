@@ -2136,6 +2136,10 @@ mod tests {
 
     #[test]
     fn a_stalled_download_ends_at_its_limit_and_is_tried_again() {
+        // Every attempt running to its limit, and every wait. Only the first
+        // attempt stalls, so the others' share is the tolerance for a busy host.
+        let attempts = SHORT_LIMITS.waits.len() as u32 + 1;
+        let bound = SHORT_LIMITS.request * attempts + SHORT_LIMITS.waits.iter().sum::<Duration>();
         for stall in [
             Stall::NeverAnswers,
             Stall::StopsMidBody,
@@ -2145,10 +2149,9 @@ mod tests {
             let (url, requests) = stalling_origin(stall, plugin_yaml("1", "r"));
             let (done, result) = std::sync::mpsc::channel();
             thread::spawn(move || done.send(download(&url, &SHORT_LIMITS)));
-            // The timeout only keeps a download nothing ends from hanging the suite.
             let body = result
-                .recv_timeout(Duration::from_secs(60))
-                .unwrap_or_else(|_| panic!("{stall:?} held the download"))
+                .recv_timeout(bound)
+                .unwrap_or_else(|_| panic!("{stall:?} held the download past {bound:?}"))
                 .unwrap_or_else(|e| panic!("{stall:?}: {e}"));
             assert_eq!(body.text, plugin_yaml("1", "r"), "{stall:?}");
             assert!(requests.load(Ordering::SeqCst) >= 2, "{stall:?}");
