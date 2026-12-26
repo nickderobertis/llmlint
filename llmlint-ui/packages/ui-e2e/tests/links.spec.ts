@@ -45,6 +45,42 @@ test.describe("while links never come", () => {
     await page.waitForTimeout(1_500);
     expect(asked()).toBe(6);
   });
+
+  test("a list left before its links came asks no more, and asks again as soon as it is returned to", async ({
+    page,
+    journey,
+  }) => {
+    await journey.explorer("/runs");
+    const tab = (name: string) => page.getByRole("navigation", { name: "llmlint" }).getByRole("link", { name });
+    const commits = page.getByRole("table").getByRole("link", { name: /^Commit/ });
+    await expect(page.getByRole("table")).toBeVisible();
+    await tab("Storage").click();
+    await expect(page.getByRole("region", { name: "llmlint storage" })).toBeVisible();
+    const asked = () => journey.server.asked.filter(({ path }) => path === "/runs").length;
+    const before = asked();
+    await page.waitForTimeout(1_500);
+    expect(asked()).toBe(before);
+    journey.server.history.links = { pendingFor: 0 };
+    // The page's clock stands still, so what was answered is as new as it was.
+    await tab("Runs").click();
+    await expect(commits.first()).toBeVisible();
+    expect(asked()).toBe(before + 1);
+  });
+
+  test("the first page's links still arrive once the next page is read", async ({ page, journey }) => {
+    await journey.explorer("/runs");
+    const rows = page.getByRole("table").getByRole("row");
+    await expect(rows).toHaveCount(51);
+    await page.getByRole("button", { name: /^Show more/ }).click();
+    await expect(rows).toHaveCount(101);
+    const commits = page.getByRole("table").getByRole("link", { name: /^Commit/ });
+    await expect(commits).toHaveCount(0);
+    const names = await rows.evaluateAll((all) => all.map((row) => row.querySelector("a")?.textContent));
+    journey.server.history.links = { pendingFor: 0 };
+    await expect(rows.nth(1).getByRole("link", { name: /^Commit/ })).toBeVisible();
+    await expect(rows.nth(100).getByRole("link", { name: /^Commit/ })).toBeVisible();
+    expect(await rows.evaluateAll((all) => all.map((row) => row.querySelector("a")?.textContent))).toEqual(names);
+  });
 });
 
 test.describe("where links cannot be made", () => {
