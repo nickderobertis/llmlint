@@ -13,8 +13,8 @@ own controls (the `LLMLINT_MOCK_*` variables) are in
 
 
 Plugin-fetch journeys also set `LLMLINT_CACHE_DIR=<dir>` (an isolated cache),
-and the one `http://` journey drives the real built-in HTTPS client (`ureq`)
-against a localhost `HttpServer` (with the proxy env cleared). The version/cache
+and the `http://` journeys drive the real built-in HTTPS client (`ureq`)
+against a localhost server (with the proxy env cleared). The version/cache
 logic is also covered hermetically via `file://` plugins.
 
 ## Environment isolation (a test states its whole environment)
@@ -105,6 +105,17 @@ resolves the oneharness the test put on PATH.
   asserted byte for byte against the real writer, so a renamed, reordered, or
   no-longer-omitted field fails there rather than on the hosts whose caches it
   would make unreadable.
+- **Plugin download retries** (`plugin_retries.rs`, over a localhost server that
+  replies from a script and times each request): a 503 twice, a 408, a 429 with
+  `Retry-After`, an unreadable `Retry-After`, a connection closed before or in
+  the middle of the answer each end in the report a first-time success gives,
+  each wait named on stderr and no shorter than promised. A host that stays down
+  is given up on after the whole schedule or at the waiting limit; one asking for
+  more than the limit, a 404 and a document that is no plugin are asked for once;
+  a stale cached copy is used after one failed request. Only the stays-down
+  journey waits a schedule out, and it records `telemetry/plugin-outage.json` for
+  the `llmlint-plugin-outage-wait-seconds` budget (`budgets.yaml`): keep every
+  other journey's waits to a second or three.
 - `lint-config` is the `lint` engine with the bundled config-lint plugin forced on
   (no plugin entry needed in the project config): it catches a bad rule in a
   config, passes a clean one, skips cleanly when nothing matches the config globs,

@@ -24,6 +24,7 @@ mod fingerprint;
 mod fingerprint_judgment;
 mod judge_reply;
 mod placeholder_rationale;
+mod plugin_retries;
 mod prompt_size;
 mod reading_other_rules;
 mod rule_file_filters;
@@ -1821,7 +1822,9 @@ fn revalidation_journey(validator: Validator) {
     assert!(reported_rules(&refused).contains(&"remote_rule".to_string()));
 
     // …but with the cache cleared there is nothing left to fall back to, and the
-    // refusal surfaces as the error it is.
+    // refusal surfaces as the error it is. (A 404, which is not tried again;
+    // `plugin_retries` covers the refusals that are.)
+    server.refuse_with(404);
     p.plugins()
         .arg("clear")
         .env("LLMLINT_CACHE_DIR", &cache)
@@ -1830,7 +1833,7 @@ fn revalidation_journey(validator: Validator) {
     let out = run();
     assert_eq!(out.status.code(), Some(2));
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("503"),
+        String::from_utf8_lossy(&out.stderr).contains("404"),
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );

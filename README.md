@@ -1032,6 +1032,15 @@ same pin with no change to your config. A revalidation that *can't* be made —
 offline, a transport failure, a refused request — reuses the cached copy and the
 run keeps working: the cache is a speed-up, never a network dependency.
 
+**A download that fails for a moment is tried again.** When there is no cached
+copy to use, llmlint makes up to five attempts, waiting 1, 2, 4 and 8 seconds
+between them, after a transport failure, a timeout (each request may take 30
+seconds in all) or an HTTP 408, 429 or 5xx. If the host sends a `Retry-After`,
+that wait replaces the next one. Each wait is one line on stderr. llmlint gives
+up, exit 2, after the fifth attempt, or as soon as the next wait would bring the
+waiting for that plugin past 30 seconds. Any other failure, such as a 404, a
+rejected certificate or a document that is no plugin, fails at once.
+
 The cache lives under `$XDG_CACHE_HOME/llmlint/plugins` (override with
 `LLMLINT_CACHE_DIR`). `LLMLINT_PLUGIN_TTL` sets the freshness window in seconds
 (default `3600`; `0` revalidates on every run) and `LLMLINT_PLUGIN_REFRESH=1`

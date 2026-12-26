@@ -16,6 +16,11 @@
 //! plugins (see [`crate::io::assets::bundled_url`]) short-circuit to their
 //! embedded copy and never touch the network or cache.
 //!
+//! **Retries.** A download nothing cached can stand in for is tried again when
+//! it fails in a way that may pass (see `Failure`), on the schedule and within
+//! the limits of `DownloadLimits`. A revalidation is tried once, because the
+//! cached entry answers for it.
+//!
 //! **Caching.** A pin like `@1` is a *range* — the plugin promises that
 //! non-breaking bumps reach consumers automatically — so the pin cannot be the
 //! cache key: keying by it made the first version a machine fetched the version
@@ -52,7 +57,7 @@
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -69,6 +74,28 @@ pub const TTL_VAR: &str = "LLMLINT_PLUGIN_TTL";
 /// Default freshness window: an entry confirmed within the last hour is reused
 /// without asking the origin anything, so a burst of runs costs one request.
 pub const DEFAULT_TTL_SECS: u64 = 3600;
+
+/// How long a download may take and be waited for. Fixed rather than settings;
+/// a type only so that tests can shorten them.
+struct DownloadLimits {
+    /// One request, from connecting to the last byte of the body.
+    request: Duration,
+    /// The wait before each further attempt, unless the host asks for another.
+    waits: &'static [Duration],
+    /// All the waiting for one plugin, whatever the host asks for.
+    waiting: Duration,
+}
+
+const DOWNLOAD_LIMITS: DownloadLimits = DownloadLimits {
+    request: Duration::from_secs(30),
+    waits: &[
+        Duration::from_secs(1),
+        Duration::from_secs(2),
+        Duration::from_secs(4),
+        Duration::from_secs(8),
+    ],
+    waiting: Duration::from_secs(30),
+};
 
 /// Version of the on-disk cache-entry metadata shape ([`CacheMeta`]) — a
 /// serialized contract other processes and later releases read, so it is bumped
@@ -879,13 +906,76 @@ fn resolve_version(url: &str, req: Option<&VersionReq>, text: &str) -> Result<Re
 }
 
 /// Fetch a URL's document unconditionally: a direct read for `file://`,
-/// otherwise an HTTPS GET.
+/// otherwise a download.
 fn fetch_body(url: &str) -> Result<Body> {
     match file_url_path(url) {
         Some(path) => read_file_body(url, &path),
-        // An unconditional request asks nothing conditionally, so `http_get`
-        // rejects a `304` as the bad status it is rather than answering `None`.
-        None => Ok(http_get(url, None)?.unwrap_or_default()),
+        None => download(url, &DOWNLOAD_LIMITS),
+    }
+}
+
+/// Download a document, trying again after a temporary failure and saying each
+/// wait on stderr.
+fn download(url: &str, limits: &DownloadLimits) -> Result<Body> {
+    let mut schedule = limits.waits.iter().copied();
+    let mut waited = Duration::ZERO;
+    let mut attempt = 1;
+    loop {
+        let failure = match http_get(url, None, limits.request) {
+            // An unconditional request asks nothing conditionally, so `http_get`
+            // rejects a `304` as the bad status it is rather than answering `None`.
+            Ok(body) => return Ok(body.unwrap_or_default()),
+            Err(failure) => failure,
+        };
+        let attempts = match attempt {
+            1 => "1 attempt".to_string(),
+            n => format!("{n} attempts"),
+        };
+        let give_up = |why: String| Error::PluginFetch {
+            url: url.to_string(),
+            message: format!("{} (after {attempts}{why})", failure.message),
+        };
+        let FailureKind::Temporary { retry_after } = failure.kind else {
+            return Err(give_up(String::new()));
+        };
+        let Some(scheduled) = schedule.next() else {
+            return Err(give_up(String::new()));
+        };
+        let wait = retry_after.unwrap_or(scheduled);
+        if waited.saturating_add(wait) > limits.waiting {
+            return Err(give_up(format!(
+                "; waiting another {} would pass the {} limit",
+                seconds(wait),
+                seconds(limits.waiting)
+            )));
+        }
+        eprintln!(
+            "llmlint: plugin {url}: {}; attempt {attempt} of {}, trying again in {}",
+            failure.message,
+            limits.waits.len() + 1,
+            seconds(wait)
+        );
+        waited += pause(wait);
+        attempt += 1;
+    }
+}
+
+/// Sleep for at least `wait`, and return how long it really took: a sleep always
+/// overshoots, and the limit is on the time a person waits.
+fn pause(wait: Duration) -> Duration {
+    let started = Instant::now();
+    while let Some(left) = wait.checked_sub(started.elapsed()).filter(|d| !d.is_zero()) {
+        std::thread::sleep(left);
+    }
+    started.elapsed()
+}
+
+/// A wait as a person reads it: `2s`, or `2.4s` when it is no whole number.
+fn seconds(d: Duration) -> String {
+    if d.subsec_nanos() == 0 {
+        format!("{}s", d.as_secs())
+    } else {
+        format!("{:.1}s", d.as_secs_f64())
     }
 }
 
@@ -898,7 +988,12 @@ fn revalidate(url: &str, meta: &CacheMeta) -> Result<Option<Body>> {
         // A `file://` origin supplies no validators, so revalidation is a plain
         // re-read and the document itself is the answer.
         Some(path) => read_file_body(url, &path).map(Some),
-        None => http_get(url, Some(meta)),
+        None => {
+            http_get(url, Some(meta), DOWNLOAD_LIMITS.request).map_err(|f| Error::PluginFetch {
+                url: url.to_string(),
+                message: f.message,
+            })
+        }
     }
 }
 
@@ -913,18 +1008,81 @@ fn read_file_body(url: &str, path: &Path) -> Result<Body> {
     })
 }
 
-/// HTTPS GET via `ureq` (rustls, bundled roots). Honors `HTTP(S)_PROXY` /
-/// `NO_PROXY`. With `conditional` set, the cached entry's validators go out as
-/// `If-None-Match` / `If-Modified-Since`, and a `304` answers `Ok(None)` — but
-/// only when one of them was actually sent. A transport error or any other
-/// non-2xx status becomes an [`Error::PluginFetch`].
-fn http_get(url: &str, conditional: Option<&CacheMeta>) -> Result<Option<Body>> {
-    let fetch_err = |message: String| Error::PluginFetch {
-        url: url.to_string(),
-        message,
-    };
+/// Why one request brought no document.
+struct Failure {
+    message: String,
+    kind: FailureKind,
+}
+
+enum FailureKind {
+    /// The next request may succeed, after the wait the host asked for, if any.
+    Temporary { retry_after: Option<Duration> },
+    /// Asking again would get the same answer.
+    Permanent,
+}
+
+impl Failure {
+    fn from_status(status: u16, retry_after: Option<&str>) -> Self {
+        Failure {
+            message: format!("HTTP status {status}"),
+            kind: match status {
+                408 | 429 | 500..=599 => FailureKind::Temporary {
+                    retry_after: retry_after.and_then(|v| parse_retry_after(v, SystemTime::now())),
+                },
+                _ => FailureKind::Permanent,
+            },
+        }
+    }
+
+    /// `doing` names the step that failed, when it is not the request itself.
+    fn from_client(doing: &str, error: ureq::Error) -> Self {
+        let temporary = match &error {
+            // Bytes that arrived and were refused, such as a bad certificate.
+            ureq::Error::Io(e) => e.kind() != std::io::ErrorKind::InvalidData,
+            ureq::Error::Timeout(_)
+            | ureq::Error::HostNotFound
+            | ureq::Error::ConnectionFailed
+            | ureq::Error::ConnectProxyFailed(_)
+            | ureq::Error::Protocol(_)
+            | ureq::Error::BodyStalled => true,
+            _ => false,
+        };
+        Failure {
+            message: format!("{doing}{error}"),
+            kind: if temporary {
+                FailureKind::Temporary { retry_after: None }
+            } else {
+                FailureKind::Permanent
+            },
+        }
+    }
+}
+
+/// The wait a `Retry-After` value asks for, in seconds or as an HTTP date (one
+/// already past asks for none). `None` when it is neither.
+fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+    let value = value.trim();
+    if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        // Digits too many for a u64 still ask for a wait, one past any limit.
+        return Some(Duration::from_secs(value.parse().unwrap_or(u64::MAX)));
+    }
+    let until = httpdate::parse_http_date(value).ok()?;
+    Some(until.duration_since(now).unwrap_or_default())
+}
+
+/// One HTTPS GET via `ureq` (rustls, bundled roots), ended after `limit`. Honors
+/// `HTTP(S)_PROXY` / `NO_PROXY`. With `conditional` set, the cached entry's
+/// validators go out as `If-None-Match` / `If-Modified-Since`, and a `304`
+/// answers `Ok(None)` — but only when one of them was actually sent. A transport
+/// error or any other non-2xx status is a [`Failure`].
+fn http_get(
+    url: &str,
+    conditional: Option<&CacheMeta>,
+    limit: Duration,
+) -> std::result::Result<Option<Body>, Failure> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .proxy(ureq::Proxy::try_from_env())
+        .timeout_global(Some(limit))
         // Statuses are read here (a `304` is an answer, not a failure), so the
         // client must not turn them into transport errors.
         .http_status_as_error(false)
@@ -946,13 +1104,17 @@ fn http_get(url: &str, conditional: Option<&CacheMeta>) -> Result<Option<Body>> 
             asked_conditionally = true;
         }
     }
-    let mut resp = req.call().map_err(|e| fetch_err(e.to_string()))?;
+    let mut resp = req.call().map_err(|e| Failure::from_client("", e))?;
     let status = resp.status().as_u16();
     if asked_conditionally && status == 304 {
         return Ok(None);
     }
     if !(200..300).contains(&status) {
-        return Err(fetch_err(format!("HTTP status {status}")));
+        let retry_after = resp.headers().get("retry-after");
+        return Err(Failure::from_status(
+            status,
+            retry_after.and_then(|v| v.to_str().ok()),
+        ));
     }
     // A validator is kept only if it is one a later conditional request could
     // carry, so nothing unusable is ever persisted.
@@ -967,7 +1129,7 @@ fn http_get(url: &str, conditional: Option<&CacheMeta>) -> Result<Option<Body>> 
     let text = resp
         .body_mut()
         .read_to_string()
-        .map_err(|e| fetch_err(format!("reading response body: {e}")))?;
+        .map_err(|e| Failure::from_client("reading response body: ", e))?;
     Ok(Some(Body {
         text,
         etag,
@@ -1800,9 +1962,13 @@ mod tests {
     #[test]
     fn a_non_2xx_status_is_a_fetch_error() {
         let origin = TestOrigin::serve("", "\"v1\"");
-        origin.set_status(500);
+        origin.set_status(404);
         let err = load_remote(&origin.url("/rules.yml"), &None, &no_cache()).unwrap_err();
-        assert!(err.to_string().contains("HTTP status 500"), "got: {err}");
+        assert!(
+            err.to_string()
+                .contains("HTTP status 404 (after 1 attempt)"),
+            "got: {err}"
+        );
     }
 
     #[test]
@@ -1904,8 +2070,123 @@ mod tests {
     fn http_connection_failure_is_a_fetch_error() {
         // Port 1 refuses immediately, exercising the transport-error branch of
         // the HTTPS client without any external network.
-        let err = load_remote("http://127.0.0.1:1/nope.yml", &None, &no_cache()).unwrap_err();
+        let err = download("http://127.0.0.1:1/nope.yml", &SHORT_LIMITS).unwrap_err();
         assert!(matches!(err, Error::PluginFetch { .. }));
+        assert!(err.to_string().contains("(after 3 attempts)"), "got: {err}");
+    }
+
+    /// The real limits, shortened so that a stalled download ends quickly.
+    const SHORT_LIMITS: DownloadLimits = DownloadLimits {
+        request: Duration::from_millis(500),
+        waits: &[Duration::from_millis(10), Duration::from_millis(20)],
+        waiting: Duration::from_secs(1),
+    };
+
+    /// How a [`stalling_origin`] mistreats its first request.
+    #[derive(Debug, Clone, Copy)]
+    enum Stall {
+        NeverAnswers,
+        StopsMidBody,
+        TricklesHeaders,
+        TricklesBody,
+    }
+
+    /// An origin that stalls its first request, as `stall` says, for as long as
+    /// the client stays connected, and serves `body` to every later one. Returns
+    /// its URL and the number of requests it has received.
+    fn stalling_origin(stall: Stall, body: String) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/rules.yml", listener.local_addr().unwrap());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&requests);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let body = body.clone();
+                let first = seen.fetch_add(1, Ordering::SeqCst) == 0;
+                thread::spawn(move || {
+                    let mut buf = [0u8; 2048];
+                    let _ = stream.read(&mut buf);
+                    let head = "HTTP/1.1 200 OK\r\nContent-Length: ";
+                    if !first {
+                        let reply = format!("{head}{}\r\n\r\n{body}", body.len());
+                        let _ = stream.write_all(reply.as_bytes());
+                        return;
+                    }
+                    let (start, trickles) = match stall {
+                        Stall::NeverAnswers => (String::new(), false),
+                        Stall::StopsMidBody => (format!("{head}1000\r\n\r\nversion"), false),
+                        Stall::TricklesHeaders => ("HTTP/1.1 200 OK\r\nX-Slow: ".into(), true),
+                        Stall::TricklesBody => (format!("{head}1000000\r\n\r\n"), true),
+                    };
+                    let _ = stream.write_all(start.as_bytes());
+                    if trickles {
+                        while stream.write_all(b"#").is_ok() {
+                            thread::sleep(Duration::from_millis(20));
+                        }
+                    } else {
+                        // Returns once the client hangs up.
+                        let _ = stream.read(&mut buf);
+                    }
+                });
+            }
+        });
+        (url, requests)
+    }
+
+    #[test]
+    fn a_stalled_download_ends_at_its_limit_and_is_tried_again() {
+        for stall in [
+            Stall::NeverAnswers,
+            Stall::StopsMidBody,
+            Stall::TricklesHeaders,
+            Stall::TricklesBody,
+        ] {
+            let (url, requests) = stalling_origin(stall, plugin_yaml("1", "r"));
+            let (done, result) = std::sync::mpsc::channel();
+            thread::spawn(move || done.send(download(&url, &SHORT_LIMITS)));
+            // The timeout only keeps a download nothing ends from hanging the suite.
+            let body = result
+                .recv_timeout(Duration::from_secs(60))
+                .unwrap_or_else(|_| panic!("{stall:?} held the download"))
+                .unwrap_or_else(|e| panic!("{stall:?}: {e}"));
+            assert_eq!(body.text, plugin_yaml("1", "r"), "{stall:?}");
+            assert!(requests.load(Ordering::SeqCst) >= 2, "{stall:?}");
+        }
+    }
+
+    #[test]
+    fn a_refused_tls_answer_is_not_asked_for_again() {
+        // A plain-text answer to a TLS handshake: it arrived, and is no good.
+        let origin = TestOrigin::serve("", "");
+        let url = origin.url("/rules.yml").replace("http://", "https://");
+        let err = download(&url, &SHORT_LIMITS).unwrap_err();
+        assert!(err.to_string().contains("(after 1 attempt)"), "got: {err}");
+    }
+
+    #[test]
+    fn retry_after_is_read_as_seconds_or_a_date_and_otherwise_ignored() {
+        let now = httpdate::parse_http_date("Sat, 26 Dec 2026 10:00:00 GMT").unwrap();
+        let secs = |n| Some(Duration::from_secs(n));
+        for (value, wait) in [
+            ("3", secs(3)),
+            (" 0 ", secs(0)),
+            ("99999999999999999999999", secs(u64::MAX)),
+            ("Sat, 26 Dec 2026 10:00:07 GMT", secs(7)),
+            ("Sat, 26 Dec 2026 09:59:00 GMT", secs(0)),
+            ("", None),
+            ("-1", None),
+            ("1.5", None),
+            ("soon", None),
+        ] {
+            assert_eq!(parse_retry_after(value, now), wait, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_wait_reads_as_seconds() {
+        assert_eq!(seconds(Duration::from_secs(2)), "2s");
+        assert_eq!(seconds(Duration::from_millis(2_400)), "2.4s");
     }
 
     #[test]
