@@ -46,7 +46,10 @@
         "llmlint-mock-oneharness:build"
       ],
       "options": {
-        "command": "JUDGE_CALLS_TELEMETRY=\"$PWD/llmlint-test/tests/e2e/telemetry/judge-calls.json\" cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e --locked"
+        "command": "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e --locked",
+        "env": {
+          "JUDGE_CALLS_TELEMETRY": "telemetry/judge-calls.json"
+        }
       },
       "outputs": [
         "{projectRoot}/telemetry/judge-calls.json"

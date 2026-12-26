@@ -69,6 +69,8 @@ fn telemetry_that_is_not_the_whole_workload_is_no_measurement() {
     refused("t.json: ");
     let mut short = telemetry([0, 1, 1, 1]);
     short["cases"].as_array_mut().unwrap().pop();
+    let mut twice = telemetry([0, 1, 1, 1]);
+    twice["cases"][1]["case"] = twice["cases"][0]["case"].clone();
     let mut later = telemetry([0, 1, 1, 1]);
     later["schema_version"] = json!(2);
     for (written, says) in [
@@ -76,6 +78,7 @@ fn telemetry_that_is_not_the_whole_workload_is_no_measurement() {
             short,
             "it holds 2 case(s) with places and rationales, not 3",
         ),
+        (twice, "it holds case \"verdict-1\" twice"),
         (later, "schema_version is 2; only 1 is read"),
         (telemetry([0; 4]), "it holds no judge call"),
         (json!({"cases": []}), "missing field `schema_version`"),
@@ -83,4 +86,31 @@ fn telemetry_that_is_not_the_whole_workload_is_no_measurement() {
         std::fs::write(&path, written.to_string()).unwrap();
         refused(says);
     }
+}
+
+#[test]
+fn run_by_hand_it_prints_the_figure_and_a_failed_report_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.json");
+    std::fs::write(&path, telemetry([0, 1, 1, 1]).to_string()).unwrap();
+    let judge_calls = || Command::new(env!("CARGO_BIN_EXE_judge-calls"));
+
+    let by_hand = judge_calls()
+        .arg(&path)
+        .env_remove("ONEBUDGETSPEC_RESULT")
+        .output()
+        .unwrap();
+    assert!(by_hand.status.success(), "{by_hand:?}");
+    let printed = String::from_utf8_lossy(&by_hand.stdout);
+    assert!(printed.starts_with("1 calls\n{"), "{printed}");
+
+    let unwritable = report(&path, &dir.path().join("missing/result.json"));
+    assert_eq!(unwritable.status.code(), Some(2), "{unwritable:?}");
+    let err = String::from_utf8_lossy(&unwritable.stderr);
+    assert!(err.contains("cannot report to onebudgetspec"), "{err}");
+
+    let bare = judge_calls().output().unwrap();
+    assert_eq!(bare.status.code(), Some(2), "{bare:?}");
+    let err = String::from_utf8_lossy(&bare.stderr);
+    assert!(err.contains("usage: judge-calls <telemetry>"), "{err}");
 }

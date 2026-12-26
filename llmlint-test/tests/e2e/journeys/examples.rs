@@ -163,6 +163,7 @@ fn an_example_carries_the_commits_own_change_and_the_places_and_reasons_of_its_r
     assert!(!spawned.exists(), "a harness was started");
     // The log is wired: a check of the same case, which reads the harness's
     // configuration, starts one.
+    // llmlint: ignore[e2e_not_mocked] the mock-oneharness fixture is the paid model boundary, the one thing AGENTS.md has the e2e suites stand in; this only shows that its spawn log records
     s.json_env(&["check"], &spawn_log);
     assert!(spawned.exists(), "the spawn log records nothing");
 
@@ -450,11 +451,32 @@ fn a_place_is_found_in_a_renamed_file_and_one_with_windows_line_endings() {
         example["files"],
         json!(["docs/old.md", "docs/new.md", "win.txt"])
     );
+    // Each name is the file's on its own side alone.
+    let cases = s.root().join("llmlint-tests/cases.yaml");
+    let written = std::fs::read_to_string(&cases).unwrap();
+    let swapped = written.replace(
+        "docs/old.md, range: 10, side: before",
+        "docs/old.md, range: 10",
+    );
+    assert_ne!(swapped, written);
+    std::fs::write(&cases, swapped).unwrap();
+    let (_, report) = s.json(&["check"]);
+    let message = &case(&report, "renamed")["refusal"]["message"];
+    assert!(
+        message
+            .as_str()
+            .unwrap()
+            .contains("shows no file named docs/old.md after it"),
+        "{message}"
+    );
+    std::fs::write(&cases, written).unwrap();
+
     // No `origin`: no repository to name, and no page to link.
     assert_eq!(example["repository"], Value::Null);
     assert_eq!(example["url"], Value::Null);
 
     // llmlint names the file as it is now, wherever the line was removed from.
+    // llmlint: ignore[e2e_not_mocked] the mock-oneharness fixture is the paid model boundary, the one thing AGENTS.md has the e2e suites stand in; the built llmlint reports the line it names
     s.verdicts(
         r#"{"local_rule": {"holds": false, "rationale": "step 10 is gone",
             "violations": [{"file": "docs/new.md", "line": 10}]}}"#,
@@ -469,6 +491,37 @@ fn a_place_is_found_in_a_renamed_file_and_one_with_windows_line_endings() {
     assert_eq!(outcomes, ["met", "met", "met", "unmet"], "{report:#}");
 }
 
+/// A name the diff escapes is read back as the file's own.
+#[cfg(unix)]
+#[test]
+fn a_place_is_found_in_a_file_whose_name_the_diff_escapes() {
+    let s = Sandbox::new();
+    let name = "tab\there \"quoted\".txt";
+    s.write("llmlint.yml", CONFIG)
+        .write("rules/shared.yml", PLUGIN)
+        .write(name, "one\n");
+    s.commit("chore: start");
+    s.write(name, "two\n");
+    let commit = s.commit("fix: two");
+    let file = json!(name);
+    s.cases(&case_yaml(
+        &s,
+        "escaped",
+        &commit,
+        &format!(
+            "    expect:\n      - {{ rule: local_rule, result: fail }}\n      \
+             - {{ rule: local_rule, at: {{ file: {file}, range: 1 }} }}\n"
+        ),
+    ));
+    let (code, document) = s.json(&["examples"]);
+    assert_eq!(code, 0, "{document:#}");
+    let example = &examples(&document)[0];
+    assert_eq!(example["at"][0]["path"], name);
+    assert_eq!(example["at"][0]["text"], "two");
+    assert_eq!(example["files"], json!([name]));
+}
+
+// llmlint: ignore-block[e2e_not_mocked] no llmlint a test can install offline lacks `rules --all` or prints a malformed rule set; fake_llmlint.rs runs the real built one and takes away or breaks only that
 #[test]
 fn an_llmlint_without_the_rules_ids_is_refused_naming_what_it_lacks() {
     let Store { s, wide, .. } = store();
@@ -495,3 +548,4 @@ fn an_llmlint_without_the_rules_ids_is_refused_naming_what_it_lacks() {
         assert!(stderr(&out).contains(says), "{lacks}: {}", stderr(&out));
     }
 }
+// llmlint: ignore-end[e2e_not_mocked]

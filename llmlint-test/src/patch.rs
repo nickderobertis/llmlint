@@ -187,18 +187,11 @@ impl Patch {
             Side::After => "after",
             Side::Before => "before",
         };
-        let named = |side: Side| {
-            self.files
-                .iter()
-                .find(|file| file.side(side).name.as_deref() == Some(wanted))
-        };
-        let other = match at.side {
-            Side::After => Side::Before,
-            Side::Before => Side::After,
-        };
-        let file = named(at.side)
-            .or_else(|| named(other))
-            .ok_or_else(|| format!("the commit's change shows no line of {wanted}"))?;
+        let file = self
+            .files
+            .iter()
+            .find(|file| file.side(at.side).name.as_deref() == Some(wanted))
+            .ok_or_else(|| format!("the commit's change shows no file named {wanted} {when} it"))?;
         let lines = file.side(at.side);
         let changed = lines.changed();
         if changed.is_empty() {

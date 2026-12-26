@@ -5,9 +5,10 @@
 //! Telemetry that is not the whole workload is no measurement, so it is refused
 //! with what is wrong and how to record it again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
+use llmlint_test::names::CaseName;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -52,7 +53,7 @@ struct Telemetry {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Case {
-    case: String,
+    case: CaseName,
     kind: Kind,
     /// The characters each judge call sent.
     calls: Vec<u64>,
@@ -66,6 +67,10 @@ fn read(path: &str) -> Result<Vec<Case>, String> {
             "schema_version is {}; only 1 is read",
             telemetry.schema_version
         ));
+    }
+    let mut seen = BTreeSet::new();
+    if let Some(twice) = telemetry.cases.iter().find(|c| !seen.insert(&c.case)) {
+        return Err(format!("it holds case {:?} twice", twice.case));
     }
     for kind in Kind::ALL {
         let held = telemetry.cases.iter().filter(|c| c.kind == kind).count();
@@ -109,7 +114,7 @@ fn main() -> ExitCode {
                 "calls": of_kind.iter().map(|case| case.calls.len()).sum::<usize>(),
                 "characters": of_kind
                     .iter()
-                    .map(|case| (case.case.clone(), json!(case.calls)))
+                    .map(|case| (case.case.to_string(), json!(case.calls)))
                     .collect::<serde_json::Map<_, _>>(),
             });
             (kind.words(), detail)

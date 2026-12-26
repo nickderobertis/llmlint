@@ -380,22 +380,28 @@ fn a_oneharness_found_only_beside_llmlint_test_is_the_one_llmlint_runs() {
 }
 // llmlint: ignore-end[e2e_not_mocked]
 
+// llmlint: ignore-block[e2e_not_mocked] these journeys run the built llmlint-test and llmlint over real repositories; what llmlint and the judge answer comes from the mock-oneharness fixture, the paid model boundary AGENTS.md makes the one thing the e2e suites stand in, because each journey needs a model naming exact lines and reasons
 /// A repository whose last commit rewrites lines 3 and 4 of `src/pay.tsx`,
-/// removes line 20 and adds a line at its end, and adds `src/other.tsx`, with one
-/// case at it.
+/// removes line 20 and adds a line at its end, with one case at it. It also adds
+/// `src/other.tsx`, and one line to `src/more.tsx`, and takes one from
+/// `src/less.tsx`.
 fn pay(expect: &str) -> Sandbox {
     let mut lines: Vec<String> = (1..=30).map(|n| format!("line {n}")).collect();
     let s = Sandbox::new();
     s.write("llmlint.yml", ROOT_CONFIG)
         .write("src/pay.tsx", &(lines.join("\n") + "\n"))
-        .write("src/same.tsx", "same\n");
+        .write("src/same.tsx", "same\n")
+        .write("src/less.tsx", "kept\ngone\n")
+        .write("src/more.tsx", "kept\n");
     s.commit("chore: start");
     lines[2] = "throw new Error(\"Refusé 💳\");".to_string();
     lines[3] = "return null;".to_string();
     lines.remove(19);
     lines.push("export default pay;".to_string());
     s.write("src/pay.tsx", &(lines.join("\n") + "\n"))
-        .write("src/other.tsx", "export {};\n");
+        .write("src/other.tsx", "export {};\n")
+        .write("src/less.tsx", "kept\n")
+        .write("src/more.tsx", "kept\nadded\n");
     let commit = s.commit("feat: refuse the card");
     s.cases(&case_yaml(
         &s,
@@ -643,7 +649,10 @@ fn a_place_outside_the_commits_change_is_refused_before_any_model_turn() {
         ("src/pay.tsx, range: \"4:1-13\"", "character 13 is past the end of line 4 of src/pay.tsx, which has 12 character(s)"),
         ("src/pay.tsx, range: \"3:29-4:1\"", "character 29 is past the end of line 3 of src/pay.tsx, which has 28 character(s)"),
         ("src/pay.tsx, range: 19, side: before", "the commit leaves it unchanged"),
-        ("src/same.tsx, range: 1", "the commit's change shows no line of src/same.tsx"),
+        ("src/same.tsx, range: 1", "the commit's change shows no file named src/same.tsx after it"),
+        ("src/other.tsx, range: 1, side: before", "the commit's change shows no file named src/other.tsx before it"),
+        ("src/less.tsx, range: 1", "the commit adds no line to src/less.tsx; name a line it removes with `side: before`"),
+        ("src/more.tsx, range: 1, side: before", "the commit removes no line of src/more.tsx"),
     ];
     let cases: String = refused
         .iter()
@@ -732,7 +741,8 @@ struct Measured {
     calls: Vec<usize>,
 }
 
-/// Where the `test` target has the workload's judge calls recorded.
+/// Where the `test` target has the workload's judge calls recorded, relative to
+/// this package, where its tests run.
 const TELEMETRY: &str = "JUDGE_CALLS_TELEMETRY";
 
 #[test]
@@ -814,3 +824,4 @@ fn a_suite_of_every_kind_of_case_asks_the_judge_only_what_a_rationale_must_decid
         std::fs::write(&path, format!("{telemetry:#}\n")).unwrap();
     }
 }
+// llmlint: ignore-end[e2e_not_mocked]
