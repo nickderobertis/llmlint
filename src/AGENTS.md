@@ -137,7 +137,8 @@ environment's chosen oneharness is never shadowed.
   both crates at once: a llmlint-test journey compares the two built schemas,
   descriptions included. After a change, regenerate the goldens
   (`tests/fixtures/document_schemas/`), then `sdks/typescript`
-  (`bun sdks/typescript/scripts/generate.ts`).
+  (`bun sdks/typescript/scripts/generate.ts`), and bring the examples
+  (`tests/fixtures/history_documents/`, whose README tells their one story) along.
 - **llmlint holds nothing about testing rules**: a command, flag, setting,
   document or SDK function for that belongs to llmlint-test, and
   `tests/release-targets/ownership.rs` fails on one here.

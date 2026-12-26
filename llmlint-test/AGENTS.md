@@ -56,7 +56,8 @@ false` entry in `release-plz.toml` here.
   them) are the shapes suite runs, cases and examples are written in, with their
   goldens in `schemas/documents/`: after a change, regenerate those (`…
   documents::tests::committed_schemas`), then `sdks/typescript` (`bun
-  llmlint-test/sdks/typescript/scripts/generate.ts`). A shape llmlint declares
+  llmlint-test/sdks/typescript/scripts/generate.ts`), and bring the examples in
+  `tests/fixtures/history_documents/` along. A shape llmlint declares
   too changes in both crates at once (`tests/e2e/journeys/schema.rs` compares the
   built schemas); a whole llmlint document is carried unread, its schema only
   named. A new document's name also goes in
