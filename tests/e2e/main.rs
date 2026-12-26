@@ -11136,13 +11136,13 @@ fn history_project() -> (Project, PathBuf) {
     (p, verdicts)
 }
 
-/// Count the JSON records written under a project's isolated history dir.
 /// Where a run's record is, as `llmlint history ID --path` says.
 fn record_path(p: &Project, id: &str) -> PathBuf {
     let out = p.bare().args(["history", id, "--path"]).output().unwrap();
     PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
 }
 
+/// Count the JSON records written under a project's isolated history dir.
 fn history_record_count(p: &Project) -> usize {
     match fs::read_dir(p.history_dir().join("store/runs")) {
         Ok(rd) => rd
