@@ -10,5 +10,5 @@ What history costs at a real size, and the two budgets that hold it.
   binary leave (never the generator's), and the seconds each question takes over
   the generated history. It checks that every answer is whole and judges no figure;
   `budgets.yaml` does.
-- `measure.sh` builds optimized binaries into `target/history-scale`, because the
+- The `build` target makes optimized binaries in `target/history-scale`, because the
   figure is what a person waits for and a debug build takes several times as long.

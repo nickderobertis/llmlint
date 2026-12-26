@@ -22,43 +22,50 @@
     "format": {
       "executor": "nx:run-commands",
       "options": {
-        "commands": [
-          "cargo fmt -p llmlint-history-scale -- --check",
-          "bash tools/shell/shell.sh format tests/history-scale/*.sh"
-        ],
-        "parallel": false
+        "command": "cargo fmt -p llmlint-history-scale -- --check"
       },
       "configurations": {
         "write": {
-          "commands": [
-            "cargo fmt -p llmlint-history-scale",
-            "bash tools/shell/shell.sh format --write tests/history-scale/*.sh"
-          ],
-          "parallel": false
+          "command": "cargo fmt -p llmlint-history-scale"
         }
       }
     },
     "lint": {
       "executor": "nx:run-commands",
       "options": {
-        "commands": [
-          "cargo clippy -p llmlint-history-scale --all-targets --locked -- -D warnings",
-          "bash tools/shell/shell.sh lint tests/history-scale/*.sh"
-        ],
-        "parallel": false
+        "command": "cargo clippy -p llmlint-history-scale --all-targets --locked -- -D warnings"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo build --release --locked --target-dir target/history-scale -p llmlint -p llmlint-mock-oneharness -p llmlint-history-scale",
+        "env": {
+          "CARGO_PROFILE_RELEASE_LTO": "off",
+          "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"
+        }
       },
-      "inputs": [
-        "default",
-        "^default",
-        "shellTools"
-      ]
+      "outputs": [
+        "{workspaceRoot}/target/history-scale/release/llmlint",
+        "{workspaceRoot}/target/history-scale/release/llmlint-mock-oneharness",
+        "{workspaceRoot}/target/history-scale/release/llmlint-history-scale"
+      ],
+      "//": "The optimized llmlint a person runs, the harness that judges for it and the measurement over both. A target directory of its own, so that no other build's artifacts are replaced; without the release profile's link-time optimization, which costs more time here than it saves the questions."
     },
     "test": {
       "executor": "nx:run-commands",
       "cache": true,
       "parallelism": false,
+      "dependsOn": [
+        "build"
+      ],
       "options": {
-        "command": "cargo nextest run -p llmlint-history-scale --locked && bun test ./tests/history-scale/budgets && bash tests/history-scale/measure.sh"
+        "commands": [
+          "cargo nextest run -p llmlint-history-scale --locked",
+          "bun test ./tests/history-scale/budgets",
+          "target/history-scale/release/llmlint-history-scale measure target/history-scale/release/llmlint target/history-scale/release/llmlint-mock-oneharness tests/history-scale/telemetry/history.json"
+        ],
+        "parallel": false
       },
       "outputs": [
         "{projectRoot}/telemetry/history.json"
