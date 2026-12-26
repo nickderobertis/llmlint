@@ -99,6 +99,9 @@ export function parsePatch(patch: string): FileDiff[] {
           file.removed += 1;
           before += 1;
           beforeLeft -= 1;
+        } else if (next !== "" && !next.startsWith(" ")) {
+          // No line of a hunk: the patch was cut short, and what follows is not to be read as code.
+          break;
         } else {
           hunk.lines.push({ kind: "context", text, before, after, unended: false });
           before += 1;

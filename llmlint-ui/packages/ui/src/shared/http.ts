@@ -1,3 +1,4 @@
+import { type Check, isRecord } from "./check.ts";
 import type { AskOptions, LinkState } from "./questions.ts";
 
 /** What a source asks a server with: `fetch`, or anything answering as it does. */
@@ -31,10 +32,6 @@ const SCHEMA_VERSION = 1;
 const ASK_AGAIN_MS = 1_000;
 const ASK_AGAIN_FOR_MS = 5_000;
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function encode(parameters: Parameters): string {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(parameters)) {
@@ -59,10 +56,7 @@ const wait = (ms: number, signal: AbortSignal | undefined) =>
     });
   });
 
-/** What a document of a route must hold, beside its schema version, to be read as one. */
-type Shape = readonly string[];
-
-/** Asks one server's routes and holds every answer to its document's shape. */
+/** Asks one server's routes and holds every answer to its document's check. */
 export function createClient({ baseUrl, fetch }: HttpSourceOptions) {
   const base = baseUrl.replace(/\/+$/, "");
   const ask: Fetch = fetch ?? ((input, init) => globalThis.fetch(input, init));
@@ -94,29 +88,35 @@ export function createClient({ baseUrl, fetch }: HttpSourceOptions) {
     return { at, body, response };
   }
 
-  /** `body` as the route's document, by its version and the members named. */
-  function document<T>(at: string, body: unknown, shape: Shape): T {
-    if (!isRecord(body) || shape.some((member) => !(member in body)))
-      throw new SourceError(`${at} answered a document of another shape`);
-    if (body.schema_version !== SCHEMA_VERSION)
+  /** `body` as the route's document, once `check` finds nothing wrong with it. */
+  function checked<T>(at: string, body: unknown, check: Check<T>): T {
+    const wrong = check(body, "");
+    if (wrong) throw new SourceError(`${at} answered a document of another shape, at ${wrong}`);
+    // Its check, which is typed by T, found nothing wrong.
+    return body as T;
+  }
+
+  /** The same for a versioned document, whose version is what a person can act on. */
+  function document<T>(at: string, body: unknown, check: Check<T>): T {
+    if (isRecord(body) && "schema_version" in body && body.schema_version !== SCHEMA_VERSION) {
       throw new SourceError(
         `${at} answered a document of version ${String(body.schema_version)}, and this page reads version ${SCHEMA_VERSION}`,
       );
-    // Its version and members are the route's document's.
-    return body as T;
+    }
+    return checked(at, body, check);
   }
 
   return {
     /** The document `route` answers. While its links are pending it is asked for again after a
      * second, up to five in all, and each answer given to `onUpdate`. */
-    async get<T>(route: string, parameters: Parameters, shape: Shape, options: AskOptions<T> = {}): Promise<T> {
+    async get<T>(route: string, parameters: Parameters, check: Check<T>, options: AskOptions<T> = {}): Promise<T> {
       const { signal, onUpdate, onLinks } = options;
       const query = encode(parameters);
       const read = async () => {
         const { at, body, response } = await send(route, query, { method: "GET", ...(signal ? { signal } : {}) });
         const links = linkState(response);
         if (links) onLinks?.(links);
-        return { answer: document<T>(at, body, shape), links };
+        return { answer: document(at, body, check), links };
       };
       const first = await read();
       if (first.links === "pending" && onUpdate) {
@@ -136,22 +136,18 @@ export function createClient({ baseUrl, fetch }: HttpSourceOptions) {
     },
 
     /** What `route` answers that is no versioned document. */
-    async state(route: string, options: { signal?: AbortSignal } = {}): Promise<Record<string, unknown>> {
-      const { at, body } = await send(route, "", {
-        method: "GET",
-        ...(options.signal ? { signal: options.signal } : {}),
-      });
-      if (!isRecord(body) || typeof body.state !== "string") throw new SourceError(`${at} answered no state`);
-      return body;
+    async state<T>(route: string, check: Check<T>, { signal }: { signal?: AbortSignal } = {}): Promise<T> {
+      const { at, body } = await send(route, "", { method: "GET", ...(signal ? { signal } : {}) });
+      return checked(at, body, check);
     },
 
-    async post<T>(route: string, request: object, shape: Shape): Promise<T> {
+    async post<T>(route: string, request: object, check: Check<T>): Promise<T> {
       const { at, body } = await send(route, "", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(request),
       });
-      return document<T>(at, body, shape);
+      return document(at, body, check);
     },
   };
 }

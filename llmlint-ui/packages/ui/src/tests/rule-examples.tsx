@@ -37,18 +37,8 @@ export interface RuleExamplesProps extends Styled<RuleExamplesPart> {
   renderExample?: (example: ShownExample) => ReactNode;
 }
 
-/**
- * A rule's passing and failing examples: the lines that matter and why. Over a source with a
- * history rather than examples, they are the rule's test cases.
- */
-export function RuleExamples({
-  rule,
-  examples,
-  files,
-  renderExample,
-  className,
-  classNames,
-}: RuleExamplesProps): ReactNode {
+/** A rule’s examples ready to draw, `undefined` where no document holds any, and the files the rule covers. */
+function useShownExamples({ rule, examples, files }: RuleExamplesProps) {
   const held = useHeldExamples();
   const ruleSet = useRuleSet();
   const covers = files ?? ruleSet?.rules.find((each) => each.id === rule)?.files;
@@ -66,6 +56,22 @@ export function RuleExamples({
         return { example: { ...example, lines }, marks, covered };
       });
   }, [document, rule, covers]);
+  return { shown, covers };
+}
+
+/**
+ * A rule's passing and failing examples: the lines that matter and why. Over a source with a
+ * history rather than examples, they are the rule's test cases.
+ */
+export function RuleExamples({
+  rule,
+  examples,
+  files,
+  renderExample,
+  className,
+  classNames,
+}: RuleExamplesProps): ReactNode {
+  const { shown, covers } = useShownExamples({ rule, ...(examples ? { examples } : {}), ...(files ? { files } : {}) });
   if (!shown) return <RuleCases rule={rule} {...(covers ? { files: covers } : {})} className={className} />;
   if (shown.length === 0) return <p className="llmlint-quiet">No examples</p>;
   return (

@@ -58,20 +58,26 @@ export interface OutcomeStripProps extends Styled<"marks" | "caption"> {
   total?: number;
 }
 
-/** The newest evaluations that fit on one line, oldest first, and how many of all that is. */
-export function OutcomeStrip({ evaluations, total, className, classNames }: OutcomeStripProps): ReactNode {
+/** As many of the newest evaluations as the width holds, oldest first, and the words for how many that is. */
+function useFitting(evaluations: readonly StripMark[], total: number | undefined) {
   const [root, width] = useWidth<HTMLDivElement>();
   const all = Math.max(total ?? 0, evaluations.length);
   const step = width === undefined || width < NARROW ? NARROW_STEP : STEP;
   const room = width === undefined ? UNMEASURED : Math.max(1, Math.floor(width / step));
   const shown = evaluations.slice(0, room).reverse();
-  const [oldest, newest] = [shown[0], shown.at(-1)];
   const caption =
     shown.length < all
       ? `Latest ${formatNumber(shown.length)} of ${formatNumber(all)}`
       : all === 1
         ? "1 evaluation"
         : `All ${counted(all, "evaluation")}`;
+  return { root, shown, step, caption };
+}
+
+/** The newest evaluations that fit on one line, oldest first, and how many of all that is. */
+export function OutcomeStrip({ evaluations, total, className, classNames }: OutcomeStripProps): ReactNode {
+  const { root, shown, step, caption } = useFitting(evaluations, total);
+  const [oldest, newest] = [shown[0], shown.at(-1)];
   return (
     <div ref={root} className={cx("llmlint-strip", className)}>
       {oldest && newest ? (

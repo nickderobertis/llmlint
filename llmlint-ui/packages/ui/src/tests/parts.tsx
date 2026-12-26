@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback } from "react";
 import type { ConversationProps, PartsAddress, RenderConversation, TestParts } from "../explorer/parts.ts";
+import { wholeNumber } from "../shared/check.ts";
 import { useWidth } from "../shared/measure.ts";
 import { Asked } from "../shared/parts.tsx";
 import { type HrefFor, OwnLink, type RenderLink, useUiSettings } from "../shared/ui.tsx";
@@ -112,8 +113,9 @@ function TestsView({
   }
   const suites = page === "suites";
   const file = parameters.get("file");
-  const line = Number(parameters.get("line"));
-  const focus = file && line > 0 ? { path: file, line } : undefined;
+  const line = wholeNumber(parameters.get("line"), 1);
+  const conversation = wholeNumber(third, 0);
+  const focus = file && line ? { path: file, line } : undefined;
   return (
     <>
       <nav className="llmlint-switch" aria-label="Cases or suite runs">
@@ -125,13 +127,13 @@ function TestsView({
         </SwitchLink>
       </nav>
       {suites && first && second !== undefined ? (
-        third === undefined ? (
+        conversation === undefined ? (
           <>
             <CaseTrail suite={first} name={second} />
             <CaseLintRun suite={first} name={second} focus={focus} />
           </>
         ) : (
-          <CaseConversationView suite={first} name={second} index={Number(third)} render={renderConversation} />
+          <CaseConversationView suite={first} name={second} index={conversation} render={renderConversation} />
         )
       ) : suites ? (
         <SuiteRuns selected={first} />

@@ -16,6 +16,7 @@ import { pathIn } from "../runs/diff-view.tsx";
 import { OutcomeBar } from "../runs/outcome-bar.tsx";
 import { OutcomeList } from "../runs/outcome-list.tsx";
 import { RunView } from "../runs/run-view.tsx";
+import { wholeNumber } from "../shared/check.ts";
 import { formatBytes } from "../shared/format.ts";
 import { failedText } from "../shared/outcomes.tsx";
 import { Asked, RepositoryName, When } from "../shared/parts.tsx";
@@ -62,10 +63,23 @@ export function RulePage({ rule, parts }: { rule: string; parts: TestParts | und
 /** One run in full. */
 export function RunPage({ run, parameters }: { run: string; parameters: URLSearchParams }): ReactNode {
   const file = parameters.get("file");
-  const line = Number(parameters.get("line"));
-  const focus = useMemo(() => (file && line > 0 ? { path: file, line } : undefined), [file, line]);
+  const line = wholeNumber(parameters.get("line"), 1);
+  const focus = useMemo(() => (file && line ? { path: file, line } : undefined), [file, line]);
   const overview = useOverview({});
   return <RunView id={run} focus={focus} discovery={overview.data?.discovery} />;
+}
+
+/** A run and what one of its conversations judged, the verdict a person came from first. */
+function useVerdicts(run: string, index: number, rule: string | null) {
+  const about = useRun(run);
+  const { data } = about;
+  const judged = data?.conversations[index]?.rules ?? [];
+  const outcomes = data?.outcomes.filter((each) => judged.includes(each.rule_id)) ?? [];
+  const ordered = [
+    ...outcomes.filter((each) => each.rule_id === rule),
+    ...outcomes.filter((each) => each.rule_id !== rule),
+  ];
+  return { about, ordered };
 }
 
 /** A judge's conversation beside the verdicts it explains, each line they name leading back to the diff. */
@@ -81,14 +95,8 @@ export function ConversationPage({
   render: RenderConversation;
 }): ReactNode {
   const asked = useConversation({ run, index });
-  const about = useRun(run);
+  const { about, ordered } = useVerdicts(run, index, rule);
   const { data } = about;
-  const judged = data?.conversations[index]?.rules ?? [];
-  const outcomes = data?.outcomes.filter((each) => judged.includes(each.rule_id)) ?? [];
-  const ordered = [
-    ...outcomes.filter((each) => each.rule_id === rule),
-    ...outcomes.filter((each) => each.rule_id !== rule),
-  ];
   return (
     <div className="llmlint-view llmlint-conversation-page">
       <div>

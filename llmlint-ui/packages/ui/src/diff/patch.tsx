@@ -90,6 +90,32 @@ function fold(files: readonly FileDiff[], most: number): { files: FileDiff[]; le
   return { files: kept, left };
 }
 
+/** What of a patch an excerpt shows, folded until a person unfolds or opens it. */
+function useExcerpt(
+  patch: string,
+  marks: readonly DiffMark[],
+  covered: (path: string) => boolean,
+  onOpen: ((open: boolean) => void) | undefined,
+) {
+  const [open, setOpen] = useState(false);
+  const [unfolded, setUnfolded] = useState(false);
+  const files = useMemo(() => parsePatch(patch), [patch]);
+  const cut = useMemo(() => excerpt(files, marks, covered), [files, marks, covered]);
+  // One line over the fold would only be traded for the button that shows it.
+  const folded = unfolded ? { files: cut, left: 0 } : fold(cut, FOLDED);
+  const shown = folded.left === 1 ? { files: cut, left: 0 } : folded;
+  const whole = new Map(files.map((file) => [file.path, file]));
+  const toggle = (next: boolean) => {
+    setOpen(next);
+    onOpen?.(next || unfolded);
+  };
+  const unfold = () => {
+    setUnfolded(true);
+    onOpen?.(true);
+  };
+  return { open, toggle, unfold, files, whole, shown };
+}
+
 /**
  * The lines of a patch that matter first: those its marks name, with two around them, or the first
  * change in a file `covered`. It is folded to a few lines, and opens to the whole patch.
@@ -108,19 +134,8 @@ export function PatchExcerpt({
   /** Told when it is opened past its fold, or closed again. */
   onOpen?: ((open: boolean) => void) | undefined;
 }): ReactNode {
-  const [open, setOpen] = useState(false);
-  const [unfolded, setUnfolded] = useState(false);
+  const { open, toggle, unfold, files, whole, shown } = useExcerpt(patch, marks, covered, onOpen);
   const id = useId();
-  const files = useMemo(() => parsePatch(patch), [patch]);
-  const cut = useMemo(() => excerpt(files, marks, covered), [files, marks, covered]);
-  // One line over the fold would only be traded for the button that shows it.
-  const folded = unfolded ? { files: cut, left: 0 } : fold(cut, FOLDED);
-  const shown = folded.left === 1 ? { files: cut, left: 0 } : folded;
-  const whole = new Map(files.map((file) => [file.path, file]));
-  const toggle = (next: boolean) => {
-    setOpen(next);
-    onOpen?.(next || unfolded);
-  };
   return (
     <div className={cx("llmlint-excerpt", className)}>
       <div id={id}>
@@ -138,14 +153,7 @@ export function PatchExcerpt({
               />
             ))}
             {shown.left > 0 ? (
-              <button
-                type="button"
-                className="llmlint-link"
-                onClick={() => {
-                  setUnfolded(true);
-                  onOpen?.(true);
-                }}
-              >
+              <button type="button" className="llmlint-link" onClick={unfold}>
                 Show {counted(shown.left, "more line")}
               </button>
             ) : null}

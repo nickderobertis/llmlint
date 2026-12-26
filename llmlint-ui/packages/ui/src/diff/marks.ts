@@ -76,9 +76,9 @@ function cut(hunk: Hunk, from: number, to: number): Hunk {
 /** How far from `at` reaches `context` lines of the side `mark` is on; the other side's lines between are taken along. */
 function reach(lines: readonly DiffLine[], at: number, step: -1 | 1, mark: Pick<DiffMark, "side">, context: number) {
   let [index, left] = [at, context];
-  while (left > 0 && lines[index + step]) {
+  for (let line = lines[index + step]; left > 0 && line; line = lines[index + step]) {
     index += step;
-    if (numberOn(lines[index] as DiffLine, mark) !== undefined) left -= 1;
+    if (numberOn(line, mark) !== undefined) left -= 1;
   }
   return index;
 }

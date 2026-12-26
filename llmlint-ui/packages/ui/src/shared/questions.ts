@@ -243,3 +243,10 @@ export function useRefreshOnReturn(questions: Questions, enabled: boolean): void
     };
   }, [questions, enabled]);
 }
+
+/** Reads on to the last page of a list that is wanted whole. */
+export function useEveryPage({ hasMore, loading, more }: LoadedPages<unknown>): void {
+  useEffect(() => {
+    if (hasMore && !loading) more();
+  }, [hasMore, loading, more]);
+}

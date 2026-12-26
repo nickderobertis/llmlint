@@ -1,8 +1,9 @@
-import { Fragment, type ReactNode, useEffect } from "react";
+import { Fragment, type ReactNode } from "react";
 import { useRuleSet, useRules } from "../data/provider.tsx";
 import type { RuleDefinition, RuleSet, Source } from "../data/types.ts";
 import { counted } from "../shared/format.ts";
 import { Asked } from "../shared/parts.tsx";
+import { useEveryPage } from "../shared/questions.ts";
 import { cx, type Styled } from "../shared/ui.tsx";
 import { RuleCard } from "./card.tsx";
 import { SourceName } from "./source.tsx";
@@ -20,18 +21,15 @@ export interface RuleSetViewProps extends Styled<RuleSetPart> {
   renderRule?: (rule: RuleDefinition) => ReactNode;
 }
 
-/** Rules grouped by the file that declares them, each source with its version. */
-export function RuleSetView({ ruleSet, rules, renderRule, className, classNames }: RuleSetViewProps): ReactNode {
+/** The rules to show: those given, held by the source or read from it, narrowed to the ones chosen. */
+function useChosenRules(ruleSet: RuleSet | undefined, rules: RuleSetViewProps["rules"]) {
   const held = useRuleSet();
   const own = (ruleSet ?? held)?.rules;
   const given = rules?.filter((rule): rule is RuleDefinition => typeof rule !== "string");
   const ready = own ?? (given && given.length === rules?.length ? given : undefined);
   // A live source is asked for every rule it knows, which is where the chosen ones are found.
   const asked = useRules(ready ? undefined : {});
-  const { hasMore, loading, more } = asked;
-  useEffect(() => {
-    if (hasMore && !loading) more();
-  }, [hasMore, loading, more]);
+  useEveryPage(asked);
   const known = ready ?? asked.pages.flatMap((page) => page.rows.map((row) => row.definition));
   const chosen = rules
     ? rules.flatMap((rule) => {
@@ -40,8 +38,14 @@ export function RuleSetView({ ruleSet, rules, renderRule, className, classNames 
         return found ? [found] : [];
       })
     : known;
+  return { chosen, ready, asked };
+}
+
+/** Rules grouped by the file that declares them, each source with its version. */
+export function RuleSetView({ ruleSet, rules, renderRule, className, classNames }: RuleSetViewProps): ReactNode {
+  const { chosen, ready, asked } = useChosenRules(ruleSet, rules);
   if (chosen.length === 0) {
-    return ready || (asked.data && !hasMore) ? (
+    return ready || (asked.data && !asked.hasMore) ? (
       <p className="llmlint-quiet">No rules here</p>
     ) : (
       <Asked asked={asked} what="the rules" />

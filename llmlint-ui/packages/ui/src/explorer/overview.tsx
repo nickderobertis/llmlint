@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import type { ReactNode } from "react";
 import { useLinks, useOverview, useRules, useRuns } from "../data/provider.tsx";
 import type { RepositoryOverview, RuleRow, RunRow } from "../data/types.ts";
 import { sourceName } from "../rules/source.tsx";
@@ -7,6 +7,7 @@ import { CameThrough, SourceNotices } from "../shared/discovery.tsx";
 import { counted, formatNumber } from "../shared/format.ts";
 import { Glyph } from "../shared/glyph.tsx";
 import { Asked, type Dates, DatesChoice, RepositoryName, sinceOf, When } from "../shared/parts.tsx";
+import { useEveryPage } from "../shared/questions.ts";
 import { type Column, Table } from "../shared/table.tsx";
 import { OwnLink } from "../shared/ui.tsx";
 
@@ -18,6 +19,24 @@ export interface OverviewDates {
 
 const MOST = 6;
 
+/** The overview’s questions, the rules that failed most among them. */
+function useOverviewParts(dates: OverviewDates) {
+  const since = dates.since ? { since: dates.since } : {};
+  const overview = useOverview(since);
+  const runs = useRuns({ ...since, limit: MOST });
+  // Only rules that failed can have failed most; every one of them is read, since pages come in
+  // no order of failures.
+  const failed = useRules({ ...since, outcome: "fail" });
+  useEveryPage(failed);
+  const most = failed.pages
+    .flatMap((page) => page.rows)
+    .filter((row) => row.counts.fail > 0)
+    .sort((a, b) => b.counts.fail - a.counts.fail)
+    .slice(0, MOST);
+  const links = useLinks([overview, runs, failed].some((asked) => asked.links === "unavailable"));
+  return { overview, runs, failed, most, links };
+}
+
 /** Real work across repositories: each with what fails there now, the rules that failed most and the latest runs. */
 export function Overview({
   dates,
@@ -26,22 +45,7 @@ export function Overview({
   dates: OverviewDates;
   onDatesChange: (dates: OverviewDates) => void;
 }): ReactNode {
-  const since = dates.since ? { since: dates.since } : {};
-  const overview = useOverview(since);
-  const runs = useRuns({ ...since, limit: MOST });
-  // Only rules that failed can have failed most; every one of them is read, since pages come in
-  // no order of failures.
-  const failed = useRules({ ...since, outcome: "fail" });
-  const { hasMore, loading, more } = failed;
-  useEffect(() => {
-    if (hasMore && !loading) more();
-  }, [hasMore, loading, more]);
-  const most = failed.pages
-    .flatMap((page) => page.rows)
-    .filter((row) => row.counts.fail > 0)
-    .sort((a, b) => b.counts.fail - a.counts.fail)
-    .slice(0, MOST);
-  const links = useLinks([overview, runs, failed].some((asked) => asked.links === "unavailable"));
+  const { overview, runs, failed, most, links } = useOverviewParts(dates);
   const { data } = overview;
   return (
     <div className="llmlint-view llmlint-overview">

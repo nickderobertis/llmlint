@@ -51,7 +51,7 @@
   --llmlint-space-4: 16px;
   --llmlint-space-6: 24px;
   /* The room each of a rule's first two test cases is given, before and after they arrive. */
-  --llmlint-case-room: 23rem;
+  --llmlint-case-room: 25rem;
 }
 
 :where(.dark) {
@@ -367,7 +367,6 @@ svg[data-outcome],
   gap: var(--llmlint-space-3);
 }
 
-/* Controls */
 .llmlint-controls {
   display: flex;
   flex-wrap: wrap;
@@ -595,7 +594,6 @@ svg[data-outcome],
   }
 }
 
-/* Rules */
 .llmlint-rule-group + .llmlint-rule-group {
   margin-block-start: var(--llmlint-space-6);
 }
@@ -669,7 +667,6 @@ svg[data-outcome],
   padding-block-start: var(--llmlint-space-2);
 }
 
-/* Runs */
 .llmlint-run-heading,
 .llmlint-trail {
   display: flex;
@@ -1016,7 +1013,6 @@ del.llmlint-diff-word {
   margin-block-start: var(--llmlint-space-2);
 }
 
-/* Explanations */
 .llmlint-hint {
   position: relative;
   display: inline-block;
@@ -1066,7 +1062,6 @@ del.llmlint-diff-word {
   margin-block-start: var(--llmlint-space-1);
 }
 
-/* Test cases */
 .llmlint-case-rule .llmlint-quiet {
   display: block;
 }
@@ -1188,7 +1183,6 @@ del.llmlint-diff-word {
   border-color: var(--llmlint-color-border);
 }
 
-/* Storage */
 .llmlint-storage > * + * {
   margin-block-start: var(--llmlint-space-3);
 }
@@ -1240,7 +1234,6 @@ del.llmlint-diff-word {
   gap: var(--llmlint-space-2);
 }
 
-/* The explorer */
 .llmlint-root {
   container: llmlint-root / inline-size;
   background: var(--llmlint-color-page);

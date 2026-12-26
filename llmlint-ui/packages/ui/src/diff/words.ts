@@ -76,10 +76,11 @@ function pairsOf(removed: readonly DiffLine[], added: readonly DiffLine[]): [Dif
 export function changedWords(lines: readonly DiffLine[]): Map<DiffLine, Span[]> {
   const changed = new Map<DiffLine, Span[]>();
   for (let at = 0; at < lines.length; ) {
+    const first = at;
     const removed: DiffLine[] = [];
     const added: DiffLine[] = [];
-    for (; lines[at]?.kind === "removed"; at += 1) removed.push(lines[at] as DiffLine);
-    for (; lines[at]?.kind === "added"; at += 1) added.push(lines[at] as DiffLine);
+    for (let line = lines[at]; line?.kind === "removed"; line = lines[at]) at = removed.push(line) + first;
+    for (let line = lines[at]; line?.kind === "added"; line = lines[at]) at = added.push(line) + first + removed.length;
     for (const [old, now] of pairsOf(removed, added)) {
       const [inOld, inNow]: [Span[], Span[]] = [[], []];
       let [oldAt, nowAt] = [0, 0];

@@ -17,8 +17,8 @@ export interface CaseLintRunProps extends Styled {
   focus?: DiffFocus | undefined;
 }
 
-/** The lint run behind one case of a suite run, shown as any run of llmlint's is. */
-export function CaseLintRun({ suite, name, focus, className }: CaseLintRunProps): ReactNode {
+/** A case’s lint run and its diff, and where each thing in them opens. */
+function useLintRun(suite: string, name: string) {
   const run = useTestRun({ suite, case: name });
   const diff = useTestDiff({ suite, case: name });
   const outer = useUiSettings().hrefFor;
@@ -51,6 +51,12 @@ export function CaseLintRun({ suite, name, focus, className }: CaseLintRunProps)
       unavailable: answered.unavailable === "unreachable" ? "unreachable" : "missing",
     };
   }, [answered, document]);
+  return { run, diff, document, shown, hrefFor };
+}
+
+/** The lint run behind one case of a suite run, shown as any run of llmlint's is. */
+export function CaseLintRun({ suite, name, focus, className }: CaseLintRunProps): ReactNode {
+  const { run, diff, document, shown, hrefFor } = useLintRun(suite, name);
   if (!run.data) return <Asked asked={run} what="the lint run" />;
   if (!document) return <LintUnavailable answer={run.data} what="lint run" />;
   if (!shown) return <Asked asked={diff} what="the diff" />;

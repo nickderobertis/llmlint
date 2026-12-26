@@ -338,15 +338,12 @@ test("a person who returns to the page is shown what is new, and not twice in a 
   expect(asked).toHaveLength(2);
 });
 
-test("an answer of an unknown state is no llmlint-test this page can read", async () => {
+test("an answer about llmlint-test that says nothing known is refused, with where it goes wrong", async () => {
   const asks = (body: unknown) =>
     createHttpTestSource({ baseUrl: "/api", fetch: async () => new Response(JSON.stringify(body)) }).availability();
-  expect(await asks({ state: "starting", version: "9", needs: null })).toEqual({
-    state: "unreadable",
-    version: "9",
-    needs: null,
-  });
-  expect(asks({})).rejects.toThrow("answered no state");
+  expect(asks({ state: "starting", version: "9", needs: null })).rejects.toThrow("another shape, at state");
+  expect(asks({ state: "absent", version: 9, needs: null })).rejects.toThrow("another shape, at version");
+  expect(asks([])).rejects.toThrow("another shape, at the whole");
 });
 
 test("the explorer refuses a list of no views, and the test cases' alone without their part", () => {

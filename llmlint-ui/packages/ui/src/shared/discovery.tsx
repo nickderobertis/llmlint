@@ -1,24 +1,14 @@
+import type { Discovery, DiscoveryReason } from "@llmlint/sdk";
 import type { ReactNode } from "react";
 import { formatMoment, listed } from "./format.ts";
 import { Glyph } from "./glyph.tsx";
 import { Choice } from "./parts.tsx";
 
-/** What a document says of one source its history came through. */
-export interface DiscoveryState {
-  name: string;
-  state: "ok" | "unavailable";
-  reason: string | null;
-  retry_after_seconds: number | null;
-  missing_env: readonly string[];
-  last_reached: string | null;
-  more: boolean;
-}
-
 /** This machine's own history, as documents name it. */
 const LOCAL = "local";
 
 /** The sources beside this machine's own history. With none, nothing is said of sources. */
-export function otherSources(discovery: readonly DiscoveryState[] | undefined): readonly DiscoveryState[] {
+export function otherSources(discovery: readonly Discovery[] | undefined): readonly Discovery[] {
   return discovery?.filter((source) => source.name !== LOCAL) ?? [];
 }
 
@@ -26,12 +16,12 @@ export function otherSources(discovery: readonly DiscoveryState[] | undefined): 
 export const sourceText = (name: string) => (name === LOCAL ? "This machine" : name);
 
 /** Why a source is unavailable, in plain words. */
-function whyText({ reason, missing_env, retry_after_seconds }: DiscoveryState): string {
+function whyText({ reason, missing_env, retry_after_seconds }: Discovery): string {
   const unset =
     missing_env.length > 0
       ? `the variable${missing_env.length > 1 ? "s" : ""} ${listed(missing_env)} ${missing_env.length > 1 ? "are" : "is"} not set`
       : undefined;
-  const words: Record<string, string> = {
+  const words: Record<DiscoveryReason, string> = {
     "not-yet-reached": "it has not been asked yet",
     "not-started": "its program could not be started",
     crashed: "its program stopped before it answered",
@@ -43,7 +33,7 @@ function whyText({ reason, missing_env, retry_after_seconds }: DiscoveryState): 
     "rate-limited": "it is rate limited",
     unavailable: "the service behind it cannot be reached",
   };
-  const why = words[reason ?? ""] ?? "it gave no reason";
+  const why = reason === null ? "it gave no reason" : words[reason];
   if (retry_after_seconds === null) return why;
   const minutes = Math.ceil(retry_after_seconds / 60);
   return `${why}, and asks to be left alone for ${minutes} min`;
@@ -57,7 +47,7 @@ export function SourceNotices({
   discovery,
   of,
 }: {
-  discovery: readonly DiscoveryState[] | undefined;
+  discovery: readonly Discovery[] | undefined;
   of: string;
 }): ReactNode {
   const notable = otherSources(discovery).filter((source) => source.state === "unavailable" || source.more);
@@ -96,7 +86,7 @@ export function SourceChoice({
   value,
   onChange,
 }: {
-  discovery: readonly DiscoveryState[] | undefined;
+  discovery: readonly Discovery[] | undefined;
   value: string;
   onChange: (source: string) => void;
 }): ReactNode {
@@ -121,7 +111,7 @@ export function CameThrough({
   discovery,
   name,
 }: {
-  discovery: readonly DiscoveryState[] | undefined;
+  discovery: readonly Discovery[] | undefined;
   name: string;
 }): ReactNode {
   if (otherSources(discovery).length === 0) return null;

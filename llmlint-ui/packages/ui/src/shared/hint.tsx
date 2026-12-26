@@ -9,12 +9,8 @@ export interface HintProps extends Styled<"button" | "panel"> {
   children: ReactNode;
 }
 
-/**
- * An explanation kept off the page until wanted: it opens on hover, on tap and on keyboard focus,
- * and closes on Escape, on leaving and on a second tap.
- */
-export function Hint({ label, children, className, classNames }: HintProps): ReactNode {
-  const id = useId();
+/** Whether an explanation is open, and what opens and closes it. */
+function useHint() {
   const root = useRef<HTMLSpanElement>(null);
   // `pinned` is a tap or a key's: leaving with the pointer does not close it.
   const [open, setOpen] = useState<false | "hover" | "pinned">(false);
@@ -46,7 +42,16 @@ export function Hint({ label, children, className, classNames }: HintProps): Rea
       document.removeEventListener("pointerdown", onPointer);
     };
   }, [open]);
+  return { root, panel, open, setOpen, wasOpen };
+}
 
+/**
+ * An explanation kept off the page until wanted: it opens on hover, on tap and on keyboard focus,
+ * and closes on Escape, on leaving and on a second tap.
+ */
+export function Hint({ label, children, className, classNames }: HintProps): ReactNode {
+  const id = useId();
+  const { root, panel, open, setOpen, wasOpen } = useHint();
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: hovering only opens the explanation early for a pointer; the button inside opens it by tap and keyboard focus
     <span

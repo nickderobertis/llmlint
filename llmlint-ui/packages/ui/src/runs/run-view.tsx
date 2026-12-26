@@ -32,19 +32,19 @@ export type RunViewPart = "heading" | "result" | "failures" | "diff" | "ruleSet"
 /** Props of {@link RunView}. */
 export interface RunViewProps extends Styled<RunViewPart> {
   /** The run; asked of the provider's source by `id` when absent. */
-  run?: HistoryRun;
+  run?: HistoryRun | undefined;
   /** Its diff; asked of the provider's source when absent. */
-  diff?: HistoryDiff;
+  diff?: HistoryDiff | undefined;
   /** The run's id. */
-  id?: string;
+  id?: string | undefined;
   /** How many failures to show first, with a link that shows the rest in place; every one when
    * absent. A whole number of at least 1. */
-  initialFailures?: number;
+  initialFailures?: number | undefined;
   /** Where the full run opens. In a narrow width the diff is then one line of the heading that
    * leads there; without it the diff stands under the failures. */
-  fullRunHref?: string;
+  fullRunHref?: string | undefined;
   /** Rules to point out, such as those one conversation judged. */
-  marked?: MarkedRules;
+  marked?: MarkedRules | undefined;
   /** The line of the diff to show. */
   focus?: DiffFocus | undefined;
   /** The sources history comes through; with more than one, the run names its own. */
@@ -73,23 +73,21 @@ export function RunView({ run, id, ...rest }: RunViewProps): ReactNode {
 /** What of a run needs a person: its failures, then what no judge settled or a comment set aside. */
 const NOTABLE = ["fail", "errored", "ignored"] as const;
 
-function Run({
+/** What of a run is shown in the width it has: its failures as far as unfolded, its diff and where each failure stands in it. */
+function useRunParts({
   run,
   diff,
   initialFailures,
   fullRunHref,
-  marked,
-  focus: given,
-  discovery,
-  className,
-  classNames,
-}: Omit<RunViewProps, "run" | "id"> & { run: HistoryRun }): ReactNode {
+  focus,
+}: Omit<RunViewProps, "run"> & { run: HistoryRun }) {
   const [root, width] = useWidth<HTMLElement>();
   const beside = width !== undefined && width >= BESIDE;
   const inline = beside || fullRunHref === undefined;
   const [every, setEvery] = useState(false);
-  const [chosen, setChosen] = useState<DiffFocus>();
-  const ruleSet = useRef<HTMLElement>(null);
+  const showEvery = () => setEvery(true);
+  const [chosen, setPlace] = useState<DiffFocus>();
+  const place = chosen ?? focus;
   const asked = useRunDiff(diff || !run.diff || !inline ? undefined : run.id);
   const held = diff ?? asked.data;
   const files = useMemo(() => (held?.patch ? parsePatch(held.patch) : undefined), [held]);
@@ -109,6 +107,23 @@ function Run({
     },
     [run, files],
   );
+  return { root, beside, inline, asked, held, notable, shown, cut, showEvery, marks, hasPlace, place, setPlace };
+}
+
+function Run({
+  run,
+  diff,
+  initialFailures,
+  fullRunHref,
+  marked,
+  focus: given,
+  discovery,
+  className,
+  classNames,
+}: Omit<RunViewProps, "run" | "id"> & { run: HistoryRun }): ReactNode {
+  const { root, beside, inline, asked, held, notable, shown, cut, showEvery, marks, hasPlace, place, setPlace } =
+    useRunParts({ run, diff, initialFailures, fullRunHref, focus: given });
+  const ruleSet = useRef<HTMLElement>(null);
   const sources = run.rule_set ? groupBySource(run.rule_set.rules, (rule) => rule).length : 0;
   return (
     <article
@@ -170,7 +185,7 @@ function Run({
               ruleSet={run.rule_set}
               conversations={run.conversations}
               marked={marked}
-              onPlace={inline ? setChosen : undefined}
+              onPlace={inline ? setPlace : undefined}
               placeHref={fullRunHref}
               hasPlace={hasPlace}
             />
@@ -178,7 +193,7 @@ function Run({
             <p>{run.counts.fail === 0 ? "No rule failed" : "The failures were not recorded"}</p>
           )}
           {cut ? (
-            <button type="button" className="llmlint-link" onClick={() => setEvery(true)}>
+            <button type="button" className="llmlint-link" onClick={showEvery}>
               Show {restText(countOutcomes(notable.filter((each) => !shown.includes(each))))}
             </button>
           ) : null}
@@ -186,7 +201,7 @@ function Run({
         {inline && (run.diff || diff) ? (
           <section className={cx("llmlint-card", classNames?.diff)} aria-label="Diff">
             {held ? (
-              <DiffView diff={held} marks={marks} focus={chosen ?? given} source={run.discovered_by} />
+              <DiffView diff={held} marks={marks} focus={place} source={run.discovered_by} />
             ) : (
               <Asked asked={asked} what="the diff" />
             )}

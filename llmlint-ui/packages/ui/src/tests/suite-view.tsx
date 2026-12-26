@@ -23,11 +23,8 @@ export interface SuiteViewProps extends Styled<SuiteViewPart> {
   discovery?: readonly TestDiscovery[] | undefined;
 }
 
-/** One execution of llmlint-test: when and where it ran, and its cases, those not as expected first. */
-export function SuiteView({ suite, id, discovery, className, classNames }: SuiteViewProps): ReactNode {
-  const asked = useTestSuite(suite ? undefined : id);
-  const shown = suite ?? asked.data;
-  if (!shown) return <Asked asked={asked} what="the suite run" />;
+/** How long a suite run took, its cases with those not as expected first, and how many of each kind there are. */
+function summaryOf(shown: TestSuite) {
   const took = shown.finished && (Date.parse(shown.finished) - Date.parse(shown.started)) / 1000;
   const cases = [...shown.cases.filter((each) => !each.passed), ...shown.cases.filter((each) => each.passed)];
   const unjudged = shown.cases.filter((each) => !each.passed && each.lint_run === null).length;
@@ -36,6 +33,15 @@ export function SuiteView({ suite, id, discovery, className, classNames }: Suite
     { shape: "errored", text: "No lint run", count: unjudged },
     { shape: "pass", text: "As expected", count: shown.passed_count },
   ];
+  return { took, cases, counts };
+}
+
+/** One execution of llmlint-test: when and where it ran, and its cases, those not as expected first. */
+export function SuiteView({ suite, id, discovery, className, classNames }: SuiteViewProps): ReactNode {
+  const asked = useTestSuite(suite ? undefined : id);
+  const shown = suite ?? asked.data;
+  if (!shown) return <Asked asked={asked} what="the suite run" />;
+  const { took, cases, counts } = summaryOf(shown);
   let before = 0;
   return (
     <article className={cx("llmlint-view llmlint-suite", className)} aria-label="Suite run">

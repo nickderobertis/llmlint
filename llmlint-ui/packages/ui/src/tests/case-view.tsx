@@ -32,8 +32,8 @@ export interface CaseViewProps extends Styled<CaseViewPart> {
   repository?: string | null;
 }
 
-/** One test case: what was expected of which rule, what llmlint said and why, where, and every run of it. */
-export function CaseView({ case: given, name, repository, className, classNames }: CaseViewProps): ReactNode {
+/** A case, its runs in the dates chosen, and every run, whose newest stands whichever dates those are. */
+function useCaseRuns(given: TestCase | undefined, name: string | undefined, repository: string | null | undefined) {
   const [dates, setDates] = useState<{ dates: Dates; since: string | undefined }>({ dates: "90", since: undefined });
   const query = given || name === undefined ? undefined : { name, ...(repository ? { repository } : {}) };
   const asked = useTestCase(query && { ...query, ...(dates.since ? { since: dates.since } : {}) });
@@ -42,6 +42,12 @@ export function CaseView({ case: given, name, repository, className, classNames 
   const shown = given ?? asked.data;
   const runs = given ? given.runs : asked.pages.flatMap((page) => page.runs);
   const ever = given ? given.runs : always.pages.flatMap((page) => page.runs);
+  return { asked, shown, runs, ever, dates, setDates };
+}
+
+/** One test case: what was expected of which rule, what llmlint said and why, where, and every run of it. */
+export function CaseView({ case: given, name, repository, className, classNames }: CaseViewProps): ReactNode {
+  const { asked, shown, runs, ever, dates, setDates } = useCaseRuns(given, name, repository);
   const newest = ever[0];
   if (!shown) return <Asked asked={asked} what="the test case" />;
   return (
@@ -82,6 +88,18 @@ export function CaseView({ case: given, name, repository, className, classNames 
   );
 }
 
+/** The diff behind a case’s newest run, with the places to mark in it. */
+function useNewest(run: CaseRunInSuite, runs: readonly CaseRunInSuite[]) {
+  const earlier: EarlierRun | undefined = namedNowhere(run) ? earlierNaming(runs) : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an earlier run is told apart by when it was
+  const marks = useMemo(() => caseMarks(run, earlier), [run, earlier?.timestamp]);
+  // Where the newest run never reached llmlint, an earlier one of the same commit holds its diff.
+  const ran = runs.find((each) => each.lint_run !== null);
+  const diff = useTestDiff(ran && { suite: ran.suite, case: ran.name });
+  const patch = diff.data?.document?.patch;
+  return { marks, ran, diff, patch };
+}
+
 /** The newest run: what was expected and said of each rule, beside the diff with both places marked. */
 function Newest({
   run,
@@ -92,13 +110,7 @@ function Newest({
   runs: readonly CaseRunInSuite[];
   classNames: CaseViewProps["classNames"];
 }): ReactNode {
-  const earlier: EarlierRun | undefined = namedNowhere(run) ? earlierNaming(runs) : undefined;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: an earlier run is told apart by when it was
-  const marks = useMemo(() => caseMarks(run, earlier), [run, earlier?.timestamp]);
-  // Where the newest run never reached llmlint, an earlier one of the same commit holds its diff.
-  const ran = runs.find((each) => each.lint_run !== null);
-  const diff = useTestDiff(ran && { suite: ran.suite, case: ran.name });
-  const patch = diff.data?.document?.patch;
+  const { marks, ran, diff, patch } = useNewest(run, runs);
   const held = expectationsByRule(run.expectations);
   return (
     <div className="llmlint-case-newest">

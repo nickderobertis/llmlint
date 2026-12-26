@@ -20,16 +20,27 @@ export interface RuleCasesProps extends Styled<"case"> {
   files?: RuleDefinition["files"];
 }
 
+/** A rule’s cases, one passing and one failing of them led with and the rest apart. */
+function useFeatured(rule: string) {
+  const asked = useRuleCases(rule);
+  const cases = asked.data?.cases;
+  const first = (["pass", "fail"] as const).flatMap(
+    (verdict) => cases?.find((each) => each.expected.verdict === verdict) ?? [],
+  );
+  const led = first.length > 0 ? first : (cases?.slice(0, 1) ?? []);
+  const rest = cases?.filter((each) => !led.includes(each)) ?? [];
+  return { asked, cases, led, rest };
+}
+
 /**
  * One passing and one failing test case of a rule, of each kind the one whose expectation says
  * most, with a link that shows the rest in place. It holds the room of two until they arrive.
  */
 export function RuleCases({ rule, files, className, classNames }: RuleCasesProps): ReactNode {
-  const asked = useRuleCases(rule);
+  const { asked, cases, led, rest } = useFeatured(rule);
   const [every, setEvery] = useState(false);
   const [grown, setGrown] = useState(false);
   const covered = useMemo(() => globMatcher(files), [files]);
-  const cases = asked.data?.cases;
   if (!cases) {
     return (
       <div className={cx("llmlint-view llmlint-cases", className)}>
@@ -44,11 +55,6 @@ export function RuleCases({ rule, files, className, classNames }: RuleCasesProps
     );
   }
   if (cases.length === 0) return <p className="llmlint-quiet">No test case expects anything of this rule</p>;
-  const first = (["pass", "fail"] as const).flatMap(
-    (verdict) => cases.find((each) => each.expected.verdict === verdict) ?? [],
-  );
-  const led = first.length > 0 ? first : cases.slice(0, 1);
-  const rest = cases.filter((each) => !led.includes(each));
   const card = (each: RuleCase) => (
     <RuleCaseCard
       key={`${each.row.repository} ${each.row.name}`}

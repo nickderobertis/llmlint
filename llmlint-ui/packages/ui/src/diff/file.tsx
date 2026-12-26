@@ -48,6 +48,24 @@ function chunksOf(file: FileDiff): Row[][] {
   return chunks;
 }
 
+/** The colours of `source`, read once `root` is near the screen; none before that, or where it stays plain. */
+function useColours(root: { current: HTMLElement | null }, source: FileDiff) {
+  const [near, setNear] = useState(false);
+  useNear(root, near, () => setNear(true));
+  const [colours, setColours] = useState<Map<DiffLine, Token[]>>();
+  useEffect(() => {
+    if (!near) return;
+    const leaving = new AbortController();
+    colourFile(source, leaving.signal).then(
+      (found) => found && !leaving.signal.aborted && setColours(found),
+      // A grammar that did not load leaves the text plain, as an unknown language does.
+      () => undefined,
+    );
+    return () => leaving.abort();
+  }, [near, source]);
+  return { colours };
+}
+
 /** One file of a diff: readable as plain text at once, and coloured once it is near the screen. */
 export function DiffFileView({
   file,
@@ -68,21 +86,9 @@ export function DiffFileView({
 }): ReactNode {
   const chunks = useMemo(() => chunksOf(file), [file]);
   const drawn = chunks.length * CHUNK <= DRAWN_AT_ONCE;
-  const [near, setNear] = useState(false);
   const root = useRef<HTMLElement>(null);
-  useNear(root, near, () => setNear(true));
   const source = whole ?? file;
-  const [colours, setColours] = useState<Map<DiffLine, Token[]>>();
-  useEffect(() => {
-    if (!near) return;
-    const leaving = new AbortController();
-    colourFile(source, leaving.signal).then(
-      (found) => found && !leaving.signal.aborted && setColours(found),
-      // A grammar that did not load leaves the text plain, as an unknown language does.
-      () => undefined,
-    );
-    return () => leaving.abort();
-  }, [near, source]);
+  const { colours } = useColours(root, source);
   const plain = tooLarge(source);
   return (
     <section
@@ -163,6 +169,26 @@ const rowText = (row: Row) => ("gap" in row ? row.gap : lineText(row.line));
 const lineText = (line: DiffLine) =>
   `${SIGN[line.kind]}${line.text}${line.unended ? "\n\\ No newline at end of file" : ""}`;
 
+/** Whether a chunk is drawn line by line, which it is once near or wanted, and then its changed words. */
+function useChunk(rows: readonly Row[], drawn: boolean, marks: readonly DiffMark[], focus: DiffFocus | undefined) {
+  const wanted = useMemo(
+    () =>
+      rows.some(
+        (row) => "line" in row && (row.line.after === focus?.line || marks.some((mark) => covers(mark, row.line))),
+      ),
+    [rows, marks, focus],
+  );
+  const [near, setNear] = useState(drawn);
+  const text = useRef<HTMLPreElement>(null);
+  const show = near || wanted;
+  useNear(text, show, () => setNear(true));
+  const changed = useMemo(
+    () => (show ? changedWords(rows.map((row) => ("gap" in row ? GAP : row.line))) : undefined),
+    [show, rows],
+  );
+  return { show, changed, text };
+}
+
 function Chunk({
   rows,
   first,
@@ -180,21 +206,7 @@ function Chunk({
   colours: Map<DiffLine, Token[]> | undefined;
   classNames: PartClassNames<DiffPart> | undefined;
 }): ReactNode {
-  const wanted = useMemo(
-    () =>
-      rows.some(
-        (row) => "line" in row && (row.line.after === focus?.line || marks.some((mark) => covers(mark, row.line))),
-      ),
-    [rows, marks, focus],
-  );
-  const [near, setNear] = useState(drawn);
-  const text = useRef<HTMLPreElement>(null);
-  const show = near || wanted;
-  useNear(text, show, () => setNear(true));
-  const changed = useMemo(
-    () => (show ? changedWords(rows.map((row) => ("gap" in row ? GAP : row.line))) : undefined),
-    [show, rows],
-  );
+  const { show, changed, text } = useChunk(rows, drawn, marks, focus);
   if (!show) {
     return (
       <pre ref={text} className="llmlint-diff-far" data-llmlint-row="">
