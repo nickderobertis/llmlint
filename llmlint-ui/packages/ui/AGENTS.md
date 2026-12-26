@@ -3,10 +3,10 @@
 - Each entry point has one folder under `src/`, which stands for the React shape's `src/features/<feature>`; what
   several share is in `src/shared/`, and in `src/diff/` for diffs.
 - **Answers are held to the tools' own schemas**: `src/generated/` is written by `scripts/generate.ts` from
-  the bundles both tools commit, and `lint` fails where it is stale.
+  the bundles both tools commit, never by hand.
 - **Only `src/tests/` may know llmlint-test.** No other folder imports from it, or holds a word, type or
   route of llmlint-test's: the explorer knows `TestParts` (`src/explorer/parts.ts`) alone, whose words
-  come with the parts. `ui-e2e/tests/package.spec.ts` reads every file each entry point reaches.
+  come with the parts.
 - **Every address is drawn by `ExternalLink` or `OwnLink`** (`src/shared/ui.tsx`): the first links only http
   and https and holds the arrow's room, so links that arrive after their rows move nothing.
 - **Layouts follow a view's own width**: container queries on `.llmlint-view`, or `useWidth` where what is
