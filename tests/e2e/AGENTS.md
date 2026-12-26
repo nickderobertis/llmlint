@@ -107,7 +107,7 @@ resolves the oneharness the test put on PATH.
   would make unreadable.
 - **Plugin download retries** (`plugin_retries.rs`, over a localhost server that
   replies from a script and times each request): a 503 twice, a 408, a 429 with
-  `Retry-After`, an unreadable `Retry-After`, a connection closed before or in
+  `Retry-After`, one that is a date, zero or unreadable, a connection closed before or in
   the middle of the answer each end in the report a first-time success gives,
   each wait named on stderr and no shorter than promised. A host that stays down
   is given up on after the whole schedule or at the waiting limit; one asking for

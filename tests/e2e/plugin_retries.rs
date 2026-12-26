@@ -9,7 +9,7 @@ use std::net::TcpStream;
 use std::process::Output;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::json;
 
@@ -199,6 +199,26 @@ fn a_host_answering_429_is_asked_again_when_it_says() {
 }
 
 #[test]
+fn a_host_naming_a_date_is_asked_again_no_sooner() {
+    let until = httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(3));
+    let busy = refusal(503, &format!("Retry-After: {until}\r\n"));
+    let origin = Origin::start(vec![busy, document()], Afterwards::RepeatLastReply);
+    let out = lint_with_cache(&project_using(&origin), "cache");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert_eq!(retry_lines(&out).len(), 1, "stderr: {}", stderr(&out));
+    let since = origin.exchanges.lock().unwrap()[1].arrived.elapsed();
+    let asked_again = SystemTime::now() - since;
+    let until = httpdate::parse_http_date(&until).unwrap();
+    assert!(asked_again >= until, "{asked_again:?} is before {until:?}");
+}
+
+#[test]
+fn a_host_asking_for_no_wait_is_asked_again_at_once() {
+    let ready = refusal(503, "Retry-After: 0\r\n");
+    recovers(vec![ready], &[0], "HTTP status 503");
+}
+
+#[test]
 fn an_unreadable_retry_after_leaves_the_schedule_as_it_is() {
     let unreadable = refusal(503, "Retry-After: soon\r\n");
     recovers(vec![unreadable], &[1], "HTTP status 503");
@@ -272,12 +292,16 @@ fn a_host_that_stays_down_is_given_up_on_after_the_schedule_or_the_waiting_limit
 
 #[test]
 fn a_host_asking_for_more_than_the_waiting_limit_is_not_waited_for() {
-    let (_, out) = fails_for_good(refusal(503, "Retry-After: 31\r\n"), "HTTP status 503", 1);
-    assert!(
-        stderr(&out).contains("waiting another 31s would pass the 30s limit"),
-        "stderr: {}",
-        stderr(&out)
-    );
+    // The second is more seconds than the program can count.
+    for wait in ["31", "99999999999999999999999"] {
+        let reply = refusal(503, &format!("Retry-After: {wait}\r\n"));
+        let (_, out) = fails_for_good(reply, "HTTP status 503", 1);
+        assert!(
+            stderr(&out).contains("would pass the 30s limit"),
+            "stderr: {}",
+            stderr(&out)
+        );
+    }
 }
 
 #[test]

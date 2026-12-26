@@ -837,6 +837,7 @@ name = "llmlint-e2e"
 version = "0.0.0"
 dependencies = [
  "assert_cmd",
+ "httpdate",
  "llmlint",
  "predicates",
  "serde_json",
