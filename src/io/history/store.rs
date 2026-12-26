@@ -734,10 +734,12 @@ impl Store {
         if !ends_whole(&path) {
             text.push('\n');
         }
+        let mut listed: BTreeSet<&Digest> = BTreeSet::new();
         for (_, line, list) in lines {
-            let file = self.rule_list_file(&line.rules);
-            if !file.exists() {
-                self.write(&file, &rule_list_bytes(list)?)?;
+            // One that was damaged is mended, or its runs would be read whole, and
+            // added here again, by every question.
+            if listed.insert(&line.rules) && self.rule_list(&line.rules).is_none() {
+                self.write(&self.rule_list_file(&line.rules), &rule_list_bytes(list)?)?;
             }
             text.push_str(&line_text(line)?);
         }

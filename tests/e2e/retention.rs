@@ -287,6 +287,25 @@ fn a_shared_text_that_changed_is_damage_until_a_run_mends_it() {
     assert_eq!(machine.ask(&["history", "diff", &run]), diff);
 }
 
+#[test]
+fn a_damaged_list_of_the_index_is_mended_once() {
+    let machine = Machine::new();
+    let shop = shop(&machine);
+    shop.lint(&[], verdicts());
+    let whole = machine.ask(&["history", "rules"]);
+    let index = machine.history().join("store/index");
+    let list = tree(&index.join("rules")).remove(0).0;
+    fs::write(&list, "{}").unwrap();
+
+    assert_eq!(machine.ask(&["history", "rules"]), whole);
+    let mended = tree(&index);
+    assert_ne!(fs::read_to_string(&list).unwrap(), "{}");
+
+    // Asked again, there is nothing left to read again or to write.
+    assert_eq!(machine.ask(&["history", "rules"]), whole);
+    assert_eq!(tree(&index), mended);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_history_that_cannot_be_written_can_still_be_asked() {
