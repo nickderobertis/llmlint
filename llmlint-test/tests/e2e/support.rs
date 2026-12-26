@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use llmlint_test::settings::env_name;
-use llmlint_test::{Options, RegisterRequest, Request, SuiteRequest};
+use llmlint_test::{ExamplesRequest, Options, RegisterRequest, Request, SuiteRequest};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -184,7 +184,7 @@ impl Sandbox {
     }
 
     /// Run `llmlint-test` with `args` and `--format json`; its exit code and
-    /// the JSON it printed. A `register`, `check` or `run` is driven through
+    /// the JSON it printed. A `register`, `check`, `run` or `examples` is driven through
     /// the public SDK too, on this same repository, first: see
     /// [`Sandbox::json_env`].
     pub fn json(&self, args: &[&str]) -> (i32, Value) {
@@ -193,7 +193,7 @@ impl Sandbox {
 
     /// [`Sandbox::json`] with `env` set over the wiring.
     ///
-    /// Every journey's `register`, `check` and `run` is held to SDK parity
+    /// Every journey's `register`, `check`, `run` and `examples` is held to SDK parity
     /// here, rather than in a suite of its own: the typed SDK request the
     /// arguments mean runs first, in this process with the same environment,
     /// and everything it left in the sandbox (the case file `register`
@@ -484,13 +484,13 @@ pub fn without_timings(mut value: Value) -> Value {
     value
 }
 
-/// The typed SDK request a `register`, `check` or `run` command line means,
-/// run in `dir`, built field by field (not through the CLI's parser, so a parser slip
+/// The typed SDK request a `register`, `check`, `run` or `examples` command
+/// line means, run in `dir`, built field by field (not through the CLI's parser, so a parser slip
 /// shows as a difference); `None` for any other command, or a `--name` no
 /// [`llmlint_test::names::CaseName`] can hold.
 pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
     let (&command, rest) = args.split_first()?;
-    if !["register", "check", "run"].contains(&command) {
+    if !["register", "check", "run", "examples"].contains(&command) {
         return None;
     }
     let mut options = Options {
@@ -499,6 +499,7 @@ pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
     };
     let (mut positional, mut deny_warnings, mut all_rules) = (vec![], false, false);
     let (mut name, mut file, mut pull_request) = (None, None, None);
+    let mut rule = vec![];
     let mut rest = rest.iter();
     while let Some(&arg) = rest.next() {
         let mut value = || {
@@ -516,6 +517,7 @@ pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
             // refuses it, which the e2e rows check on their own.
             "--name" => name = Some(llmlint_test::names::CaseName::try_from(value()).ok()?),
             "--file" => file = Some(value().into()),
+            "--rule" => rule.push(value().as_str().try_into().expect("a rule's name")),
             "--pull-request" => {
                 pull_request = Some(value().parse().expect("a pull request number"))
             }
@@ -540,6 +542,11 @@ pub fn sdk_request(dir: &Path, args: &[&str]) -> Option<Request> {
                 file,
             })
         }
+        "examples" => Request::Examples(ExamplesRequest {
+            options,
+            cases: positional,
+            rule,
+        }),
         "check" => Request::Check(suite(options, positional)),
         _ => Request::Run(suite(options, positional)),
     })

@@ -5,13 +5,14 @@
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
-use crate::names::{CaseName, PullRequest};
+use crate::names::{CaseName, PullRequest, RuleName};
 
 use clap::builder::PossibleValue;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{
-    DocumentName, Options, RegisterRequest, Request, SchemaRequest, SchemaTarget, SuiteRequest,
+    DocumentName, ExamplesRequest, Options, RegisterRequest, Request, SchemaRequest, SchemaTarget,
+    SuiteRequest,
 };
 
 /// How the response is printed.
@@ -89,6 +90,19 @@ pub enum Command {
     Run {
         #[command(flatten)]
         suite: SuiteArgs,
+    },
+    // llmlint: ignore[new_command_or_client_gets_its_own_project] another command over the one suite, through the same parser, `Request`, settings, validation and llmlint probe as `check` and `run`: a project of its own would depend on all of llmlint-test, and so be selected by whatever selects it
+    /// Give each verdict the cases expect as an example of its rule: the
+    /// commit's change, and the places and reasons the case holds llmlint to.
+    /// No model turn.
+    Examples {
+        /// Case filters: names, or globs over names [default: every case].
+        cases: Vec<String>,
+        /// Only this rule's examples (repeatable) [default: every rule's].
+        #[arg(long, value_name = "NAME", value_parser = |name: &str| RuleName::try_from(name))]
+        rule: Vec<RuleName>,
+        #[command(flatten)]
+        common: Common,
     },
     /// Print the JSON Schema of the settings file, a case file, or a document
     /// llmlint-test's suite runs, cases and examples are written in.
@@ -178,6 +192,18 @@ impl Cli {
                 let format = suite.common.format;
                 (Request::Run(suite.into_request()), format)
             }
+            Command::Examples {
+                cases,
+                rule,
+                common,
+            } => (
+                Request::Examples(ExamplesRequest {
+                    options: common.options(),
+                    cases,
+                    rule,
+                }),
+                common.format,
+            ),
             Command::Schema { target, common } => (
                 Request::Schema(SchemaRequest {
                     target: match target {

@@ -102,7 +102,7 @@ test('the automation identity is a same-repository release-plz head, never the P
 // as `notMeasured`. budgetWiring holds this list to the repository.
 const BUDGET_RESULTS = {
   '.github/budgets.yaml': { budgets: ['llmlint-macos-jobs-per-run', 'llmlint-macos-runs-per-change'], command: 'check', target: 'ci-workflows:budgets', report: 'budget-reports/ci-workflows.json', job: 'ci.yml/gate' },
-  'llmlint-test/budgets.yaml': { budgets: ['llmlint-test-check-seconds'], command: 'check', target: 'llmlint-test:budgets', report: 'budget-reports/llmlint-test.json', job: 'ci.yml/gate' },
+  'llmlint-test/budgets.yaml': { budgets: ['llmlint-test-check-seconds', 'llmlint-test-judge-calls-per-case'], command: 'check', target: 'llmlint-test:budgets', report: 'budget-reports/llmlint-test.json', job: 'ci.yml/gate' },
   'llmlint-ui/packages/ui/budgets.yaml': { budgets: ['llmlint-ui-library-gzip-kb'], command: 'check', target: 'ui:budgets', report: 'budget-reports/ui.json', job: 'ci.yml/gate' },
   'pool-maintenance/budget/budgets.yaml': { budgets: ['llmlint-pool-maintenance-seconds'], command: 'check', target: 'pool-maintenance-budget:budgets-host', report: 'budget-reports/pool-maintenance-budget.json', job: 'ci.yml/gate' },
   'tests/history-scale/budgets.yaml': { budgets: ['llmlint-history-kb-per-run', 'llmlint-history-query-seconds'], command: 'check', target: 'history-scale:budgets', report: 'budget-reports/history-scale.json', job: 'ci.yml/gate' },

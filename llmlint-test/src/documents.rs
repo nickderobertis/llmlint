@@ -674,10 +674,11 @@ pub struct Position {
 }
 
 /// Which side of a change a place is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     /// The file as the change left it.
+    #[default]
     After,
     /// The file before the change: removed lines.
     Before,

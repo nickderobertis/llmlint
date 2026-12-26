@@ -46,7 +46,7 @@ rust-version = "1.89"
 license = "MIT"
 
 [workspace.dependencies]
-onevcs = "=0.78.0"
+onevcs = "=0.80.0"
 # Holds the example documents to the schemas both tools print. Test-only.
 jsonschema = { version = "0.56", default-features = false }
 

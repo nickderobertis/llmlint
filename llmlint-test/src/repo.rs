@@ -10,6 +10,7 @@ use onevcs::Sha;
 
 use crate::error::{Error, Result};
 use crate::names::{PullRequest, RepoFile};
+use crate::patch::Patch;
 
 /// The user's checkout, and what one command has read of its history.
 #[derive(Debug)]
@@ -249,6 +250,16 @@ impl Repo {
         self.changes(commit.parents.first(), &commit.id)
     }
 
+    /// A commit's own change, as a diff against its first parent.
+    pub fn commit_patch(&self, commit: &Commit) -> Result<Patch> {
+        let bytes =
+            history::patch(&self.root, commit.parents.first(), &commit.id).map_err(self.lift())?;
+        Patch::read(&bytes).map_err(|reason| Error::Repository {
+            repo: self.root.clone(),
+            reason,
+        })
+    }
+
     /// Read each of `commits`' changes against its first parent into the
     /// cache, `workers` at a time, so cases following moves through the same
     /// history read each commit once between them. A failed read is left for
@@ -285,15 +296,19 @@ impl Repo {
     }
 }
 
-/// The files a change touches: both sides of a rename. A path git reports
-/// that names no file in the repository is refused, naming it.
-pub fn touched(change: &Change) -> std::result::Result<Vec<RepoFile>, String> {
-    let paths = match change {
+/// The paths a change touches: both sides of a rename.
+pub fn paths(change: &Change) -> Vec<&Path> {
+    match change {
         Change::Added { path }
         | Change::Deleted { path }
         | Change::Modified { path }
         | Change::TypeChanged { path } => vec![path],
         Change::Renamed { from, to } => vec![from, to],
-    };
-    paths.into_iter().map(|path| repo_file(path)).collect()
+    }
+}
+
+/// [`paths`], as repository files. A path git reports that names no file in the
+/// repository is refused, naming it.
+pub fn touched(change: &Change) -> std::result::Result<Vec<RepoFile>, String> {
+    paths(change).into_iter().map(repo_file).collect()
 }
