@@ -1445,6 +1445,20 @@ fn both_sides_keep_to_the_printed_schemas_and_ignore_what_they_do_not_know() {
         }
     }
 
+    // What is no request is answered in the same form.
+    for no_request in [
+        Value::Null,
+        json!({"schema_version": 2, "request": "discover", "cursor": null}),
+        json!({"schema_version": 1, "request": "discover", "cursor": ""}),
+        json!({"schema_version": 1, "request": "write", "cursor": null}),
+        json!({"schema_version": 1, "request": "read", "run": "", "what": "diff", "index": null}),
+        json!({"schema_version": 1, "request": "read", "run": JUDGED, "what": "conversation", "index": -1}),
+    ] {
+        assert!(!request.is_valid(&no_request), "{no_request}");
+        let given = answer_to(&no_request, &[]);
+        assert_eq!(given["error"]["kind"], "config", "{no_request}");
+    }
+
     // The same with members nobody declared, everywhere: read as it is without them.
     let (machine, _) = machine_with_a_run();
     register(&machine, &[plugin("other-machine", &["--grown"])]);

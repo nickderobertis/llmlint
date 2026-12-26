@@ -39,14 +39,19 @@ function readPart({ run, what, index }) {
   return part ? { [what]: part } : { error: { kind: "unavailable", retry_after_seconds: null } };
 }
 
-function answer(request, atOnce = RUNS_AT_ONCE) {
+// What `llmlint schema discovery-request` allows, and nothing else.
+function isRequest(request) {
+  if (request?.schema_version !== VERSION) return false;
   const { request: kind, cursor, run, what, index } = request;
-  if (request.schema_version === VERSION) {
-    if (kind === "discover" && (cursor === null || typeof cursor === "string")) return discover(request, atOnce);
-    const named = what === "diff" || (what === "conversation" && Number.isInteger(index));
-    if (kind === "read" && typeof run === "string" && named) return readPart(request);
-  }
-  return { error: { kind: "config", retry_after_seconds: null } };
+  if (kind === "discover") return cursor === null || (typeof cursor === "string" && /\S/.test(cursor));
+  if (kind !== "read" || typeof run !== "string" || !/^\S+$/.test(run)) return false;
+  if (what === "diff") return index === null;
+  return what === "conversation" && Number.isInteger(index) && index >= 0 && index < 2 ** 32;
+}
+
+function answer(request, atOnce = RUNS_AT_ONCE) {
+  if (!isRequest(request)) return { error: { kind: "config", retry_after_seconds: null } };
+  return request.request === "discover" ? discover(request, atOnce) : readPart(request);
 }
 
 let request = "";
