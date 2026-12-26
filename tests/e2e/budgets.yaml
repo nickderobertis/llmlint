@@ -1,0 +1,16 @@
+# The binary journeys' budget. Basis: design. The schedule in
+# src/io/plugins.rs adds up to 15 seconds, and a host may ask for longer waits,
+# up to twice that in all. It measures the waiting alone because the rest of a
+# person's wait is how long the host takes to fail, which llmlint does not decide.
+schema_version: 1
+budgets:
+  - id: llmlint-plugin-outage-wait-seconds
+    description: >-
+      Seconds llmlint really waits between its attempts at one plugin whose host fails every time,
+      the larger of a host that names no wait and one that asks for ten seconds each time. It
+      protects how long a person waits on an outage nothing they do can end.
+    measure: reported
+    command: [node, budgets/plugin-outage.mjs, --telemetry, telemetry/plugin-outage.json, --metric, wait-seconds]
+    unit: seconds
+    direction: max
+    threshold: 30

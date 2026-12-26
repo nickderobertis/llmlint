@@ -105,6 +105,7 @@ const BUDGET_RESULTS = {
   'llmlint-test/budgets.yaml': { budgets: ['llmlint-test-check-seconds'], command: 'check', target: 'llmlint-test:budgets', report: 'budget-reports/llmlint-test.json', job: 'ci.yml/gate' },
   'llmlint-ui/packages/ui/budgets.yaml': { budgets: ['llmlint-ui-library-gzip-kb'], command: 'check', target: 'ui:budgets', report: 'budget-reports/ui.json', job: 'ci.yml/gate' },
   'pool-maintenance/budget/budgets.yaml': { budgets: ['llmlint-pool-maintenance-seconds'], command: 'check', target: 'pool-maintenance-budget:budgets-host', report: 'budget-reports/pool-maintenance-budget.json', job: 'ci.yml/gate' },
+  'tests/e2e/budgets.yaml': { budgets: ['llmlint-plugin-outage-wait-seconds'], command: 'check', target: 'llmlint-e2e:budgets', report: 'budget-reports/llmlint-e2e.json', job: 'ci.yml/gate' },
   'tests/history-scale/budgets.yaml': { budgets: ['llmlint-history-kb-per-run', 'llmlint-history-query-seconds'], command: 'check', target: 'history-scale:budgets', report: 'budget-reports/history-scale.json', job: 'ci.yml/gate' },
 };
 // The collect-only jobs: on pull requests, and alone on pushes to main.

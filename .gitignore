@@ -4,6 +4,8 @@
 
 # Budget reports `onebudgetspec check --save-results` writes for CI to upload
 /budget-reports
+# What a journey records for a budget to read
+/tests/e2e/telemetry
 
 # Coverage artifacts
 *.profraw

@@ -118,7 +118,10 @@ environment's chosen oneharness is never shadowed.
   the pin** (a pin is a range; keying by it freezes a host on its first fetch).
   `CacheMeta`, `CACHE_SCHEMA` and the golden in `tests/fixtures/plugin_cache/`
   move together. Entries revalidate after `LLMLINT_PLUGIN_TTL` (default 3600
-  seconds); a revalidation that fails reuses the entry and never fails the run.
+  seconds); a revalidation that fails reuses the entry and never fails the run, so
+  it is one request. Only a download with no entry behind it is tried again, within
+  `DOWNLOAD_LIMITS`, which counts the time really waited: a sleep overshoots, and
+  `llmlint-plugin-outage-wait-seconds` holds the sum to the same 30 seconds.
 
 ## Contracts
 

@@ -48,11 +48,26 @@
         "command": "bash tools/coverage/coverage.sh test llmlint-e2e"
       },
       "outputs": [
-        "{workspaceRoot}/target/llvm-cov-target/*.profraw"
+        "{workspaceRoot}/target/llvm-cov-target/*.profraw",
+        "{projectRoot}/telemetry/plugin-outage.json"
       ],
       "cache": false,
       "//": "dependsOn both builds, so a broken binary or fixture fails here, named, before any journey runs, and an uninstrumented run (LLMLINT_COVERAGE=off, the cross jobs) drives exactly what they built. Under coverage the journeys drive the instrumented copies coverage.sh builds, so their lines count toward coverage:coverage. Uncached for the same reason as llmlint:test.",
       "//suppression-end": "llmlint: ignore-end[e2e_not_mocked]"
+    },
+    "budgets": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "test"
+      ],
+      "cache": false,
+      "inputs": [
+        "default"
+      ],
+      "options": {
+        "command": "onebudgetspec check tests/e2e/budgets.yaml --save-results budget-reports/llmlint-e2e.json"
+      },
+      "//": "The journeys' budget (budgets.yaml), read from the telemetry the plugin-outage journey writes, so it depends on that test and is as uncached as it is. The saved report is what ci.yml's gate uploads."
     }
   }
 }
