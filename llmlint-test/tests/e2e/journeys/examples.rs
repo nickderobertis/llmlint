@@ -411,6 +411,7 @@ fn a_person_reads_each_example_with_its_places_reasons_and_change() {
         "    expect:\n      - { rule: shared_rule, result: fail }\n      \
          - { rule: shared_rule, at: { file: src/cart.ts, range: 5-6 } }\n      \
          - { rule: shared_rule, at: { file: src/cart.ts, range: \"30:1-4\", side: before } }\n      \
+         - { rule: shared_rule, at: { file: src/carte été.ts, range: \"29:6-30:2\" } }\n      \
          - { rule: shared_rule, rationale: \"Says the shop is closed.\" }\n",
     ));
     let out = s.cmd(&["examples"]).output().unwrap();
@@ -422,6 +423,7 @@ fn a_person_reads_each_example_with_its_places_reasons_and_change() {
            commit feat: reopen the café (https://github.com/acme/storefront/commit/{wide})\n  \
            at src/cart.ts:5-6\n      | added one\n      | added two\n  \
            at src/cart.ts:30:1-4 before the change\n      | cart\n  \
+           at src/carte été.ts:29:6-30:2\n      | 30\n      | --\n  \
            rationale: Says the shop is closed.\n\n    \
              diff --git a/src/cart.ts b/src/cart.ts\n"
     );
@@ -578,12 +580,13 @@ fn an_odd_commit_is_an_example_all_the_same() {
     );
 }
 
-/// A name the diff escapes is read back as the file's own.
+/// A name the diff escapes is read back as the file's own, whichever escape
+/// each of its characters is written as.
 #[cfg(unix)]
 #[test]
 fn a_place_is_found_in_a_file_whose_name_the_diff_escapes() {
     let s = Sandbox::new();
-    let name = "tab\there \"quoted\".txt";
+    let name = "tab\there \"quoted\" \u{7}\u{8}\n\u{b}\u{c}\r.txt";
     s.write("llmlint.yml", CONFIG)
         .write("rules/shared.yml", PLUGIN)
         .write(name, "one\n");
