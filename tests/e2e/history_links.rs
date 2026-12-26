@@ -1,0 +1,162 @@
+//! Links in answers, where nothing can give them: the answer is whole and says why
+//! once. What the released onevcs gives is `llmlint-e2e-released`'s to prove.
+
+// llmlint: ignore-file[e2e_not_mocked] the stand-in oneharness doubles the oneharness subprocess, the suite's one external boundary (AGENTS.md); the scripts here are the broken onevcs installs a person can have, which no released one can be made to be
+
+use llmlint::history::MIN_ONEVCS;
+use serde_json::json;
+
+use super::history_support::*;
+use super::*;
+
+/// A `PATH` with git on it and no onevcs, beside `onevcs` when a script is given.
+#[cfg(unix)]
+fn path_with(machine: &Machine, name: &str, onevcs: Option<&str>) -> PathBuf {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let bin = machine.p.path().join(name);
+    fs::create_dir_all(&bin).unwrap();
+    for tool in ["git", "sh", "sleep", "cat"] {
+        let found = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join(tool))
+            .find(|path| path.is_file());
+        symlink(found.unwrap(), bin.join(tool)).unwrap();
+    }
+    if let Some(script) = onevcs {
+        fs::write(bin.join("onevcs"), format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(bin.join("onevcs"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    bin
+}
+
+/// Set every address in `value` to null.
+fn without_urls(value: &mut Value) {
+    match value {
+        Value::Object(members) => {
+            for (name, member) in members {
+                if name == "url" || name.ends_with("_url") {
+                    *member = Value::Null;
+                } else {
+                    without_urls(member);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_urls),
+        _ => {}
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_answer_without_links_is_whole_and_says_why_once() {
+    let machine = Machine::new();
+    let shop = machine.repository(
+        "shop",
+        "https://bot:s3cret-t0ken@github.com/acme/shop.git",
+        &[
+            (
+                "llmlint.yml",
+                &format!(
+                    "version: 1\nfiles:\n  include: [\"src/**\"]\nrules:\n  \
+                     - {{ name: errors_say, description: \"{RULE}\" }}\n"
+                ),
+            ),
+            ("src/a.rs", "fn a() {}\n"),
+        ],
+    );
+    let pushed = git_out(&shop.path, &["rev-parse", "HEAD"]);
+    shop.write("src/a.rs", "fn b() {}\n");
+    let own = shop.commit();
+    let run = shop.lint(
+        &["--diff", "--diff-base", "HEAD~1"],
+        json!({"errors_say": true}),
+    );
+
+    let questions = [
+        vec!["history", "run", &run],
+        vec!["history", "runs"],
+        vec!["history", "diff", &run],
+        vec!["history", "rules"],
+        vec!["history", "rule", "errors_say", "--since", "2000-01-01"],
+    ];
+    let broken = [
+        ("absent", None, "not on PATH"),
+        (
+            "older",
+            Some("echo \"error: unrecognized subcommand '$1'\" >&2; exit 2"),
+            "could not answer",
+        ),
+        ("failing", Some("exit 1"), "could not answer"),
+        ("confused", Some("echo hello"), "something else"),
+        (
+            "short",
+            Some("echo '{\"schema_version\":1,\"answers\":[]}'"),
+            "something else",
+        ),
+        (
+            "silent",
+            Some("sleep 60"),
+            "did not answer within 5 seconds",
+        ),
+    ];
+    let whole: Vec<Value> = questions
+        .iter()
+        .map(|question| {
+            let mut answer = machine.ask(question);
+            without_urls(&mut answer);
+            answer
+        })
+        .collect();
+    thread::scope(|s| {
+        for (name, script, why) in broken {
+            let (machine, questions, whole) = (&machine, &questions, &whole);
+            let path = path_with(machine, name, script);
+            s.spawn(move || {
+                let ask = |question: &[&str], format: &str| {
+                    let mut command = machine.llmlint(machine.p.path());
+                    command.env("PATH", &path).args(question);
+                    let out = command.args(["--format", format]).output().unwrap();
+                    assert!(out.status.success(), "{name} {question:?}: {out:?}");
+                    String::from_utf8(out.stdout).unwrap()
+                };
+                // The text alone is enough of the one that is waited out.
+                let asked = if name == "silent" { 0 } else { questions.len() };
+                for (question, expected) in questions.iter().zip(whole).take(asked) {
+                    let answer: Value = serde_json::from_str(&ask(question, "json")).unwrap();
+                    assert_eq!(&answer, expected, "{name} {question:?}");
+                }
+                let text = ask(&questions[0], "human");
+                assert_eq!(text.matches("No links: ").count(), 1, "{name}: {text}");
+                assert!(text.contains(why), "{name}: {text}");
+                assert!(
+                    text.contains(&format!("onevcs {MIN_ONEVCS} or later")),
+                    "{text}"
+                );
+            });
+        }
+    });
+
+    // A file link would name the commit origin holds, never the one it does not.
+    let document = machine.ask(&["history", "run", &run]);
+    assert_eq!(document["rule_set"]["sources"][0]["ref"], pushed.as_str());
+    assert_eq!(document["diff"]["head"], own.as_str());
+
+    // The credential in the origin's address is in no answer and no file.
+    for question in &questions {
+        assert!(!machine.text(question).contains("s3cret"), "{question:?}");
+        assert!(
+            !machine.ask(question).to_string().contains("s3cret"),
+            "{question:?}"
+        );
+    }
+    for (path, _) in tree(&machine.history()) {
+        let bytes = fs::read(&path).unwrap();
+        let mut plain = Vec::new();
+        let opened = flate2::read::GzDecoder::new(bytes.as_slice()).read_to_end(&mut plain);
+        let held = if opened.is_ok() { plain } else { bytes };
+        assert!(
+            !String::from_utf8_lossy(&held).contains("s3cret"),
+            "{}",
+            path.display()
+        );
+    }
+}

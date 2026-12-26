@@ -22,11 +22,17 @@ use tempfile::TempDir;
 
 mod fingerprint;
 mod fingerprint_judgment;
+mod history_links;
+mod history_support;
 mod judge_reply;
 mod placeholder_rationale;
 mod prompt_size;
+mod query_parity;
 mod reading_other_rules;
+mod recorded_runs;
+mod retention;
 mod rule_file_filters;
+mod rule_history;
 mod rules;
 mod schema;
 mod shared_rule_sets;
@@ -12114,7 +12120,10 @@ fn label_docs_restate_the_grammar_and_pointer_they_document() {
         .output()
         .unwrap();
     let line = pointer_line(&String::from_utf8_lossy(&out.stderr));
-    let example = line.replace(&pointer_id(&line), "20260704T153000Z-1a2b3");
+    let example = line.replace(
+        &pointer_id(&line),
+        "20260704T153000Z-0001a2b3-5f0c2d9e71b84a6603cd19fe",
+    );
     assert!(
         readme.contains(&example),
         "README example pointer drifted from: {example}"

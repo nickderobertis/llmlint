@@ -76,10 +76,9 @@ impl ConversationReader for Oneharness {
     }
 
     fn text(&self, conversation: &Conversation) -> std::result::Result<String, Unavailable> {
-        let text = String::from_utf8_lossy(&self.show(conversation, "text")?).into_owned();
-        if text.trim().is_empty() {
-            return Err(Unavailable::Unreadable);
-        }
-        Ok(text)
+        // The text of a damaged session only says that it has no records.
+        self.records(conversation)?;
+        let text = self.show(conversation, "text")?;
+        Ok(String::from_utf8_lossy(&text).into_owned())
     }
 }

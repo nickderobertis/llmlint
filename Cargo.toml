@@ -77,6 +77,7 @@ jsonschema.workspace = true
 members = [
     "tests/mock-oneharness",
     "tests/e2e",
+    "tests/e2e/released",
     "tests/fingerprint-version",
     "tests/release-targets",
     "tests/release-plz",

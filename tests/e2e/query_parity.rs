@@ -1,0 +1,480 @@
+//! Every question, asked on the command line and through the Rust SDK: one answer,
+//! which its schema takes, over a history whose every evaluation is known.
+
+// llmlint: ignore-file[e2e_not_mocked] the stand-in oneharness doubles the oneharness subprocess, the suite's one external boundary (AGENTS.md); every journey runs the real llmlint, and calls the real library, over a real history directory
+
+use std::path::Path;
+
+use llmlint::history::documents::{schema, DocumentName, Outcome, PruneMode, SessionId};
+use llmlint::history::query::{
+    EvaluationSort, Filters, Page, PruneQuery, PruneRuns, RuleQuery, RuleRef, RuleSort, RulesQuery,
+    RunSort, RunsQuery,
+};
+use llmlint::history::History;
+use llmlint::io::transcripts::Oneharness;
+use serde::Serialize;
+use serde_json::json;
+
+use super::history_support::*;
+use super::*;
+
+const RULE_ID: &str = "github.com/acme/shared-rules/rules/shared.yml#errors_say";
+const REPOSITORIES: [&str; 3] = [
+    "github.com/acme/shop",
+    "github.com/acme/billing",
+    "github.com/acme/docs",
+];
+const OUTCOMES: [Outcome; 6] = [
+    Outcome::Pass,
+    Outcome::Fail,
+    Outcome::NotRelevant,
+    Outcome::Skipped,
+    Outcome::Ignored,
+    Outcome::Errored,
+];
+/// Runs within the last 90 days, one every twelve hours, and older ones.
+const RECENT: u32 = 130;
+const OLD: u32 = 25;
+
+/// What a seeded evaluation is known to be, by its run.
+struct Known {
+    run: String,
+    outcome: Value,
+    /// The one file its diff changed, which no other's did.
+    file: String,
+}
+
+/// The seeded evaluations, newest first.
+fn known(directory: &Path) -> Vec<Known> {
+    let mut known: Vec<Known> = (0..RECENT + OLD)
+        .map(|n| {
+            let age = match n.checked_sub(RECENT) {
+                None => DAY / 2 * n + DAY / 24,
+                Some(old) => DAY * (95 + old),
+            };
+            let outcome = OUTCOMES[n as usize % OUTCOMES.len()];
+            let label = format!("nth={n}");
+            let run = seed(
+                directory,
+                &Seed {
+                    age,
+                    repository: REPOSITORIES[n as usize % REPOSITORIES.len()],
+                    wording: if n % 2 == 0 { RULE } else { "It holds." },
+                    outcome,
+                    labels: &[&label],
+                },
+            );
+            Known {
+                run,
+                outcome: json!(outcome),
+                file: format!("src/{}.rs", age.as_secs()),
+            }
+        })
+        .collect();
+    known.sort_by(|a, b| b.run.cmp(&a.run));
+    known
+}
+
+fn sdk(machine: &Machine) -> History {
+    let mock = mock_path().display().to_string();
+    History::open(machine.history())
+        .unwrap()
+        .with_conversations(Oneharness::new(Some(&mock)))
+}
+
+/// Hold `document` to its schema.
+fn valid(name: DocumentName, document: &Value) {
+    if let Err(e) = jsonschema::validate(&schema(name), document) {
+        panic!("{}: {e} at {}", name.as_str(), e.instance_path());
+    }
+}
+
+/// Follow a rule's pages from `first` on, `ask` giving the page after a cursor.
+fn follow(mut ask: impl FnMut(Option<&str>) -> Value) -> Vec<Value> {
+    let mut evaluations = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let page = ask(cursor.as_deref());
+        valid(DocumentName::HistoryRule, &page);
+        evaluations.extend(page["evaluations"].as_array().unwrap().iter().cloned());
+        match page["next_cursor"].as_str() {
+            Some(next) => cursor = Some(next.to_string()),
+            None => {
+                assert_eq!(page["total"], evaluations.len());
+                return evaluations;
+            }
+        }
+    }
+}
+
+fn check(evaluations: &[Value], expected: &[&Known]) {
+    let runs: Vec<&str> = evaluations
+        .iter()
+        .map(|e| e["run"].as_str().unwrap())
+        .collect();
+    let known: Vec<&str> = expected.iter().map(|k| k.run.as_str()).collect();
+    assert_eq!(runs, known);
+    for (evaluation, known) in evaluations.iter().zip(expected) {
+        assert_eq!(evaluation["outcome"], known.outcome, "{evaluation:#}");
+        assert_eq!(evaluation["diff"]["files"][0]["path"], known.file.as_str());
+        let stamp: String = evaluation["timestamp"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .filter(|c| !matches!(c, '-' | ':'))
+            .collect();
+        assert!(known.run.starts_with(&stamp), "{evaluation:#}");
+    }
+}
+
+#[test]
+fn a_cursor_followed_gives_every_evaluation_once() {
+    let machine = Machine::new();
+    let known = known(&machine.history());
+    let (recent, old) = known.split_at(RECENT as usize);
+    let recent: Vec<&Known> = recent.iter().collect();
+    let every: Vec<&Known> = known.iter().collect();
+    let history = sdk(&machine);
+
+    let cli = |extra: &[&str]| {
+        follow(|cursor| {
+            let mut args = vec!["history", "rule", RULE_ID];
+            args.extend(extra);
+            args.extend(cursor.iter().flat_map(|c| ["--cursor", *c]));
+            machine.ask(&args)
+        })
+    };
+    let library = |filters: Filters, limit: Option<usize>| {
+        follow(|cursor| {
+            let query = RuleQuery {
+                rule: RuleRef::new(RULE_ID),
+                filters: filters.clone(),
+                sort: EvaluationSort::Newest,
+                page: Page {
+                    cursor: cursor.map(|c| c.to_string().try_into().unwrap()),
+                    limit: limit.map(|n| n.try_into().unwrap()),
+                },
+            };
+            json!(history.rule(&query).unwrap().document)
+        })
+    };
+
+    // The default window and page: 100, then the other 30.
+    let first = machine.ask(&["history", "rule", RULE_ID]);
+    assert_eq!(first["evaluations"].as_array().unwrap().len(), 100);
+    assert_eq!(first["total"], RECENT);
+    let count = |outcome: Outcome| {
+        let of = recent.iter().filter(|k| k.outcome == json!(outcome));
+        of.count()
+    };
+    for outcome in OUTCOMES {
+        let name = json!(outcome);
+        assert_eq!(first["counts"][name.as_str().unwrap()], count(outcome));
+    }
+    check(&cli(&[]), &recent);
+    check(&library(Filters::default(), None), &recent);
+
+    // Dates reach the older ones, and a page of another size loses none.
+    let since = Filters {
+        since: Some("2000-01-01".parse().unwrap()),
+        ..Filters::default()
+    };
+    check(&cli(&["--since", "2000-01-01", "--limit", "7"]), &every);
+    check(&library(since, Some(7)), &every);
+    let until = &old[0].run[..8];
+    let until = format!("{}-{}-{}", &until[..4], &until[4..6], &until[6..]);
+    check(&cli(&["--until", &until]), &old.iter().collect::<Vec<_>>());
+
+    // Oldest first is the same evaluations the other way round.
+    let mut oldest = cli(&["--sort", "oldest", "--limit", "60"]);
+    oldest.reverse();
+    check(&oldest, &recent);
+
+    // Runs arriving while a person reads neither repeat a row nor hide one.
+    let page = machine.ask(&["history", "runs", "--limit", "50"]);
+    let newer = Seed {
+        age: std::time::Duration::ZERO,
+        repository: REPOSITORIES[0],
+        wording: RULE,
+        outcome: Outcome::Pass,
+        labels: &[],
+    };
+    seed(&machine.history(), &newer);
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let rest = machine.runs(&["--cursor", cursor, "--limit", "500"]);
+    let seen: Vec<String> = ids(&page["rows"]).into_iter().chain(rest).collect();
+    let expected: Vec<&str> = recent.iter().map(|k| k.run.as_str()).collect();
+    assert_eq!(seen, expected);
+
+    let refused = machine.refusal(&["history", "runs", "--cursor", "made-up"]);
+    assert!(refused.contains("made-up"), "{refused}");
+}
+
+/// The history one of everything is asked of: the known runs, and a real one whose
+/// conversation is recorded. Returns that run's id and session.
+fn asked_of(machine: &Machine) -> (String, String) {
+    known(&machine.history());
+    let shop = machine.repository(
+        "shop",
+        "https://github.com/acme/shop",
+        &[
+            (
+                "llmlint.yml",
+                &format!(
+                    "version: 1\nfiles:\n  include: [\"src/**\"]\nrules:\n  \
+                     - {{ name: money_is_exact, description: \"{RULE}\" }}\n"
+                ),
+            ),
+            ("src/a.rs", "fn a() {}\n"),
+        ],
+    );
+    shop.write("src/a.rs", "fn b() {}\n");
+    let failing = json!({"money_is_exact": {"holds": false, "rationale": "It is a FLOAT."}});
+    let mut lint = shop.command(&["--diff"], failing);
+    lint.env("LLMLINT_MOCK_HISTORY", machine.p.path().join("sessions"));
+    let run = recorded(lint);
+    let document = machine.ask(&["history", "run", &run]);
+    let session = document["conversations"][0]["session"].as_str().unwrap();
+    (run, session.to_string())
+}
+
+/// Both answers to one question, which must be one document its schema takes.
+fn same(machine: &Machine, name: DocumentName, args: &[&str], document: &impl Serialize) -> Value {
+    let printed = machine.ask(args);
+    valid(name, &printed);
+    assert_eq!(printed, json!(document), "{args:?}");
+    printed
+}
+
+#[test]
+fn every_question_and_filter_has_one_answer() {
+    let machine = Machine::new();
+    let (run, session) = asked_of(&machine);
+    let history = sdk(&machine);
+    let shop = machine.p.path().join("shop");
+
+    // With dates given, a cursor holds nothing of when it was asked for.
+    let since = || Filters {
+        since: Some("2000-01-01".parse().unwrap()),
+        ..Filters::default()
+    };
+    let dated = ["--since", "2000-01-01"];
+    let label = |text: &str| llmlint::domain::labels::parse_entry(text, "--label").unwrap();
+    let source = "github.com/acme/shared-rules/rules/shared.yml";
+    let filters: Vec<(Vec<&str>, Filters)> = vec![
+        (vec![], since()),
+        (
+            vec!["--repository", REPOSITORIES[1]],
+            Filters {
+                repositories: vec![REPOSITORIES[1].to_string().try_into().unwrap()],
+                ..since()
+            },
+        ),
+        (
+            vec!["--source", source],
+            Filters {
+                sources: vec![source.to_string().try_into().unwrap()],
+                ..since()
+            },
+        ),
+        (
+            vec!["--rule", "money_is_exact"],
+            Filters {
+                rules: vec![RuleRef::new("money_is_exact")],
+                ..since()
+            },
+        ),
+        (
+            vec!["--outcome", "fail", "--outcome", "errored"],
+            Filters {
+                outcomes: vec![Outcome::Fail, Outcome::Errored],
+                ..since()
+            },
+        ),
+        (
+            vec!["--label", "nth=7"],
+            Filters {
+                labels: vec![label("nth=7")],
+                ..since()
+            },
+        ),
+        (
+            vec!["--session", &session],
+            Filters {
+                session: Some(SessionId::try_from(session.clone()).unwrap()),
+                ..since()
+            },
+        ),
+        (
+            vec!["--search", "MONEY_is"],
+            Filters {
+                search: Some("MONEY_is".into()),
+                ..since()
+            },
+        ),
+        (
+            vec!["--until", "2000-01-02"],
+            Filters {
+                until: Some("2000-01-02".parse().unwrap()),
+                ..since()
+            },
+        ),
+    ];
+    let mut totals = Vec::new();
+    for (flags, filters) in &filters {
+        let args = |question: &[&'static str], more: &[&'static str]| -> Vec<String> {
+            let all = question.iter().chain(&dated).chain(flags).chain(more);
+            all.map(|s| s.to_string()).collect()
+        };
+        let ask = |name, args: Vec<String>, document: &Value| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            same(&machine, name, &args, document)
+        };
+        let overview = json!(history.overview(filters).unwrap());
+        ask(
+            DocumentName::HistoryOverview,
+            args(&["history", "overview"], &[]),
+            &overview,
+        );
+        for (flag, sort) in [
+            ("newest", RunSort::Newest),
+            ("oldest", RunSort::Oldest),
+            ("failed", RunSort::Failed),
+        ] {
+            let query = RunsQuery {
+                filters: filters.clone(),
+                sort,
+                page: Page {
+                    cursor: None,
+                    limit: Some(5.try_into().unwrap()),
+                },
+            };
+            let document = json!(history.runs(&query).unwrap().document);
+            let args = args(&["history", "runs"], &["--sort", flag, "--limit", "5"]);
+            let list = ask(DocumentName::HistoryList, args, &document);
+            if sort == RunSort::Newest {
+                totals.push(list["total"].as_u64().unwrap());
+            }
+        }
+        for (flag, sort) in [
+            ("newest", RuleSort::Newest),
+            ("name", RuleSort::Name),
+            ("failed", RuleSort::Failed),
+            ("evaluated", RuleSort::Evaluated),
+        ] {
+            let query = RulesQuery {
+                filters: filters.clone(),
+                sort,
+                page: Page::default(),
+            };
+            let document = json!(history.rules(&query).unwrap().document);
+            let args = args(&["history", "rules"], &["--sort", flag]);
+            ask(DocumentName::HistoryRules, args, &document);
+        }
+        if filters.sources.is_empty() && filters.rules.is_empty() {
+            let query = RuleQuery {
+                rule: RuleRef::new("errors_say"),
+                filters: filters.clone(),
+                sort: EvaluationSort::Newest,
+                page: Page::default(),
+            };
+            let document = json!(history.rule(&query).unwrap().document);
+            let args = args(&["history", "rule", "errors_say"], &[]);
+            ask(DocumentName::HistoryRule, args, &document);
+        }
+    }
+    let all = u64::from(RECENT + OLD);
+    // In the order above; 155 seeded runs, a sixth of them failed and a sixth
+    // errored, and the one real run, which failed.
+    assert_eq!(totals, [all + 1, 52, all, 1, 26 + 25 + 1, 1, 1, 1, 0]);
+
+    let document = history.rule_set(&shop, &[]).unwrap().document;
+    let mut command = machine.llmlint(&shop);
+    let out = command
+        .args(["rules", "--all", "--format", "json"])
+        .output()
+        .unwrap();
+    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    valid(DocumentName::RuleSet, &printed);
+    assert_eq!(printed, json!(document));
+
+    let whole = history.run(&run).unwrap().document;
+    same(
+        &machine,
+        DocumentName::HistoryRun,
+        &["history", "run", &run],
+        &whole,
+    );
+    same(
+        &machine,
+        DocumentName::HistoryRun,
+        &["history", "run", "latest"],
+        &whole,
+    );
+    let diff = history.diff(&run).unwrap().document;
+    same(
+        &machine,
+        DocumentName::HistoryDiff,
+        &["history", "diff", &run],
+        &diff,
+    );
+    let conversation = history.conversation(&run, 0).unwrap();
+    let asked = ["history", "conversation", &run, "0"];
+    let printed = same(
+        &machine,
+        DocumentName::HistoryConversation,
+        &asked,
+        &conversation,
+    );
+    assert_eq!(
+        printed["records"].as_array().unwrap().len(),
+        1,
+        "{printed:#}"
+    );
+    let usage = history.usage().unwrap();
+    same(
+        &machine,
+        DocumentName::HistoryUsage,
+        &["history", "usage"],
+        &usage,
+    );
+    let query = PruneQuery {
+        runs: PruneRuns::KeepNewest(3),
+        repository: None,
+        mode: PruneMode::Counted,
+    };
+    let counted = history.prune(&query).unwrap();
+    let asked = ["history", "prune", "--keep", "3"];
+    let printed = same(&machine, DocumentName::HistoryPrune, &asked, &counted);
+    assert_eq!(printed["runs"], RECENT + OLD + 1 - 9);
+
+    // And a question that cannot be answered is one refusal.
+    for (args, refusal) in [
+        (
+            vec!["history", "run", "none"],
+            history.run("none").unwrap_err(),
+        ),
+        (
+            vec!["history", "conversation", &run, "9"],
+            history.conversation(&run, 9).unwrap_err(),
+        ),
+    ] {
+        assert!(
+            machine.refusal(&args).contains(&refusal.to_string()),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn a_search_reads_what_judges_said() {
+    let machine = Machine::new();
+    let (run, _) = asked_of(&machine);
+    let found = |text: &str| {
+        let args = ["history", "rule", "money_is_exact", "--search", text];
+        machine.ask(&args)["total"].clone()
+    };
+    assert_eq!(found("a float"), 1);
+    assert_eq!(found(&run), 1);
+    assert_eq!(found("integer"), 0);
+}

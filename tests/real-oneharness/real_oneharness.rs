@@ -885,6 +885,70 @@ fn the_installer_refuses_a_pin_that_is_not_a_release_version() {
     }
 }
 
+/// `install-released.sh` holds its pin to the same: a name it does not install, a
+/// missing pin and one that is a path are refused before anything is created.
+#[cfg(unix)]
+#[test]
+fn the_released_tools_installer_refuses_what_is_no_pin_of_its_own() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("install-released.sh");
+    let root = TempDir::new().unwrap();
+    let dir = root.path().join("tests/real-oneharness");
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy(&script, dir.join("install-released.sh")).unwrap();
+    fs::write(
+        root.path().join("justfile"),
+        "rust-version := \"1.80.0\"\nonevcs-cli-version := \"../../elsewhere\"\n",
+    )
+    .unwrap();
+    for (name, why) in [
+        ("rust-version", "not a pin this script installs"),
+        ("onevcs-cli-version", "not a release version"),
+        ("older-llmlint-cli-version", "not a release version"),
+    ] {
+        let out = std::process::Command::new("bash")
+            .arg(dir.join("install-released.sh"))
+            .arg(name)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{name}: {out:?}");
+        assert!(err.contains(why), "{name}: {err}");
+    }
+    assert!(!root.path().join(".dev").exists(), "nothing created");
+}
+
+/// An install already at the pin is the one used, with no network.
+#[cfg(unix)]
+#[test]
+fn the_released_tools_installer_reuses_an_install_at_the_pin() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("install-released.sh");
+    let root = TempDir::new().unwrap();
+    let dir = root.path().join("tests/real-oneharness");
+    let bin = root.path().join(".dev/onevcs-cli-1.2.3/bin");
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    fs::copy(&script, dir.join("install-released.sh")).unwrap();
+    fs::write(
+        root.path().join("justfile"),
+        "onevcs-cli-version := \"1.2.3\"\n",
+    )
+    .unwrap();
+    fs::write(bin.join("onevcs"), "#!/bin/sh\necho onevcs 1.2.3\n").unwrap();
+    fs::set_permissions(bin.join("onevcs"), fs::Permissions::from_mode(0o755)).unwrap();
+    let out = std::process::Command::new("bash")
+        .arg(dir.join("install-released.sh"))
+        .arg("onevcs-cli-version")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let printed = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    assert_eq!(
+        printed.canonicalize().unwrap(),
+        bin.join("onevcs").canonicalize().unwrap()
+    );
+}
+
 /// The installer's argument names which pin to install, and only the tier's
 /// two justfile pins and llmlint-test's `oneharness-version` are installable —
 /// any other name is refused before anything is read, created or fetched.

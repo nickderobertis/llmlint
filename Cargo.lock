@@ -858,8 +858,21 @@ name = "llmlint-e2e"
 version = "0.0.0"
 dependencies = [
  "assert_cmd",
+ "flate2",
+ "jsonschema",
  "llmlint",
  "predicates",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "llmlint-e2e-released"
+version = "0.0.0"
+dependencies = [
+ "assert_cmd",
+ "llmlint",
  "serde_json",
  "tempfile",
 ]

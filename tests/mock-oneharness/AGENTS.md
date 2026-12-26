@@ -59,6 +59,11 @@ only; it never reimplements llmlint's own logic.
   binary was never executed — what a guard that must cost nothing needs to show.
   Pair it with a resolving control invocation, so an empty log can't mean "never
   wired".
+- `LLMLINT_MOCK_HISTORY=<dir>` — turn on a stand-in for oneharness's own history:
+  each `run` leaves a session file under `<dir>/project/` and names it as the
+  report's `history_file`, and `history show <session> --project P --history-dir
+  <dir>` reads it back. The released oneharness's own store is driven by
+  `llmlint-e2e-released`.
 - `LLMLINT_MOCK_BARRIER=<dir>` (+ `_N`, `_MS`) — a rendezvous that releases only
   when `N` invocations are present at once, to prove `--max-parallel` overlapped
   them (a serial wave times out instead).

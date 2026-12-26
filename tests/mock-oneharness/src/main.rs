@@ -772,6 +772,64 @@ fn next_count(rule: &str) -> usize {
     current
 }
 
+/// Record one call as oneharness's own history does: a session file of its own at
+/// `<dir>/<project>/<session>.jsonl`. Returns its path.
+fn record_session(
+    dir: &Path,
+    args: &[String],
+    harness: &str,
+    report: &Value,
+) -> std::io::Result<PathBuf> {
+    let project = arg_value(args, "--cwd").unwrap_or_default();
+    let file = claim_indexed(&dir.join("project"), "judge").with_extension("jsonl");
+    let session = file.file_stem().unwrap_or_default().to_string_lossy();
+    let record = json!({
+        "type": "run",
+        "history_id": format!("record-of-{session}"),
+        "session": session,
+        "project": project,
+        "harness": harness,
+        "prompt": arg_value(args, "--prompt").unwrap_or_default(),
+        "text": report["results"].to_string(),
+    });
+    fs::write(&file, format!("{record}\n"))?;
+    Ok(file)
+}
+
+/// `oneharness history show <session> --project P --history-dir D --format json|text`
+/// over what [`record_session`] left. Returns the exit code.
+fn history_show(args: &[String]) -> i32 {
+    let dir = PathBuf::from(arg_value(args, "--history-dir").unwrap_or_default());
+    let session = args.get(3).cloned().unwrap_or_default();
+    let project = arg_value(args, "--project").unwrap_or_default();
+    let file = dir.join("project").join(format!("{session}.jsonl"));
+    let records: Vec<Value> = fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(|record: &Value| record["project"] == project.as_str())
+        .collect();
+    if records.is_empty() {
+        eprintln!(
+            "oneharness: no matching history session found under `{}`",
+            dir.display()
+        );
+        return 1;
+    }
+    match arg_value(args, "--format").as_deref() {
+        Some("json") => println!("{}", Value::Array(records)),
+        _ => {
+            for record in records {
+                println!(
+                    "  prompt: {}",
+                    record["prompt"].as_str().unwrap_or_default()
+                );
+            }
+        }
+    }
+    0
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
 
@@ -800,6 +858,10 @@ fn main() {
     // fingerprint` queries it. Never a judge call.
     if args.get(1).map(String::as_str) == Some("config") {
         std::process::exit(config_command(&args));
+    }
+
+    if args.get(1).map(String::as_str) == Some("history") {
+        std::process::exit(history_show(&args));
     }
 
     let harness = arg_value(&args, "--harness").unwrap_or_else(|| "claude-code".into());
@@ -1028,7 +1090,7 @@ fn main() {
     // in `results`, while the real verdict comes from the harness oneharness fell
     // through to (`result`, above). The top-level `fallback.ran` names that
     // winner. A correct llmlint reads the winner, not the skipped `results[0]`.
-    let report = if flag("LLMLINT_MOCK_FALLBACK") {
+    let mut report = if flag("LLMLINT_MOCK_FALLBACK") {
         let winner = arg_value(&args, "--harness").unwrap_or_else(|| "claude-code".into());
         let skipped = json!({
             "harness": "codex",
@@ -1068,6 +1130,15 @@ fn main() {
             "results": [result],
         })
     };
+    if let Some(dir) = env::var_os("LLMLINT_MOCK_HISTORY") {
+        match record_session(Path::new(&dir), &args, &harness, &report) {
+            Ok(file) => report["history_file"] = json!(file),
+            Err(why) => {
+                eprintln!("mock: recording a session under {}: {why}", dir.display());
+                std::process::exit(2);
+            }
+        }
+    }
     println!("{}", serde_json::to_string(&report).unwrap());
 
     // A real run exits 0 on ok/skipped, 1 otherwise; mirror that loosely.

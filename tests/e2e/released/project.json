@@ -1,0 +1,56 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-e2e-released",
+  "//": "History beside released tools: the built llmlint and an older llmlint sharing a directory, its conversations read from the released oneharness's own store, and its links from the released onevcs. `just bootstrap` installs each under .dev/ at its justfile pin, so no run reaches the network. Its own project, apart from llmlint-e2e, because it drives real installed host tools: an edit to the offline journeys or to an installer never runs it. Edges: llmlint, whose history it drives, and the mock harness the older llmlint judges with; the justfile is an input for the pins alone.",
+  "projectType": "application",
+  "tags": [
+    "type:e2e"
+  ],
+  "implicitDependencies": [
+    "llmlint",
+    "llmlint-mock-oneharness"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rust"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt -p llmlint-e2e-released -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt -p llmlint-e2e-released"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo clippy -p llmlint-e2e-released --all-targets --locked -- -D warnings"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "llmlint:build",
+        "llmlint-mock-oneharness:build"
+      ],
+      "options": {
+        "command": "cargo nextest run -p llmlint-e2e-released --locked"
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/justfile"
+      ],
+      "//": "Offline, in the gate tiers: needs the three installs `just bootstrap` makes, and fails naming that command when one is absent."
+    }
+  }
+}

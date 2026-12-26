@@ -45,7 +45,10 @@ impl Onevcs {
         Onevcs { bin: bin.into() }
     }
 
-    fn ask(&self, requests: &Value) -> std::result::Result<Vec<Option<Url>>, String> {
+    /// One address, or none, for each of `requests`.
+    fn ask(&self, requests: Vec<Value>) -> std::result::Result<Vec<Option<Url>>, String> {
+        let count = requests.len();
+        let asked = json!({"schema_version": 1, "requests": requests}).to_string();
         let mut child = Command::new(&self.bin)
             .arg("link")
             .stdin(Stdio::piped())
@@ -58,7 +61,6 @@ impl Onevcs {
             })?;
         let mut stdin = child.stdin.take().ok_or("onevcs took no input")?;
         let mut stdout = child.stdout.take().ok_or("onevcs gave no output")?;
-        let asked = requests.to_string();
         // Neither thread is joined: a process onevcs left behind can hold a pipe
         // open past the time an answer waits.
         thread::spawn(move || stdin.write_all(asked.as_bytes()));
@@ -82,7 +84,9 @@ impl Onevcs {
         }
         let said = receive.recv_timeout(TIMEOUT).map_err(|_| late())?;
         let answers: Answers = serde_json::from_slice(&said)
-            .map_err(|_| "this onevcs answered `onevcs link` with something else".to_string())?;
+            .ok()
+            .filter(|answers: &Answers| answers.answers.len() == count)
+            .ok_or("this onevcs answered `onevcs link` with something else")?;
         Ok(answers.answers.into_iter().map(|a| a.url).collect())
     }
 }
@@ -92,8 +96,7 @@ impl LinkResolver for Onevcs {
         &self,
         requests: &[LinkRequest],
     ) -> std::result::Result<Vec<Option<Url>>, LinksUnavailable> {
-        let requests: Vec<Value> = requests.iter().map(wire).collect();
-        self.ask(&json!({"schema_version": 1, "requests": requests}))
+        self.ask(requests.iter().map(wire).collect())
             .map_err(|why| {
                 LinksUnavailable(format!("{why}; links need onevcs {MIN_ONEVCS} or later"))
             })

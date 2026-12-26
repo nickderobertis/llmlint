@@ -170,7 +170,7 @@ pub struct RunTrace {
     pub stdout: String,
     /// Raw stderr.
     pub stderr: String,
-    /// The call as history keeps it, once oneharness ran.
+    /// The call as history keeps it, once oneharness reported on it.
     pub call: Option<JudgeCall>,
 }
 
@@ -231,23 +231,22 @@ impl Session {
     }
 }
 
-/// What a report says of the call itself: nothing, for output that is no report.
-fn judge_call(stdout: &[u8], cwd: &Path) -> JudgeCall {
-    let Ok(report) = serde_json::from_slice::<Report>(stdout) else {
-        return JudgeCall::default();
-    };
+/// What a report says of the call itself; `None` for output that is no report,
+/// since no judge was then reached.
+fn judge_call(stdout: &[u8], cwd: &Path) -> Option<JudgeCall> {
+    let report: Report = serde_json::from_slice(stdout).ok()?;
     // With no winner, the last harness tried is the one the call ended on.
     let answered = select_winner_index(&report)
         .and_then(|i| report.results.get(i))
         .or(report.results.last());
-    JudgeCall {
+    Some(JudgeCall {
         harness: answered.and_then(|r| r.harness.clone()),
         model: answered.and_then(|r| r.observed_model.clone().or(r.model.clone())),
         session: report
             .history_file
             .as_deref()
             .and_then(|file| Session::in_file(file, cwd)),
-    }
+    })
 }
 
 /// One judge invocation request.
@@ -639,7 +638,7 @@ impl Client {
         trace.exit_code = capture.status.code();
         trace.stdout = String::from_utf8_lossy(&capture.stdout).into_owned();
         trace.stderr = String::from_utf8_lossy(&capture.stderr).into_owned();
-        trace.call = Some(judge_call(&capture.stdout, req.cwd));
+        trace.call = judge_call(&capture.stdout, req.cwd);
 
         let verdicts = parse_verdicts(&capture, harness);
         (trace, verdicts)
