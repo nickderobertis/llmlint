@@ -345,7 +345,9 @@ fn the_conversation_behind_a_verdict_is_what_oneharness_prints() {
         .enumerate()
     {
         assert_eq!(conversation["state"], "recorded");
-        assert_eq!(conversation["history_dir"], elsewhere.to_str().unwrap());
+        // As oneharness spells it: macOS keeps temp files behind a link.
+        let store = elsewhere.canonicalize().unwrap();
+        assert_eq!(conversation["history_dir"], store.to_str().unwrap());
         let transcript = judge.transcript(&run, index as u32);
         let shown: Value = serde_json::from_str(&judge.shown(conversation, "json")).unwrap();
         assert_eq!(transcript["records"], shown);

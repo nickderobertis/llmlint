@@ -1,5 +1,7 @@
 //! Links in answers, where nothing can give them: the answer is whole and says why
-//! once. What the released onevcs gives is `llmlint-e2e-released`'s to prove.
+//! once. What the released onevcs gives is `llmlint-e2e-released`'s to prove. The
+//! broken installs are shell scripts, so these journeys are Unix's.
+#![cfg(unix)]
 
 // llmlint: ignore-file[e2e_not_mocked] the stand-in oneharness doubles the oneharness subprocess, the suite's one external boundary (AGENTS.md); the scripts here are the broken onevcs installs a person can have, which no released one can be made to be
 
@@ -10,7 +12,6 @@ use super::history_support::*;
 use super::*;
 
 /// A `PATH` with git on it and no onevcs, beside `onevcs` when a script is given.
-#[cfg(unix)]
 fn path_with(machine: &Machine, name: &str, onevcs: Option<&str>) -> PathBuf {
     use std::os::unix::fs::{symlink, PermissionsExt};
     let bin = machine.p.path().join(name);
@@ -45,7 +46,6 @@ fn without_urls(value: &mut Value) {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn an_answer_without_links_is_whole_and_says_why_once() {
     let machine = Machine::new();
