@@ -85,6 +85,14 @@
     },
     "budgets": {
       "executor": "nx:run-commands",
+      "dependsOn": [
+        {
+          "projects": [
+            "llmlint-test-e2e"
+          ],
+          "target": "test"
+        }
+      ],
       "parallelism": false,
       "options": {
         "command": "[ ! -f llmlint-test/budgets.yaml ] || onebudgetspec check llmlint-test/budgets.yaml --exclude-label host --save-results budget-reports/llmlint-test.json"
@@ -92,7 +100,7 @@
       "outputs": [
         "{workspaceRoot}/budget-reports/llmlint-test.json"
       ],
-      "//": "This package's budgets (llmlint-test/budgets.yaml). Runs alone (parallelism false): llmlint-test-check-seconds is wall-clock time, which any target scheduled beside it would inflate. tools/tests/exclusive-targets.test.mjs holds the setting. Cached, so its saved report is an output a cache hit restores for ci.yml's gate to upload."
+      "//": "This package's budgets (llmlint-test/budgets.yaml). Runs alone (parallelism false): llmlint-test-check-seconds is wall-clock time, which any target scheduled beside it would inflate. tools/tests/exclusive-targets.test.mjs holds the setting. llmlint-test-judge-calls-per-case is read from the telemetry llmlint-test-e2e:test records: a target it waits for, not an edge to that project. Cached, so its saved report is an output a cache hit restores for ci.yml's gate to upload."
     },
     "supply-chain": {
       "inputs": ["default", "{workspaceRoot}/deny.toml"],

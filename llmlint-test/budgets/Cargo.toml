@@ -1,7 +1,7 @@
-# The measurer behind llmlint-test's `llmlint-test-check-seconds` budget
-# (budgets.yaml): it times `llmlint-test check` over the check suite and hands
-# the figure, with per-case detail, to onebudgetspec. Test tooling; never
-# published. Its onebudgetspec-core declares rust-version 1.97 but compiles on
+# The measurers behind llmlint-test's budgets (budgets.yaml), each handing its
+# figure and detail to onebudgetspec: `measure-check` times `llmlint-test check`
+# over the check suite, and `judge-calls` reads the judge calls the binary
+# journeys recorded. Test tooling; never published. Its onebudgetspec-core declares rust-version 1.97 but compiles on
 # the pinned 1.96.0, so its build and lint pass --ignore-rust-version until
 # rust-toolchain.toml reaches 1.97.
 [package]
@@ -15,12 +15,17 @@ publish = false
 name = "measure-check"
 path = "src/main.rs"
 
+[[bin]]
+name = "judge-calls"
+path = "src/judge_calls.rs"
+
 [dependencies]
 # The report types `check --format json` prints, read back as they are written.
 llmlint-test = { path = ".." }
 onebudgetspec-core = "0.3"
 # The version llmlint-test pins, whose advice for a shallow clone this repeats.
 onevcs.workspace = true
+serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 
 [dev-dependencies]
