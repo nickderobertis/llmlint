@@ -6,9 +6,13 @@
       "const": 1
     },
     "repository": {
-      "type": [
-        "string",
-        "null"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RepositoryId"
+        },
+        {
+          "type": "null"
+        }
       ],
       "description": "The repository, as `host/owner/name`."
     },
@@ -44,55 +48,83 @@
   "title": "RuleSet",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "RepositoryId": {
+      "description": "A hosted repository, as `host/owner/name`. An owner may itself be nested\n(`host/group/team/name`).",
+      "type": "string",
+      "pattern": "^[^/\\s]+(?:/[^/\\s]+){2,}$"
+    },
     "Source": {
       "type": "object",
       "properties": {
         "id": {
-          "type": "string",
-          "description": "`host/owner/name/path` where the file lives in a hosted repository,\nwhether it was read from a checkout or from a plugin address naming that\nrepository; else the plugin address without its pin; else `local:` and\nthe absolute path."
+          "$ref": "#/$defs/SourceId"
         },
         "kind": {
           "$ref": "#/$defs/SourceKind"
         },
         "repository": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The hosted repository, as `host/owner/name`."
         },
         "path": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilePath"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The file's path: in its repository, else on its machine."
         },
         "ref": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Revision"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The commit, branch or tag the file was read at."
         },
         "version": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeclaredVersion"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The version the file declares."
         },
         "pin": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VersionPin"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The version the config asked for (the `1` of `…@1`)."
         },
         "url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Where a person can read the file."
         }
@@ -109,6 +141,11 @@
       ],
       "description": "The file that declares a rule."
     },
+    "SourceId": {
+      "description": "The id of a file that declares rules: `host/owner/name/path` where the file\nlives in a hosted repository, whether it was read from a checkout or from a\nplugin address naming that repository; else the plugin address without its\npin; else `local:` and the absolute path.",
+      "type": "string",
+      "pattern": "^(?:[^/:\\s]+(?::[0-9]+)?(?:/[^/\\r\\n]+){3,}|(?:https?|file)://[^\\r\\n]+|local:(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)[^\\r\\n]*)$"
+    },
     "SourceKind": {
       "oneOf": [
         {
@@ -123,6 +160,31 @@
         }
       ],
       "description": "What kind of file declares a rule."
+    },
+    "FilePath": {
+      "description": "A file's path as it was recorded: never blank, and otherwise unchecked,\nsince a file may have any name and a judge may misname one.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "Revision": {
+      "description": "What a file was read at: a commit, a branch or a tag.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "DeclaredVersion": {
+      "description": "The version a rule set declares: 1 to 3 numbers (`2`, `2.1`, `2.1.0`).",
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+){0,2}$"
+    },
+    "VersionPin": {
+      "description": "The version of a rule set a config asks for: the leading numbers of the ones\nit takes (the `1` of `…@1`).",
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+){0,2}$"
+    },
+    "Url": {
+      "description": "A web address a person can open.",
+      "type": "string",
+      "pattern": "^https?://\\S+$"
     },
     "Agent": {
       "type": "object",
@@ -196,9 +258,13 @@
           "description": "Where in that file, counted from 1."
         },
         "url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Where a person can read that line."
         },
@@ -242,13 +308,13 @@
         "include": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/Glob"
           }
         },
         "exclude": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/Glob"
           },
           "description": "Taken from what `include` selects."
         }
@@ -258,6 +324,11 @@
         "exclude"
       ],
       "description": "The globs that say which files a rule covers."
+    },
+    "Glob": {
+      "description": "A pattern that selects files by path.",
+      "type": "string",
+      "pattern": "\\S"
     },
     "Relevance": {
       "anyOf": [
@@ -276,7 +347,7 @@
       "type": "object",
       "properties": {
         "field": {
-          "type": "string",
+          "$ref": "#/$defs/FieldName",
           "description": "The field's name, as a config spells it."
         },
         "source": {
@@ -293,9 +364,13 @@
           "description": "Where in that file, counted from 1."
         },
         "url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Where a person can read that line."
         }
@@ -307,6 +382,11 @@
         "url"
       ],
       "description": "One field of a rule that a config changed from what the rule's source says."
+    },
+    "FieldName": {
+      "description": "The name of a rule's field, as a config spells it (`judges`). A later\nllmlint may give a rule others, which is no change to this document's\nshape.",
+      "type": "string",
+      "pattern": "^[a-z]+(?:_[a-z]+)*$"
     },
     "Digest": {
       "description": "The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:\ntwo evaluations with one digest judged the same wording.",

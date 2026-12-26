@@ -98,7 +98,7 @@ fn every_shape_declared_in_both_tools_is_the_one_the_built_llmlint_prints() {
     // them, is a disagreement naming the shape.
     for (pointer, value, shape) in [
         (
-            "/$defs/Source/properties/pin/type",
+            "/$defs/Source/properties/pin/anyOf/1/type",
             json!("string"),
             "Source",
         ),

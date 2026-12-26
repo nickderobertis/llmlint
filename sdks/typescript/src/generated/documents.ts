@@ -1,9 +1,43 @@
 /* Generated from the tool's schema bundle. Do not edit. */
 
 /**
+ * A hosted repository, as `host/owner/name`. An owner may itself be nested
+ * (`host/group/team/name`).
+ */
+export type RepositoryId = string;
+/**
+ * The id of a file that declares rules: `host/owner/name/path` where the file
+ * lives in a hosted repository, whether it was read from a checkout or from a
+ * plugin address naming that repository; else the plugin address without its
+ * pin; else `local:` and the absolute path.
+ */
+export type SourceId = string;
+/**
  * What kind of file declares a rule.
  */
 export type SourceKind = "plugin" | "file";
+/**
+ * A file's path as it was recorded: never blank, and otherwise unchecked,
+ * since a file may have any name and a judge may misname one.
+ */
+export type FilePath = string;
+/**
+ * What a file was read at: a commit, a branch or a tag.
+ */
+export type Revision = string;
+/**
+ * The version a rule set declares: 1 to 3 numbers (`2`, `2.1`, `2.1.0`).
+ */
+export type DeclaredVersion = string;
+/**
+ * The version of a rule set a config asks for: the leading numbers of the ones
+ * it takes (the `1` of `…@1`).
+ */
+export type VersionPin = string;
+/**
+ * A web address a person can open.
+ */
+export type Url = string;
 /**
  * A rule's id: the id of the source that declares it, `#`, and its name.
  * One definition is one rule in every repository that uses it. Nothing
@@ -11,16 +45,30 @@ export type SourceKind = "plugin" | "file";
  */
 export type RuleId = string;
 /**
+ * A pattern that selects files by path.
+ */
+export type Glob = string;
+/**
  * When a rule should be evaluated. Mirrors the `description`/verdict split: a
  * boolean is resolved deterministically by llmlint, a string is a
  * natural-language condition the judge decides about the change first.
  */
 export type Relevance = boolean | string;
 /**
+ * The name of a rule's field, as a config spells it (`judges`). A later
+ * llmlint may give a rule others, which is no change to this document's
+ * shape.
+ */
+export type FieldName = string;
+/**
  * The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:
  * two evaluations with one digest judged the same wording.
  */
 export type Digest = string;
+/**
+ * The name a discovery plugin is registered under.
+ */
+export type DiscoveryName = string;
 /**
  * Whether a discovery plugin answered.
  */
@@ -40,27 +88,83 @@ export type DiscoveryReason =
   | "rate-limited"
   | "unavailable";
 /**
+ * An environment variable's name.
+ */
+export type VariableName = string;
+/**
  * A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).
  */
 export type Timestamp = string;
+/**
+ * A directory's absolute path, on whichever platform recorded it.
+ */
+export type Directory = string;
+/**
+ * The id of one llmlint run.
+ */
+export type RunId = string;
 /**
  * The llmlint command that ran, as typed (`lint`, `lint-config`). A later
  * llmlint may record others, which is no change to this document's shape.
  */
 export type CommandName = string;
 /**
+ * A released tool's version (`0.5.0`).
+ */
+export type ToolVersion = string;
+/**
  * A commit's full id, as git writes it: 40 (SHA-1) or 64 (SHA-256)
  * lowercase hexadecimal digits.
  */
 export type CommitId = string;
 /**
+ * A label's value: 1 to 256 characters, none of them a control character.
+ */
+export type LabelValue = string;
+/**
  * How much of a run was recorded.
  */
 export type Recorded = "full" | "outcomes-only";
 /**
+ * Where a row came from: `local`, this machine's own history, or the name of the discovery plugin it came through.
+ */
+export type DiscoveredBy = "local" | DiscoveryName;
+/**
+ * Where a page starts: given back as it came, and read by nothing else.
+ */
+export type PageCursor = string;
+/**
  * How a rule came out of a run.
  */
 export type Outcome = "pass" | "fail" | "not_relevant" | "skipped" | "ignored" | "errored";
+/**
+ * What one judge found, in the words `Outcome` has for it.
+ */
+export type JudgeOutcome = "pass" | "fail" | "not_relevant";
+/**
+ * Why no judge was asked about a rule.
+ */
+export type SkipReason = "no-files" | "all-files-ignored" | "never-relevant";
+/**
+ * A harness's name, as oneharness spells it (`claude-code`).
+ */
+export type HarnessName = string;
+/**
+ * A model's name, as its harness spells it.
+ */
+export type ModelName = string;
+/**
+ * The harness's own id of a session.
+ */
+export type SessionId = string;
+/**
+ * The project the harness's history files a session under.
+ */
+export type ProjectId = string;
+/**
+ * The id of one record in the harness's history.
+ */
+export type HistoryRecordId = string;
 /**
  * Whether the harness kept a conversation.
  */
@@ -80,7 +184,7 @@ export type DiscoveryRequest =
       /**
        * The `cursor` the plugin last answered with; `null` the first time.
        */
-      cursor: string | null;
+      cursor: DiscoveryCursor | null;
     }
   | {
       request: "read";
@@ -88,13 +192,18 @@ export type DiscoveryRequest =
       /**
        * The run's id.
        */
-      run: string;
+      run: RunId;
       what: ReadPart;
       /**
        * Which of the run's `conversations`, from 0; `null` for a `diff`.
        */
       index: number | null;
     };
+/**
+ * How far a discovery plugin has been read: its own word, given back as it
+ * came.
+ */
+export type DiscoveryCursor = string;
 /**
  * What part of a run to read.
  */
@@ -136,7 +245,7 @@ export interface RuleSet {
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   /**
    * Every file that declares or overrides one of the rules.
    */
@@ -151,38 +260,32 @@ export interface RuleSet {
  * The file that declares a rule.
  */
 export interface Source {
-  /**
-   * `host/owner/name/path` where the file lives in a hosted repository,
-   * whether it was read from a checkout or from a plugin address naming that
-   * repository; else the plugin address without its pin; else `local:` and
-   * the absolute path.
-   */
-  id: string;
+  id: SourceId;
   kind: SourceKind;
   /**
    * The hosted repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   /**
    * The file's path: in its repository, else on its machine.
    */
-  path: string | null;
+  path: FilePath | null;
   /**
    * The commit, branch or tag the file was read at.
    */
-  ref: string | null;
+  ref: Revision | null;
   /**
    * The version the file declares.
    */
-  version: string | null;
+  version: DeclaredVersion | null;
   /**
    * The version the config asked for (the `1` of `…@1`).
    */
-  pin: string | null;
+  pin: VersionPin | null;
   /**
    * Where a person can read the file.
    */
-  url: string | null;
+  url: Url | null;
 }
 /**
  * An agent that judges rules.
@@ -246,7 +349,7 @@ export interface RuleDefinition {
   /**
    * Where a person can read that line.
    */
-  url: string | null;
+  url: Url | null;
   /**
    * The fields other configs changed, in the order they were applied.
    */
@@ -257,11 +360,11 @@ export interface RuleDefinition {
  * The globs that say which files a rule covers.
  */
 export interface RuleFiles {
-  include: string[];
+  include: Glob[];
   /**
    * Taken from what `include` selects.
    */
-  exclude: string[];
+  exclude: Glob[];
 }
 /**
  * One field of a rule that a config changed from what the rule's source says.
@@ -270,7 +373,7 @@ export interface RuleOverride {
   /**
    * The field's name, as a config spells it.
    */
-  field: string;
+  field: FieldName;
   /**
    * The file that changed it.
    */
@@ -282,7 +385,7 @@ export interface RuleOverride {
   /**
    * Where a person can read that line.
    */
-  url: string | null;
+  url: Url | null;
 }
 /**
  * Every repository llmlint has run in.
@@ -302,7 +405,7 @@ export interface Discovery {
   /**
    * The name it is registered under.
    */
-  name: string;
+  name: DiscoveryName;
   state: DiscoveryState;
   /**
    * Why it is unavailable; `null` when `ok`.
@@ -315,7 +418,7 @@ export interface Discovery {
   /**
    * The names of the variables its entry asks for that are not set.
    */
-  missing_env: string[];
+  missing_env: VariableName[];
   /**
    * When it last answered; `null` if never.
    */
@@ -332,11 +435,11 @@ export interface RepositoryOverview {
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   /**
    * The directory of its latest run.
    */
-  directory: string | null;
+  directory: Directory | null;
   runs: number;
   /**
    * Distinct rules evaluated.
@@ -375,7 +478,7 @@ export interface HistoryList {
   /**
    * Asks for the next page; `null` on the last.
    */
-  next_cursor: string | null;
+  next_cursor: PageCursor | null;
   /**
    * How many rows every page holds together.
    */
@@ -385,19 +488,19 @@ export interface HistoryList {
  * One run of llmlint.
  */
 export interface RunRow {
-  id: string;
+  id: RunId;
   timestamp: Timestamp;
   command: CommandName;
-  llmlint_version: string | null;
+  llmlint_version: ToolVersion | null;
   exit_code: number | null;
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   /**
    * The directory it ran in.
    */
-  directory: string | null;
+  directory: Directory | null;
   counts: Counts;
   /**
    * The change it judged; `null` when it judged whole files, or when that was
@@ -408,13 +511,13 @@ export interface RunRow {
    * The labels the caller gave the run.
    */
   labels: {
-    [k: string]: string;
+    [k: string]: LabelValue;
   };
   /**
    * The labels the harness's own history holds for it.
    */
   harness_labels: {
-    [k: string]: string;
+    [k: string]: LabelValue;
   };
   recorded: Recorded;
   /**
@@ -422,7 +525,7 @@ export interface RunRow {
    * history. llmlint writes the registered name over whatever a
    * `discovery-answer` gives.
    */
-  discovered_by: string;
+  discovered_by: DiscoveredBy;
 }
 /**
  * How many times each outcome occurred.
@@ -447,12 +550,12 @@ export interface DiffFacts {
    * The commit judged; `null` when the working tree was.
    */
   head: CommitId | null;
-  base_url: string | null;
-  head_url: string | null;
+  base_url: Url | null;
+  head_url: Url | null;
   /**
    * Where a person can read the change.
    */
-  compare_url: string | null;
+  compare_url: Url | null;
   files: DiffFile[];
   /**
    * Whether the diff's text is kept (`history-diff` gives it).
@@ -463,7 +566,7 @@ export interface DiffFacts {
  * One file of a judged diff.
  */
 export interface DiffFile {
-  path: string;
+  path: FilePath;
   /**
    * Lines added; `null` where lines are not counted (a binary file).
    */
@@ -478,19 +581,19 @@ export interface DiffFile {
  */
 export interface HistoryRun {
   schema_version: 1;
-  id: string;
+  id: RunId;
   timestamp: Timestamp;
   command: CommandName;
-  llmlint_version: string | null;
+  llmlint_version: ToolVersion | null;
   exit_code: number | null;
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   /**
    * The directory it ran in.
    */
-  directory: string | null;
+  directory: Directory | null;
   counts: Counts;
   /**
    * The change it judged; `null` when it judged whole files, or when that was
@@ -501,13 +604,13 @@ export interface HistoryRun {
    * The labels the caller gave the run.
    */
   labels: {
-    [k: string]: string;
+    [k: string]: LabelValue;
   };
   /**
    * The labels the harness's own history holds for it.
    */
   harness_labels: {
-    [k: string]: string;
+    [k: string]: LabelValue;
   };
   recorded: Recorded;
   /**
@@ -515,7 +618,7 @@ export interface HistoryRun {
    * history. llmlint writes the registered name over whatever a
    * `discovery-answer` gives.
    */
-  discovered_by: string;
+  discovered_by: DiscoveredBy;
   /**
    * The rules it ran with.
    */
@@ -546,7 +649,7 @@ export interface RuleOutcome {
   /**
    * Why no judge was asked.
    */
-  skip_reason: string | null;
+  skip_reason: SkipReason | null;
   /**
    * Where it was judged: indexes, from 0, into the run's `conversations`.
    */
@@ -569,11 +672,7 @@ export interface Votes {
  * One judge's answer.
  */
 export interface Judge {
-  /**
-   * Whether it found the rule to apply; when not, `holds` means nothing.
-   */
-  relevant: boolean;
-  holds: boolean;
+  outcome: JudgeOutcome;
   rationale: string | null;
   /**
    * What this judge reported, empty where only the rule's own were kept.
@@ -587,7 +686,7 @@ export interface Violation {
   /**
    * The file, relative to the run's directory.
    */
-  file: string | null;
+  file: FilePath | null;
   /**
    * The first line, counted from 1.
    */
@@ -609,24 +708,24 @@ export interface Conversation {
    * The rules judged in it.
    */
   rules: RuleId[];
-  harness: string | null;
-  model: string | null;
+  harness: HarnessName | null;
+  model: ModelName | null;
   /**
    * The harness's session id.
    */
-  session: string | null;
+  session: SessionId | null;
   /**
    * The project the harness's history files it under.
    */
-  project: string | null;
+  project: ProjectId | null;
   /**
    * The directory of that history.
    */
-  history_dir: string | null;
+  history_dir: Directory | null;
   /**
    * The records that history holds for it.
    */
-  history_ids: string[];
+  history_ids: HistoryRecordId[];
   state: ConversationState;
 }
 /**
@@ -637,7 +736,7 @@ export interface HistoryDiff {
   /**
    * The run's id.
    */
-  run: string;
+  run: RunId;
   /**
    * The change; `null` when the run judged no diff.
    */
@@ -661,7 +760,7 @@ export interface HistoryConversation {
   /**
    * The run's id.
    */
-  run: string;
+  run: RunId;
   /**
    * Which of the run's `conversations`, from 0.
    */
@@ -688,7 +787,7 @@ export interface HistoryRules {
   /**
    * Asks for the next page; `null` on the last.
    */
-  next_cursor: string | null;
+  next_cursor: PageCursor | null;
   /**
    * How many rows every page holds together.
    */
@@ -716,7 +815,7 @@ export interface RuleRow {
   /**
    * The repositories it was evaluated in.
    */
-  repositories: string[];
+  repositories: RepositoryId[];
   counts: Counts;
   last_evaluated: Timestamp | null;
   last_failed: Timestamp | null;
@@ -732,7 +831,7 @@ export interface RecentEvaluation {
   /**
    * The run's id.
    */
-  run: string;
+  run: RunId;
   timestamp: Timestamp;
   outcome: Outcome;
 }
@@ -755,7 +854,7 @@ export interface HistoryRule {
   /**
    * Asks for the next page of `evaluations`; `null` on the last.
    */
-  next_cursor: string | null;
+  next_cursor: PageCursor | null;
   /**
    * How many `evaluations` every page holds together.
    */
@@ -777,12 +876,12 @@ export interface Evaluation {
   /**
    * The run's id.
    */
-  run: string;
+  run: RunId;
   timestamp: Timestamp;
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   /**
    * The change judged.
    */
@@ -804,7 +903,7 @@ export interface HistoryUsage {
   /**
    * The history directory.
    */
-  directory: string;
+  directory: Directory;
   bytes: number;
   runs: number;
   /**
@@ -829,7 +928,7 @@ export interface RepositoryUsage {
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   runs: number;
   bytes: number;
 }
@@ -840,7 +939,7 @@ export interface DiscoveredUsage {
   /**
    * The discovery plugin's name.
    */
-  name: string;
+  name: DiscoveryName;
   bytes: number;
 }
 /**
@@ -909,7 +1008,7 @@ export interface Discovered {
   /**
    * What the next `discover` should carry to get only what is newer.
    */
-  cursor: string | null;
+  cursor: DiscoveryCursor | null;
   /**
    * Whether there is already more to ask for.
    */

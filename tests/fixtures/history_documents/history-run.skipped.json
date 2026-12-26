@@ -152,13 +152,12 @@
       "votes": {"total": 3, "hold": 3},
       "judges": [
         {
-          "relevant": true,
-          "holds": true,
+          "outcome": "pass",
           "rationale": "The guide's thirty days and its unworn condition are what src/returns.ts checks.",
           "violations": []
         },
-        {"relevant": true, "holds": true, "rationale": "The guide states the window the code uses.", "violations": []},
-        {"relevant": true, "holds": true, "rationale": null, "violations": []}
+        {"outcome": "pass", "rationale": "The guide states the window the code uses.", "violations": []},
+        {"outcome": "pass", "rationale": null, "violations": []}
       ],
       "violations": [],
       "skip_reason": null,
@@ -171,7 +170,7 @@
       "votes": null,
       "judges": [],
       "violations": [],
-      "skip_reason": "no files matched",
+      "skip_reason": "no-files",
       "conversations": []
     },
     {
@@ -181,7 +180,7 @@
       "votes": null,
       "judges": [],
       "violations": [],
-      "skip_reason": "no files matched",
+      "skip_reason": "no-files",
       "conversations": []
     }
   ],

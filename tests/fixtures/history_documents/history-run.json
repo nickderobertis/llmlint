@@ -152,8 +152,7 @@
       "votes": {"total": 3, "hold": 1},
       "judges": [
         {
-          "relevant": true,
-          "holds": false,
+          "outcome": "fail",
           "rationale": "The change raises the cart's limit from 20 lines to 50, and README.md still tells a shopper that a cart holds 20.",
           "violations": [
             {
@@ -165,14 +164,12 @@
           ]
         },
         {
-          "relevant": true,
-          "holds": true,
+          "outcome": "pass",
           "rationale": "No document in the change describes the cart.",
           "violations": []
         },
         {
-          "relevant": true,
-          "holds": false,
+          "outcome": "fail",
           "rationale": "README.md states the old limit.",
           "violations": [
             {

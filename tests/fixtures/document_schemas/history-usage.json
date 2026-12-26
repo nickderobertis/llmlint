@@ -6,7 +6,7 @@
       "const": 1
     },
     "directory": {
-      "type": "string",
+      "$ref": "#/$defs/Directory",
       "description": "The history directory."
     },
     "bytes": {
@@ -75,6 +75,11 @@
   "title": "HistoryUsage",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "Directory": {
+      "description": "A directory's absolute path, on whichever platform recorded it.",
+      "type": "string",
+      "pattern": "^(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)"
+    },
     "Timestamp": {
       "description": "A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).",
       "type": "string",
@@ -84,9 +89,13 @@
       "type": "object",
       "properties": {
         "repository": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The repository, as `host/owner/name`."
         },
@@ -108,11 +117,16 @@
       ],
       "description": "The disk one repository's history takes."
     },
+    "RepositoryId": {
+      "description": "A hosted repository, as `host/owner/name`. An owner may itself be nested\n(`host/group/team/name`).",
+      "type": "string",
+      "pattern": "^[^/\\s]+(?:/[^/\\s]+){2,}$"
+    },
     "DiscoveredUsage": {
       "type": "object",
       "properties": {
         "name": {
-          "type": "string",
+          "$ref": "#/$defs/DiscoveryName",
           "description": "The discovery plugin's name."
         },
         "bytes": {
@@ -126,6 +140,11 @@
         "bytes"
       ],
       "description": "The disk what is indexed from one discovery plugin takes."
+    },
+    "DiscoveryName": {
+      "description": "The name a discovery plugin is registered under.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]+$"
     }
   }
 }

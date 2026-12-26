@@ -12,9 +12,13 @@
           "const": 1
         },
         "cursor": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiscoveryCursor"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The `cursor` the plugin last answered with; `null` the first time."
         }
@@ -38,7 +42,7 @@
           "const": 1
         },
         "suite": {
-          "type": "string",
+          "$ref": "#/$defs/SuiteId",
           "description": "The suite run's id."
         },
         "case": {
@@ -74,6 +78,16 @@
   "title": "TestDiscoveryRequest",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "DiscoveryCursor": {
+      "description": "How far a discovery plugin has been read: its own word, given back as it\ncame.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "SuiteId": {
+      "description": "The id of one suite run.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
     "LintPart": {
       "oneOf": [
         {

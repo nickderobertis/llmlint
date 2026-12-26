@@ -18,9 +18,13 @@
       }
     },
     "next_cursor": {
-      "type": [
-        "string",
-        "null"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PageCursor"
+        },
+        {
+          "type": "null"
+        }
       ],
       "description": "Asks for the next page; `null` on the last."
     },
@@ -46,7 +50,7 @@
       "type": "object",
       "properties": {
         "name": {
-          "type": "string",
+          "$ref": "#/$defs/DiscoveryName",
           "description": "The name it is registered under."
         },
         "state": {
@@ -75,7 +79,7 @@
         "missing_env": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/VariableName"
           },
           "description": "The names of the variables its entry asks for that are not set."
         },
@@ -105,6 +109,11 @@
         "more"
       ],
       "description": "One registered discovery plugin: a program supplying history from somewhere\nother than this machine's files. It never holds the plugin's own error text\nor a variable's value."
+    },
+    "DiscoveryName": {
+      "description": "The name a discovery plugin is registered under.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]+$"
     },
     "DiscoveryState": {
       "type": "string",
@@ -169,6 +178,11 @@
       ],
       "description": "Why a discovery plugin is unavailable."
     },
+    "VariableName": {
+      "description": "An environment variable's name.",
+      "type": "string",
+      "pattern": "^[^=\\s\\x00]+$"
+    },
     "Timestamp": {
       "description": "A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).",
       "type": "string",
@@ -178,7 +192,7 @@
       "type": "object",
       "properties": {
         "id": {
-          "type": "string"
+          "$ref": "#/$defs/SuiteId"
         },
         "started": {
           "$ref": "#/$defs/Timestamp"
@@ -194,33 +208,48 @@
           ]
         },
         "repository": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The repository, as `host/owner/name`."
         },
         "directory": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Directory"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The directory it ran in."
         },
         "tool_version": {
-          "type": "string",
+          "$ref": "#/$defs/ToolVersion",
           "description": "llmlint-test's version."
         },
         "llmlint_version": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolVersion"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "harness_labels": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$": {
+              "$ref": "#/$defs/LabelValue"
+            }
           },
           "description": "The labels the harness's own history holds for it."
         },
@@ -237,7 +266,7 @@
           "description": "How many of them answered as expected."
         },
         "discovered_by": {
-          "type": "string",
+          "$ref": "#/$defs/DiscoveredBy",
           "description": "The discovery plugin it came through, `local` being this machine's own\nhistory. llmlint-test writes the registered name over whatever a\n`test-discovery-answer` gives."
         }
       },
@@ -255,6 +284,48 @@
         "discovered_by"
       ],
       "description": "One execution of llmlint-test."
+    },
+    "SuiteId": {
+      "description": "The id of one suite run.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "RepositoryId": {
+      "description": "A hosted repository, as `host/owner/name`. An owner may itself be nested\n(`host/group/team/name`).",
+      "type": "string",
+      "pattern": "^[^/\\s]+(?:/[^/\\s]+){2,}$"
+    },
+    "Directory": {
+      "description": "A directory's absolute path, on whichever platform recorded it.",
+      "type": "string",
+      "pattern": "^(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)"
+    },
+    "ToolVersion": {
+      "description": "A released tool's version (`0.5.0`).",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$"
+    },
+    "LabelValue": {
+      "description": "A label's value: 1 to 256 characters, none of them a control character.",
+      "type": "string",
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]{1,256}$"
+    },
+    "DiscoveredBy": {
+      "description": "Where a row came from: `local`, this machine's own history, or the name of the discovery plugin it came through.",
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "local"
+        },
+        {
+          "$ref": "#/$defs/DiscoveryName"
+        }
+      ]
+    },
+    "PageCursor": {
+      "description": "Where a page starts: given back as it came, and read by nothing else.",
+      "type": "string",
+      "pattern": "\\S"
     }
   }
 }

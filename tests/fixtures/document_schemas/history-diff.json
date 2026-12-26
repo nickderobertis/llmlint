@@ -6,7 +6,7 @@
       "const": 1
     },
     "run": {
-      "type": "string",
+      "$ref": "#/$defs/RunId",
       "description": "The run's id."
     },
     "diff": {
@@ -50,6 +50,11 @@
   "title": "HistoryDiff",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "RunId": {
+      "description": "The id of one llmlint run.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
     "DiffFacts": {
       "type": "object",
       "properties": {
@@ -76,21 +81,33 @@
           "description": "The commit judged; `null` when the working tree was."
         },
         "base_url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "head_url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "compare_url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Where a person can read the change."
         },
@@ -121,11 +138,16 @@
       "type": "string",
       "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
     },
+    "Url": {
+      "description": "A web address a person can open.",
+      "type": "string",
+      "pattern": "^https?://\\S+$"
+    },
     "DiffFile": {
       "type": "object",
       "properties": {
         "path": {
-          "type": "string"
+          "$ref": "#/$defs/FilePath"
         },
         "added": {
           "type": [
@@ -152,6 +174,11 @@
         "removed"
       ],
       "description": "One file of a judged diff."
+    },
+    "FilePath": {
+      "description": "A file's path as it was recorded: never blank, and otherwise unchecked,\nsince a file may have any name and a judge may misname one.",
+      "type": "string",
+      "pattern": "\\S"
     },
     "Unavailable": {
       "oneOf": [

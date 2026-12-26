@@ -28,7 +28,7 @@ use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{json, Map, Value};
 
 use crate::cases::Verdict;
-use crate::names::{CaseName, CommitId, ExpectationText, PullRequest, RuleName};
+use crate::names::{CaseName, CommitId, ExpectationText, PullRequest, RepoFile, RuleName};
 
 /// The version every document is at.
 pub const SCHEMA_VERSION: u64 = 1;
@@ -135,6 +135,97 @@ macro_rules! patterned {
     };
 }
 
+/// A fact with two sides, each named here and written as the JSON boolean the
+/// documents give it.
+macro_rules! flag {
+    (
+        $(#[doc = $doc:literal])+ $name:ident,
+        true: $(#[doc = $yes_doc:literal])+ $yes:ident,
+        false: $(#[doc = $no_doc:literal])+ $no:ident
+    ) => {
+        $(#[doc = $doc])+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(from = "bool", into = "bool")]
+        pub enum $name {
+            $(#[doc = $yes_doc])+
+            $yes,
+            $(#[doc = $no_doc])+
+            $no,
+        }
+
+        impl From<bool> for $name {
+            fn from(flag: bool) -> Self {
+                if flag { $name::$yes } else { $name::$no }
+            }
+        }
+
+        impl From<$name> for bool {
+            fn from(flag: $name) -> bool {
+                matches!(flag, $name::$yes)
+            }
+        }
+
+        impl JsonSchema for $name {
+            fn inline_schema() -> bool {
+                true
+            }
+
+            fn schema_name() -> Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+                bool::json_schema(generator)
+            }
+        }
+    };
+}
+
+flag!(
+    /// Whether a discovery plugin has more to give.
+    Continuation,
+    true: /// There is more to fetch.
+    More,
+    false: /// Everything there was has been fetched.
+    Complete
+);
+
+flag!(
+    /// Whether a prune was carried out.
+    PruneMode,
+    true: /// What it counts was removed.
+    Applied,
+    false: /// It was only counted.
+    Counted
+);
+
+flag!(
+    /// Whether a case answered as expected.
+    CaseResult,
+    true: /// Every expectation held.
+    AsExpected,
+    false: /// One did not hold, or was never decided.
+    NotAsExpected
+);
+
+flag!(
+    /// Whether an expectation held.
+    ExpectationResult,
+    true: /// It held.
+    Met,
+    false: /// It did not.
+    Unmet
+);
+
+flag!(
+    /// Whether a rule should apply to a change.
+    Applicability,
+    true: /// It should.
+    Relevant,
+    false: /// It should not.
+    NotRelevant
+);
+
 patterned!(
     /// A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).
     Timestamp,
@@ -168,6 +259,171 @@ patterned!(
     /// to this document's shape.
     CaseStatus,
     r"^[a-z]+(?:-[a-z]+)*$"
+);
+
+patterned!(
+    /// The id of a file that declares rules: `host/owner/name/path` where the file
+    /// lives in a hosted repository, whether it was read from a checkout or from a
+    /// plugin address naming that repository; else the plugin address without its
+    /// pin; else `local:` and the absolute path.
+    SourceId,
+    concat!(
+        r"^(?:[^/:\s]+(?::[0-9]+)?(?:/[^/\r\n]+){3,}",
+        r"|(?:https?|file)://[^\r\n]+",
+        r"|local:(?:/|[A-Za-z]:[/\\]|\\\\)[^\r\n]*)$"
+    )
+);
+
+patterned!(
+    /// A hosted repository, as `host/owner/name`. An owner may itself be nested
+    /// (`host/group/team/name`).
+    RepositoryId,
+    r"^[^/\s]+(?:/[^/\s]+){2,}$"
+);
+
+patterned!(
+    /// The id of one llmlint run.
+    RunId,
+    r"^\S+$"
+);
+
+patterned!(
+    /// The name a discovery plugin is registered under.
+    DiscoveryName,
+    r"^[^\r\n]+$"
+);
+
+patterned!(
+    /// A web address a person can open.
+    Url,
+    r"^https?://\S+$"
+);
+
+patterned!(
+    /// A file's path as it was recorded: never blank, and otherwise unchecked,
+    /// since a file may have any name and a judge may misname one.
+    FilePath,
+    r"\S"
+);
+
+patterned!(
+    /// A directory's absolute path, on whichever platform recorded it.
+    Directory,
+    r"^(?:/|[A-Za-z]:[/\\]|\\\\)"
+);
+
+patterned!(
+    /// A label's key: 1 to 64 ASCII letters, digits, `.`, `_` or `-`, beginning
+    /// with a letter or digit.
+    LabelKey,
+    r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+);
+
+patterned!(
+    /// A label's value: 1 to 256 characters, none of them a control character.
+    LabelValue,
+    r"^[^\x00-\x1f\x7f-\x9f]{1,256}$"
+);
+
+patterned!(
+    /// What a file was read at: a commit, a branch or a tag.
+    Revision,
+    r"^\S+$"
+);
+
+patterned!(
+    /// The version a rule set declares: 1 to 3 numbers (`2`, `2.1`, `2.1.0`).
+    DeclaredVersion,
+    r"^[0-9]+(?:\.[0-9]+){0,2}$"
+);
+
+patterned!(
+    /// The version of a rule set a config asks for: the leading numbers of the ones
+    /// it takes (the `1` of `…@1`).
+    VersionPin,
+    r"^[0-9]+(?:\.[0-9]+){0,2}$"
+);
+
+patterned!(
+    /// A released tool's version (`0.5.0`).
+    ToolVersion,
+    r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$"
+);
+
+patterned!(
+    /// An environment variable's name.
+    VariableName,
+    r"^[^=\s\x00]+$"
+);
+
+patterned!(
+    /// Where a page starts: given back as it came, and read by nothing else.
+    PageCursor,
+    r"\S"
+);
+
+patterned!(
+    /// How far a discovery plugin has been read: its own word, given back as it
+    /// came.
+    DiscoveryCursor,
+    r"\S"
+);
+
+/// Where a row came from: `local`, this machine's own history, or the name of the
+/// discovery plugin it came through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum DiscoveredBy {
+    /// This machine's own history.
+    Local,
+    /// A discovery plugin.
+    Plugin(DiscoveryName),
+}
+
+const LOCAL: &str = "local";
+
+impl TryFrom<String> for DiscoveredBy {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        if text == LOCAL {
+            Ok(DiscoveredBy::Local)
+        } else {
+            DiscoveryName::try_from(text).map(DiscoveredBy::Plugin)
+        }
+    }
+}
+
+impl From<DiscoveredBy> for String {
+    fn from(origin: DiscoveredBy) -> String {
+        match origin {
+            DiscoveredBy::Local => LOCAL.to_string(),
+            DiscoveredBy::Plugin(name) => name.into(),
+        }
+    }
+}
+
+impl JsonSchema for DiscoveredBy {
+    fn schema_name() -> Cow<'static, str> {
+        "DiscoveredBy".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "Where a row came from: `local`, this machine's own history, or \
+                            the name of the discovery plugin it came through.",
+            "anyOf": [
+                {"type": "string", "const": LOCAL},
+                generator.subschema_for::<DiscoveryName>()
+            ]
+        })
+    }
+}
+
+patterned!(
+    /// The id of one suite run.
+    SuiteId,
+    r"^\S+$"
 );
 
 /// How a rule came out of a run.
@@ -204,7 +460,7 @@ pub struct Counts {
 pub struct Violation {
     /// The file, relative to the run's directory.
     #[serde(deserialize_with = "written")]
-    pub file: Option<String>,
+    pub file: Option<FilePath>,
     /// The first line, counted from 1.
     #[serde(deserialize_with = "written")]
     pub line: Option<u64>,
@@ -229,30 +485,26 @@ pub enum SourceKind {
 /// The file that declares a rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Source {
-    /// `host/owner/name/path` where the file lives in a hosted repository,
-    /// whether it was read from a checkout or from a plugin address naming that
-    /// repository; else the plugin address without its pin; else `local:` and
-    /// the absolute path.
-    pub id: String,
+    pub id: SourceId,
     pub kind: SourceKind,
     /// The hosted repository, as `host/owner/name`.
     #[serde(deserialize_with = "written")]
-    pub repository: Option<String>,
+    pub repository: Option<RepositoryId>,
     /// The file's path: in its repository, else on its machine.
     #[serde(deserialize_with = "written")]
-    pub path: Option<String>,
+    pub path: Option<FilePath>,
     /// The commit, branch or tag the file was read at.
     #[serde(deserialize_with = "written")]
-    pub r#ref: Option<String>,
+    pub r#ref: Option<Revision>,
     /// The version the file declares.
     #[serde(deserialize_with = "written")]
-    pub version: Option<String>,
+    pub version: Option<DeclaredVersion>,
     /// The version the config asked for (the `1` of `…@1`).
     #[serde(deserialize_with = "written")]
-    pub pin: Option<String>,
+    pub pin: Option<VersionPin>,
     /// Where a person can read the file.
     #[serde(deserialize_with = "written")]
-    pub url: Option<String>,
+    pub url: Option<Url>,
 }
 
 /// Whether a discovery plugin answered.
@@ -295,7 +547,7 @@ pub enum DiscoveryReason {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Discovery {
     /// The name it is registered under.
-    pub name: String,
+    pub name: DiscoveryName,
     pub state: DiscoveryState,
     /// Why it is unavailable; `null` when `ok`.
     #[serde(deserialize_with = "written")]
@@ -304,12 +556,12 @@ pub struct Discovery {
     #[serde(deserialize_with = "written")]
     pub retry_after_seconds: Option<u64>,
     /// The names of the variables its entry asks for that are not set.
-    pub missing_env: Vec<String>,
+    pub missing_env: Vec<VariableName>,
     /// When it last answered; `null` if never.
     #[serde(deserialize_with = "written")]
     pub last_reached: Option<Timestamp>,
     /// Whether the last refresh stopped with more to fetch.
-    pub more: bool,
+    pub more: Continuation,
 }
 
 /// One wording a rule has had.
@@ -333,7 +585,7 @@ pub enum ConversationState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DiscoveredUsage {
     /// The discovery plugin's name.
-    pub name: String,
+    pub name: DiscoveryName,
     pub bytes: u64,
 }
 
@@ -408,7 +660,7 @@ pub struct RuleRef {
     pub source: Option<Source>,
     /// Where a person can read it.
     #[serde(deserialize_with = "written")]
-    pub url: Option<String>,
+    pub url: Option<Url>,
 }
 
 /// One end of a place.
@@ -434,7 +686,7 @@ pub enum Side {
 /// A place in a commit's change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Place {
-    pub path: String,
+    pub path: RepoFile,
     pub start: Position,
     pub end: Position,
     pub side: Side,
@@ -450,7 +702,7 @@ pub enum Expected {
     /// The verdict.
     Result(Verdict),
     /// Whether the rule applies at all.
-    Relevant(bool),
+    Relevant(Applicability),
     /// What its rationale says.
     Rationale(ExpectationText),
     /// Where it is violated.
@@ -465,7 +717,7 @@ pub struct Expectation {
     pub expected: Expected,
     /// Whether it held; `null` when the case ended before it was decided.
     #[serde(deserialize_with = "written")]
-    pub met: Option<bool>,
+    pub met: Option<ExpectationResult>,
     /// The outcome llmlint gave the rule.
     #[serde(deserialize_with = "written")]
     pub actual: Option<Outcome>,
@@ -507,7 +759,7 @@ pub struct CaseRun {
     pub pull_request: Option<PullRequest>,
     /// Where a person can read the commit.
     #[serde(deserialize_with = "written")]
-    pub url: Option<String>,
+    pub url: Option<Url>,
     /// llmlint-test's own word for how it ended: shown, never interpreted.
     pub status: CaseStatus,
     /// Why it ended without the result its status implies, as the report says
@@ -515,11 +767,11 @@ pub struct CaseRun {
     #[serde(deserialize_with = "written")]
     pub reason: Option<String>,
     /// Whether it answered as expected.
-    pub passed: bool,
+    pub passed: CaseResult,
     pub seconds: f64,
     /// The id of its llmlint run; `null` where llmlint never ran.
     #[serde(deserialize_with = "written")]
-    pub lint_run: Option<String>,
+    pub lint_run: Option<RunId>,
     pub conversations: Vec<CaseConversation>,
     pub expectations: Vec<Expectation>,
 }
@@ -527,22 +779,22 @@ pub struct CaseRun {
 /// One execution of llmlint-test.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SuiteRow {
-    pub id: String,
+    pub id: SuiteId,
     pub started: Timestamp,
     #[serde(deserialize_with = "written")]
     pub finished: Option<Timestamp>,
     /// The repository, as `host/owner/name`.
     #[serde(deserialize_with = "written")]
-    pub repository: Option<String>,
+    pub repository: Option<RepositoryId>,
     /// The directory it ran in.
     #[serde(deserialize_with = "written")]
-    pub directory: Option<String>,
+    pub directory: Option<Directory>,
     /// llmlint-test's version.
-    pub tool_version: String,
+    pub tool_version: ToolVersion,
     #[serde(deserialize_with = "written")]
-    pub llmlint_version: Option<String>,
+    pub llmlint_version: Option<ToolVersion>,
     /// The labels the harness's own history holds for it.
-    pub harness_labels: BTreeMap<String, String>,
+    pub harness_labels: BTreeMap<LabelKey, LabelValue>,
     /// How many cases it ran. A `test-suite` holds the cases themselves too, as
     /// `cases`.
     pub case_count: u64,
@@ -551,7 +803,7 @@ pub struct SuiteRow {
     /// The discovery plugin it came through, `local` being this machine's own
     /// history. llmlint-test writes the registered name over whatever a
     /// `test-discovery-answer` gives.
-    pub discovered_by: String,
+    pub discovered_by: DiscoveredBy,
 }
 
 /// One case and what its expectations say of one rule, for showing the rule by.
@@ -571,7 +823,7 @@ pub struct Example {
     pub subject: Option<String>,
     /// The repository, as `host/owner/name`.
     #[serde(deserialize_with = "written")]
-    pub repository: Option<String>,
+    pub repository: Option<RepositoryId>,
     pub commit: CommitId,
     /// The commit's parent; `null` for a root commit.
     #[serde(deserialize_with = "written")]
@@ -581,9 +833,9 @@ pub struct Example {
     pub pull_request: Option<PullRequest>,
     /// Where a person can read the commit.
     #[serde(deserialize_with = "written")]
-    pub url: Option<String>,
+    pub url: Option<Url>,
     /// The paths the commit changed.
-    pub files: Vec<String>,
+    pub files: Vec<FilePath>,
     /// The commit's own change, as a diff.
     pub patch: String,
     /// Where the case expects the rule to be violated, empty when it says
@@ -609,7 +861,7 @@ pub struct TestSuites {
     pub rows: Vec<SuiteRow>,
     /// Asks for the next page; `null` on the last.
     #[serde(deserialize_with = "written")]
-    pub next_cursor: Option<String>,
+    pub next_cursor: Option<PageCursor>,
     /// How many rows every page holds together.
     pub total: u64,
 }
@@ -628,11 +880,11 @@ pub struct TestSuite {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RecentCase {
     /// The suite run's id.
-    pub suite: String,
+    pub suite: SuiteId,
     pub timestamp: Timestamp,
     /// llmlint-test's own word for how it ended: shown, never interpreted.
     pub status: CaseStatus,
-    pub passed: bool,
+    pub passed: CaseResult,
 }
 
 /// One case and how it has fared.
@@ -641,7 +893,7 @@ pub struct CaseRow {
     pub name: CaseName,
     /// The repository, as `host/owner/name`.
     #[serde(deserialize_with = "written")]
-    pub repository: Option<String>,
+    pub repository: Option<RepositoryId>,
     /// The commit's subject line.
     #[serde(deserialize_with = "written")]
     pub subject: Option<String>,
@@ -654,14 +906,14 @@ pub struct CaseRow {
     pub pull_request: Option<PullRequest>,
     /// Where a person can read the commit.
     #[serde(deserialize_with = "written")]
-    pub url: Option<String>,
+    pub url: Option<Url>,
     /// The rules it expects something of.
     pub rules: Vec<RuleRef>,
     /// How its latest run ended, in llmlint-test's own word: shown, never
     /// interpreted.
     pub status: CaseStatus,
     /// Whether its latest run answered as expected.
-    pub passed: bool,
+    pub passed: CaseResult,
     /// When its latest run was.
     pub last_run: Timestamp,
     /// Its newest 20 runs, oldest first.
@@ -676,7 +928,7 @@ pub struct TestCases {
     pub rows: Vec<CaseRow>,
     /// Asks for the next page; `null` on the last.
     #[serde(deserialize_with = "written")]
-    pub next_cursor: Option<String>,
+    pub next_cursor: Option<PageCursor>,
     /// How many rows every page holds together.
     pub total: u64,
 }
@@ -685,7 +937,7 @@ pub struct TestCases {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CaseRunInSuite {
     /// The suite run's id.
-    pub suite: String,
+    pub suite: SuiteId,
     pub timestamp: Timestamp,
     #[serde(flatten)]
     pub run: CaseRun,
@@ -701,7 +953,7 @@ pub struct TestCase {
     pub runs: Vec<CaseRunInSuite>,
     /// Asks for the next page of `runs`; `null` on the last.
     #[serde(deserialize_with = "written")]
-    pub next_cursor: Option<String>,
+    pub next_cursor: Option<PageCursor>,
     /// How many `runs` every page holds together.
     pub total: u64,
 }
@@ -710,19 +962,19 @@ pub struct TestCase {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TestEvaluation {
     /// The suite run's id.
-    pub suite: String,
+    pub suite: SuiteId,
     /// The case's name.
     pub case: CaseName,
     pub timestamp: Timestamp,
     /// The repository, as `host/owner/name`.
     #[serde(deserialize_with = "written")]
-    pub repository: Option<String>,
+    pub repository: Option<RepositoryId>,
     pub commit: CommitId,
     /// Where a person can read the commit.
     #[serde(deserialize_with = "written")]
-    pub url: Option<String>,
+    pub url: Option<Url>,
     /// The paths the commit changed.
-    pub files: Vec<String>,
+    pub files: Vec<FilePath>,
     pub outcome: Outcome,
     #[serde(deserialize_with = "written")]
     pub rationale: Option<String>,
@@ -744,7 +996,7 @@ pub struct TestEvaluations {
     pub evaluations: Vec<TestEvaluation>,
     /// Asks for the next page of `evaluations`; `null` on the last.
     #[serde(deserialize_with = "written")]
-    pub next_cursor: Option<String>,
+    pub next_cursor: Option<PageCursor>,
     /// How many `evaluations` every page holds together.
     pub total: u64,
 }
@@ -780,7 +1032,7 @@ pub enum LintUnavailable {
 pub struct TestLint {
     pub schema_version: SchemaVersion,
     /// The suite run's id.
-    pub suite: String,
+    pub suite: SuiteId,
     /// The case's name.
     pub case: CaseName,
     /// Which of `run`, `diff` and `conversation` is given.
@@ -796,7 +1048,7 @@ pub struct TestLint {
     pub unavailable: Option<LintUnavailable>,
     /// The llmlint version `older-llmlint` asks for.
     #[serde(deserialize_with = "written")]
-    pub needs: Option<String>,
+    pub needs: Option<ToolVersion>,
 }
 
 /// The disk one repository's suite runs take.
@@ -804,7 +1056,7 @@ pub struct TestLint {
 pub struct RepositoryTestUsage {
     /// The repository, as `host/owner/name`.
     #[serde(deserialize_with = "written")]
-    pub repository: Option<String>,
+    pub repository: Option<RepositoryId>,
     pub suites: u64,
     pub bytes: u64,
 }
@@ -815,7 +1067,7 @@ pub struct RepositoryTestUsage {
 pub struct TestUsage {
     pub schema_version: SchemaVersion,
     /// The history directory.
-    pub directory: String,
+    pub directory: Directory,
     pub bytes: u64,
     pub suites: u64,
     /// The part of `bytes` that the suites' lint runs take.
@@ -839,7 +1091,7 @@ pub struct TestPrune {
     pub runs: u64,
     pub bytes: u64,
     /// Whether it was removed, rather than only counted.
-    pub applied: bool,
+    pub applied: PruneMode,
 }
 
 /// Where each discovery plugin stands after being asked for what is new.
@@ -859,13 +1111,13 @@ pub enum TestDiscoveryRequest {
         schema_version: SchemaVersion,
         /// The `cursor` the plugin last answered with; `null` the first time.
         #[serde(deserialize_with = "written")]
-        cursor: Option<String>,
+        cursor: Option<DiscoveryCursor>,
     },
     /// Asks for the lint run behind one case of a suite run it gave.
     Read {
         schema_version: SchemaVersion,
         /// The suite run's id.
-        suite: String,
+        suite: SuiteId,
         /// The case's name.
         case: CaseName,
         what: LintPart,
@@ -906,9 +1158,9 @@ pub struct TestDiscovered {
     pub wordings: Vec<Wording>,
     /// What the next `discover` should carry to get only what is newer.
     #[serde(deserialize_with = "written")]
-    pub cursor: Option<String>,
+    pub cursor: Option<DiscoveryCursor>,
     /// Whether there is already more to ask for.
-    pub more: bool,
+    pub more: Continuation,
 }
 
 impl<'de> Deserialize<'de> for TestDiscovered {
@@ -920,8 +1172,8 @@ impl<'de> Deserialize<'de> for TestDiscovered {
             evaluations: Vec<RuleEvaluation>,
             wordings: Vec<Wording>,
             #[serde(deserialize_with = "written")]
-            cursor: Option<String>,
-            more: bool,
+            cursor: Option<DiscoveryCursor>,
+            more: Continuation,
         }
         let answer = Answer::deserialize(deserializer)?;
         let carried: BTreeSet<_> = answer
@@ -1224,6 +1476,67 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The type and its schema take what an identity is, and refuse what it is not.
+    #[test]
+    fn an_identity_is_held_to_its_form() {
+        fn check<T: JsonSchema + de::DeserializeOwned>(good: &[&str], bad: &[&str]) {
+            let schema = generator().into_root_schema_for::<T>().to_value();
+            for (texts, is_one) in [(good, true), (bad, false)] {
+                for text in texts {
+                    let read = serde_json::from_value::<T>(json!(text)).is_ok();
+                    let valid = jsonschema::is_valid(&schema, &json!(text));
+                    assert_eq!(
+                        (read, valid),
+                        (is_one, is_one),
+                        "{} {text:?}",
+                        T::schema_name()
+                    );
+                }
+            }
+        }
+        check::<SourceId>(
+            &[
+                "github.example.com/acme/shared-rules/rules/shared.yml",
+                "https://rules.example.com/shared.yml",
+                "file:///srv/example/shared.yml",
+                "local:/srv/example/my rules/llmlint.yml",
+                r"local:C:\example\llmlint.yml",
+            ],
+            &[
+                "",
+                "llmlint.yml",
+                "github.example.com/acme/shared-rules",
+                "local:llmlint.yml",
+            ],
+        );
+        check::<RepositoryId>(
+            &[
+                "github.example.com/acme/billing",
+                "git.example.com/a/b/billing",
+            ],
+            &[
+                "",
+                "billing",
+                "acme/billing",
+                "https://github.example.com/acme/billing",
+            ],
+        );
+        check::<Url>(
+            &["https://github.example.com/acme/billing#L5"],
+            &["", "github.example.com/acme", "javascript:alert(1)"],
+        );
+        check::<Directory>(
+            &["/srv/example", r"C:\example", r"\\host\share"],
+            &["", "example", "./example", "C:example"],
+        );
+        check::<DeclaredVersion>(&["2", "2.1.0"], &["", "v2", "2.", "1.2.3.4"]);
+        check::<ToolVersion>(&["0.5.0", "1.0.0-rc.1"], &["", "0.5", "latest"]);
+        check::<VariableName>(&["ARCHIVE_TOKEN"], &["", "A=b"]);
+        check::<RunId>(&["20260705T142210Z-3a4b5"], &["", "two words"]);
+        check::<SuiteId>(&["20260706T101500Z-a1b2c"], &["", "two words"]);
+        check::<DiscoveredBy>(&["local", "build-server"], &["", "two\nlines"]);
     }
 
     #[test]

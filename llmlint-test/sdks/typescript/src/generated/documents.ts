@@ -11,9 +11,27 @@ export type RuleId = string;
  */
 export type Verdict = "pass" | "fail";
 /**
+ * A hosted repository, as `host/owner/name`. An owner may itself be nested
+ * (`host/group/team/name`).
+ */
+export type RepositoryId = string;
+/**
+ * A web address a person can open.
+ */
+export type Url = string;
+/**
+ * A file's path as it was recorded: never blank, and otherwise unchecked,
+ * since a file may have any name and a judge may misname one.
+ */
+export type FilePath = string;
+/**
  * Which side of a change a place is on.
  */
 export type Side = "after" | "before";
+/**
+ * The name a discovery plugin is registered under.
+ */
+export type DiscoveryName = string;
 /**
  * Whether a discovery plugin answered.
  */
@@ -33,15 +51,47 @@ export type DiscoveryReason =
   | "rate-limited"
   | "unavailable";
 /**
+ * An environment variable's name.
+ */
+export type VariableName = string;
+/**
  * A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).
  */
 export type Timestamp = string;
+/**
+ * The id of one suite run.
+ */
+export type SuiteId = string;
+/**
+ * A directory's absolute path, on whichever platform recorded it.
+ */
+export type Directory = string;
+/**
+ * A released tool's version (`0.5.0`).
+ */
+export type ToolVersion = string;
+/**
+ * A label's value: 1 to 256 characters, none of them a control character.
+ */
+export type LabelValue = string;
+/**
+ * Where a row came from: `local`, this machine's own history, or the name of the discovery plugin it came through.
+ */
+export type DiscoveredBy = "local" | DiscoveryName;
+/**
+ * Where a page starts: given back as it came, and read by nothing else.
+ */
+export type PageCursor = string;
 /**
  * llmlint-test's own word for how a case ended (`passed`, `errored`): shown,
  * never interpreted. A later llmlint-test may use others, which is no change
  * to this document's shape.
  */
 export type CaseStatus = string;
+/**
+ * The id of one llmlint run.
+ */
+export type RunId = string;
 /**
  * Whether the harness kept a conversation.
  */
@@ -167,9 +217,29 @@ export type Expectation =
       expected: Place;
     };
 /**
+ * The id of a file that declares rules: `host/owner/name/path` where the file
+ * lives in a hosted repository, whether it was read from a checkout or from a
+ * plugin address naming that repository; else the plugin address without its
+ * pin; else `local:` and the absolute path.
+ */
+export type SourceId = string;
+/**
  * What kind of file declares a rule.
  */
 export type SourceKind = "plugin" | "file";
+/**
+ * What a file was read at: a commit, a branch or a tag.
+ */
+export type Revision = string;
+/**
+ * The version a rule set declares: 1 to 3 numbers (`2`, `2.1`, `2.1.0`).
+ */
+export type DeclaredVersion = string;
+/**
+ * The version of a rule set a config asks for: the leading numbers of the ones
+ * it takes (the `1` of `…@1`).
+ */
+export type VersionPin = string;
 /**
  * How a rule came out of a run.
  */
@@ -198,7 +268,7 @@ export type TestDiscoveryRequest =
       /**
        * The `cursor` the plugin last answered with; `null` the first time.
        */
-      cursor: string | null;
+      cursor: DiscoveryCursor | null;
     }
   | {
       request: "read";
@@ -206,7 +276,7 @@ export type TestDiscoveryRequest =
       /**
        * The suite run's id.
        */
-      suite: string;
+      suite: SuiteId;
       /**
        * The case's name.
        */
@@ -218,6 +288,11 @@ export type TestDiscoveryRequest =
        */
       index: number | null;
     };
+/**
+ * How far a discovery plugin has been read: its own word, given back as it
+ * came.
+ */
+export type DiscoveryCursor = string;
 /**
  * What a discovery plugin writes back, as one JSON document on its standard
  * output. Which answer it is shows in its members: `error` is read first, then
@@ -280,7 +355,7 @@ export interface Example {
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   commit: string;
   /**
    * The commit's parent; `null` for a root commit.
@@ -293,11 +368,11 @@ export interface Example {
   /**
    * Where a person can read the commit.
    */
-  url: string | null;
+  url: Url | null;
   /**
    * The paths the commit changed.
    */
-  files: string[];
+  files: FilePath[];
   /**
    * The commit's own change, as a diff.
    */
@@ -349,7 +424,7 @@ export interface TestSuites {
   /**
    * Asks for the next page; `null` on the last.
    */
-  next_cursor: string | null;
+  next_cursor: PageCursor | null;
   /**
    * How many rows every page holds together.
    */
@@ -364,7 +439,7 @@ export interface Discovery {
   /**
    * The name it is registered under.
    */
-  name: string;
+  name: DiscoveryName;
   state: DiscoveryState;
   /**
    * Why it is unavailable; `null` when `ok`.
@@ -377,7 +452,7 @@ export interface Discovery {
   /**
    * The names of the variables its entry asks for that are not set.
    */
-  missing_env: string[];
+  missing_env: VariableName[];
   /**
    * When it last answered; `null` if never.
    */
@@ -391,27 +466,27 @@ export interface Discovery {
  * One execution of llmlint-test.
  */
 export interface SuiteRow {
-  id: string;
+  id: SuiteId;
   started: Timestamp;
   finished: Timestamp | null;
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   /**
    * The directory it ran in.
    */
-  directory: string | null;
+  directory: Directory | null;
   /**
    * llmlint-test's version.
    */
-  tool_version: string;
-  llmlint_version: string | null;
+  tool_version: ToolVersion;
+  llmlint_version: ToolVersion | null;
   /**
    * The labels the harness's own history holds for it.
    */
   harness_labels: {
-    [k: string]: string;
+    [k: string]: LabelValue;
   };
   /**
    * How many cases it ran. A `test-suite` holds the cases themselves too, as
@@ -427,34 +502,34 @@ export interface SuiteRow {
    * history. llmlint-test writes the registered name over whatever a
    * `test-discovery-answer` gives.
    */
-  discovered_by: string;
+  discovered_by: DiscoveredBy;
 }
 /**
  * One suite run, with every case it ran.
  */
 export interface TestSuite {
   schema_version: 1;
-  id: string;
+  id: SuiteId;
   started: Timestamp;
   finished: Timestamp | null;
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   /**
    * The directory it ran in.
    */
-  directory: string | null;
+  directory: Directory | null;
   /**
    * llmlint-test's version.
    */
-  tool_version: string;
-  llmlint_version: string | null;
+  tool_version: ToolVersion;
+  llmlint_version: ToolVersion | null;
   /**
    * The labels the harness's own history holds for it.
    */
   harness_labels: {
-    [k: string]: string;
+    [k: string]: LabelValue;
   };
   /**
    * How many cases it ran. A `test-suite` holds the cases themselves too, as
@@ -470,7 +545,7 @@ export interface TestSuite {
    * history. llmlint-test writes the registered name over whatever a
    * `test-discovery-answer` gives.
    */
-  discovered_by: string;
+  discovered_by: DiscoveredBy;
   /**
    * Every case it ran, in the order it ran them; `case_count` is how many.
    */
@@ -497,7 +572,7 @@ export interface CaseRun {
   /**
    * Where a person can read the commit.
    */
-  url: string | null;
+  url: Url | null;
   /**
    * llmlint-test's own word for how it ended: shown, never interpreted.
    */
@@ -515,7 +590,7 @@ export interface CaseRun {
   /**
    * The id of its llmlint run; `null` where llmlint never ran.
    */
-  lint_run: string | null;
+  lint_run: RunId | null;
   conversations: CaseConversation[];
   expectations: Expectation[];
 }
@@ -550,44 +625,38 @@ export interface RuleRef {
   /**
    * Where a person can read it.
    */
-  url: string | null;
+  url: Url | null;
 }
 /**
  * The file that declares a rule.
  */
 export interface Source {
-  /**
-   * `host/owner/name/path` where the file lives in a hosted repository,
-   * whether it was read from a checkout or from a plugin address naming that
-   * repository; else the plugin address without its pin; else `local:` and
-   * the absolute path.
-   */
-  id: string;
+  id: SourceId;
   kind: SourceKind;
   /**
    * The hosted repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   /**
    * The file's path: in its repository, else on its machine.
    */
-  path: string | null;
+  path: FilePath | null;
   /**
    * The commit, branch or tag the file was read at.
    */
-  ref: string | null;
+  ref: Revision | null;
   /**
    * The version the file declares.
    */
-  version: string | null;
+  version: DeclaredVersion | null;
   /**
    * The version the config asked for (the `1` of `…@1`).
    */
-  pin: string | null;
+  pin: VersionPin | null;
   /**
    * Where a person can read the file.
    */
-  url: string | null;
+  url: Url | null;
 }
 /**
  * One place a rule was violated, as the judge reported it.
@@ -596,7 +665,7 @@ export interface Violation {
   /**
    * The file, relative to the run's directory.
    */
-  file: string | null;
+  file: FilePath | null;
   /**
    * The first line, counted from 1.
    */
@@ -620,7 +689,7 @@ export interface TestCases {
   /**
    * Asks for the next page; `null` on the last.
    */
-  next_cursor: string | null;
+  next_cursor: PageCursor | null;
   /**
    * How many rows every page holds together.
    */
@@ -634,7 +703,7 @@ export interface CaseRow {
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   /**
    * The commit's subject line.
    */
@@ -651,7 +720,7 @@ export interface CaseRow {
   /**
    * Where a person can read the commit.
    */
-  url: string | null;
+  url: Url | null;
   /**
    * The rules it expects something of.
    */
@@ -681,7 +750,7 @@ export interface RecentCase {
   /**
    * The suite run's id.
    */
-  suite: string;
+  suite: SuiteId;
   timestamp: Timestamp;
   /**
    * llmlint-test's own word for how it ended: shown, never interpreted.
@@ -699,7 +768,7 @@ export interface TestCase {
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   /**
    * The commit's subject line.
    */
@@ -716,7 +785,7 @@ export interface TestCase {
   /**
    * Where a person can read the commit.
    */
-  url: string | null;
+  url: Url | null;
   /**
    * The rules it expects something of.
    */
@@ -742,7 +811,7 @@ export interface TestCase {
   /**
    * Asks for the next page of `runs`; `null` on the last.
    */
-  next_cursor: string | null;
+  next_cursor: PageCursor | null;
   /**
    * How many `runs` every page holds together.
    */
@@ -755,7 +824,7 @@ export interface CaseRunInSuite {
   /**
    * The suite run's id.
    */
-  suite: string;
+  suite: SuiteId;
   timestamp: Timestamp;
   name: string;
   /**
@@ -774,7 +843,7 @@ export interface CaseRunInSuite {
   /**
    * Where a person can read the commit.
    */
-  url: string | null;
+  url: Url | null;
   /**
    * llmlint-test's own word for how it ended: shown, never interpreted.
    */
@@ -792,7 +861,7 @@ export interface CaseRunInSuite {
   /**
    * The id of its llmlint run; `null` where llmlint never ran.
    */
-  lint_run: string | null;
+  lint_run: RunId | null;
   conversations: CaseConversation[];
   expectations: Expectation[];
 }
@@ -812,7 +881,7 @@ export interface TestEvaluations {
   /**
    * Asks for the next page of `evaluations`; `null` on the last.
    */
-  next_cursor: string | null;
+  next_cursor: PageCursor | null;
   /**
    * How many `evaluations` every page holds together.
    */
@@ -845,7 +914,7 @@ export interface TestEvaluation {
   /**
    * The suite run's id.
    */
-  suite: string;
+  suite: SuiteId;
   /**
    * The case's name.
    */
@@ -854,16 +923,16 @@ export interface TestEvaluation {
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   commit: string;
   /**
    * Where a person can read the commit.
    */
-  url: string | null;
+  url: Url | null;
   /**
    * The paths the commit changed.
    */
-  files: string[];
+  files: FilePath[];
   outcome: Outcome;
   rationale: string | null;
   violations: Violation[];
@@ -880,7 +949,7 @@ export interface TestLint {
   /**
    * The suite run's id.
    */
-  suite: string;
+  suite: SuiteId;
   /**
    * The case's name.
    */
@@ -899,7 +968,7 @@ export interface TestLint {
   /**
    * The llmlint version `older-llmlint` asks for.
    */
-  needs: string | null;
+  needs: ToolVersion | null;
 }
 /**
  * llmlint's own `history-run` document, as llmlint wrote it; `llmlint schema history-run` describes it.
@@ -928,7 +997,7 @@ export interface TestUsage {
   /**
    * The history directory.
    */
-  directory: string;
+  directory: Directory;
   bytes: number;
   suites: number;
   /**
@@ -953,7 +1022,7 @@ export interface RepositoryTestUsage {
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   suites: number;
   bytes: number;
 }
@@ -964,7 +1033,7 @@ export interface DiscoveredUsage {
   /**
    * The discovery plugin's name.
    */
-  name: string;
+  name: DiscoveryName;
   bytes: number;
 }
 /**
@@ -1036,7 +1105,7 @@ export interface TestDiscovered {
   /**
    * What the next `discover` should carry to get only what is newer.
    */
-  cursor: string | null;
+  cursor: DiscoveryCursor | null;
   /**
    * Whether there is already more to ask for.
    */
@@ -1050,7 +1119,7 @@ export interface RuleEvaluation {
   /**
    * The suite run's id.
    */
-  suite: string;
+  suite: SuiteId;
   /**
    * The case's name.
    */
@@ -1059,16 +1128,16 @@ export interface RuleEvaluation {
   /**
    * The repository, as `host/owner/name`.
    */
-  repository: string | null;
+  repository: RepositoryId | null;
   commit: string;
   /**
    * Where a person can read the commit.
    */
-  url: string | null;
+  url: Url | null;
   /**
    * The paths the commit changed.
    */
-  files: string[];
+  files: FilePath[];
   outcome: Outcome;
   rationale: string | null;
   violations: Violation[];

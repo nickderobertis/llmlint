@@ -68,9 +68,13 @@
           "const": 1
         },
         "repository": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The repository, as `host/owner/name`."
         },
@@ -104,55 +108,83 @@
       ],
       "description": "The rules one repository is judged by, complete on its own."
     },
+    "RepositoryId": {
+      "description": "A hosted repository, as `host/owner/name`. An owner may itself be nested\n(`host/group/team/name`).",
+      "type": "string",
+      "pattern": "^[^/\\s]+(?:/[^/\\s]+){2,}$"
+    },
     "Source": {
       "type": "object",
       "properties": {
         "id": {
-          "type": "string",
-          "description": "`host/owner/name/path` where the file lives in a hosted repository,\nwhether it was read from a checkout or from a plugin address naming that\nrepository; else the plugin address without its pin; else `local:` and\nthe absolute path."
+          "$ref": "#/$defs/SourceId"
         },
         "kind": {
           "$ref": "#/$defs/SourceKind"
         },
         "repository": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The hosted repository, as `host/owner/name`."
         },
         "path": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilePath"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The file's path: in its repository, else on its machine."
         },
         "ref": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Revision"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The commit, branch or tag the file was read at."
         },
         "version": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeclaredVersion"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The version the file declares."
         },
         "pin": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VersionPin"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The version the config asked for (the `1` of `…@1`)."
         },
         "url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Where a person can read the file."
         }
@@ -169,6 +201,11 @@
       ],
       "description": "The file that declares a rule."
     },
+    "SourceId": {
+      "description": "The id of a file that declares rules: `host/owner/name/path` where the file\nlives in a hosted repository, whether it was read from a checkout or from a\nplugin address naming that repository; else the plugin address without its\npin; else `local:` and the absolute path.",
+      "type": "string",
+      "pattern": "^(?:[^/:\\s]+(?::[0-9]+)?(?:/[^/\\r\\n]+){3,}|(?:https?|file)://[^\\r\\n]+|local:(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)[^\\r\\n]*)$"
+    },
     "SourceKind": {
       "oneOf": [
         {
@@ -183,6 +220,31 @@
         }
       ],
       "description": "What kind of file declares a rule."
+    },
+    "FilePath": {
+      "description": "A file's path as it was recorded: never blank, and otherwise unchecked,\nsince a file may have any name and a judge may misname one.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "Revision": {
+      "description": "What a file was read at: a commit, a branch or a tag.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "DeclaredVersion": {
+      "description": "The version a rule set declares: 1 to 3 numbers (`2`, `2.1`, `2.1.0`).",
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+){0,2}$"
+    },
+    "VersionPin": {
+      "description": "The version of a rule set a config asks for: the leading numbers of the ones\nit takes (the `1` of `…@1`).",
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+){0,2}$"
+    },
+    "Url": {
+      "description": "A web address a person can open.",
+      "type": "string",
+      "pattern": "^https?://\\S+$"
     },
     "Agent": {
       "type": "object",
@@ -256,9 +318,13 @@
           "description": "Where in that file, counted from 1."
         },
         "url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Where a person can read that line."
         },
@@ -302,13 +368,13 @@
         "include": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/Glob"
           }
         },
         "exclude": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/Glob"
           },
           "description": "Taken from what `include` selects."
         }
@@ -318,6 +384,11 @@
         "exclude"
       ],
       "description": "The globs that say which files a rule covers."
+    },
+    "Glob": {
+      "description": "A pattern that selects files by path.",
+      "type": "string",
+      "pattern": "\\S"
     },
     "Relevance": {
       "anyOf": [
@@ -336,7 +407,7 @@
       "type": "object",
       "properties": {
         "field": {
-          "type": "string",
+          "$ref": "#/$defs/FieldName",
           "description": "The field's name, as a config spells it."
         },
         "source": {
@@ -353,9 +424,13 @@
           "description": "Where in that file, counted from 1."
         },
         "url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Where a person can read that line."
         }
@@ -367,6 +442,11 @@
         "url"
       ],
       "description": "One field of a rule that a config changed from what the rule's source says."
+    },
+    "FieldName": {
+      "description": "The name of a rule's field, as a config spells it (`judges`). A later\nllmlint may give a rule others, which is no change to this document's\nshape.",
+      "type": "string",
+      "pattern": "^[a-z]+(?:_[a-z]+)*$"
     },
     "Digest": {
       "description": "The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:\ntwo evaluations with one digest judged the same wording.",
@@ -408,7 +488,7 @@
       "type": "object",
       "properties": {
         "name": {
-          "type": "string",
+          "$ref": "#/$defs/DiscoveryName",
           "description": "The name it is registered under."
         },
         "state": {
@@ -437,7 +517,7 @@
         "missing_env": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/VariableName"
           },
           "description": "The names of the variables its entry asks for that are not set."
         },
@@ -467,6 +547,11 @@
         "more"
       ],
       "description": "One registered discovery plugin: a program supplying history from somewhere\nother than this machine's files. It never holds the plugin's own error text\nor a variable's value."
+    },
+    "DiscoveryName": {
+      "description": "The name a discovery plugin is registered under.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]+$"
     },
     "DiscoveryState": {
       "type": "string",
@@ -531,6 +616,11 @@
       ],
       "description": "Why a discovery plugin is unavailable."
     },
+    "VariableName": {
+      "description": "An environment variable's name.",
+      "type": "string",
+      "pattern": "^[^=\\s\\x00]+$"
+    },
     "Timestamp": {
       "description": "A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).",
       "type": "string",
@@ -540,16 +630,24 @@
       "type": "object",
       "properties": {
         "repository": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The repository, as `host/owner/name`."
         },
         "directory": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Directory"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The directory of its latest run."
         },
@@ -591,6 +689,11 @@
         "last_run"
       ],
       "description": "One repository llmlint has run in."
+    },
+    "Directory": {
+      "description": "A directory's absolute path, on whichever platform recorded it.",
+      "type": "string",
+      "pattern": "^(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)"
     },
     "Totals": {
       "type": "object",
@@ -640,9 +743,13 @@
           }
         },
         "next_cursor": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageCursor"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Asks for the next page; `null` on the last."
         },
@@ -666,7 +773,7 @@
       "type": "object",
       "properties": {
         "id": {
-          "type": "string"
+          "$ref": "#/$defs/RunId"
         },
         "timestamp": {
           "$ref": "#/$defs/Timestamp"
@@ -675,9 +782,13 @@
           "$ref": "#/$defs/CommandName"
         },
         "llmlint_version": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolVersion"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "exit_code": {
@@ -688,16 +799,24 @@
           "format": "int32"
         },
         "repository": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The repository, as `host/owner/name`."
         },
         "directory": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Directory"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The directory it ran in."
         },
@@ -717,15 +836,21 @@
         },
         "labels": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$": {
+              "$ref": "#/$defs/LabelValue"
+            }
           },
           "description": "The labels the caller gave the run."
         },
         "harness_labels": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$": {
+              "$ref": "#/$defs/LabelValue"
+            }
           },
           "description": "The labels the harness's own history holds for it."
         },
@@ -733,7 +858,7 @@
           "$ref": "#/$defs/Recorded"
         },
         "discovered_by": {
-          "type": "string",
+          "$ref": "#/$defs/DiscoveredBy",
           "description": "The discovery plugin it came through, `local` being this machine's own\nhistory. llmlint writes the registered name over whatever a\n`discovery-answer` gives."
         }
       },
@@ -754,10 +879,20 @@
       ],
       "description": "One run of llmlint."
     },
+    "RunId": {
+      "description": "The id of one llmlint run.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
     "CommandName": {
       "description": "The llmlint command that ran, as typed (`lint`, `lint-config`). A later\nllmlint may record others, which is no change to this document's shape.",
       "type": "string",
       "pattern": "^[a-z]+(?:-[a-z]+)*$"
+    },
+    "ToolVersion": {
+      "description": "A released tool's version (`0.5.0`).",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$"
     },
     "Counts": {
       "type": "object",
@@ -829,21 +964,33 @@
           "description": "The commit judged; `null` when the working tree was."
         },
         "base_url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "head_url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "compare_url": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Where a person can read the change."
         },
@@ -878,7 +1025,7 @@
       "type": "object",
       "properties": {
         "path": {
-          "type": "string"
+          "$ref": "#/$defs/FilePath"
         },
         "added": {
           "type": [
@@ -906,6 +1053,11 @@
       ],
       "description": "One file of a judged diff."
     },
+    "LabelValue": {
+      "description": "A label's value: 1 to 256 characters, none of them a control character.",
+      "type": "string",
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]{1,256}$"
+    },
     "Recorded": {
       "oneOf": [
         {
@@ -921,6 +1073,23 @@
       ],
       "description": "How much of a run was recorded."
     },
+    "DiscoveredBy": {
+      "description": "Where a row came from: `local`, this machine's own history, or the name of the discovery plugin it came through.",
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "local"
+        },
+        {
+          "$ref": "#/$defs/DiscoveryName"
+        }
+      ]
+    },
+    "PageCursor": {
+      "description": "Where a page starts: given back as it came, and read by nothing else.",
+      "type": "string",
+      "pattern": "\\S"
+    },
     "HistoryRun": {
       "type": "object",
       "properties": {
@@ -929,7 +1098,7 @@
           "const": 1
         },
         "id": {
-          "type": "string"
+          "$ref": "#/$defs/RunId"
         },
         "timestamp": {
           "$ref": "#/$defs/Timestamp"
@@ -938,9 +1107,13 @@
           "$ref": "#/$defs/CommandName"
         },
         "llmlint_version": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolVersion"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "exit_code": {
@@ -951,16 +1124,24 @@
           "format": "int32"
         },
         "repository": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The repository, as `host/owner/name`."
         },
         "directory": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Directory"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The directory it ran in."
         },
@@ -980,15 +1161,21 @@
         },
         "labels": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$": {
+              "$ref": "#/$defs/LabelValue"
+            }
           },
           "description": "The labels the caller gave the run."
         },
         "harness_labels": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$": {
+              "$ref": "#/$defs/LabelValue"
+            }
           },
           "description": "The labels the harness's own history holds for it."
         },
@@ -996,7 +1183,7 @@
           "$ref": "#/$defs/Recorded"
         },
         "discovered_by": {
-          "type": "string",
+          "$ref": "#/$defs/DiscoveredBy",
           "description": "The discovery plugin it came through, `local` being this machine's own\nhistory. llmlint writes the registered name over whatever a\n`discovery-answer` gives."
         },
         "rule_set": {
@@ -1092,9 +1279,13 @@
           }
         },
         "skip_reason": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SkipReason"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Why no judge was asked."
         },
@@ -1180,12 +1371,8 @@
     "Judge": {
       "type": "object",
       "properties": {
-        "relevant": {
-          "type": "boolean",
-          "description": "Whether it found the rule to apply; when not, `holds` means nothing."
-        },
-        "holds": {
-          "type": "boolean"
+        "outcome": {
+          "$ref": "#/$defs/JudgeOutcome"
         },
         "rationale": {
           "type": [
@@ -1202,20 +1389,43 @@
         }
       },
       "required": [
-        "relevant",
-        "holds",
+        "outcome",
         "rationale",
         "violations"
       ],
       "description": "One judge's answer."
     },
+    "JudgeOutcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "pass",
+          "description": "The rule applies, and it held."
+        },
+        {
+          "type": "string",
+          "const": "fail",
+          "description": "The rule applies, and it was violated."
+        },
+        {
+          "type": "string",
+          "const": "not_relevant",
+          "description": "The rule does not apply to the change."
+        }
+      ],
+      "description": "What one judge found, in the words `Outcome` has for it."
+    },
     "Violation": {
       "type": "object",
       "properties": {
         "file": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilePath"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The file, relative to the run's directory."
         },
@@ -1253,6 +1463,26 @@
       ],
       "description": "One place a rule was violated, as the judge reported it."
     },
+    "SkipReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "no-files",
+          "description": "No file it covers was in the run."
+        },
+        {
+          "type": "string",
+          "const": "all-files-ignored",
+          "description": "Every file it covers is suppressed by an ignore directive."
+        },
+        {
+          "type": "string",
+          "const": "never-relevant",
+          "description": "Its config says it is never relevant."
+        }
+      ],
+      "description": "Why no judge was asked about a rule."
+    },
     "Conversation": {
       "type": "object",
       "properties": {
@@ -1264,42 +1494,62 @@
           "description": "The rules judged in it."
         },
         "harness": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HarnessName"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "model": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelName"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "session": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The harness's session id."
         },
         "project": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The project the harness's history files it under."
         },
         "history_dir": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Directory"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The directory of that history."
         },
         "history_ids": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/HistoryRecordId"
           },
           "description": "The records that history holds for it."
         },
@@ -1319,6 +1569,31 @@
       ],
       "description": "One session a judge held with a model."
     },
+    "HarnessName": {
+      "description": "A harness's name, as oneharness spells it (`claude-code`).",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "ModelName": {
+      "description": "A model's name, as its harness spells it.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "SessionId": {
+      "description": "The harness's own id of a session.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "ProjectId": {
+      "description": "The project the harness's history files a session under.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "HistoryRecordId": {
+      "description": "The id of one record in the harness's history.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
     "ConversationState": {
       "type": "string",
       "enum": [
@@ -1335,7 +1610,7 @@
           "const": 1
         },
         "run": {
-          "type": "string",
+          "$ref": "#/$defs/RunId",
           "description": "The run's id."
         },
         "diff": {
@@ -1410,7 +1685,7 @@
           "const": 1
         },
         "run": {
-          "type": "string",
+          "$ref": "#/$defs/RunId",
           "description": "The run's id."
         },
         "index": {
@@ -1478,9 +1753,13 @@
           }
         },
         "next_cursor": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageCursor"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Asks for the next page; `null` on the last."
         },
@@ -1534,7 +1813,7 @@
         "repositories": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/RepositoryId"
           },
           "description": "The repositories it was evaluated in."
         },
@@ -1583,7 +1862,7 @@
       "type": "object",
       "properties": {
         "run": {
-          "type": "string",
+          "$ref": "#/$defs/RunId",
           "description": "The run's id."
         },
         "timestamp": {
@@ -1634,9 +1913,13 @@
           }
         },
         "next_cursor": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageCursor"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "Asks for the next page of `evaluations`; `null` on the last."
         },
@@ -1687,16 +1970,20 @@
       "type": "object",
       "properties": {
         "run": {
-          "type": "string",
+          "$ref": "#/$defs/RunId",
           "description": "The run's id."
         },
         "timestamp": {
           "$ref": "#/$defs/Timestamp"
         },
         "repository": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The repository, as `host/owner/name`."
         },
@@ -1758,7 +2045,7 @@
           "const": 1
         },
         "directory": {
-          "type": "string",
+          "$ref": "#/$defs/Directory",
           "description": "The history directory."
         },
         "bytes": {
@@ -1829,9 +2116,13 @@
       "type": "object",
       "properties": {
         "repository": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The repository, as `host/owner/name`."
         },
@@ -1857,7 +2148,7 @@
       "type": "object",
       "properties": {
         "name": {
-          "type": "string",
+          "$ref": "#/$defs/DiscoveryName",
           "description": "The discovery plugin's name."
         },
         "bytes": {
@@ -1936,9 +2227,13 @@
               "const": 1
             },
             "cursor": {
-              "type": [
-                "string",
-                "null"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DiscoveryCursor"
+                },
+                {
+                  "type": "null"
+                }
               ],
               "description": "The `cursor` the plugin last answered with; `null` the first time."
             }
@@ -1962,7 +2257,7 @@
               "const": 1
             },
             "run": {
-              "type": "string",
+              "$ref": "#/$defs/RunId",
               "description": "The run's id."
             },
             "what": {
@@ -1989,6 +2284,11 @@
         }
       ],
       "description": "What llmlint writes to a discovery plugin, as one JSON document on its\nstandard input."
+    },
+    "DiscoveryCursor": {
+      "description": "How far a discovery plugin has been read: its own word, given back as it\ncame.",
+      "type": "string",
+      "pattern": "\\S"
     },
     "ReadPart": {
       "oneOf": [
@@ -2142,9 +2442,13 @@
           "description": "The rules repositories are judged by, runs or none."
         },
         "cursor": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiscoveryCursor"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "What the next `discover` should carry to get only what is newer."
         },

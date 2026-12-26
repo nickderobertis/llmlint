@@ -6,7 +6,7 @@
       "const": 1
     },
     "run": {
-      "type": "string",
+      "$ref": "#/$defs/RunId",
       "description": "The run's id."
     },
     "index": {
@@ -50,6 +50,11 @@
   "title": "HistoryConversation",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "RunId": {
+      "description": "The id of one llmlint run.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
     "Conversation": {
       "type": "object",
       "properties": {
@@ -61,42 +66,62 @@
           "description": "The rules judged in it."
         },
         "harness": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HarnessName"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "model": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelName"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "session": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The harness's session id."
         },
         "project": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The project the harness's history files it under."
         },
         "history_dir": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Directory"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The directory of that history."
         },
         "history_ids": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/HistoryRecordId"
           },
           "description": "The records that history holds for it."
         },
@@ -120,6 +145,36 @@
       "description": "A rule's id: the id of the source that declares it, `#`, and its name.\nOne definition is one rule in every repository that uses it. Nothing\nstands before the `#` where the source was never recorded.",
       "type": "string",
       "pattern": "^[^\\r\\n]*#[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "HarnessName": {
+      "description": "A harness's name, as oneharness spells it (`claude-code`).",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "ModelName": {
+      "description": "A model's name, as its harness spells it.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "SessionId": {
+      "description": "The harness's own id of a session.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "ProjectId": {
+      "description": "The project the harness's history files a session under.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "Directory": {
+      "description": "A directory's absolute path, on whichever platform recorded it.",
+      "type": "string",
+      "pattern": "^(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)"
+    },
+    "HistoryRecordId": {
+      "description": "The id of one record in the harness's history.",
+      "type": "string",
+      "pattern": "^\\S+$"
     },
     "ConversationState": {
       "type": "string",

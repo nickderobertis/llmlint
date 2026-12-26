@@ -6,7 +6,7 @@
       "const": 1
     },
     "suite": {
-      "type": "string",
+      "$ref": "#/$defs/SuiteId",
       "description": "The suite run's id."
     },
     "case": {
@@ -60,9 +60,13 @@
       "description": "Why none is given; `null` when one is."
     },
     "needs": {
-      "type": [
-        "string",
-        "null"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ToolVersion"
+        },
+        {
+          "type": "null"
+        }
       ],
       "description": "The llmlint version `older-llmlint` asks for."
     }
@@ -82,6 +86,11 @@
   "title": "TestLint",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "SuiteId": {
+      "description": "The id of one suite run.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
     "LintPart": {
       "oneOf": [
         {
@@ -144,6 +153,11 @@
         }
       ],
       "description": "Why llmlint could not be asked about a case's lint run."
+    },
+    "ToolVersion": {
+      "description": "A released tool's version (`0.5.0`).",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$"
     }
   }
 }

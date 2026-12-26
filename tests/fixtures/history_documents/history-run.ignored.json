@@ -103,7 +103,7 @@
       "votes": null,
       "judges": [],
       "violations": [],
-      "skip_reason": "all files ignored",
+      "skip_reason": "all-files-ignored",
       "conversations": []
     }
   ],
