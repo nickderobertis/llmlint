@@ -885,7 +885,8 @@ resolves the oneharness the test put on PATH.
   `--refresh` changes no byte. Each kind of failure leaves what was there and names
   itself, once; what the plugin wrote to standard error is nowhere. Two that hang are
   waited out together, for the real 30 seconds, while every question answers as before
-  and starts nothing, and nothing they started is left, nor after Ctrl-C. Paths that
+  and starts nothing, and nothing they started is left, nor after Ctrl-C, nor by one
+  that answered. Paths that
   are a pipe nobody writes to are never opened and a real session never read. A run
   given three ways counts once; ids and files only their own machine has stay apart.
   Prune refuses a plugin's run; taking an entry out of the config deletes its index,

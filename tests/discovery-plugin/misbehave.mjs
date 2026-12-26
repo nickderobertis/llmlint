@@ -63,12 +63,18 @@ function grown(answer) {
   return grow(answer);
 }
 
-/** Never answer, and start a process that outlives whoever only ends this one. */
-async function hang(log) {
+/** Start a process that outlives this one, and holds its output open. */
+function leaveBehind(log) {
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
     stdio: ["ignore", "inherit", "ignore"],
   });
+  child.unref();
   log({ hanging: [process.pid, child.pid] });
+}
+
+/** Never answer, with a process of its own beside it. */
+async function hang(log) {
+  leaveBehind(log);
   await new Promise(() => setInterval(() => {}, 1000));
 }
 
@@ -87,11 +93,12 @@ export async function misbehave(options, request, answer) {
     },
   });
   const log = (line) => values.log && appendFileSync(values.log, `${JSON.stringify(line)}\n`);
-  log({ request, arguments: options, environment: process.env });
+  log({ request, arguments: options, environment: process.env, directory: process.cwd() });
 
   const as = values.as;
   if (as !== "itself") process.stderr.write(`${SPILLED}\n`);
   if (as === "hang" || (as === "hang-after-first" && request.cursor !== null)) await hang(log);
+  if (as === "leave-behind") leaveBehind(log);
   if (as === "crash") process.exit(3);
 
   if (values.answer !== undefined) return write(values.answer);

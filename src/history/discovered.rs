@@ -43,11 +43,29 @@ impl Discovered for Found {
     }
 }
 
+/// A rule as it is told apart once it has its id here: the several ways to write one
+/// file of the plugin's own machine are one.
+#[derive(PartialEq, Eq, Hash)]
+enum Told<'a> {
+    InFile { path: &'a str, name: &'a str },
+    Hosted(&'a RuleId),
+}
+
+fn told(id: &RuleId) -> Told<'_> {
+    match machine_path(id.source()) {
+        Some(path) => Told::InFile {
+            path,
+            name: id.name(),
+        },
+        None => Told::Hosted(id),
+    }
+}
+
 /// The rules of `set`, each declared once.
-fn declared(set: &RuleSet) -> Result<HashSet<&RuleId>, Invalid> {
+fn declared(set: &RuleSet) -> Result<HashSet<Told<'_>>, Invalid> {
     let mut rules = HashSet::new();
     for rule in &set.rules {
-        if !rules.insert(&rule.id) {
+        if !rules.insert(told(&rule.id)) {
             let id = rule.id.as_str();
             return Err(Invalid(format!("a rule set declares {id} twice")));
         }
@@ -59,11 +77,15 @@ fn declared(set: &RuleSet) -> Result<HashSet<&RuleId>, Invalid> {
 fn check_run(run: &HistoryRun) -> Result<(), Invalid> {
     let wrong = |what: String| Err(Invalid(format!("run {}: {what}", run.row.id.as_str())));
     let declared = run.rule_set.as_ref().map(declared).transpose()?;
-    let known = |id: &RuleId| declared.as_ref().is_none_or(|rules| rules.contains(id));
-    let mut told: HashSet<&RuleId> = HashSet::new();
+    let known = |id: &RuleId| {
+        declared
+            .as_ref()
+            .is_none_or(|rules| rules.contains(&told(id)))
+    };
+    let mut judged = HashSet::new();
     for outcome in &run.outcomes {
         let id = &outcome.rule_id;
-        if !known(id) || !told.insert(id) {
+        if !known(id) || !judged.insert(told(id)) {
             return wrong(format!("{} is not one of its rules, once", id.as_str()));
         }
         for index in &outcome.conversations {
@@ -72,8 +94,8 @@ fn check_run(run: &HistoryRun) -> Result<(), Invalid> {
             }
         }
     }
-    let judged = run.conversations.iter().flat_map(|c| &c.rules);
-    match judged.into_iter().find(|id| !known(id)) {
+    let mut asked = run.conversations.iter().flat_map(|c| &c.rules);
+    match asked.find(|id| !known(id)) {
         Some(id) => wrong(format!("a conversation judged {}", id.as_str())),
         None => Ok(()),
     }
@@ -130,9 +152,8 @@ pub(crate) fn run_id(from: &PluginName, theirs: &RunId) -> RunId {
         .expect("a name and an id hold no whitespace")
 }
 
-/// `source` where it names a file of plugin `from`'s own machine: under the
-/// plugin's name in place of `local`, so that no two machines' files are one.
-fn machine_source(from: &PluginName, source: &str) -> Option<String> {
+/// The path in `source` where it names a file of its writer's own machine.
+fn machine_path(source: &str) -> Option<&str> {
     let path = match source.strip_prefix("file://") {
         // `file:///C:/x` is `C:/x`.
         Some(path) => match path.strip_prefix('/') {
@@ -147,7 +168,13 @@ fn machine_source(from: &PluginName, source: &str) -> Option<String> {
     };
     // `localhost:8080/…` is a host and its port.
     Directory::try_from(path.to_string()).ok()?;
-    let named = format!("{from}:{path}");
+    Some(path)
+}
+
+/// `source` where it names a file of plugin `from`'s own machine: under the
+/// plugin's name in place of `local`, so that no two machines' files are one.
+fn machine_source(from: &PluginName, source: &str) -> Option<String> {
+    let named = format!("{from}:{}", machine_path(source)?);
     SourceId::try_from(named.clone()).ok().map(|_| named)
 }
 

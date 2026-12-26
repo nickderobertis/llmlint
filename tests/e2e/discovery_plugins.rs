@@ -633,6 +633,24 @@ fn a_hanging_plugin_holds_up_no_question_and_is_ended_with_all_it_started() {
     });
 }
 
+/// A program that answers and ends well leaves nothing it started behind, not even
+/// what still holds its output open.
+#[test]
+fn an_answer_stands_and_what_its_program_left_running_is_ended() {
+    let (machine, _) = machine_with_a_run();
+    let started = machine.p.path().join("started");
+    let options = ["--as", "leave-behind", "--log", started.to_str().unwrap()];
+    register(&machine, &[plugin("other-machine", &options)]);
+    let refresh = machine.ask(&["history", "refresh"]);
+    assert_eq!(state(&refresh, "other-machine")["state"], "ok");
+    assert!(machine.runs(&SINCE).contains(&JUDGED.to_string()));
+    let pids = hanging(&started);
+    assert_eq!(pids.len(), 2);
+    wait_until("what it left is ended", || {
+        !pids.iter().any(|pid| runs(*pid))
+    });
+}
+
 /// A person who stops waiting leaves nothing running either. Unix's alone: Windows
 /// ends a job with the process that made it.
 #[cfg(unix)]
@@ -1234,6 +1252,12 @@ fn a_program_gets_its_arguments_as_written_and_only_the_variables_it_names() {
     assert_eq!(environment["ARCHIVE_TOKEN"], secret);
     assert_eq!(environment["LC_ALL"], "C");
     assert_eq!(environment["HOME"], machine.home().display().to_string());
+    // It stands in the user's home, not in the repository the question was asked from.
+    let stands = first["directory"].as_str().unwrap();
+    assert_eq!(
+        fs::canonicalize(stands).unwrap(),
+        fs::canonicalize(machine.home()).unwrap()
+    );
     let seen: BTreeSet<&str> = environment.keys().map(String::as_str).collect();
     let known = [
         "ARCHIVE_TOKEN",
@@ -1610,6 +1634,15 @@ fn an_answer_that_contradicts_itself_is_refused_whole() {
             let again = run["rule_set"]["rules"][0].clone();
             let rules = run["rule_set"]["rules"].as_array_mut().unwrap();
             rules.push(again);
+        },
+        // One file of its machine, written two ways, holds one rule of a name.
+        |run: &mut Value| {
+            let rules = run["rule_set"]["rules"].as_array_mut().unwrap();
+            for id in ["local:/srv/a.yml#r", "file:///srv/a.yml#r"] {
+                let mut rule = rules[0].clone();
+                rule["id"] = json!(id);
+                rules.push(rule);
+            }
         },
     ] {
         let machine = Machine::new();

@@ -12,7 +12,7 @@ has a checkout here. The dates are fixed: ask with `--since`.
 Options, each given in the entry's `command`:
 
 - `--as MODE`: `unreachable`, `hang` (with a process of its own), `hang-after-first`
-  (once it has a cursor), `crash`, `fail-after-answering`, `invalid`, `cut-short`,
+  (once it has a cursor), `leave-behind` (answers, and leaves a process running), `crash`, `fail-after-answering`, `invalid`, `cut-short`,
   `endless` (over the size limit), `unknown-version`, `stuck` (more, and no
   cursor to get it by), `of-another` (another run's text), or an error kind (`config`,
   `auth`, `rate-limited`, `unavailable`). Each also writes a marked credential to
@@ -22,5 +22,5 @@ Options, each given in the entry's `command`:
 - `--path FILE` and `--session ID`: name that file in every path, directory and
   store, that session in every conversation, and `file:` and `javascript:` addresses.
 - `--grown`: members nobody declared, in every object.
-- `--log FILE`: a line for each start with its request, arguments and environment,
-  and the processes it hangs in.
+- `--log FILE`: a line for each start with its request, arguments, environment and
+  directory, and the processes it hangs in or leaves.
