@@ -83,6 +83,17 @@ test("in the explorer a verdict's line has an address of its own, and going back
   await expect(page.getByText("README.md still says 20 lines, so the rule does not hold.")).toBeVisible();
 });
 
+test("a turn chosen on a conversation's timeline is the one shown", async ({ page, journey }) => {
+  await journey.explorer(`/runs/${RUN.six}/conversations/0`);
+  const conversation = page.getByRole("region", { name: "Conversation", exact: true }).last();
+  await expect(conversation).toContainText("Answer with the JSON the schema asks for");
+  const chosen = conversation.getByRole("article").and(page.locator('[aria-current="true"]'));
+  await expect(chosen).toHaveCount(0);
+  await conversation.getByRole("button", { name: "claude-code turn, span" }).last().click();
+  await expect(chosen).toHaveCount(1);
+  await expect(chosen).toContainText("Answer with the JSON the schema asks for");
+});
+
 for (const width of [387, 772]) {
   test(`in a column of ${width} px a run fits, its diff one line that leads to the full run`, async ({
     page,

@@ -249,9 +249,10 @@ export function useRefreshOnReturn(questions: Questions, enabled: boolean): void
   }, [questions, enabled]);
 }
 
-/** Reads on to the last page of a list that is wanted whole. */
-export function useEveryPage({ hasMore, loading, more }: LoadedPages<unknown>): void {
+/** Reads on to the last page of a list that is wanted whole, and stops at one that is lost until a
+ * person asks again. */
+export function useEveryPage({ hasMore, loading, error, more }: LoadedPages<unknown>): void {
   useEffect(() => {
-    if (hasMore && !loading) more();
-  }, [hasMore, loading, more]);
+    if (hasMore && !loading && !error) more();
+  }, [hasMore, loading, error, more]);
 }

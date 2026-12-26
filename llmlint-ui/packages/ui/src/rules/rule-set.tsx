@@ -53,6 +53,7 @@ export function RuleSetView({ ruleSet, rules, renderRule, className, classNames 
   }
   return (
     <div className={cx("llmlint-view llmlint-rule-set", className)}>
+      {!ready && asked.error ? <Asked asked={asked} what="the rules" /> : null}
       {groupBySource(chosen, (rule) => rule).map(({ source, rows }) => (
         <section key={source.id} className={cx("llmlint-rule-group", classNames?.group)}>
           <h2 className={cx("llmlint-group-heading", classNames?.heading)}>

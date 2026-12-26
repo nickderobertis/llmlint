@@ -1,15 +1,18 @@
 // How a view fares when an answer is late, partial, old or lost: what it keeps, asks again and withdraws.
 import { expect, setSystemTime, test } from "bun:test";
-import { type FixtureHistory, RULES, RUN, workshopHistory } from "@llmlint/ui-fixtures";
-import { createHttpSource, LlmlintDataProvider } from "../src/data/index.ts";
+import { createAnswers, type FixtureHistory, RULES, RUN, testExample, workshopHistory } from "@llmlint/ui-fixtures";
+import { createHttpSource, type HistoryList, LlmlintDataProvider } from "../src/data/index.ts";
 import { RuleHistory } from "../src/history/index.ts";
 import { RunList, RunView } from "../src/runs/index.ts";
 import type { Fetch } from "../src/shared/http.ts";
+import { createHttpTestSource } from "../src/tests/index.ts";
 import { RunConversation } from "../src/transcript/index.ts";
 import { cleanup, happen, press, render, settle, words } from "./render.tsx";
 import { answering } from "./server.ts";
 
 const history: FixtureHistory = workshopHistory();
+const answerTo = (path: string): HistoryList =>
+  JSON.parse(createAnswers(history)({ method: "GET", path, body: undefined }).body);
 const wait = (ms: number) => setSystemTime(new Date(Date.now() + ms));
 const rows = (page: ParentNode) => page.querySelectorAll("tbody tr.llmlint-table-row").length;
 
@@ -205,11 +208,58 @@ test("a filter keeps the last answer until the next is there, and another rule's
   expect(words(page)).toContain("Link reason 1.");
 });
 
-test("a conversation of records no turn can be drawn from says so", async () => {
+test("a conversation of records no turn can be drawn from says so, whatever is wrong with them", async () => {
   const [told] = history.conversations[RUN.six] ?? [];
-  if (!told) throw new Error("the workshop holds a conversation");
-  const page = await render(
-    <RunConversation conversation={{ ...told, records: [{ type: "incomplete" }, "text", {}] }} />,
-  );
+  const [record] = told?.records ?? [];
+  if (!told || typeof record !== "object") throw new Error("the workshop holds a conversation");
+  const broken = [
+    { type: "incomplete" },
+    "text",
+    { ...record, events: [null] },
+    { ...record, events: [{ index: 0, kind: 7 }] },
+    { ...record, usage: { input_tokens: "many" } },
+    { ...record, text: { rich: true } },
+    { ...record, labels: { team: 1 } },
+  ];
+  const page = await render(<RunConversation conversation={{ ...told, records: broken }} />);
   expect(words(page)).toContain("The conversation’s records cannot be read.");
+  // One good record among them is still a turn to read.
+  const mixed = await render(<RunConversation conversation={{ ...told, records: [...broken, record] }} />);
+  expect(words(mixed)).toContain("README.md still says 20 lines");
+});
+
+test("an answer is refused for anything its schema does not allow, however deep, with where it is", async () => {
+  const run = history.runs.find((each) => each.id === RUN.six);
+  const [row] = answerTo("/runs?limit=1").rows;
+  const list = answerTo("/runs?limit=1");
+  const [outcome] = run?.outcomes ?? [];
+  if (!run || !row || !outcome) throw new Error("the workshop holds runs");
+  const runs = (change: object) => ["runs", { ...list, rows: [{ ...row, ...change }] }] as const;
+  const one = (change: object) => ["run", { ...run, ...change }] as const;
+  const wrong = [
+    [runs({ counts: { ...row.counts, fail: -1 } }), "rows[0].counts.fail"],
+    [runs({ counts: { ...row.counts, pass: 1.5 } }), "rows[0].counts.pass"],
+    [runs({ timestamp: "yesterday" }), "rows[0].timestamp"],
+    [runs({ labels: { team: 3 } }), "rows[0].labels.team"],
+    [["runs", { ...list, rows: null }], "rows"],
+    [one({ outcomes: [{ ...outcome, outcome: "maybe" }] }), "outcomes[0].outcome"],
+    [
+      one({ outcomes: [{ ...outcome, violations: [{ file: "a", line: "1", end_line: null, message: null }] }] }),
+      "outcomes[0].violations[0].line",
+    ],
+    [one({ rule_set: { ...run.rule_set, rules: [{}] } }), "rule_set.rules[0].id"],
+  ] as const;
+  const query = { id: "x", suite: "s", case: "c" };
+  const sourceOf = (body: unknown) => ({ baseUrl: "/api", fetch: async () => new Response(JSON.stringify(body)) });
+  for (const [[question, body], at] of wrong) {
+    expect(createHttpSource(sourceOf(body))[question](query), at).rejects.toThrow(`another shape, at ${at}`);
+  }
+  // llmlint's own document within one of llmlint-test's is held to llmlint's schema.
+  const lint = { ...testExample("test-lint"), run: { ...run, exit_code: "1" } };
+  expect(createHttpTestSource(sourceOf(lint)).run(query)).rejects.toThrow("another shape, at run.exit_code");
+  const { expectations = [] } = testExample("test-suite").cases[0] ?? {};
+  const suite = testExample("test-suite");
+  const [ran] = suite.cases;
+  const odd = { ...suite, cases: [{ ...ran, expectations: [{ ...expectations[0], kind: "at", expected: "line 3" }] }] };
+  expect(createHttpTestSource(sourceOf(odd)).suite(query)).rejects.toThrow("cases[0].expectations[0].expected");
 });

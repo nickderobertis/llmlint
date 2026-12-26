@@ -130,19 +130,18 @@ for (const width of [1440, 390]) {
     journey,
   }) => {
     await page.setViewportSize({ width, height: 900 });
-    let answer = false;
-    // The server says llmlint-test is there, and holds its cases until told.
-    journey.server.intercept = ({ path }) => (path.startsWith("/tests/cases") && !answer ? "never" : undefined);
-    await page.route("**/api/tests/cases**", async (route) => {
-      while (!answer) await new Promise((wait) => setTimeout(wait, 50));
-      await route.continue();
+    let answer = (): void => undefined;
+    const held = new Promise<undefined>((done) => {
+      answer = () => done(undefined);
     });
+    // The server says llmlint-test is there, and holds its cases until told.
+    journey.server.intercept = ({ path }) => (path.startsWith("/tests/cases") ? held : undefined);
     await journey.explorer(rule);
     const history = page.getByRole("table", { name: "History, newest first" });
     await expect(history).toBeVisible();
     await expect(page.getByText("Reading the test cases…")).toBeVisible();
     const before = await history.boundingBox();
-    answer = true;
+    answer();
     const cases = page.getByRole("region", { name: "Test cases" });
     await expect(cases.getByRole("article")).toHaveCount(2);
     await expect(cases.getByRole("article").first()).toContainText("Try another card");
@@ -151,6 +150,20 @@ for (const width of [1440, 390]) {
     await expect(cases).not.toContainText("icon_only_button");
   });
 }
+
+test("a case opened to its whole diff has all the room it needs, and gives it back", async ({ page, journey }) => {
+  await journey.explorer(rule);
+  const cases = page.getByRole("region", { name: "Test cases" });
+  const failing = cases.getByRole("article", { name: "Test case bare_failure_text" });
+  await expect(failing).toContainText("Something went wrong");
+  const height = async () => (await failing.boundingBox())?.height;
+  const held = await height();
+  await failing.getByRole("button", { name: "Whole diff" }).click();
+  const fits = () => failing.evaluate((card) => card.scrollHeight <= card.clientHeight);
+  await expect.poll(fits).toBe(true);
+  await failing.getByRole("button", { name: "Show less" }).click();
+  await expect.poll(height).toBe(held);
+});
 
 test("a rule with no case says so in one line", async ({ page, journey }) => {
   await journey.explorer(`/rules/${encodeURIComponent(RULES.links.id)}`);

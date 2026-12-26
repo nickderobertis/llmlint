@@ -18,7 +18,6 @@ export const OUTCOME_TEXT: Record<Outcome, string> = {
   pass: "Passed",
 };
 
-/** What each outcome means. */
 const OUTCOME_MEANING: Record<Outcome, string> = {
   fail: "The judge found that the rule does not hold.",
   errored: "No judge gave an answer that could be read.",

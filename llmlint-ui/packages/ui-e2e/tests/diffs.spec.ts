@@ -74,7 +74,7 @@ test("the text copied from a diff is the diff's own", async ({ page, journey }) 
 });
 
 test("a grammar that does not load leaves its file plain, readable and copied as it is", async ({ page, journey }) => {
-  await page.route(/\/assets\/rust-[^/]*\.js$/, (route) => route.abort());
+  journey.server.withheld = /\/assets\/rust-[^/]*\.js$/;
   await journey.gallery(`view=diff&id=${RUN.languages}`);
   const python = page.getByRole("region", { name: "src/limits.py" });
   const plain = await colourOf(python);

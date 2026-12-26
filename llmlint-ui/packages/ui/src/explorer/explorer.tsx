@@ -212,7 +212,6 @@ function usePageTop(route: Route) {
   return place;
 }
 
-/** The page of a route. */
 function Page({
   route,
   parts,

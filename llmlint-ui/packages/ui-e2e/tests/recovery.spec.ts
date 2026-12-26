@@ -43,6 +43,19 @@ test("Refresh reads every page shown again, keeps them where one is lost, and sh
   await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
 });
 
+test("a list read whole stops at a page that is lost, and goes on when asked", async ({ page, journey }) => {
+  journey.server.intercept = ({ path }) => (path.includes("cursor") ? lost("the history is being written") : undefined);
+  await journey.gallery("view=ruleset");
+  await expect(page.getByRole("alert")).toContainText("the history is being written");
+  await expect(page.getByRole("article")).toHaveCount(50);
+  const asked = journey.server.asked.length;
+  await page.waitForTimeout(500);
+  expect(journey.server.asked).toHaveLength(asked);
+  journey.server.intercept = undefined;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("article")).toHaveCount(122);
+});
+
 test("a filter keeps the last answer until its own is there, and another rule shows none of it", async ({
   page,
   journey,
@@ -51,13 +64,10 @@ test("a filter keeps the last answer until its own is there, and another rule sh
   const history = page.getByRole("table", { name: "History, newest first" });
   await expect(history).toContainText("Reason of evaluation 2.");
   let answer = (): void => undefined;
-  const held = new Promise<void>((done) => {
-    answer = done;
+  const held = new Promise<undefined>((done) => {
+    answer = () => done(undefined);
   });
-  await page.route("**/api/rule?**", async (route) => {
-    await held;
-    await route.continue();
-  });
+  journey.server.intercept = ({ path }) => (path.startsWith("/rule?") ? held : undefined);
   await page.getByRole("combobox", { name: "Outcome" }).selectOption({ label: "Failed" });
   await expect(history).toHaveAttribute("aria-busy", "true");
   await expect(history).toContainText("Reason of evaluation 2.");

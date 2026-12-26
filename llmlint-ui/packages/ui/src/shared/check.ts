@@ -20,6 +20,28 @@ export interface Schemas {
   readonly [name: string]: Schema;
 }
 
+/** The members a type names, without those its index signature lets be anything. */
+type Named<T> = keyof { [Name in keyof T as string extends Name ? never : Name]: T[Name] };
+
+/** The schema of a type no tool publishes one of: it names every member of `T`, so one that is
+ * added, renamed or removed there stops this compiling. A member given as optional may be absent. */
+export function schemaOf<T extends object>(
+  members: { readonly [Name in Named<T>]-?: Schema },
+  optional: readonly Named<T>[] = [],
+): Schema {
+  const names = Object.keys(members);
+  return {
+    type: "object",
+    required: names.filter((name) => !optional.some((each) => each === name)),
+    properties: Object.fromEntries(Object.entries<Schema>(members)),
+  };
+}
+
+/** The schema of one of some words, every one of `Word` among them. */
+export const wordOf = <Word extends string>(words: { readonly [Each in Word]: true }): Schema => ({
+  enum: Object.keys(words),
+});
+
 /** Schemas by document name, and what they refer to. */
 export interface SchemaBundle {
   readonly properties: Schemas;

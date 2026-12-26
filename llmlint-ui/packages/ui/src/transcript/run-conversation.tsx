@@ -3,7 +3,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useConversation } from "../data/provider.tsx";
 import type { HistoryConversation } from "../data/types.ts";
 import { nameInId } from "../runs/outcome-list.tsx";
-import { isRecord } from "../shared/check.ts";
+import { checkOf, type Schema, schemaOf } from "../shared/check.ts";
 import { counted, NOT_RECORDED } from "../shared/format.ts";
 import { Asked, ConversationNotRecorded } from "../shared/parts.tsx";
 import { cx, type Styled } from "../shared/ui.tsx";
@@ -50,19 +50,77 @@ export function RunConversation({ conversation, run, index = 0, source, classNam
   );
 }
 
-/** What `conversationFromHistory` reads of every record, each a text. */
-const TURN_TEXTS = ["harness", "name", "project", "prompt", "session", "status", "timestamp"];
+type HistoryEvent = NonNullable<HistoryRecordLike["events"]>[number];
+
+const TEXT: Schema = { type: "string" };
+const MAYBE_TEXT: Schema = { type: ["string", "null"] };
+const MAYBE_NUMBER: Schema = { type: ["number", "null"] };
+
+const EVENT = schemaOf<HistoryEvent>(
+  { index: { type: "integer" }, input: {}, kind: TEXT, name: MAYBE_TEXT, output: MAYBE_TEXT },
+  ["input", "name", "output"],
+);
+
+const TOKENS = {
+  cache_read_tokens: MAYBE_NUMBER,
+  cache_write_tokens: MAYBE_NUMBER,
+  cost_usd: MAYBE_NUMBER,
+  input_tokens: MAYBE_NUMBER,
+  output_tokens: MAYBE_NUMBER,
+};
+
+const LABELS: Schema = { type: ["object", "null"], patternProperties: { "": TEXT } };
+
+/** What @oneharness/ui draws a turn from: it checks nothing itself, and leaves that to whoever has the records. */
+const recordCheck = checkOf<HistoryRecordLike>(
+  schemaOf<HistoryRecordLike>(
+    {
+      duration_ms: MAYBE_NUMBER,
+      events: { type: ["array", "null"], items: EVENT },
+      failure_kind: MAYBE_TEXT,
+      finished_at: MAYBE_TEXT,
+      harness: TEXT,
+      labels: LABELS,
+      model: MAYBE_TEXT,
+      model_ms: MAYBE_NUMBER,
+      name: TEXT,
+      project: TEXT,
+      prompt: TEXT,
+      session: TEXT,
+      session_id: MAYBE_TEXT,
+      started_at: MAYBE_TEXT,
+      status: TEXT,
+      text: MAYBE_TEXT,
+      time_to_first_token_ms: MAYBE_NUMBER,
+      timestamp: TEXT,
+      tool_ms: MAYBE_NUMBER,
+      usage: schemaOf<HistoryRecordLike["usage"]>(TOKENS, [
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "cost_usd",
+        "input_tokens",
+        "output_tokens",
+      ]),
+    },
+    [
+      "duration_ms",
+      "events",
+      "failure_kind",
+      "finished_at",
+      "labels",
+      "model",
+      "model_ms",
+      "session_id",
+      "started_at",
+      "text",
+      "time_to_first_token_ms",
+      "tool_ms",
+    ],
+  ),
+);
 
 /** Whether a record holds what a turn is drawn from; one still being written does not. */
-function isTurn(record: unknown): record is HistoryRecordLike {
-  return (
-    isRecord(record) &&
-    record.type !== "incomplete" &&
-    TURN_TEXTS.every((name) => typeof record[name] === "string") &&
-    isRecord(record.usage) &&
-    (record.events === undefined || record.events === null || Array.isArray(record.events))
-  );
-}
+const isTurn = (record: unknown): record is HistoryRecordLike => recordCheck(record, "") === undefined;
 
 /** The turns of a session’s records, `undefined` where none can be drawn, and the one a person chose. */
 function useTurns(records: readonly unknown[]) {

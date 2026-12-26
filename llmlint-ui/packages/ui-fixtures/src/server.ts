@@ -85,8 +85,10 @@ export interface FixtureServer {
   history: FixtureHistory;
   /** Every request to the API, in order. */
   asked: Asked[];
-  /** Answers a request some other way while it is set: by hand, or never, with `undefined`. */
-  intercept: ((asked: Asked) => Answered | "never" | undefined) | undefined;
+  /** Answers a request some other way while it is set: by hand, never, or as ever once a promise is kept. */
+  intercept: ((asked: Asked) => Answered | "never" | Promise<undefined> | undefined) | undefined;
+  /** The files a page asks for that are not there. */
+  withheld: RegExp | undefined;
   close: () => Promise<void>;
 }
 
@@ -108,19 +110,23 @@ export async function serveHistory(
   files: (path: string) => { body: Buffer | string; type: string } | undefined = () => undefined,
 ): Promise<FixtureServer> {
   const answers = createAnswers(history);
-  const held: Pick<FixtureServer, "asked" | "intercept"> = { asked: [], intercept: undefined };
+  const held: Pick<FixtureServer, "asked" | "intercept" | "withheld"> = {
+    asked: [],
+    intercept: undefined,
+    withheld: undefined,
+  };
   const respond = async (request: IncomingMessage, response: ServerResponse) => {
     const url = new URL(request.url ?? "/", "http://fixture.invalid");
     const { method = "GET" } = request;
     if (!url.pathname.startsWith("/api/")) {
-      const file = method === "GET" ? files(url.pathname) : undefined;
+      const file = method === "GET" && !held.withheld?.test(url.pathname) ? files(url.pathname) : undefined;
       response.writeHead(file ? 200 : 404, { "content-type": file?.type ?? "text/plain" });
       response.end(file?.body ?? "not found");
       return;
     }
     const asked = { method, path: `${url.pathname.slice("/api".length)}${url.search}`, body: await bodyOf(request) };
     held.asked.push(asked);
-    const answered = served.intercept?.(asked) ?? answers(asked);
+    const answered = (await served.intercept?.(asked)) ?? answers(asked);
     if (answered === "never") return;
     response.writeHead(answered.status, answered.headers);
     response.end(answered.body);
