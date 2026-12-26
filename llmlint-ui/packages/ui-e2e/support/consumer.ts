@@ -122,15 +122,6 @@ export async function buildConsumer(): Promise<void> {
     symlinkSync(installed(name, harness), at, "junction");
   }
   cpSync(join(PROJECT, "consumer"), PAGES, { recursive: true });
-  // Its stylesheet is Tailwind's own source and names folders of its own repository to scan, which
-  // Tailwind refuses where they are missing. What to scan here is the installed package.
-  const styles = readFileSync(join(PAGES, "node_modules/@oneharness/ui/dist/styles.css"), "utf8");
-  writeFileSync(
-    join(PAGES, "src", "oneharness.css"),
-    `${styles.replace(/ source\("[^"]*"\)/g, "")}
-@source "../node_modules/@oneharness/ui/dist";
-`,
-  );
   const pages = readdirSync(PAGES).filter((name) => name.endsWith(".html"));
   const { build } = await import("vite");
   const { default: react } = await import("@vitejs/plugin-react");

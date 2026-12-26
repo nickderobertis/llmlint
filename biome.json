@@ -30,5 +30,11 @@
         "organizeImports": "on"
       }
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["llmlint-ui/packages/ui-e2e/consumer/src/oneharness.css"],
+      "css": { "parser": { "tailwindDirectives": true } }
+    }
+  ]
 }
