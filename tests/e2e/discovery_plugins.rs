@@ -452,7 +452,7 @@ fn a_plugin_that_fails_hides_nothing_and_is_named_with_the_kind_of_failure() {
     let reached = machine.ask(&["history", "overview"])["discovery"][1]["last_reached"].clone();
     assert!(reached.is_string());
 
-    let gone = json!({"name": "other-machine", "command": ["/srv/example/no-such-program"]});
+    let gone = json!({"name": "other-machine", "command": [NO_PROGRAM]});
     let failing = |mode: &str| plugin("other-machine", &["--as", mode]);
     let spoke = "it speaks schema_version 7 and llmlint reads 1";
     for (entry, reason, said) in [
@@ -1344,7 +1344,7 @@ fn a_program_gets_its_arguments_as_written_and_only_the_variables_it_names() {
 fn a_malformed_entry_is_refused_by_the_layer_it_is_in_and_repeats_no_value() {
     let machine = Machine::new();
     let secret = "s3cret-value";
-    let good = json!({"name": "good", "command": ["/srv/example/program"]});
+    let good = json!({"name": "good", "command": [NO_PROGRAM]});
     let entry = |members: Value| {
         let mut entry = good.clone();
         for (name, member) in members.as_object().unwrap() {
@@ -1372,7 +1372,7 @@ fn a_malformed_entry_is_refused_by_the_layer_it_is_in_and_repeats_no_value() {
         ),
         (entry(json!({"command": ["~/program"]})), "absolute path"),
         (
-            entry(json!({"command": ["/srv/a", "b\u{0}c"]})),
+            entry(json!({"command": [NO_PROGRAM, "b\u{0}c"]})),
             "NUL character",
         ),
         (

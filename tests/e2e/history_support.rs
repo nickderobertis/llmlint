@@ -18,6 +18,13 @@ use serde_json::json;
 
 use super::*;
 
+/// A program no machine has, by a path that is absolute on the platform this runs on.
+pub const NO_PROGRAM: &str = if cfg!(windows) {
+    r"C:\srv\example\program"
+} else {
+    "/srv/example/program"
+};
+
 /// One machine: its repositories side by side, all recording into one history.
 pub struct Machine {
     pub p: Project,

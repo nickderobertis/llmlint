@@ -162,7 +162,7 @@ fn an_entry_built_in_code_is_held_to_what_a_written_one_is() {
     let index = folder.path().join("index");
     let good = DiscoveryPlugin {
         name: PluginName::try_from("elsewhere".to_string()).unwrap(),
-        command: vec!["/srv/example/program".to_string()],
+        command: vec![NO_PROGRAM.to_string()],
         env: Vec::new(),
     };
     let secret = "s3cret-value";
@@ -174,9 +174,9 @@ fn an_entry_built_in_code_is_held_to_what_a_written_one_is() {
     for (plugins, said) in [
         (vec![but(&[], &[])], "names no program"),
         (vec![but(&["./program"], &[])], "absolute path"),
-        (vec![but(&["/srv/a", "b\0c"], &[])], "NUL character"),
+        (vec![but(&[NO_PROGRAM, "b\0c"], &[])], "NUL character"),
         (
-            vec![but(&["/srv/a"], &[format!("A_TOKEN={secret}")])],
+            vec![but(&[NO_PROGRAM], &[format!("A_TOKEN={secret}")])],
             "never a value",
         ),
         (vec![good.clone(), good.clone()], "two plugins are named"),

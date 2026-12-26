@@ -7,6 +7,7 @@
 
 use std::fs;
 
+use super::history_support::NO_PROGRAM;
 use super::*;
 
 /// A project with a local rule, a local plugin, a discovered `oneharness.toml`
@@ -480,7 +481,7 @@ fn recording_only_settings_leave_the_digest_alone() {
         ("LLMLINT_NO_HISTORY", "1"),
         (
             "LLMLINT_HISTORY_DISCOVERY",
-            r#"[{"name": "elsewhere", "command": ["/srv/example/program"]}]"#,
+            &serde_json::json!([{"name": "elsewhere", "command": [NO_PROGRAM]}]).to_string(),
         ),
     ] {
         assert_eq!(
