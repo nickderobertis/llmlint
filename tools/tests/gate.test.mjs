@@ -194,7 +194,7 @@ test("each typecheck declares the directory its tsconfig writes to", () => {
     const [, directory] = commandOf(data.targets?.typecheck).match(/^tsc --build (\S+)$/) ?? [];
     if (!directory) return [];
     const { outDir } = JSON.parse(readFileSync(join(REPO, directory, "tsconfig.json"), "utf8")).compilerOptions;
-    const declared = data.targets.typecheck.outputs.map((o) => o.replace("{workspaceRoot}", REPO));
+    const declared = data.targets.typecheck.outputs.map((o) => resolve(o.replace("{workspaceRoot}", REPO)));
     expect(declared, directory).toEqual([resolve(REPO, directory, outDir)]);
     return [directory];
   });
