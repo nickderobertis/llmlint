@@ -15,10 +15,11 @@ function isBundle(value: unknown): value is JSONSchema {
 }
 
 /**
- * `schema`, saying the same, in the two shapes the compiler names well. A `$ref` with words of its
+ * `schema`, saying the same, in the shapes the compiler names well. A `$ref` with words of its
  * own beside it goes into an `allOf`, or it is read as a new type and `Source1` appears beside
  * `Source`. Members beside a `oneOf` go into each of its branches, or the union is split off as a
- * type of its own.
+ * type of its own. Members whose keys are held to a pattern are given by their value alone, which is
+ * all TypeScript can say of them: the compiler would note the pattern on the value's own type.
  */
 function named(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(named);
@@ -27,6 +28,10 @@ function named(schema: unknown): unknown {
   const inner = Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, named(value)]));
   if ($ref !== undefined) {
     return Object.keys(inner).length === 0 ? { $ref } : { ...inner, allOf: [{ $ref }] };
+  }
+  const { patternProperties, ...record } = inner;
+  if (isObject(patternProperties)) {
+    return { ...record, additionalProperties: { anyOf: Object.values(patternProperties) } };
   }
   const { properties, required, oneOf, ...words } = inner;
   if (!isObject(properties) || !Array.isArray(oneOf)) return inner;

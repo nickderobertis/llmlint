@@ -7,9 +7,11 @@ import { compileTypes, exampleTypeErrors, exampleTypeErrorsIn, generate } from "
 const BUNDLE = {
   title: "Documents",
   type: "object",
-  properties: { note: { $ref: "#/$defs/Note" }, wish: { $ref: "#/$defs/Wish" } },
-  required: ["note", "wish"],
+  properties: { note: { $ref: "#/$defs/Note" }, wish: { $ref: "#/$defs/Wish" }, tags: { $ref: "#/$defs/Tags" } },
+  required: ["note", "wish", "tags"],
   $defs: {
+    Tag: { type: "string", description: "A tag.", pattern: "^t" },
+    Tags: { type: "object", additionalProperties: false, patternProperties: { "^k": { $ref: "#/$defs/Tag" } } },
     Author: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
     Note: {
       type: "object",
@@ -48,7 +50,14 @@ test("each shape is declared once, under its own name", () => {
   const declared = [...readFileSync(types, "utf8").matchAll(/^export (?:interface|type) (\w+)/gm)].map(
     ([, name]) => name,
   );
-  expect(declared.sort()).toEqual(["Author", "Documents", "Note", "Wish"]);
+  expect(declared.sort()).toEqual(["Author", "Documents", "Note", "Tag", "Tags", "Wish"]);
+});
+
+test("members whose keys are held to a pattern are typed by their value", () => {
+  const errors = (text: string) => exampleTypeErrors(types, new Map([["tags", text]]));
+  expect(errors('{"key": "tag"}')).toEqual([]);
+  expect(errors('{"key": 1}')).toEqual(["tags: Type 'number' is not assignable to type 'string'."]);
+  expect(readFileSync(types, "utf8")).toContain("/**\n * A tag.\n */\nexport type Tag = string;");
 });
 
 test("examples are held to every member, a union's shared ones included", () => {
