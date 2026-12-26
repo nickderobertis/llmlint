@@ -192,3 +192,21 @@ test("a rule with no case says so in one line", async ({ page, journey }) => {
   await journey.explorer(`/rules/${encodeURIComponent(RULES.links.id)}`);
   await expect(page.getByText("No test case expects anything of this rule")).toBeVisible();
 });
+
+test("a page opened from far down another starts at its top", async ({ page, journey }) => {
+  await page.setViewportSize({ width: 1440, height: 400 });
+  const name = page.getByRole("heading", { name: "links_name_destination" });
+  const history = page.getByRole("table", { name: "History, newest first" });
+  const link = page.getByRole("link", { name: "links_name_destination" }).first();
+  // Read once before, so it is as tall as the list at once and nothing else brings its top back.
+  await journey.explorer(`/rules/${encodeURIComponent(RULES.links.id)}`);
+  await expect(history).toBeVisible();
+  await tabs(page).filter({ hasText: "Rules" }).click();
+  await expect(link).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+  // Followed where it stands: a pointer would first scroll back up to it.
+  await link.evaluate((to: HTMLElement) => to.click());
+  await expect(history).toBeVisible();
+  await expect(name).toBeInViewport({ ratio: 1 });
+});

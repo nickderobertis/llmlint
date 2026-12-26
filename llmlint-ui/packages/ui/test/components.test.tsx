@@ -435,7 +435,9 @@ test("what of a long diff is not near stays its own text, and all of it copies a
     const page = await render(
       <DiffView diff={{ schema_version: 1, run: RUN.big, diff: null, patch, unavailable: null }} />,
     );
-    expect(page.querySelectorAll("code").length).toBeLessThan(300);
+    const drawn = [...page.querySelectorAll("code")].map(words);
+    expect(drawn).toContain('+export const entry0 = lookup("generated entry 0", 0);');
+    expect(drawn.filter((line) => line.includes("entry61999"))).toEqual([]);
     expect(page.textContent).toContain('+export const entry61999 = lookup("generated entry 61999", 61999);');
     expect(words(page)).toContain("This file is too large to colour, so it is plain.");
     const [diff] = page.querySelectorAll(".llmlint-diff");
@@ -469,6 +471,19 @@ test("an excerpt folds a long place, and says how a moved or binary file changed
   await press(page, "Whole diff");
   expect(words(page)).toContain("a.png +0 −0Binary file");
   expect(words(page)).toContain("old.ts → new.ts +0 −0Moved, with no line changed");
+});
+
+test("an excerpt one line over its fold shows that line rather than a button for it", async () => {
+  const [shown] = BRAND_EXAMPLES.examples;
+  if (!shown) throw new Error("the brand has examples");
+  const lines = Array.from({ length: 10 }, (_, index) => `+line ${index + 1}`);
+  const patch = `--- /dev/null\n+++ b/ten.txt\n@@ -0,0 +1,10 @@\n${lines.join("\n")}`;
+  const place = { path: "ten.txt", start: { line: 1, column: null }, end: { line: 10, column: null } };
+  const at = [{ ...place, side: "after" as const, text: "" }];
+  const examples = { schema_version: 1 as const, examples: [{ ...shown, patch, at }] };
+  const page = await render(<RuleExamples rule={shown.rule_id ?? ""} examples={examples} />);
+  expect(page.querySelectorAll("code")).toHaveLength(10);
+  expect(words(page)).not.toContain("more line");
 });
 
 test("lists narrow on their own over a source, with no page keeping what they are narrowed to", async () => {
