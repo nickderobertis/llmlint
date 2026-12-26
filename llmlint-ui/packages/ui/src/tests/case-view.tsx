@@ -4,6 +4,7 @@ import { SourceLink, SourceName } from "../rules/source.tsx";
 import { SourceNotices } from "../shared/discovery.tsx";
 import { formatSeconds, NOT_RECORDED } from "../shared/format.ts";
 import { ALWAYS, Asked, type Dates, DatesChoice, More, RepositoryName, sinceOf, When } from "../shared/parts.tsx";
+import { usePagesUntil } from "../shared/questions.ts";
 import { type Column, Table } from "../shared/table.tsx";
 import { cx, OwnLink, type Styled } from "../shared/ui.tsx";
 import {
@@ -42,6 +43,10 @@ function useCaseRuns(given: TestCase | undefined, name: string | undefined, repo
   const shown = given ?? asked.data;
   const runs = given ? given.runs : asked.pages.flatMap((page) => page.runs);
   const ever = given ? given.runs : always.pages.flatMap((page) => page.runs);
+  // Both the run whose diff is shown and the one that named a place may be pages back.
+  const [newest] = ever;
+  const reached = ever.some((run) => run.lint_run !== null);
+  usePagesUntil(!newest || (reached && (!namedNowhere(newest) || earlierNaming(ever) !== undefined)), always);
   return { asked, shown, runs, ever, dates, setDates };
 }
 

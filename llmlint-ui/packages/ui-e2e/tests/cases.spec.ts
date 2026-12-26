@@ -1,4 +1,4 @@
-import { LONG_PATH, RULES, workshopHistory } from "@llmlint/ui-fixtures";
+import { type FixtureHistory, LONG_PATH, RULES, workshopHistory } from "@llmlint/ui-fixtures";
 import type { Locator, Page } from "@playwright/test";
 import { expect, overflowing, test } from "../support/journey.ts";
 
@@ -57,6 +57,49 @@ test("a wrong pass marks where the case says and where an earlier run pointed, a
   const earlier = outlineOn(diff.getByRole("code").filter({ hasText: "Save for later" }));
   await expect(expected).toHaveCSS("border-left-style", "solid");
   await expect(earlier).toHaveCSS("border-left-style", "dashed");
+});
+
+/** The workshop with 45 more wrong passes of `icon_only_button` between its newest run and the one that
+ * named a line, so that one is on the third page. Only that one reached llmlint, unless `newestRan`. */
+const buried =
+  (newestRan: boolean) =>
+  (history: FixtureHistory): FixtureHistory => {
+    const { tests } = history;
+    const [newest, ...older] = tests?.suites ?? [];
+    const wrong = newest?.cases.find((each) => each.name === "icon_only_button");
+    if (!tests || !newest || !wrong) throw new Error("the workshop holds a wrong pass");
+    if (!newestRan) wrong.lint_run = null;
+    const between = Array.from({ length: 45 }, (_, index) => ({
+      ...newest,
+      id: `suite-between-${index}`,
+      started: new Date(Date.parse(newest.started) - (index + 1) * 3_600_000).toISOString(),
+      cases: [{ ...wrong, lint_run: null }],
+    }));
+    return { ...history, tests: { ...tests, suites: [newest, ...between, ...older] } };
+  };
+
+test.describe("where the run that named a line is pages back", () => {
+  const POINTED = /llmlint pointed here on Jun 21, in an earlier run/;
+
+  test.describe("and alone reached llmlint", () => {
+    test.use({ change: { to: buried(false) } });
+    test("a case shows its diff and its line, and lists the newest runs still", async ({ page, journey }) => {
+      await journey.explorer(casePage("icon_only_button"));
+      const diff = page.getByRole("region", { name: "Diff", exact: true });
+      await expect(diff.getByRole("note").filter({ hasText: POINTED })).toBeVisible();
+      await expect(rowsOf(page, "Runs of this case, newest first").first()).toBeVisible();
+      expect(await rowsOf(page, "Runs of this case, newest first").count()).toBeLessThan(47);
+    });
+  });
+
+  test.describe("behind a newest that ran", () => {
+    test.use({ change: { to: buried(true) } });
+    test("a rule's page marks its line in the case", async ({ page, journey }) => {
+      await journey.explorer(`/rules/${encodeURIComponent(RULES.buttons.id)}`);
+      const card = page.getByRole("article", { name: "Test case icon_only_button" });
+      await expect(card.getByRole("note").filter({ hasText: POINTED })).toBeVisible();
+    });
+  });
 });
 
 test("a range within one line is outlined round its characters alone, its changed words still marked", async ({

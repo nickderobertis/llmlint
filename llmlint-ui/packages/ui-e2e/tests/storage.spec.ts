@@ -145,7 +145,9 @@ test("a choice no run is old enough for removes nothing, and another that has so
   const age = dialog.getByRole("combobox", { name: "Older than" });
   await age.selectOption({ label: "a year" });
   await expect(dialog).toContainText("Remove 0 of llmlint’s runs?");
-  await expect(dialog).toContainText(`This frees 0 bytes. ${journey.server.history.runs.length} of llmlint’s runs stay.`);
+  await expect(dialog).toContainText(
+    `This frees 0 bytes. ${journey.server.history.runs.length} of llmlint’s runs stay.`,
+  );
   await expect(dialog.getByRole("button", { name: "Remove 0 llmlint runs" })).toBeDisabled();
   await age.selectOption({ label: "30 days" });
   await expect(dialog.getByRole("button", { name: /^Remove [1-9]\d* llmlint runs$/ })).toBeEnabled();

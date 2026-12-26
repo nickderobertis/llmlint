@@ -124,11 +124,18 @@ export interface EarlierRun {
   run: Pick<CaseRun, "expectations">;
 }
 
-/** The newest run before the first of `runs` (newest first) in which llmlint named a place for `rule`. */
+/** The newest run before the first of `runs` (newest first) in which llmlint named a place, for `rule` where one is given. */
 export function earlierNaming(
   runs: readonly (Pick<CaseRun, "expectations"> & { timestamp: string })[],
+  rule?: string,
 ): EarlierRun | undefined {
-  const found = runs.slice(1).find((run) => expectationsByRule(run.expectations).some((each) => each.said.length > 0));
+  const found = runs
+    .slice(1)
+    .find((run) =>
+      expectationsByRule(run.expectations).some(
+        (each) => each.said.length > 0 && (rule === undefined || each.rule.id === rule),
+      ),
+    );
   return found && { timestamp: found.timestamp, run: found };
 }
 

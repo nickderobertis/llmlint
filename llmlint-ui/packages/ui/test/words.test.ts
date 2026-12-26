@@ -86,6 +86,13 @@ test("the marks of a case about two rules each name their own, an earlier run's 
     { ...caseRun("two", expects(errors, "fail", { said: "pass" })), timestamp: "2026-07-04T00:00:00Z" },
     { ...earlier, timestamp: "2026-07-01T12:00:00Z" },
   ]);
+  const of = (rule: string) =>
+    earlierNaming(
+      [run, earlier].map((each) => ({ ...each, timestamp: "2026-07-01T12:00:00Z" })),
+      rule,
+    );
+  expect(of(errors.id)?.run.expectations).toEqual(earlier.expectations);
+  expect(of(money.id)).toBeUndefined();
   expect(caseMarks(run, found).map(({ tone, title, note }) => [tone, title, note])).toEqual([
     ["accent", "The case says errors_name_next_action fails here", "No way on."],
     ["accent", "The case says money_is_exact passes on this", ""],

@@ -253,10 +253,15 @@ export function useRefreshOnReturn(questions: Questions, enabled: boolean): void
   }, [questions, enabled]);
 }
 
-/** Reads on to the last page of a list that is wanted whole, and stops at one that is lost until a
+/** Reads on until `enough` of a list is there or it ends, and stops at a page that is lost until a
  * person asks again. */
-export function useEveryPage({ hasMore, loading, error, more }: LoadedPages<unknown>): void {
+export function usePagesUntil(enough: boolean, { hasMore, loading, error, more }: LoadedPages<unknown>): void {
   useEffect(() => {
-    if (hasMore && !loading && !error) more();
-  }, [hasMore, loading, error, more]);
+    if (!enough && hasMore && !loading && !error) more();
+  }, [enough, hasMore, loading, error, more]);
+}
+
+/** Reads on to the last page of a list that is wanted whole. */
+export function useEveryPage(list: LoadedPages<unknown>): void {
+  usePagesUntil(false, list);
 }

@@ -5,6 +5,7 @@ import { PatchExcerpt } from "../diff/patch.tsx";
 import { counted } from "../shared/format.ts";
 import { Glyph } from "../shared/glyph.tsx";
 import { ALWAYS, Asked, RepositoryName, When } from "../shared/parts.tsx";
+import { usePagesUntil } from "../shared/questions.ts";
 import { cx, OwnLink, type Styled } from "../shared/ui.tsx";
 import { caseMarks, earlierNaming, expectedText, namedNowhere, saidText } from "./expected.ts";
 import { LintUnavailable } from "./lint-unavailable.tsx";
@@ -167,7 +168,8 @@ export function useCaseMarks(
     wanted ? { name, since: ALWAYS, ...(repository === null ? {} : { repository }) } : undefined,
   );
   const runs = history.pages.flatMap((page) => page.runs);
-  const earlier = wanted ? earlierNaming(runs) : undefined;
+  const earlier = wanted ? earlierNaming(runs, rule) : undefined;
+  usePagesUntil(earlier !== undefined, history);
   // biome-ignore lint/correctness/useExhaustiveDependencies: an earlier run is told apart by when it was
   return useMemo(() => caseMarks(run, earlier, rule), [run, earlier?.timestamp, rule]);
 }
