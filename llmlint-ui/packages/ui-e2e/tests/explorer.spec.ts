@@ -203,10 +203,9 @@ test("a page opened from far down another starts at its top", async ({ page, jou
   await expect(history).toBeVisible();
   await tabs(page).filter({ hasText: "Rules" }).click();
   await expect(link).toBeVisible();
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await link.hover();
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
-  // Followed where it stands: a pointer would first scroll back up to it.
-  await link.evaluate((to: HTMLElement) => to.click());
+  await link.click();
   await expect(history).toBeVisible();
   await expect(name).toBeInViewport({ ratio: 1 });
 });
