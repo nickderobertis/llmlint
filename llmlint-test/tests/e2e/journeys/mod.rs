@@ -4,6 +4,7 @@ mod basics;
 mod commands;
 mod diff;
 mod edges;
+mod examples;
 mod expectations;
 mod install;
 mod placement;

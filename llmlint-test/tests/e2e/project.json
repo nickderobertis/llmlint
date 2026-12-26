@@ -14,6 +14,7 @@
   "namedInputs": {
     "default": [
       "{projectRoot}/**/*",
+      "!{projectRoot}/telemetry/**/*",
       "{workspaceRoot}/scripts/install.sh",
       "sharedGlobals",
       "rustToolchain"
@@ -45,13 +46,16 @@
         "llmlint-mock-oneharness:build"
       ],
       "options": {
-        "command": "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e --locked"
+        "command": "JUDGE_CALLS_TELEMETRY=\"$PWD/llmlint-test/tests/e2e/telemetry/judge-calls.json\" cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test-e2e --locked"
       },
+      "outputs": [
+        "{projectRoot}/telemetry/judge-calls.json"
+      ],
       "inputs": [
         "default",
         "^default"
       ],
-      "//": "dependsOn the three builds, so a broken binary fails here, named, before any journey runs, and the journeys drive exactly what was built."
+      "//": "dependsOn the three builds, so a broken binary fails here, named, before any journey runs, and the journeys drive exactly what was built. The expectation journeys record the judge calls of the workload llmlint-test:budgets reads."
     },
     "coverage": {
       "executor": "nx:run-commands",

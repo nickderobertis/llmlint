@@ -1,5 +1,6 @@
-//! The judge that decides a case's `rationale` expectations: one oneharness
-//! run per case, all of its rationale expectations together, called as
+//! The judge that decides what a case expects of rules' rationales: what one
+//! says (`rationale`), and which place a passing rule's is about (`at`). One
+//! oneharness run per case, all of those expectations together, called as
 //! llmlint and skilltest call their judges (read-only, a JSON Schema for the
 //! structured answer, the prompt's instructions by file).
 
@@ -11,12 +12,13 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::documents::{Place, Side};
 use crate::error::{Error, Program, Result};
 use crate::names::{ExpectationId, ExpectationText, NonBlank, RuleName};
 use crate::process;
 use crate::settings::JudgeSettings;
 
-/// One rationale expectation, with the rationale it is about.
+/// One expectation about a rule's rationale, with that rationale.
 #[derive(Debug, Clone)]
 pub struct Item {
     /// Its id in the judge's answer (`e1`, `e2`, ...).
@@ -25,14 +27,23 @@ pub struct Item {
     pub rule: RuleName,
     /// What llmlint's judge said about the rule, verbatim.
     pub rationale: NonBlank,
-    /// What the case expects the rationale to say.
-    pub expectation: ExpectationText,
+    /// What is asked of the rationale.
+    pub question: Question,
+}
+
+/// What a case asks of a rationale.
+#[derive(Debug, Clone)]
+pub enum Question {
+    /// Whether it says this.
+    Says(ExpectationText),
+    /// Whether it is about what stands at this place in the change.
+    About(Place),
 }
 
 /// The judge's answer for one expectation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
-    /// Whether the rationale meets the expectation.
+    /// Whether the rationale answers the question as the case expects.
     pub met: bool,
     /// Why, in the judge's words.
     pub reason: NonBlank,
@@ -40,9 +51,12 @@ pub struct Answer {
 
 const SYSTEM: &str = "You check what an LLM-as-judge linter said. For each numbered item you \
 are given one lint rule, the rationale the linter's judge gave for its verdict on that rule, \
-and an expectation a rule author wrote about that rationale. Decide whether the rationale \
-meets the expectation: it does when the rationale says, in substance, what the expectation \
-asks for; wording may differ. Judge each item on its own, from the rationale text alone. \
+and either an expectation or a place. An expectation is what a rule author wants the rationale \
+to say: it is met when the rationale says so in substance; wording may differ. A place is a \
+range of a file in the change that was linted, with the text that stands there: it is met when \
+what the rationale talks about is, or includes, what stands there, and not when the rationale \
+is about something else or too general to be about any one place. Judge each item on its own, \
+from what the item gives alone. \
 Answer every item with a one-sentence `reason` first, then `met` (true or false).";
 
 /// The JSON Schema of the judge's structured answer for `items`.
@@ -72,11 +86,40 @@ pub fn prompt(items: &[Item]) -> String {
     let mut out = String::from("Decide each item.\n");
     for item in items {
         out.push_str(&format!(
-            "\n## {}\nRule: {}\nRationale:\n{}\nExpectation:\n{}\n",
-            item.id, item.rule, item.rationale, item.expectation
+            "\n## {}\nRule: {}\nRationale:\n{}\n",
+            item.id, item.rule, item.rationale
         ));
+        out.push_str(&match &item.question {
+            Question::Says(expectation) => format!("Expectation:\n{expectation}\n"),
+            Question::About(place) => format!(
+                "Place: {}\nWhat stands there:\n{}\n",
+                described(place),
+                place.text
+            ),
+        });
     }
     out
+}
+
+/// `src/a.rs, line 48, characters 14 to 27`, saying so for removed lines.
+fn described(place: &Place) -> String {
+    let (start, end) = (&place.start, &place.end);
+    let range = match (start.column, end.column) {
+        (Some(from), Some(to)) if start.line == end.line => {
+            format!("line {}, characters {from} to {to}", start.line)
+        }
+        (Some(from), Some(to)) => format!(
+            "line {}, character {from} to line {}, character {to}",
+            start.line, end.line
+        ),
+        _ if start.line == end.line => format!("line {}", start.line),
+        _ => format!("lines {} to {}", start.line, end.line),
+    };
+    let removed = match place.side {
+        Side::After => "",
+        Side::Before => " (before the change, which removed it)",
+    };
+    format!("{}, {range}{removed}", place.path)
 }
 
 fn temp_file(contents: &str, suffix: &str) -> Result<tempfile::NamedTempFile> {
@@ -188,7 +231,8 @@ fn command(
 struct RawAnswer {
     /// Why, in one sentence, written before the verdict.
     reason: NonBlank,
-    /// Whether the rationale meets the expectation.
+    /// Whether the item's expectation is met, or its rationale is about its
+    /// place.
     met: bool,
 }
 
@@ -296,7 +340,7 @@ mod tests {
             id: ExpectationId::try_from(id).unwrap(),
             rule: RuleName::try_from("r").unwrap(),
             rationale: NonBlank::try_from("why").unwrap(),
-            expectation: ExpectationText::try_from("says why").unwrap(),
+            question: Question::Says(ExpectationText::try_from("says why").unwrap()),
         }
     }
 
@@ -454,7 +498,7 @@ mod real_oneharness {
             id: ExpectationId::try_from(id).unwrap(),
             rule: RuleName::try_from("no_unwrap").unwrap(),
             rationale: NonBlank::try_from("parse_port calls unwrap() on the parse").unwrap(),
-            expectation: ExpectationText::try_from("names the unwrap() call").unwrap(),
+            question: Question::Says(ExpectationText::try_from("names the unwrap() call").unwrap()),
         }
     }
 

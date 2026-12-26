@@ -25,6 +25,9 @@
 //! - `lint-exit-3`: `lint` prints its report but exits 3, as a run cut short
 //!   after writing it would.
 //! - `config-garbage`: `config --sources` prints no JSON and exits 0.
+//! - `rules-all`: `rules --all` is an unknown option.
+//! - `rules-all-malformed`: `rules --all`'s `rules` is a string, not a list.
+//! - `rules-all-duplicate`: it gives its first rule twice.
 //! - `config-rules-duplicate`: `config --sources` declares its first rule
 //!   twice.
 //! - `record-lint-args`: nothing is taken away; each `lint --diff` call's
@@ -65,6 +68,9 @@ const MODES: &[&str] = &[
     "config-garbage",
     "config-rules-duplicate",
     "record-lint-args",
+    "rules-all",
+    "rules-all-malformed",
+    "rules-all-duplicate",
 ];
 
 fn main() -> ExitCode {
@@ -90,6 +96,9 @@ fn main() -> ExitCode {
         ("fingerprint-fails", "fingerprint") => {
             return fail(2, "llmlint: unreadable harness config")
         }
+        ("rules-all", "rules") => {
+            return fail(2, "error: unexpected argument '--all' found");
+        }
         ("lint-garbage", "lint") if args.iter().any(|a| a == "--diff") => {
             return fail(2, "llmlint: the judge crashed");
         }
@@ -114,13 +123,14 @@ fn main() -> ExitCode {
         .output()
         .expect("the real llmlint runs");
     // Only a call that prints the report a journey breaks is edited: a lint
-    // run, `config --sources`, `fingerprint --format`. Others (`lint --help`,
+    // run, `config --sources`, `fingerprint --format`, `rules --all`. Others (`lint --help`,
     // say) pass through as the real llmlint printed them.
     let has = |flag: &str| args.iter().any(|a| a == flag);
     let reports = match first {
         "lint" => has("--diff"),
         "config" => has("--sources"),
         "fingerprint" => has("--format"),
+        "rules" => has("--all"),
         _ => false,
     };
     let first = if reports { first } else { "" };
@@ -139,7 +149,9 @@ fn main() -> ExitCode {
         )),
         ("warnings", "lint") => Some(("warnings", None)),
         ("warnings-malformed", "lint") => Some(("warnings", malformed())),
-        ("rules-malformed", "lint") => Some(("rules", malformed())),
+        ("rules-malformed", "lint") | ("rules-all-malformed", "rules") => {
+            Some(("rules", malformed()))
+        }
         _ => None,
     };
     // Every edit a journey asks for is made, or the stand-in fails naming
@@ -208,7 +220,12 @@ fn main() -> ExitCode {
             true
         });
     }
-    if lacks == "rules-duplicate" && first == "lint" {
+    if [
+        ("rules-duplicate", "lint"),
+        ("rules-all-duplicate", "rules"),
+    ]
+    .contains(&(&*lacks, first))
+    {
         stdout = edit(&stdout, &|map| {
             let Some(rule) = first_of(map, "rules") else {
                 return false;

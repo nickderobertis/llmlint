@@ -1,7 +1,7 @@
 //! The `llmlint-test` binary: parse the command line into the SDK's request,
 //! run it, print the result. Exit 0 on success, 1 when a case failed, was
-//! refused or errored (or a warning is denied, or `register` refused the
-//! commit), 2 on a usage, settings or environment error.
+//! refused or errored (or a warning is denied, `register` refused the commit, or
+//! `examples` left a case out), 2 on a usage, settings or environment error.
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -28,7 +28,14 @@ fn main() -> ExitCode {
     };
     print!("{text}");
     match outcome {
-        Ok(response) => ExitCode::from(response.exit_code()),
+        Ok(response) => {
+            if let Response::Examples(examples) = &response {
+                for case in &examples.left_out {
+                    eprintln!("llmlint-test: {case}");
+                }
+            }
+            ExitCode::from(response.exit_code())
+        }
         Err(error) => {
             eprintln!("llmlint-test: {error}");
             ExitCode::from(error.exit_code())
@@ -50,9 +57,13 @@ fn human(response: &Response) -> serde_json::Result<String> {
                      `cases` so check and run find the case\n",
                 );
             }
-            out.push_str("add its expectations under `expect:`\n");
+            out.push_str(
+                "add its expectations under `expect:`, each a `rule` and one of `result`, \
+                 `relevant`, `rationale` and `at`\n",
+            );
             out
         }
+        Response::Examples(examples) => examples.to_human(),
         Response::Schema(schema) => format!("{}\n", serde_json::to_string_pretty(schema)?),
     })
 }

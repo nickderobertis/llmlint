@@ -11,7 +11,7 @@ use super::basics::two_commits;
 use crate::support::*;
 
 /// `llmlint-test args` against an llmlint lacking `lacks`.
-fn with_fake(s: &Sandbox, lacks: &str, args: &[&str]) -> Output {
+pub fn with_fake(s: &Sandbox, lacks: &str, args: &[&str]) -> Output {
     s.cmd(args)
         .env(
             "LLMLINT_TEST_LLMLINT__BIN",
@@ -347,7 +347,7 @@ fn bad_case_files_and_places_are_named() {
                 "schema_version: 1\ncases:\n  - {{ name: a, commit: {second}, base: null, \
                  expect: [{{ rule: r }}] }}\n"
             ),
-            "gives exactly one of `result`, `relevant` and `rationale`",
+            "gives exactly one of `result`, `relevant`, `rationale` and `at`",
         ),
         (
             &format!(
@@ -426,7 +426,10 @@ fn register_appends_to_an_existing_file_and_says_when_no_glob_selects_it() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("registered case \"first\""), "{text}");
     assert!(
-        text.contains("add its expectations under `expect:`"),
+        text.contains(
+            "add its expectations under `expect:`, each a `rule` and one of `result`, `relevant`, \
+             `rationale` and `at`\n"
+        ),
         "{text}"
     );
     // Appended under a trailing `cases:` list, comments kept.
