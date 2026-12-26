@@ -7,6 +7,13 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.26](https://github.com/nickderobertis/llmlint/compare/v0.4.25...v0.4.26) - 2026-12-26
+
+### Added
+
+- *(history)* keep every run with its rules, diff and conversations, and answer for any rule across repositories ([#371](https://github.com/nickderobertis/llmlint/pull/371))
+- *(ui)* add composable components for rule sets, runs, test cases and rule history ([#369](https://github.com/nickderobertis/llmlint/pull/369))
+
 ## [0.4.25](https://github.com/nickderobertis/llmlint/compare/v0.4.24...v0.4.25) - 2026-12-26
 
 ### Added
