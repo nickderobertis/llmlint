@@ -22,7 +22,7 @@ import {
   SuiteList,
   SuiteView,
 } from "@llmlint/ui/tests";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { query, show } from "./page.ts";
 
 const source = createHttpSource({ baseUrl: "/api" });
@@ -39,6 +39,23 @@ function Strip(): ReactNode {
       <RuleVersions versions={data.versions} />
     </>
   ) : null;
+}
+
+const sources = [createHttpSource({ baseUrl: "/api/first" }), source] as const;
+
+/** One list whose provider's source is changed while it is shown. */
+function Switch(): ReactNode {
+  const [second, setSecond] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setSecond(!second)}>
+        Use the other source
+      </button>
+      <LlmlintDataProvider source={sources[second ? 1 : 0]}>
+        <RunList controls={false} />
+      </LlmlintDataProvider>
+    </>
+  );
 }
 
 /** Examples the journey hands the page before it loads. */
@@ -61,6 +78,7 @@ const views: Record<string, () => ReactNode> = {
   ruleset: () => <RuleSetView />,
   card: () => <RuleCard rule={id} />,
   history: () => <RuleHistory rule={id} />,
+  switch: () => <Switch />,
   strip: () => <Strip />,
   "test-history": () => <RuleTestHistory rule={id} />,
   cases: () => <CaseList />,

@@ -1,4 +1,4 @@
-import { bigPatch, LANGUAGES_PATCH, PAYMENT_PATCH, RUN, WORDS_PATCH } from "@llmlint/ui-fixtures";
+import { bigPatch, LANGUAGES_PATCH, PAYMENT_PATCH, RUN, violation, WORDS_PATCH } from "@llmlint/ui-fixtures";
 import type { Locator } from "@playwright/test";
 import { copied, expect, test } from "../support/journey.ts";
 
@@ -111,6 +111,23 @@ test("only the words that differ are marked, by more than colour, and told to a 
   await expect(outline).toHaveCSS("border-left-style", "solid");
   await expect(file.getByRole("note")).toContainText("Say how many more fit.");
   expect(WORDS_PATCH).toContain('+fail("The cart holds fifty lines.");');
+});
+
+test("a violation deep in a large file is drawn and reached at once", async ({ page, journey }) => {
+  const { runs, diffs } = journey.server.history;
+  const run = runs.find((each) => each.id === RUN.six);
+  const diff = diffs[RUN.big];
+  if (!run?.diff || !diff?.diff) throw new Error("the workshop holds these runs");
+  run.diff = diff.diff;
+  diffs[run.id] = { ...diff, run: run.id };
+  for (const outcome of run.outcomes) {
+    if (outcome.outcome === "fail") outcome.violations = [violation("src/generated.ts", 40_000, "Far down.")];
+  }
+  await journey.explorer(`/runs/${run.id}`);
+  await page.getByRole("link", { name: "src/generated.ts:40000" }).first().click();
+  await expect(page.locator(":focus")).toContainText("entry39999");
+  await expect(page.locator(":focus")).toBeInViewport();
+  await expect(page.getByRole("note").filter({ hasText: "Far down." }).first()).toBeInViewport();
 });
 
 test("a 4 MB diff and a line of 100,000 characters are readable at once, and say what is plain", async ({

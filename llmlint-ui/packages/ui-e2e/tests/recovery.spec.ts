@@ -237,6 +237,45 @@ test("odd patches read as what they are: quoted names, a cut end, a long replace
   );
 });
 
+test("a range counts a character outside the first plane as one", async ({ page, journey }) => {
+  const examples = testExample("rule-examples");
+  const [shown] = examples.examples;
+  if (!shown?.rule_id) throw new Error("the committed examples hold one");
+  const patch = filePatch("src/tea.ts", { before: 1, after: 1, lines: ['+say("🍵🍵 hot tea");'] });
+  // From the second cup to the end of "hot": the seventh character to the eleventh.
+  const at = [
+    { path: "src/tea.ts", start: { line: 1, column: 7 }, end: { line: 1, column: 11 }, side: "after", text: "🍵 hot" },
+  ];
+  await page.addInitScript((handed) => Object.assign(window, { handed }), {
+    ...examples,
+    examples: [{ ...shown, patch, at }],
+  });
+  await journey.gallery(`view=examples&id=${encodeURIComponent(shown.rule_id)}`);
+  // An outline is a drawn mark with no role; its note gives the same range in words.
+  await expect(page.locator(".llmlint-diff-range")).toHaveText("🍵 hot");
+  await expect(page.getByRole("note")).toContainText("Line 1, characters 7–11");
+});
+
+test("a source changed in place shows nothing of the one before, late answers included", async ({ page, journey }) => {
+  let answer = (): void => undefined;
+  const held = new Promise<undefined>((done) => {
+    answer = () => done(undefined);
+  });
+  journey.server.intercept = ({ path }) => (path.startsWith("/first/") ? held : undefined);
+  await journey.gallery("view=switch");
+  await expect(page.getByText("Reading the runs…")).toBeVisible();
+  await page.getByRole("button", { name: "Use the other source" }).click();
+  await expect(rows(page)).toHaveCount(50);
+  answer();
+  await page.waitForLoadState("networkidle");
+  await expect(rows(page)).toHaveCount(50);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  // Back to the first, whose routes this server has not: its refusal is shown, and none of the other's rows.
+  await page.getByRole("button", { name: "Use the other source" }).click();
+  await expect(page.getByRole("alert")).toContainText("there is no route /first/runs");
+  await expect(rows(page)).toHaveCount(0);
+});
+
 test("a place on the side before a change is marked there, and part of a line copies as that part", async ({
   page,
   journey,

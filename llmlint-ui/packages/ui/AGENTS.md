@@ -1,5 +1,7 @@
 # packages/ui
 
+- Each entry point has one folder under `src/`, which stands for the React shape's `src/features/<feature>`; what
+  several share is in `src/shared/`, and in `src/diff/` for diffs.
 - **Answers are held to the tools' own schemas**: `src/generated/` is written by `scripts/generate.ts` from
   the bundles both tools commit, and `lint` fails where it is stale.
 - **Only `src/tests/` may know llmlint-test.** No other folder imports from it, or holds a word, type or

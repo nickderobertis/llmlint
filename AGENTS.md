@@ -53,8 +53,7 @@ ships its documents as an npm package of generated types (`sdks/typescript`,
 (`biome.json`) to format and lint, `tsc` (`tsconfig.base.json`, `strict`) as the
 `typecheck` target, and `bun test`, with the 95% line floor in the `bunfig.toml`
 of each project that has lines to run. React is composed for `@llmlint/ui`
-(`llmlint-ui/packages/ui`), the component library: its one feature folder per
-entry point stands for the shape's `src/features/`. Four other languages are
+(`llmlint-ui/packages/ui`), the component library. Four other languages are
 **supporting tooling** only, neither built nor shipped: **PowerShell**
 (`tests/win-color/win-console-color.ps1`, which must read back a real Windows
 console buffer), **Python** (`screenshots/demo-gif.py`, the README GIF),
