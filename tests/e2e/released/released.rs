@@ -364,6 +364,7 @@ fn the_conversation_behind_a_verdict_is_what_oneharness_prints() {
         judge.shown(&conversations[1], "text")
     );
 
+    // llmlint: ignore-block[tests_mirror_real_usage] the released oneharness stamps its index with the clock and takes no other moment, so moving the index back is the only way to have a session older than the days it looks over; what is under test still asks through `history show`
     // One indexed long before the days oneharness looks back over.
     let index = elsewhere.join(".index.d");
     for segment in fs::read_dir(&index).unwrap() {
@@ -376,6 +377,7 @@ fn the_conversation_behind_a_verdict_is_what_oneharness_prints() {
         fs::write(index.join(name.replace(today, "2020-01-02")), aged).unwrap();
         fs::remove_file(segment).unwrap();
     }
+    // llmlint: ignore-end[tests_mirror_real_usage]
     let aged = judge.transcript(&run, 1);
     assert_eq!(
         aged["records"][0]["text"],

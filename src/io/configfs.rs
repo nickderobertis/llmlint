@@ -696,7 +696,7 @@ struct Origins {
 
 /// The identity of one config file or plugin a load reads: a local file's
 /// absolute, lexically normalized path, or a remote plugin's `url[@pin]` key.
-/// Only [`Node::key`] builds one, so the visited set, the read cache, and every
+/// Only `Node::key` builds one, so the visited set, the read cache, and every
 /// rule and agent declaration compare by that one normalization — the identity
 /// that decides whether two units reached the *same* declaration.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
