@@ -53,8 +53,7 @@ function pathOf(line: string): string | undefined {
 /** The path of a `diff --git` line, for a file no other line names: both sides are then the same. */
 function gitPath(line: string): string {
   const paths = line.slice("diff --git ".length);
-  if (paths.startsWith('"')) return unquoted(paths).replace(/^a\//, "");
-  return paths.slice(0, (paths.length - 1) / 2).replace(/^a\//, "");
+  return unquoted(paths.slice(0, (paths.length - 1) / 2)).replace(/^a\//, "");
 }
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;

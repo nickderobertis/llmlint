@@ -174,6 +174,47 @@ export const LANGUAGES_PATCH = [
   }),
 ].join("");
 
+/** A path as git writes it, which quotes one that is not all ASCII. */
+const asGit = (path: string) => (path.includes("é") ? `"${path.replace("é", "\\303\\251")}"` : path);
+const sides = (path: string) => [asGit(`a/${path}`), asGit(`b/${path}`)] as const;
+
+/**
+ * Files as git writes one with no `---` or `+++` line, each under a plain name and one git quotes: its
+ * part of the patch, the name to show, the one it moved from, and what is said in place of its lines.
+ */
+export const UNLINED: readonly { patch: string; path: string; from: string | undefined; said: string }[] = [
+  ...["img/tea cup.png", "img/café.png"].map((path) => {
+    const [a, b] = sides(path);
+    return {
+      patch: `diff --git ${a} ${b}\nindex d5d0b8b..4a27031 100644\nBinary files ${a} and ${b} differ\n`,
+      path,
+      from: undefined,
+      said: "Binary file",
+    };
+  }),
+  ...["bin/open.sh", "bin/café.sh"].map((path) => ({
+    patch: `diff --git ${sides(path).join(" ")}\nold mode 100644\nnew mode 100755\n`,
+    path,
+    from: undefined,
+    said: "No line changed",
+  })),
+  ...["docs/empty.md", "docs/café.md"].map((path) => ({
+    patch: `diff --git ${sides(path).join(" ")}\nnew file mode 100644\nindex 0000000..e69de29\n`,
+    path,
+    from: undefined,
+    said: "No line changed",
+  })),
+  ...[
+    { from: "src/old.ts", path: "src/renamed.ts" },
+    { from: "src/old é.ts", path: "src/renamed é.ts" },
+  ].map(({ from, path }) => ({
+    patch: `diff --git ${sides(from)[0]} ${sides(path)[1]}\nsimilarity index 100%\nrename from ${asGit(from)}\nrename to ${asGit(path)}\n`,
+    path,
+    from,
+    said: "Moved, with no line changed",
+  })),
+];
+
 /** A renamed identifier, a changed string, a block replaced whole, and one line with everything on it. */
 export const WORDS_PATCH = filePatch(
   "src/words.ts",

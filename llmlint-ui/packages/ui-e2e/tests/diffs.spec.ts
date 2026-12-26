@@ -1,4 +1,4 @@
-import { bigPatch, LANGUAGES_PATCH, PAYMENT_PATCH, RUN, violation, WORDS_PATCH } from "@llmlint/ui-fixtures";
+import { bigPatch, LANGUAGES_PATCH, PAYMENT_PATCH, RUN, UNLINED, violation, WORDS_PATCH } from "@llmlint/ui-fixtures";
 import type { Locator } from "@playwright/test";
 import { copied, expect, test } from "../support/journey.ts";
 
@@ -71,6 +71,21 @@ test("the text copied from a diff is the diff's own", async ({ page, journey }) 
   const file = page.getByRole("region", { name: "src/checkout/payment.tsx" });
   await expect(file.getByRole("note")).toHaveCount(2);
   expect(`${await copied(page, file)}\n`).toBe(PAYMENT_PATCH);
+});
+
+test("a binary, mode-only, empty or moved file is shown under its own name, quoted by git or not", async ({
+  page,
+  journey,
+}) => {
+  const diff = journey.server.history.diffs[RUN.languages];
+  if (!diff) throw new Error("the workshop holds this diff");
+  diff.patch = UNLINED.map(({ patch }) => patch).join("");
+  await journey.gallery(`view=diff&id=${RUN.languages}`);
+  await expect(page.getByRole("region")).toHaveCount(UNLINED.length);
+  for (const { path, from, said } of UNLINED) {
+    const file = page.getByRole("region", { name: path, exact: true });
+    await expect(file.getByRole("paragraph")).toHaveText([`${from ? `${from} → ` : ""}${path} +0 −0`, said]);
+  }
 });
 
 test("a grammar that does not load leaves its file plain, readable and copied as it is", async ({ page, journey }) => {

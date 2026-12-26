@@ -1,7 +1,7 @@
 // The parts of a diff that no browser is needed to judge: reading a patch, pairing its lines,
 // choosing an excerpt and matching a rule's globs.
 import { expect, test } from "bun:test";
-import { filePatch, PAYMENT_PATCH } from "@llmlint/ui-fixtures";
+import { filePatch, PAYMENT_PATCH, UNLINED } from "@llmlint/ui-fixtures";
 import { colourFile, languageEndings, tooLarge } from "../src/diff/colour.ts";
 import { copiedText } from "../src/diff/copy.ts";
 import { type DiffMark, excerpt, globMatcher } from "../src/diff/marks.ts";
@@ -51,6 +51,11 @@ test("a patch names files moved, added, removed, binary and with unusual names",
     ["gone.ts", undefined],
     ["café.ts", undefined],
   ]);
+});
+
+test("a file no `---` or `+++` line names has the name git gives it, quoted or not", () => {
+  const files = parsePatch(UNLINED.map(({ patch }) => patch).join(""));
+  expect(files.map(({ path, from }) => [path, from])).toEqual(UNLINED.map(({ path, from }) => [path, from]));
 });
 
 test("replaced lines pair by likeness and in order, and those unlike are left whole", () => {
