@@ -2,10 +2,16 @@
   "name": "llmlint-workspace",
   "private": true,
   "workspaces": [
-    ".github"
+    ".github",
+    "sdks/typescript",
+    "llmlint-test/sdks/typescript",
+    "tools/typescript"
   ],
   "devDependencies": {
+    "@biomejs/biome": "2.5.10",
     "@onebudgetspec/cli": "0.3.0",
-    "nx": "24.1.1"
+    "@types/bun": "1.3.14",
+    "nx": "24.1.1",
+    "typescript": "5.9.3"
   }
 }

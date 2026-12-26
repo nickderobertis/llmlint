@@ -1,0 +1,150 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "directory": {
+      "$ref": "#/$defs/Directory",
+      "description": "The history directory."
+    },
+    "bytes": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "suites": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "lint_bytes": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "description": "The part of `bytes` that the suites' lint runs take."
+    },
+    "oldest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "When the oldest suite run was; `null` when there is none."
+    },
+    "newest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "When the newest suite run was; `null` when there is none."
+    },
+    "repositories": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RepositoryTestUsage"
+      }
+    },
+    "discovered": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DiscoveredUsage"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "directory",
+    "bytes",
+    "suites",
+    "lint_bytes",
+    "oldest",
+    "newest",
+    "repositories",
+    "discovered"
+  ],
+  "description": "The disk suite runs take: this machine's own, and apart from it what is\nindexed from each discovery plugin.",
+  "title": "TestUsage",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Directory": {
+      "description": "A directory's absolute path, on whichever platform recorded it.",
+      "type": "string",
+      "pattern": "^(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)"
+    },
+    "Timestamp": {
+      "description": "A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).",
+      "type": "string",
+      "pattern": "^(?:[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)T(?:[01][0-9]|2[0-3]):[0-5][0-9]:(?:[0-5][0-9]|60)(?:\\.[0-9]+)?Z$"
+    },
+    "RepositoryTestUsage": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The repository, as `host/owner/name`."
+        },
+        "suites": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "repository",
+        "suites",
+        "bytes"
+      ],
+      "description": "The disk one repository's suite runs take."
+    },
+    "RepositoryId": {
+      "description": "A hosted repository, as `host/owner/name`. An owner may itself be nested\n(`host/group/team/name`).",
+      "type": "string",
+      "pattern": "^[^/\\s]+(?:/[^/\\s]+){2,}$"
+    },
+    "DiscoveredUsage": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/DiscoveryName",
+          "description": "The discovery plugin's name."
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "bytes"
+      ],
+      "description": "The disk what is indexed from one discovery plugin takes."
+    },
+    "DiscoveryName": {
+      "description": "The name a discovery plugin is registered under.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]+$"
+    }
+  }
+}

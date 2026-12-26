@@ -13,6 +13,7 @@ pub mod lint_config;
 pub mod plugins;
 pub mod progress;
 pub mod rules;
+pub mod schema;
 pub mod validate;
 pub mod version_bump;
 pub mod where_;
@@ -34,6 +35,7 @@ pub fn dispatch(cli: Cli) -> Result<i32> {
         Some(Command::Doctor(args)) => doctor::run(args),
         Some(Command::History(args)) => history::run(args),
         Some(Command::Plugins(args)) => plugins::run(args),
+        Some(Command::Schema(args)) => schema::run(args),
         Some(Command::Fingerprint(args)) => fingerprint::run(args),
         None => lint::run(cli.lint),
     }

@@ -1406,6 +1406,14 @@ demoted below it). The JSON is declared once as `RulesDocument`
   rather than inferred; `llmlint plugins clear` empties it so the next run
   refetches. Deterministic: no model, oneharness, or network call. Run
   `llmlint plugins --help` for its flags.
+- `llmlint schema [NAME]` — print the JSON Schema (2020-12) of one of the
+  documents rules, runs and rule history are written in (`rule-set`,
+  `history-run`, `history-rule`, …; `llmlint schema --help` lists them), or with
+  no `NAME` one schema whose `properties` map every document's name to its type.
+  No command writes these documents yet. Each is one JSON object with
+  `schema_version: 1`, where a fact that was never recorded is `null`. A reader
+  should ignore members it does not know: a new optional member keeps the version,
+  and any other change raises it. Reads no config and makes no model call.
 
 Exit codes: `0` all rules hold · `1` at least one violation · `2` usage,
 configuration, or harness error (could not complete the lint). A run exits `0`
@@ -1431,7 +1439,8 @@ counterpart.
 ```console
 just bootstrap   # toolchain components + fetch + the pinned bun and Nx (from a clean clone)
 just check       # the gate, through Nx, over what the change can reach: fmt, clippy
-                 # -D warnings, shell + workflow lint, tests + 95% coverage, docs
+                 # -D warnings, shell + workflow lint, TypeScript lint + types,
+                 # tests + 95% coverage, docs
 just check --all # the same gate as a full sweep of every project
 just test-e2e    # the e2e binary journeys in isolation
 just deps-check  # cargo deny + cargo machete

@@ -35,6 +35,17 @@ real installer fetches must equal what `release.yml` (and the Darwin scripts it
 runs) publishes, and `--package llmlint-test` what its own release workflow
 publishes: change an asset name in both places at once.
 
+## The line between the tools (`ownership.rs`)
+
+llmlint holds nothing about testing rules. `llmlint-test-names.toml` is the one
+list of what belongs to llmlint-test and of the names by which a test could enter
+llmlint; the check looks for each in its own place in the built binary's help and
+documents, the settings schema, the packed crate, its dependencies, `sdks/` and
+the README, whose allowed passages the list holds too. A finding means the thing
+belongs under `llmlint-test/`: move it there, never the name off the list. Extend
+the list when llmlint-test gains a command, a document (a test fails until you
+do) or a setting.
+
 ## Running
 
 The offline tests are this project's `test` target, in the gate tiers. `just

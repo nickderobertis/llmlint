@@ -1,0 +1,37 @@
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { exampleTypeErrors, exampleTypeErrorsIn } from "@llmlint/typescript-tools";
+
+// Each test runs the TypeScript compiler, which takes over Bun's 5 s default on a macOS runner.
+setDefaultTimeout(60_000);
+
+const TYPES = resolve(import.meta.dir, "../src/generated/documents.ts");
+const EXAMPLES = resolve(import.meta.dir, "../../../tests/fixtures/history_documents");
+const example = (name: string) => readFileSync(join(EXAMPLES, `${name}.json`), "utf8");
+
+test("every example document is of its document's type", () => {
+  expect(exampleTypeErrorsIn(TYPES, EXAMPLES)).toEqual([]);
+});
+
+test("a renamed member, a member of the wrong type and an unknown word are each a type error", () => {
+  const altered = {
+    "history-list": example("history-list").replace('"total"', '"count"'),
+    "history-prune": example("history-prune").replace(/"applied": \w+/, '"applied": "yes"'),
+    "history-refresh": example("history-refresh").replace('"state": "ok"', '"state": "fine"'),
+  };
+  const errors = exampleTypeErrors(TYPES, new Map(Object.entries(altered)));
+  for (const [name, member] of Object.entries({
+    "history-list": '"count"',
+    "history-prune": "'string'",
+    "history-refresh": '"fine"',
+  })) {
+    expect(errors.some((error) => error.startsWith(`${name}: `) && error.includes(member))).toBe(true);
+  }
+});
+
+test("the package imports nothing of llmlint-test's", () => {
+  const manifest: unknown = JSON.parse(readFileSync(resolve(import.meta.dir, "../package.json"), "utf8"));
+  expect(JSON.stringify(manifest)).not.toMatch(/llmlint-test|@llmlint\/test/);
+  expect(readFileSync(TYPES, "utf8")).not.toMatch(/^import /m);
+});

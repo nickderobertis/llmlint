@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/nx/schemas/project-schema.json",
   "name": "llmlint-test",
-  "//": "The llmlint-test package: lib llmlint_test + bin llmlint-test, with its unit tests. A Cargo workspace of its own (llmlint-test/Cargo.toml + Cargo.lock, beside the root one; AGENTS.md, Stack and composition), so its sources, manifest and lockfile are this project's alone: an edit to them selects this project and its own suites, never llmlint's. It depends on no project; its e2e suite depends on it and on the llmlint binary it drives. Its inputs are its tree (less the nested e2e and live projects) and the toolchain and lint configuration the clone shares.",
+  "//": "The llmlint-test package: lib llmlint_test + bin llmlint-test, with its unit tests. A Cargo workspace of its own (llmlint-test/Cargo.toml + Cargo.lock, beside the root one; AGENTS.md, Stack and composition), so its sources, manifest and lockfile are this project's alone: an edit to them selects this project and its own suites, never llmlint's. It depends on no project; its e2e suite depends on it and on the llmlint binary it drives. Its inputs are its tree (less the nested e2e, live and sdks projects) and the toolchain and lint configuration the clone shares.",
   "projectType": "application",
   "tags": [
     "type:app"
@@ -11,6 +11,7 @@
       "{projectRoot}/**/*",
       "!{projectRoot}/tests/e2e/**/*",
       "!{projectRoot}/tests/live/**/*",
+      "!{projectRoot}/sdks/**/*",
       "sharedGlobals",
       "rustToolchain"
     ]

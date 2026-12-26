@@ -1,0 +1,312 @@
+{
+  "schema_version": 1,
+  "id": "20260706T101500Z-a1b2c",
+  "started": "2026-07-06T10:15:00Z",
+  "finished": "2026-07-06T10:16:31Z",
+  "repository": "github.example.com/acme/storefront",
+  "directory": "/srv/example/storefront",
+  "tool_version": "0.3.0",
+  "llmlint_version": "0.5.0",
+  "harness_labels": {},
+  "case_count": 2,
+  "passed_count": 1,
+  "discovered_by": "local",
+  "cases": [
+    {
+      "name": "cart limit left stale in the README",
+      "subject": "Raise the cart limit to 50 lines",
+      "commit": "b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "base": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+      "pull_request": 41,
+      "url": "https://github.example.com/acme/storefront/commit/b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "status": "passed",
+      "reason": null,
+      "passed": true,
+      "seconds": 48.2,
+      "lint_run": "20260706T101502Z-5e6f7",
+      "conversations": [
+        {
+          "index": 0,
+          "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+          "state": "recorded"
+        },
+        {
+          "index": 1,
+          "rules": [
+            "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+            "github.example.com/acme/storefront/llmlint.yml#money_is_exact"
+          ],
+          "state": "recorded"
+        }
+      ],
+      "expectations": [
+        {
+          "rule": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+            "name": "docs_match_behavior",
+            "source": {
+              "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+              "kind": "plugin",
+              "repository": "github.example.com/acme/shared-rules",
+              "path": "rules/shared.yml",
+              "ref": "v2.1.0",
+              "version": "2.1.0",
+              "pin": "2",
+              "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+            },
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4"
+          },
+          "kind": "result",
+          "expected": "fail",
+          "met": true,
+          "actual": "fail",
+          "rationale": "The limit is 50 lines now, and README.md still tells a shopper it is 20.",
+          "violations": [
+            {"file": "src/cart.ts", "line": 3, "end_line": null, "message": "README.md still gives 20 as the limit."},
+            {"file": "README.md", "line": 14, "end_line": 15, "message": "\"A cart holds 20 lines\" is no longer true."}
+          ],
+          "reason": null,
+          "cited": []
+        },
+        {
+          "rule": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+            "name": "docs_match_behavior",
+            "source": {
+              "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+              "kind": "plugin",
+              "repository": "github.example.com/acme/shared-rules",
+              "path": "rules/shared.yml",
+              "ref": "v2.1.0",
+              "version": "2.1.0",
+              "pin": "2",
+              "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+            },
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4"
+          },
+          "kind": "rationale",
+          "expected": "says the README still gives the old limit",
+          "met": true,
+          "actual": "fail",
+          "rationale": "The limit is 50 lines now, and README.md still tells a shopper it is 20.",
+          "violations": [
+            {"file": "src/cart.ts", "line": 3, "end_line": null, "message": "README.md still gives 20 as the limit."},
+            {"file": "README.md", "line": 14, "end_line": 15, "message": "\"A cart holds 20 lines\" is no longer true."}
+          ],
+          "reason": "It names README.md and the old limit of 20.",
+          "cited": []
+        },
+        {
+          "rule": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+            "name": "docs_match_behavior",
+            "source": {
+              "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+              "kind": "plugin",
+              "repository": "github.example.com/acme/shared-rules",
+              "path": "rules/shared.yml",
+              "ref": "v2.1.0",
+              "version": "2.1.0",
+              "pin": "2",
+              "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+            },
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4"
+          },
+          "kind": "at",
+          "expected": {
+            "path": "src/cart.ts",
+            "start": {"line": 3, "column": null},
+            "end": {"line": 3, "column": null},
+            "side": "after",
+            "text": "const MAX_LINES = 50;"
+          },
+          "met": true,
+          "actual": "fail",
+          "rationale": "The limit is 50 lines now, and README.md still tells a shopper it is 20.",
+          "violations": [
+            {"file": "src/cart.ts", "line": 3, "end_line": null, "message": "README.md still gives 20 as the limit."},
+            {"file": "README.md", "line": 14, "end_line": 15, "message": "\"A cart holds 20 lines\" is no longer true."}
+          ],
+          "reason": null,
+          "cited": [
+            {
+              "path": "src/cart.ts",
+              "start": {"line": 3, "column": null},
+              "end": {"line": 3, "column": null},
+              "side": "after",
+              "text": "const MAX_LINES = 50;"
+            },
+            {
+              "path": "README.md",
+              "start": {"line": 14, "column": null},
+              "end": {"line": 15, "column": null},
+              "side": "after",
+              "text": "A cart holds 20 lines. To buy more,\nplace a second order."
+            }
+          ]
+        },
+        {
+          "rule": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+            "name": "errors_say_what_to_do",
+            "source": {
+              "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+              "kind": "plugin",
+              "repository": "github.example.com/acme/shared-rules",
+              "path": "rules/shared.yml",
+              "ref": "v2.1.0",
+              "version": "2.1.0",
+              "pin": "2",
+              "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+            },
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12"
+          },
+          "kind": "result",
+          "expected": "pass",
+          "met": true,
+          "actual": "pass",
+          "rationale": "The message gives the limit and tells the shopper to remove a line.",
+          "violations": [],
+          "reason": null,
+          "cited": []
+        }
+      ]
+    },
+    {
+      "name": "declined card message loses its advice",
+      "subject": "Report a declined card by its code",
+      "commit": "2111e7a07a5520f1585b51b31410392861839063",
+      "base": "b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "pull_request": null,
+      "url": "https://github.example.com/acme/storefront/commit/2111e7a07a5520f1585b51b31410392861839063",
+      "status": "failed",
+      "reason": null,
+      "passed": false,
+      "seconds": 36.9,
+      "lint_run": "20260706T101553Z-6a7b8",
+      "conversations": [
+        {
+          "index": 0,
+          "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+          "state": "recorded"
+        },
+        {
+          "index": 1,
+          "rules": [
+            "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+            "github.example.com/acme/storefront/llmlint.yml#money_is_exact"
+          ],
+          "state": "not-recorded"
+        }
+      ],
+      "expectations": [
+        {
+          "rule": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+            "name": "errors_say_what_to_do",
+            "source": {
+              "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+              "kind": "plugin",
+              "repository": "github.example.com/acme/shared-rules",
+              "path": "rules/shared.yml",
+              "ref": "v2.1.0",
+              "version": "2.1.0",
+              "pin": "2",
+              "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+            },
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12"
+          },
+          "kind": "result",
+          "expected": "fail",
+          "met": false,
+          "actual": "pass",
+          "rationale": "The code is something a shopper can quote to support.",
+          "violations": [],
+          "reason": "expected fail, and llmlint said pass",
+          "cited": []
+        },
+        {
+          "rule": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+            "name": "errors_say_what_to_do",
+            "source": {
+              "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+              "kind": "plugin",
+              "repository": "github.example.com/acme/shared-rules",
+              "path": "rules/shared.yml",
+              "ref": "v2.1.0",
+              "version": "2.1.0",
+              "pin": "2",
+              "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+            },
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12"
+          },
+          "kind": "at",
+          "expected": {
+            "path": "src/checkout.ts",
+            "start": {"line": 15, "column": 5},
+            "end": {"line": 15, "column": 65},
+            "side": "before",
+            "text": "throw new Error(\"Your card was declined. Try another card.\");"
+          },
+          "met": false,
+          "actual": "pass",
+          "rationale": "The code is something a shopper can quote to support.",
+          "violations": [],
+          "reason": "llmlint named no place",
+          "cited": []
+        },
+        {
+          "rule": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+            "name": "docs_match_behavior",
+            "source": {
+              "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+              "kind": "plugin",
+              "repository": "github.example.com/acme/shared-rules",
+              "path": "rules/shared.yml",
+              "ref": "v2.1.0",
+              "version": "2.1.0",
+              "pin": "2",
+              "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+            },
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4"
+          },
+          "kind": "result",
+          "expected": "pass",
+          "met": true,
+          "actual": "pass",
+          "rationale": "No document quotes the message the change replaces.",
+          "violations": [],
+          "reason": null,
+          "cited": []
+        },
+        {
+          "rule": {
+            "id": "github.example.com/acme/storefront/llmlint.yml#money_is_exact",
+            "name": "money_is_exact",
+            "source": {
+              "id": "github.example.com/acme/storefront/llmlint.yml",
+              "kind": "file",
+              "repository": "github.example.com/acme/storefront",
+              "path": "llmlint.yml",
+              "ref": "2111e7a07a5520f1585b51b31410392861839063",
+              "version": null,
+              "pin": null,
+              "url": "https://github.example.com/acme/storefront/blob/2111e7a07a5520f1585b51b31410392861839063/llmlint.yml"
+            },
+            "url": "https://github.example.com/acme/storefront/blob/2111e7a07a5520f1585b51b31410392861839063/llmlint.yml#L9"
+          },
+          "kind": "relevant",
+          "expected": false,
+          "met": true,
+          "actual": "not_relevant",
+          "rationale": "The change alters a message and no amount.",
+          "violations": [],
+          "reason": null,
+          "cited": []
+        }
+      ]
+    }
+  ]
+}

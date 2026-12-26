@@ -1,0 +1,656 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "discovery": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Discovery"
+      }
+    },
+    "rule": {
+      "$ref": "#/$defs/RuleRef"
+    },
+    "versions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RuleVersion"
+      },
+      "description": "Its wordings, newest first."
+    },
+    "counts": {
+      "$ref": "#/$defs/Counts"
+    },
+    "evaluations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TestEvaluation"
+      }
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PageCursor"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Asks for the next page of `evaluations`; `null` on the last."
+    },
+    "total": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "description": "How many `evaluations` every page holds together."
+    }
+  },
+  "required": [
+    "schema_version",
+    "discovery",
+    "rule",
+    "versions",
+    "counts",
+    "evaluations",
+    "next_cursor",
+    "total"
+  ],
+  "description": "Every time a test judged one rule: a page of them, newest first.",
+  "title": "TestEvaluations",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Discovery": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/DiscoveryName",
+          "description": "The name it is registered under."
+        },
+        "state": {
+          "$ref": "#/$defs/DiscoveryState"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiscoveryReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it is unavailable; `null` when `ok`."
+        },
+        "retry_after_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "How long it asked to be left alone."
+        },
+        "missing_env": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariableName"
+          },
+          "description": "The names of the variables its entry asks for that are not set."
+        },
+        "last_reached": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it last answered; `null` if never."
+        },
+        "more": {
+          "type": "boolean",
+          "description": "Whether the last refresh stopped with more to fetch."
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "reason",
+        "retry_after_seconds",
+        "missing_env",
+        "last_reached",
+        "more"
+      ],
+      "description": "One registered discovery plugin: a program supplying history from somewhere\nother than this machine's files. It never holds the plugin's own error text\nor a variable's value."
+    },
+    "DiscoveryName": {
+      "description": "The name a discovery plugin is registered under.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]+$"
+    },
+    "DiscoveryState": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "unavailable"
+      ],
+      "description": "Whether a discovery plugin answered."
+    },
+    "DiscoveryReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "not-yet-reached",
+          "description": "It has not been asked yet."
+        },
+        {
+          "type": "string",
+          "const": "not-started",
+          "description": "Its program could not be started."
+        },
+        {
+          "type": "string",
+          "const": "crashed",
+          "description": "It ended without answering."
+        },
+        {
+          "type": "string",
+          "const": "timed-out",
+          "description": "It did not answer in time."
+        },
+        {
+          "type": "string",
+          "const": "invalid-answer",
+          "description": "Its answer was not the document it was asked for."
+        },
+        {
+          "type": "string",
+          "const": "unsupported-version",
+          "description": "It speaks a `schema_version` that is not read here."
+        },
+        {
+          "type": "string",
+          "const": "config",
+          "description": "It answered that its configuration is wrong."
+        },
+        {
+          "type": "string",
+          "const": "auth",
+          "description": "It answered that it was refused access."
+        },
+        {
+          "type": "string",
+          "const": "rate-limited",
+          "description": "It answered that it must wait."
+        },
+        {
+          "type": "string",
+          "const": "unavailable",
+          "description": "It answered that what it reads from is unavailable."
+        }
+      ],
+      "description": "Why a discovery plugin is unavailable."
+    },
+    "VariableName": {
+      "description": "An environment variable's name.",
+      "type": "string",
+      "pattern": "^[^=\\s\\x00]+$"
+    },
+    "Timestamp": {
+      "description": "A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).",
+      "type": "string",
+      "pattern": "^(?:[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)T(?:[01][0-9]|2[0-3]):[0-5][0-9]:(?:[0-5][0-9]|60)(?:\\.[0-9]+)?Z$"
+    },
+    "RuleRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuleId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The rule's id, which joins its tests to its history; `null` for a rule no\nconfig declares."
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z][A-Za-z0-9_]*)$"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file that declares it."
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a person can read it."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "source",
+        "url"
+      ],
+      "description": "A rule, as a test names it."
+    },
+    "RuleId": {
+      "description": "A rule's id: the id of the source that declares it, `#`, and its name.\nOne definition is one rule in every repository that uses it. Nothing\nstands before the `#` where the source was never recorded.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]*#[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "Source": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SourceId"
+        },
+        "kind": {
+          "$ref": "#/$defs/SourceKind"
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hosted repository, as `host/owner/name`."
+        },
+        "path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilePath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file's path: in its repository, else on its machine."
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Revision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit, branch or tag the file was read at."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeclaredVersion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The version the file declares."
+        },
+        "pin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VersionPin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The version the config asked for (the `1` of `…@1`)."
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a person can read the file."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "repository",
+        "path",
+        "ref",
+        "version",
+        "pin",
+        "url"
+      ],
+      "description": "The file that declares a rule."
+    },
+    "SourceId": {
+      "description": "The id of a file that declares rules: `host/owner/name/path` where the file\nlives in a hosted repository, whether it was read from a checkout or from a\nplugin address naming that repository; else the plugin address without its\npin; else `local:` and the absolute path.",
+      "type": "string",
+      "pattern": "^(?:[^/:\\s]+(?::[0-9]+)?(?:/[^/\\r\\n]+){3,}|(?:https?|file)://[^\\r\\n]+|local:(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)[^\\r\\n]*)$"
+    },
+    "SourceKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "plugin",
+          "description": "A shared rule set a config names under `plugins`."
+        },
+        {
+          "type": "string",
+          "const": "file",
+          "description": "A config file."
+        }
+      ],
+      "description": "What kind of file declares a rule."
+    },
+    "RepositoryId": {
+      "description": "A hosted repository, as `host/owner/name`. An owner may itself be nested\n(`host/group/team/name`).",
+      "type": "string",
+      "pattern": "^[^/\\s]+(?:/[^/\\s]+){2,}$"
+    },
+    "FilePath": {
+      "description": "A file's path as it was recorded: never blank, and otherwise unchecked,\nsince a file may have any name and a judge may misname one.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "Revision": {
+      "description": "What a file was read at: a commit, a branch or a tag.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "DeclaredVersion": {
+      "description": "The version a rule set declares: 1 to 3 numbers (`2`, `2.1`, `2.1.0`).",
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+){0,2}$"
+    },
+    "VersionPin": {
+      "description": "The version of a rule set a config asks for: the leading numbers of the ones\nit takes (the `1` of `…@1`).",
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+){0,2}$"
+    },
+    "Url": {
+      "description": "A web address a person can open.",
+      "type": "string",
+      "pattern": "^https?://\\S+$"
+    },
+    "RuleVersion": {
+      "type": "object",
+      "properties": {
+        "digest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "description": {
+          "type": "string"
+        },
+        "first_seen": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "last_seen": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "digest",
+        "description",
+        "first_seen",
+        "last_seen"
+      ],
+      "description": "One wording a rule has had."
+    },
+    "Digest": {
+      "description": "The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:\ntwo evaluations with one digest judged the same wording.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "Counts": {
+      "type": "object",
+      "properties": {
+        "pass": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fail": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "not_relevant": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "ignored": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "errored": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pass",
+        "fail",
+        "not_relevant",
+        "skipped",
+        "ignored",
+        "errored"
+      ],
+      "description": "How many times each outcome occurred."
+    },
+    "TestEvaluation": {
+      "type": "object",
+      "properties": {
+        "suite": {
+          "$ref": "#/$defs/SuiteId",
+          "description": "The suite run's id."
+        },
+        "case": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The case's name."
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The repository, as `host/owner/name`."
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a person can read the commit."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FilePath"
+          },
+          "description": "The paths the commit changed."
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        },
+        "rationale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Violation"
+          }
+        },
+        "definition_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Digest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which wording was judged."
+        }
+      },
+      "required": [
+        "suite",
+        "case",
+        "timestamp",
+        "repository",
+        "commit",
+        "url",
+        "files",
+        "outcome",
+        "rationale",
+        "violations",
+        "definition_digest"
+      ],
+      "description": "One time a test judged a rule."
+    },
+    "SuiteId": {
+      "description": "The id of one suite run.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "Outcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "pass",
+          "description": "Judged, and it held."
+        },
+        {
+          "type": "string",
+          "const": "fail",
+          "description": "Judged, and it was violated."
+        },
+        {
+          "type": "string",
+          "const": "not_relevant",
+          "description": "It does not apply to the change."
+        },
+        {
+          "type": "string",
+          "const": "skipped",
+          "description": "No file it covers was in the run."
+        },
+        {
+          "type": "string",
+          "const": "ignored",
+          "description": "Every file it covers is suppressed by an ignore directive."
+        },
+        {
+          "type": "string",
+          "const": "errored",
+          "description": "No usable verdict came back."
+        }
+      ],
+      "description": "How a rule came out of a run."
+    },
+    "Violation": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilePath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file, relative to the run's directory."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The first line, counted from 1."
+        },
+        "end_line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The last line, where the violation spans several."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What is wrong there."
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "end_line",
+        "message"
+      ],
+      "description": "One place a rule was violated, as the judge reported it."
+    },
+    "PageCursor": {
+      "description": "Where a page starts: given back as it came, and read by nothing else.",
+      "type": "string",
+      "pattern": "\\S"
+    }
+  }
+}

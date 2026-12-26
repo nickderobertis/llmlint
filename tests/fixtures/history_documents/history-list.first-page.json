@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "discovery": [],
+  "rows": [
+    {
+      "id": "20260705T142210Z-3a4b5",
+      "timestamp": "2026-07-05T14:22:10Z",
+      "command": "lint",
+      "llmlint_version": "0.5.0",
+      "exit_code": 1,
+      "repository": "github.example.com/acme/storefront",
+      "directory": "/srv/example/storefront",
+      "counts": {"pass": 1, "fail": 1, "not_relevant": 1, "skipped": 0, "ignored": 0, "errored": 0},
+      "diff": {
+        "base": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "head": null,
+        "base_url": "https://github.example.com/acme/storefront/commit/6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "head_url": null,
+        "compare_url": null,
+        "files": [{"path": "src/cart.ts", "added": 4, "removed": 2}],
+        "patch": true
+      },
+      "labels": {"branch": "raise-cart-limit"},
+      "harness_labels": {"team": "checkout"},
+      "recorded": "full",
+      "discovered_by": "local"
+    }
+  ],
+  "next_cursor": "20260705T142210Z-3a4b5",
+  "total": 3
+}

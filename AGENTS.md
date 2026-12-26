@@ -42,11 +42,17 @@ follow-ups (see "After the main task").
 ## Stack and composition
 
 - References composed: base.md, project-graph.md, shapes/cli.md,
-  languages/rust.md, languages/bash.md, intersections/rust-cli.md, ci.md,
-  releasing.md, llmlint.md (`llmlint.yml` pins each one's rule fragment).
+  languages/rust.md, languages/bash.md, languages/typescript.md,
+  intersections/rust-cli.md, ci.md, releasing.md, llmlint.md (`llmlint.yml` pins
+  each one's rule fragment).
 
 Bash is a composed language because the scripts carry real logic (target shell,
-toolchain and coverage floor under "Shell"). Four other languages are
+toolchain and coverage floor under "Shell"). TypeScript is one because each tool
+ships its documents as an npm package of generated types (`sdks/typescript`,
+`llmlint-test/sdks/typescript`): one bun workspace and root `bun.lock`, Biome
+(`biome.json`) to format and lint, `tsc` (`tsconfig.base.json`, `strict`) as the
+`typecheck` target, and `bun test`, with the 95% line floor in the `bunfig.toml`
+of each project that has lines to run. Four other languages are
 **supporting tooling** only, neither built nor shipped: **PowerShell**
 (`tests/win-color/win-console-color.ps1`, which must read back a real Windows
 console buffer), **Python** (`screenshots/demo-gif.py`, the README GIF),
@@ -73,6 +79,12 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
 - `release-plz` (`type:external`, `tests/release-plz/`) — the pinned release-plz
   run over each package's release configuration; its inputs are only the release
   files it reads, so no source or other workflow edit runs it.
+- `sdk-typescript` (`type:sdk`, `sdks/typescript`) and
+  `llmlint-test-sdk-typescript` (`type:sdk`, `llmlint-test/sdks/typescript`) —
+  `@llmlint/sdk` and `@llmlint/test-sdk`, each tool's documents as types
+  generated from its committed schema bundle, an input rather than an edge to
+  its crate. `typescript-tools` (`type:tooling`, `tools/typescript`) — the
+  generator and example check both run.
 - `npm-tooling` (`type:tooling`, `npm/`) — the npm build, publish, verify and
   recovery scripts, the launcher and the two package templates.
 - `npm-packaging` (`type:external`, `tests/npm-packaging/`) — their offline
@@ -103,8 +115,8 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
 [//]: # "llmlint: ignore-end[agents_md_durable_and_terse]"
 
 Every project declares the repo-uniform target names that apply to it (`format`,
-`lint`, `lint-workflows`, `build`, `test`, `doc`, `coverage`, `budgets`). A
-target that must never fan out into a gate tier gets a name of its own
+`lint`, `lint-workflows`, `typecheck`, `build`, `test`, `doc`, `coverage`,
+`budgets`). A target that must never fan out into a gate tier gets a name of its own
 (`network`, `packaging`, `version-proof`, `live`, `win-color`, `capture`,
 `bench*`, `supply-chain`, …), so `nx run-many -t test` can never reach it. Tags
 bound the edges (`tools/project-boundaries.json`, the `workspace` project's
@@ -131,6 +143,9 @@ Deliberate decisions and deviations (so they aren't re-litigated):
   it under its own `llmlint-test-v*` tags through `release-llmlint-test.yml`,
   with the PR branch prefix `llmlint-test-release-`, because CI reads
   `release-plz-` as llmlint's own release PR.
+- **llmlint holds nothing about testing rules.** llmlint-test may use llmlint's
+  shapes, never the reverse, so llmlint stays small for everybody who writes no
+  rule test; `tests/release-targets/ownership.rs` holds the line.
 - **The root crate stays a root package, not a virtual manifest**: consumers fetch
   `assets/config_lint.yml` and `assets/llmlint.schema.json` from `main` by path,
   `include_str!`/`CARGO_MANIFEST_DIR` read `assets/` beside the manifest, and

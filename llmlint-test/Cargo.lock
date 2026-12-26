@@ -979,6 +979,7 @@ dependencies = [
  "clap",
  "dunce",
  "globset",
+ "jsonschema",
  "onevcs",
  "regex",
  "schemars",
@@ -1006,6 +1007,7 @@ name = "llmlint-test-e2e"
 version = "0.0.0"
 dependencies = [
  "dunce",
+ "jsonschema",
  "llmlint-test",
  "serde_json",
  "tempfile",

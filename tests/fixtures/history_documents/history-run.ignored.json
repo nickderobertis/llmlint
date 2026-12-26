@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "id": "20260702T164500Z-2e3f4",
+  "timestamp": "2026-07-02T16:45:00Z",
+  "command": "lint",
+  "llmlint_version": "0.5.0",
+  "exit_code": 0,
+  "repository": "github.example.com/acme/shared-rules",
+  "directory": "/srv/example/laptop/shared-rules",
+  "counts": {"pass": 1, "fail": 0, "not_relevant": 0, "skipped": 0, "ignored": 1, "errored": 0},
+  "diff": null,
+  "labels": {},
+  "harness_labels": {},
+  "recorded": "full",
+  "discovered_by": "laptop-archive",
+  "rule_set": {
+    "schema_version": 1,
+    "repository": "github.example.com/acme/shared-rules",
+    "sources": [
+      {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+        "kind": "file",
+        "repository": "github.example.com/acme/shared-rules",
+        "path": "rules/shared.yml",
+        "ref": "v2.1.0",
+        "version": "2.1.0",
+        "pin": null,
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+      }
+    ],
+    "agents": [
+      {"name": "default", "framing": ""},
+      {"name": "specialist", "framing": "You review the messages a person reads."}
+    ],
+    "rules": [
+      {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+        "name": "docs_match_behavior",
+        "description": "Every statement a README or a guide makes about behavior the change touches is still true after it: a limit, a default, an option or an output that changed is changed there too.",
+        "agent": "default",
+        "judges": 1,
+        "files": {"include": ["**/*.md", "src/**"], "exclude": []},
+        "relevance": true,
+        "rationale": true,
+        "require_line_attribution": true,
+        "source": {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+          "kind": "file",
+          "repository": "github.example.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v2.1.0",
+          "version": "2.1.0",
+          "pin": null,
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+        },
+        "line": 4,
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4",
+        "overrides": [],
+        "digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+      },
+      {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+        "name": "errors_say_what_to_do",
+        "description": "An error a person can see says what went wrong and what they can do next. A bare code or a restated exception fails.",
+        "agent": "specialist",
+        "judges": 1,
+        "files": {"include": ["src/**"], "exclude": ["src/generated/**"]},
+        "relevance": true,
+        "rationale": true,
+        "require_line_attribution": true,
+        "source": {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+          "kind": "file",
+          "repository": "github.example.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v2.1.0",
+          "version": "2.1.0",
+          "pin": null,
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+        },
+        "line": 12,
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12",
+        "overrides": [],
+        "digest": "3fc18e08ce5cece7c00e90f0b53e54e8362a219a029774d3aac759c2ad50dd87"
+      }
+    ]
+  },
+  "outcomes": [
+    {
+      "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+      "outcome": "pass",
+      "rationale": "README.md lists the two rules the file declares, each with the files it covers.",
+      "votes": {"total": 1, "hold": 1},
+      "judges": [],
+      "violations": [],
+      "skip_reason": null,
+      "conversations": [0]
+    },
+    {
+      "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+      "outcome": "ignored",
+      "rationale": null,
+      "votes": null,
+      "judges": [],
+      "violations": [],
+      "skip_reason": "all-files-ignored",
+      "conversations": []
+    }
+  ],
+  "errors": [],
+  "conversations": [
+    {
+      "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+      "harness": "claude-code",
+      "model": "example-model",
+      "session": "5d0c1a52-0000-4000-8000-000000000021",
+      "project": "/srv/example/laptop/shared-rules",
+      "history_dir": "/srv/example/laptop/home/.local/state/oneharness/history",
+      "history_ids": ["019fc490-0000-7000-8000-000000000021"],
+      "state": "recorded"
+    }
+  ]
+}

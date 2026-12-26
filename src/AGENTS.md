@@ -131,6 +131,17 @@ environment's chosen oneharness is never shadowed.
   effective values without sources, paths or `RECORDING_ONLY` settings (manager
   ruling: history settings only record a run). Anything new that can change a
   verdict must reach its material, or a cache replays a stale verdict.
+- **`src/history/documents.rs`** declares every document rules, runs and rule
+  history are written in; its head states what holds for all of them. A shape
+  llmlint-test declares too (`Source`, `Discovery`, `Outcome`, …) must change in
+  both crates at once: a llmlint-test journey compares the two built schemas,
+  descriptions included. After a change, regenerate the goldens
+  (`tests/fixtures/document_schemas/`), then `sdks/typescript`
+  (`bun sdks/typescript/scripts/generate.ts`), and bring the examples
+  (`tests/fixtures/history_documents/`, whose README tells their one story) along.
+- **llmlint holds nothing about testing rules**: a command, flag, setting,
+  document or SDK function for that belongs to llmlint-test, and
+  `tests/release-targets/ownership.rs` fails on one here.
 - **`validate`** routes each static check through the function its standalone
   command uses, so the two never disagree. `check-version-bump` with a versioned
   config and no repository is exit 2, never a silent pass.

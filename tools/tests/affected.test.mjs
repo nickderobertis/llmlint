@@ -75,6 +75,14 @@ test("an edit to the root crate selects it and every project depending on it", (
   expect(got).not.toContain("coverage-driver");
 });
 
+test("a change to one tool's documents selects that tool's SDK, and a source edit neither", () => {
+  const sdks = (file) => selected(file).filter((p) => p.includes("sdk-typescript"));
+  expect(sdks("tests/fixtures/document_schemas/bundle.json")).toEqual(["sdk-typescript"]);
+  expect(sdks("llmlint-test/schemas/documents/bundle.json")).toEqual(["llmlint-test-sdk-typescript"]);
+  expect(sdks("src/history/documents.rs")).toEqual([]);
+  expect(sdks("llmlint-test/src/documents.rs")).toEqual([]);
+});
+
 test("only an edit to the coverage driver selects its self-tests, and it re-runs the gate", () => {
   const got = selected("tools/coverage/coverage.sh");
   expect(got).toEqual(andWorkspace(dependents("coverage-driver")));

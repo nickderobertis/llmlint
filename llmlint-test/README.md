@@ -91,7 +91,7 @@ Commands:
 | `register <commit>` | Add a case for a commit (`--pull-request`, `--name`, `--file`). |
 | `check [CASES]...`  | Validate and prepare cases; no model turn.                |
 | `run [CASES]...`    | Run cases; exits 1 on a failed expectation or refused case (`--all-rules`). |
-| `schema <target>`   | Print the JSON Schema of the settings (`config`) or a case file (`case`). |
+| `schema [NAME]`     | Print the JSON Schema of the settings (`config`), a case file (`case`), or a [document](#documents); with no name, of every document in one. |
 
 Every command also takes these options:
 
@@ -319,6 +319,21 @@ ignores, such as a data volume another user owns: make it readable, or move it
 out of the repository. What is inside an ignored directory is never searched.
 
 `llmlint-test schema config` prints the schema.
+
+## Documents
+
+Suite runs, cases, what they say of each rule, and the examples they make have
+one declared JSON shape each. `llmlint-test schema NAME` prints a document's JSON
+Schema (2020-12), `rule-examples`, `test-suite` and `test-case` among them;
+`llmlint-test schema --help` lists them all. With no name it prints one schema
+whose `properties` map every document's name to its type. No command writes these
+documents yet.
+
+Each is one JSON object with `schema_version: 1`, where a fact that was never
+recorded is `null`. A reader should ignore members it does not know: a new
+optional member keeps the version, and any other change raises it. Where a
+document holds one of llmlint's own, its schema carries `x-llmlint-schema`, the
+name `llmlint schema` describes it by.
 
 ## Rust SDK
 

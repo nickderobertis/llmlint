@@ -1,0 +1,62 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-test-sdk-typescript",
+  "//": "@llmlint/test-sdk: the documents llmlint-test's suite runs, cases and examples are written in, as TypeScript generated from the committed schema bundle, which llmlint-test's own tests hold equal to its Rust types. It reads that bundle and the example documents as inputs, with no edge to the crate, so only a change to a document selects it. Private until it is published.",
+  "projectType": "library",
+  "tags": ["type:sdk"],
+  "implicitDependencies": ["typescript-tools"],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/biome.json",
+      "sharedGlobals",
+      "js"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome format llmlint-test/sdks/typescript"
+      },
+      "configurations": {
+        "write": {
+          "command": "biome format --write llmlint-test/sdks/typescript"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "biome check --error-on-warnings llmlint-test/sdks/typescript",
+          "bun llmlint-test/sdks/typescript/scripts/generate.ts --check"
+        ],
+        "parallel": false
+      },
+      "cache": true,
+      "inputs": ["default", "^default", "{workspaceRoot}/llmlint-test/schemas/documents/bundle.json"]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --build llmlint-test/sdks/typescript"
+      },
+      "dependsOn": ["^typecheck"],
+      "cache": true,
+      "inputs": ["default", "^default"],
+      "outputs": ["{workspaceRoot}/dist/typescript/llmlint-test-sdks-typescript"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "bun test",
+        "cwd": "llmlint-test/sdks/typescript"
+      },
+      "inputs": ["default", "^default", "{workspaceRoot}/llmlint-test/tests/fixtures/history_documents/**/*"],
+      "//": "Every example document type-checked against the generated types. No coverage floor: the package is types alone, with no line to run."
+    }
+  }
+}

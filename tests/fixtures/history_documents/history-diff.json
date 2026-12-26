@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "run": "20260705T142210Z-3a4b5",
+  "diff": {
+    "base": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+    "head": null,
+    "base_url": "https://github.example.com/acme/storefront/commit/6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+    "head_url": null,
+    "compare_url": null,
+    "files": [{"path": "src/cart.ts", "added": 4, "removed": 2}],
+    "patch": true
+  },
+  "patch": "diff --git a/src/cart.ts b/src/cart.ts\nindex 3c1f0a2..9d4e7b1 100644\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,10 +1,12 @@\n import type { Cart, Line } from \"./types\";\n \n-const MAX_LINES = 20;\n+const MAX_LINES = 50;\n \n export function add(cart: Cart, line: Line): Cart {\n   if (cart.lines.length >= MAX_LINES) {\n-    throw new Error(\"The cart is full.\");\n+    throw new Error(\n+      `The cart holds ${MAX_LINES} lines at most. Remove one to add another.`,\n+    );\n   }\n   return { ...cart, lines: [...cart.lines, line] };\n }\n",
+  "unavailable": null
+}

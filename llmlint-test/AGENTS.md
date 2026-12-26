@@ -52,6 +52,16 @@ false` entry in `release-plz.toml` here.
   --manifest-path llmlint-test/Cargo.toml -p llmlint-test --lib
   committed_schemas`. A case-file change that old files cannot read bumps
   `schema_version`.
+- **Documents** (`src/documents.rs`; its head states what holds for all of
+  them) are the shapes suite runs, cases and examples are written in, with their
+  goldens in `schemas/documents/`: after a change, regenerate those (`…
+  documents::tests::committed_schemas`), then `sdks/typescript` (`bun
+  llmlint-test/sdks/typescript/scripts/generate.ts`), and bring the examples in
+  `tests/fixtures/history_documents/` along. A shape llmlint declares
+  too changes in both crates at once (`tests/e2e/journeys/schema.rs` compares the
+  built schemas); a whole llmlint document is carried unread, its schema only
+  named. A new document's name also goes in
+  `tests/release-targets/llmlint-test-names.toml`.
 - **llmlint support is detected by capability, never by version**
   (`llmlint.rs`): a workspace-built llmlint passes before its release. What
   llmlint reports is read into closed types and refused when malformed; a

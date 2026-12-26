@@ -1,0 +1,41 @@
+# What belongs to llmlint-test, and the names by which a test could enter
+# llmlint: the one list ownership.rs holds llmlint to. Each entry is exact and
+# counts only in its own place (a command among commands, a field among fields),
+# so "test" in a rule, a path or llmlint's own suites is no finding.
+
+commands = [
+  "suites", "suite", "cases", "case", "evaluations", "examples", "record-test",
+]
+flags = ["--test-case", "--suite", "--case", "--kind"]
+settings = ["history.max_suites"]
+# Every document `llmlint-test schema` prints: ownership.rs holds this list to
+# llmlint-test's committed bundle.
+documents = [
+  "rule-examples", "test-suites", "test-suite", "test-cases", "test-case",
+  "test-evaluations", "test-lint", "test-usage", "test-prune", "test-refresh",
+  "test-discovery-request", "test-discovery-answer",
+]
+fields = [
+  "suite", "suites", "case", "cases", "test_case", "expectations", "expected",
+  "cited", "examples",
+]
+types = ["SuiteRow", "CaseRun", "RuleRef", "Place"]
+# What an SDK function asks for, as snake_case words without the verb in front:
+# `getTestCase`, `list_test_case` and `testCase` are all `test_case`.
+functions = [
+  "suite", "suites", "suite_run", "suite_runs", "test_suite", "test_suites",
+  "case", "cases", "case_run", "case_runs", "test_case", "test_cases",
+  "evaluations", "test_evaluation", "test_evaluations",
+  "example", "examples", "rule_example", "rule_examples", "test_lint",
+]
+packages = [
+  "llmlint-test", "llmlint-test-cli", "@llmlint/test", "@llmlint/test-sdk",
+]
+
+# The README's passages that point a reader to llmlint-test, and the only
+# mentions of it allowed there.
+readme = [
+  "(what [llmlint-test](llmlint-test/README.md) does).",
+  "[llmlint-test](llmlint-test/README.md) pins a rule's verdicts to real history.",
+  "and `llmlint-test run` judges exactly that change under today's rules.",
+]

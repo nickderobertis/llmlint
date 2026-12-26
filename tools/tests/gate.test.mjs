@@ -145,7 +145,7 @@ test("the check recipe runs every gate target, the workflow lint, both coverage 
   const justfile = readFileSync(join(REPO, "justfile"), "utf8");
   const recipe = justfile.slice(justfile.indexOf("\ncheck *flags:") + 1);
   const body = recipe.slice(0, recipe.indexOf("\n\n"));
-  const targets = "-t format lint lint-workflows build test doc coverage budgets budgets-host";
+  const targets = "-t format lint lint-workflows typecheck build test doc coverage budgets budgets-host";
   expect(body).toContain(`bash scripts/nx run-many --all ${targets};`);
   expect(body).toContain(`bash scripts/nx affected --base="$tier" ${targets};`);
 });
@@ -185,4 +185,18 @@ test("every Nx started from inside a task goes through scripts/nx", () => {
   for (const f of ["tools/check-project-boundaries.mjs", "tools/tests/affected.test.mjs", "tools/tests/gate.test.mjs"]) {
     expect([...wrapped], "the known nested Nx callers").toContain(f);
   }
+});
+
+// Nx restores only what a target declares: a tsconfig writing elsewhere would leave
+// a cached typecheck restoring nothing.
+test("each typecheck declares the directory its tsconfig writes to", () => {
+  const checked = Object.values(nodes).flatMap(({ data }) => {
+    const [, directory] = commandOf(data.targets?.typecheck).match(/^tsc --build (\S+)$/) ?? [];
+    if (!directory) return [];
+    const { outDir } = JSON.parse(readFileSync(join(REPO, directory, "tsconfig.json"), "utf8")).compilerOptions;
+    const declared = data.targets.typecheck.outputs.map((o) => resolve(o.replace("{workspaceRoot}", REPO)));
+    expect(declared, directory).toEqual([resolve(REPO, directory, outDir)]);
+    return [directory];
+  });
+  expect(checked.sort()).toEqual(["llmlint-test/sdks/typescript", "sdks/typescript", "tools/typescript"]);
 });

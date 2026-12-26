@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "discovery": [
+    {
+      "name": "build-server",
+      "state": "ok",
+      "reason": null,
+      "retry_after_seconds": null,
+      "missing_env": [],
+      "last_reached": "2026-07-06T12:00:00Z",
+      "more": false
+    },
+    {
+      "name": "laptop-archive",
+      "state": "unavailable",
+      "reason": "auth",
+      "retry_after_seconds": null,
+      "missing_env": ["LAPTOP_ARCHIVE_ACCOUNT"],
+      "last_reached": "2026-07-03T18:00:00Z",
+      "more": true
+    }
+  ],
+  "rows": [
+    {
+      "name": "card fee held as a float",
+      "repository": "github.example.com/acme/billing",
+      "subject": "Add the card fee",
+      "commit": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "base": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+      "pull_request": 17,
+      "url": "https://github.example.com/acme/billing/commit/3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "rules": [
+        {
+          "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+          "name": "money_is_exact",
+          "source": {
+            "id": "github.example.com/acme/billing/llmlint.yml",
+            "kind": "file",
+            "repository": "github.example.com/acme/billing",
+            "path": "llmlint.yml",
+            "ref": "a055403b89810daf4db8bd3dbc50da654459c494",
+            "version": null,
+            "pin": null,
+            "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml"
+          },
+          "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml#L5"
+        }
+      ],
+      "status": "passed",
+      "passed": true,
+      "last_run": "2026-07-06T11:20:05Z",
+      "recent": [
+        {"suite": "20260706T112005Z-b2c3d", "timestamp": "2026-07-06T11:20:05Z", "status": "passed", "passed": true}
+      ]
+    },
+    {
+      "name": "refund taken as text",
+      "repository": "github.example.com/acme/billing",
+      "subject": "Take the refunded amount as text",
+      "commit": "a055403b89810daf4db8bd3dbc50da654459c494",
+      "base": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "pull_request": null,
+      "url": "https://github.example.com/acme/billing/commit/a055403b89810daf4db8bd3dbc50da654459c494",
+      "rules": [
+        {
+          "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+          "name": "money_is_exact",
+          "source": {
+            "id": "github.example.com/acme/billing/llmlint.yml",
+            "kind": "file",
+            "repository": "github.example.com/acme/billing",
+            "path": "llmlint.yml",
+            "ref": "a055403b89810daf4db8bd3dbc50da654459c494",
+            "version": null,
+            "pin": null,
+            "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml"
+          },
+          "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml#L5"
+        }
+      ],
+      "status": "errored",
+      "passed": false,
+      "last_run": "2026-07-06T11:20:05Z",
+      "recent": [
+        {"suite": "20260706T112005Z-b2c3d", "timestamp": "2026-07-06T11:20:05Z", "status": "errored", "passed": false}
+      ]
+    },
+    {
+      "name": "cart limit left stale in the README",
+      "repository": "github.example.com/acme/storefront",
+      "subject": "Raise the cart limit to 50 lines",
+      "commit": "b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "base": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+      "pull_request": 41,
+      "url": "https://github.example.com/acme/storefront/commit/b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "rules": [
+        {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+          "name": "docs_match_behavior",
+          "source": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+            "kind": "plugin",
+            "repository": "github.example.com/acme/shared-rules",
+            "path": "rules/shared.yml",
+            "ref": "v2.1.0",
+            "version": "2.1.0",
+            "pin": "2",
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+          },
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4"
+        },
+        {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+          "name": "errors_say_what_to_do",
+          "source": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+            "kind": "plugin",
+            "repository": "github.example.com/acme/shared-rules",
+            "path": "rules/shared.yml",
+            "ref": "v2.1.0",
+            "version": "2.1.0",
+            "pin": "2",
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+          },
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12"
+        }
+      ],
+      "status": "passed",
+      "passed": true,
+      "last_run": "2026-07-06T10:15:00Z",
+      "recent": [
+        {"suite": "20260706T101500Z-a1b2c", "timestamp": "2026-07-06T10:15:00Z", "status": "passed", "passed": true}
+      ]
+    },
+    {
+      "name": "declined card message loses its advice",
+      "repository": "github.example.com/acme/storefront",
+      "subject": "Report a declined card by its code",
+      "commit": "2111e7a07a5520f1585b51b31410392861839063",
+      "base": "b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "pull_request": null,
+      "url": "https://github.example.com/acme/storefront/commit/2111e7a07a5520f1585b51b31410392861839063",
+      "rules": [
+        {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+          "name": "errors_say_what_to_do",
+          "source": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+            "kind": "plugin",
+            "repository": "github.example.com/acme/shared-rules",
+            "path": "rules/shared.yml",
+            "ref": "v2.1.0",
+            "version": "2.1.0",
+            "pin": "2",
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+          },
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12"
+        },
+        {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+          "name": "docs_match_behavior",
+          "source": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+            "kind": "plugin",
+            "repository": "github.example.com/acme/shared-rules",
+            "path": "rules/shared.yml",
+            "ref": "v2.1.0",
+            "version": "2.1.0",
+            "pin": "2",
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+          },
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4"
+        },
+        {
+          "id": "github.example.com/acme/storefront/llmlint.yml#money_is_exact",
+          "name": "money_is_exact",
+          "source": {
+            "id": "github.example.com/acme/storefront/llmlint.yml",
+            "kind": "file",
+            "repository": "github.example.com/acme/storefront",
+            "path": "llmlint.yml",
+            "ref": "2111e7a07a5520f1585b51b31410392861839063",
+            "version": null,
+            "pin": null,
+            "url": "https://github.example.com/acme/storefront/blob/2111e7a07a5520f1585b51b31410392861839063/llmlint.yml"
+          },
+          "url": "https://github.example.com/acme/storefront/blob/2111e7a07a5520f1585b51b31410392861839063/llmlint.yml#L9"
+        }
+      ],
+      "status": "failed",
+      "passed": false,
+      "last_run": "2026-07-06T10:15:00Z",
+      "recent": [
+        {"suite": "20260706T101500Z-a1b2c", "timestamp": "2026-07-06T10:15:00Z", "status": "failed", "passed": false}
+      ]
+    }
+  ],
+  "next_cursor": null,
+  "total": 4
+}

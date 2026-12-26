@@ -22,7 +22,13 @@ path = "asset_names.rs"
 name = "package_refusals"
 path = "package_refusals.rs"
 
+[[test]]
+name = "ownership"
+path = "ownership.rs"
+
 [dev-dependencies]
+fancy-regex.workspace = true
+llmlint.workspace = true
 serde.workspace = true
 serde-saphyr.workspace = true
 tempfile.workspace = true

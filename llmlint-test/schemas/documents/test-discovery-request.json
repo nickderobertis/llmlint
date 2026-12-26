@@ -1,0 +1,112 @@
+{
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "string",
+          "const": "discover"
+        },
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiscoveryCursor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `cursor` the plugin last answered with; `null` the first time."
+        }
+      },
+      "required": [
+        "request",
+        "schema_version",
+        "cursor"
+      ],
+      "description": "Asks for the suite runs recorded since `cursor`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "string",
+          "const": "read"
+        },
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "suite": {
+          "$ref": "#/$defs/SuiteId",
+          "description": "The suite run's id."
+        },
+        "case": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The case's name."
+        },
+        "what": {
+          "$ref": "#/$defs/LintPart"
+        },
+        "index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Which of the lint run's `conversations`, from 0; `null` for a `run` or\na `diff`."
+        }
+      },
+      "required": [
+        "request",
+        "schema_version",
+        "suite",
+        "case",
+        "what",
+        "index"
+      ],
+      "description": "Asks for the lint run behind one case of a suite run it gave."
+    }
+  ],
+  "description": "What llmlint-test writes to a discovery plugin, as one JSON document on its\nstandard input.",
+  "title": "TestDiscoveryRequest",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "DiscoveryCursor": {
+      "description": "How far a discovery plugin has been read: its own word, given back as it\ncame.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "SuiteId": {
+      "description": "The id of one suite run.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "LintPart": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "run",
+          "description": "The run itself."
+        },
+        {
+          "type": "string",
+          "const": "diff",
+          "description": "Its diff."
+        },
+        {
+          "type": "string",
+          "const": "conversation",
+          "description": "One of its conversations."
+        }
+      ],
+      "description": "What part of a case's lint run to read."
+    }
+  }
+}

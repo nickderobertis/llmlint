@@ -1,0 +1,62 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "sdk-typescript",
+  "//": "@llmlint/sdk: the documents llmlint's rules, runs and rule history are written in, as TypeScript generated from the committed schema bundle, which llmlint's own tests hold equal to its Rust types. It reads that bundle and the example documents as inputs, with no edge to the crate, so only a change to a document selects it. Private until it is published.",
+  "projectType": "library",
+  "tags": ["type:sdk"],
+  "implicitDependencies": ["typescript-tools"],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/biome.json",
+      "sharedGlobals",
+      "js"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome format sdks/typescript"
+      },
+      "configurations": {
+        "write": {
+          "command": "biome format --write sdks/typescript"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "biome check --error-on-warnings sdks/typescript",
+          "bun sdks/typescript/scripts/generate.ts --check"
+        ],
+        "parallel": false
+      },
+      "cache": true,
+      "inputs": ["default", "^default", "{workspaceRoot}/tests/fixtures/document_schemas/bundle.json"]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --build sdks/typescript"
+      },
+      "dependsOn": ["^typecheck"],
+      "cache": true,
+      "inputs": ["default", "^default"],
+      "outputs": ["{workspaceRoot}/dist/typescript/sdks-typescript"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "options": {
+        "command": "bun test",
+        "cwd": "sdks/typescript"
+      },
+      "inputs": ["default", "^default", "{workspaceRoot}/tests/fixtures/history_documents/**/*"],
+      "//": "Every example document type-checked against the generated types. No coverage floor: the package is types alone, with no line to run."
+    }
+  }
+}

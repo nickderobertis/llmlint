@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "conversation": {
+    "schema_version": 1,
+    "run": "20260706T091244Z-4c5d6",
+    "index": 0,
+    "conversation": {
+      "rules": [
+        "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+        "github.example.com/acme/billing/llmlint.yml#money_is_exact"
+      ],
+      "harness": "claude-code",
+      "model": "example-model",
+      "session": "5d0c1a52-0000-4000-8000-000000000031",
+      "project": "/srv/example/build/billing",
+      "history_dir": "/srv/example/build/home/.local/state/oneharness/history",
+      "history_ids": ["019fd7c0-0000-7000-8000-000000000031"],
+      "state": "recorded"
+    },
+    "records": [
+      {
+        "schema_version": "1.1",
+        "history_id": "019fd7c0-0000-7000-8000-000000000031",
+        "session": "judge-the-change-20260706T091245Z-5151",
+        "name": "judge-the-change",
+        "project": "/srv/example/build/billing",
+        "timestamp": "2026-07-06T09:12:45Z",
+        "harness": "claude-code",
+        "harness_id": "claude-code",
+        "model": "example-model",
+        "prompt": "Judge the change against each rule.",
+        "permission_mode": "read-only",
+        "status": "ok",
+        "exit_code": 0,
+        "duration_ms": 7400,
+        "finished_at": "2026-07-06T09:12:52Z",
+        "text": "{\"docs_match_behavior\": {\"holds\": true}, \"money_is_exact\": {\"holds\": false}}",
+        "text_source": "stream-json:result",
+        "usage": {
+          "input_tokens": 1980,
+          "output_tokens": 120,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0.0077
+        },
+        "session_id": "5d0c1a52-0000-4000-8000-000000000031",
+        "events": null,
+        "failure_kind": null
+      }
+    ],
+    "unavailable": null
+  }
+}

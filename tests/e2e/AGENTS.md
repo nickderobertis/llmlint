@@ -841,6 +841,11 @@ resolves the oneharness the test put on PATH.
   (once per call that left it) and the unselected rule; the stray verdict is
   dropped, never tallied. A reply answering both rules still exits 0 on two
   passes and 1 on a fail. The replies are scripted with `LLMLINT_MOCK_REPLIES`.
+- **The document schemas** (`schema.rs`). `schema NAME` prints each document's
+  committed golden byte for byte with nothing on stderr, reading no config (a
+  broken one beside it changes nothing); with no name it prints the bundle, whose
+  types say what each document's own schema says; an unknown name is exit 2 with
+  nothing on stdout, listing the names.
 
 ## Unit vs e2e
 

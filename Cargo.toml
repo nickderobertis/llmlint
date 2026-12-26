@@ -61,6 +61,7 @@ ring.workspace = true
 # no real TTY. Feature-unified into the normal `indicatif` dep for test/bench
 # builds; `cargo build`/`cargo install` never pulls it.
 indicatif = { workspace = true, features = ["in_memory"] }
+jsonschema.workspace = true
 
 [workspace]
 # One Cargo.lock for every crate. The root stays a real package (the published
@@ -159,6 +160,8 @@ schemars = "1"
 # crypto provider (via ureq), so naming it adds no new `cargo deny` surface; only
 # its `digest` module is used.
 ring = "0.17"
+# Holds the example documents to the schemas `llmlint schema` prints. Test-only.
+jsonschema = { version = "0.56", default-features = false }
 assert_cmd = "2"
 predicates = "3"
 # Statistical micro-benchmarks of the pure engine (the `llmlint-bench` member). Default

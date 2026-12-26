@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "discovery": [
+    {
+      "name": "build-server",
+      "state": "ok",
+      "reason": null,
+      "retry_after_seconds": null,
+      "missing_env": [],
+      "last_reached": "2026-07-06T12:00:00Z",
+      "more": false
+    },
+    {
+      "name": "laptop-archive",
+      "state": "unavailable",
+      "reason": "auth",
+      "retry_after_seconds": null,
+      "missing_env": ["LAPTOP_ARCHIVE_ACCOUNT"],
+      "last_reached": "2026-07-03T18:00:00Z",
+      "more": true
+    }
+  ],
+  "repositories": [
+    {
+      "repository": "github.example.com/acme/billing",
+      "directory": "/srv/example/build/billing",
+      "runs": 1,
+      "rules": 3,
+      "failing_rules": 1,
+      "last_run": "2026-07-06T09:12:44Z"
+    },
+    {
+      "repository": "github.example.com/acme/storefront",
+      "directory": "/srv/example/storefront",
+      "runs": 2,
+      "rules": 3,
+      "failing_rules": 1,
+      "last_run": "2026-07-05T14:22:10Z"
+    },
+    {
+      "repository": "github.example.com/acme/shared-rules",
+      "directory": "/srv/example/laptop/shared-rules",
+      "runs": 1,
+      "rules": 2,
+      "failing_rules": 0,
+      "last_run": "2026-07-02T16:45:00Z"
+    },
+    {
+      "repository": null,
+      "directory": "/srv/example/old-checkout",
+      "runs": 1,
+      "rules": 2,
+      "failing_rules": 1,
+      "last_run": "2026-06-12T08:00:00Z"
+    }
+  ],
+  "totals": {"runs": 5, "rules": 6, "failing_rules": 2}
+}

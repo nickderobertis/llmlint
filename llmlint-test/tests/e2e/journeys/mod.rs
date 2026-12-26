@@ -9,6 +9,7 @@ mod install;
 mod placement;
 mod pull_requests;
 mod rebase;
+mod schema;
 mod sdk;
 mod selection;
 mod snapshot;

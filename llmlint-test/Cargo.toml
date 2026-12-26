@@ -47,6 +47,8 @@ license = "MIT"
 
 [workspace.dependencies]
 onevcs = "=0.78.0"
+# Holds the example documents to the schemas both tools print. Test-only.
+jsonschema = { version = "0.56", default-features = false }
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
@@ -61,3 +63,6 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde_path_to_error = "0.1"
 tempfile = "3"
 thiserror = "2"
+
+[dev-dependencies]
+jsonschema.workspace = true

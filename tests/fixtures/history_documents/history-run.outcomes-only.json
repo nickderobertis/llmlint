@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "20260612T080000Z-0a1b2",
+  "timestamp": "2026-06-12T08:00:00Z",
+  "command": "lint",
+  "llmlint_version": "0.4.2",
+  "exit_code": 1,
+  "repository": null,
+  "directory": "/srv/example/old-checkout",
+  "counts": {"pass": 1, "fail": 1, "not_relevant": 0, "skipped": 0, "ignored": 0, "errored": 0},
+  "diff": null,
+  "labels": {},
+  "harness_labels": {},
+  "recorded": "outcomes-only",
+  "discovered_by": "local",
+  "rule_set": null,
+  "outcomes": [
+    {
+      "rule_id": "#docs_match_behavior",
+      "outcome": "pass",
+      "rationale": null,
+      "votes": {"total": 1, "hold": 1},
+      "judges": [],
+      "violations": [],
+      "skip_reason": null,
+      "conversations": []
+    },
+    {
+      "rule_id": "#money_is_exact",
+      "outcome": "fail",
+      "rationale": null,
+      "votes": {"total": 1, "hold": 0},
+      "judges": [],
+      "violations": [{"file": "src/totals.py", "line": null, "end_line": null, "message": null}],
+      "skip_reason": null,
+      "conversations": []
+    }
+  ],
+  "errors": [],
+  "conversations": []
+}

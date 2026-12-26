@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "discovery": [
+    {
+      "name": "build-server",
+      "state": "ok",
+      "reason": null,
+      "retry_after_seconds": null,
+      "missing_env": [],
+      "last_reached": "2026-07-06T12:00:00Z",
+      "more": false
+    },
+    {
+      "name": "laptop-archive",
+      "state": "unavailable",
+      "reason": "auth",
+      "retry_after_seconds": null,
+      "missing_env": ["LAPTOP_ARCHIVE_ACCOUNT"],
+      "last_reached": "2026-07-03T18:00:00Z",
+      "more": true
+    }
+  ],
+  "rows": [
+    {
+      "id": "20260706T091244Z-4c5d6",
+      "timestamp": "2026-07-06T09:12:44Z",
+      "command": "lint",
+      "llmlint_version": "0.5.0",
+      "exit_code": 1,
+      "repository": "github.example.com/acme/billing",
+      "directory": "/srv/example/build/billing",
+      "counts": {"pass": 1, "fail": 1, "not_relevant": 0, "skipped": 0, "ignored": 0, "errored": 1},
+      "diff": {
+        "base": "eb816a893aae8be06f29f75da9115c70a1c73ebe",
+        "head": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+        "base_url": "https://github.example.com/acme/billing/commit/eb816a893aae8be06f29f75da9115c70a1c73ebe",
+        "head_url": "https://github.example.com/acme/billing/commit/86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+        "compare_url": "https://github.example.com/acme/billing/compare/eb816a893aae8be06f29f75da9115c70a1c73ebe...86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+        "files": [
+          {"path": "docs/discount-flow.png", "added": null, "removed": null},
+          {"path": "src/discounts.py", "added": 12, "removed": 3}
+        ],
+        "patch": false
+      },
+      "labels": {"branch": "loyalty-discount"},
+      "harness_labels": {"team": "payments"},
+      "recorded": "full",
+      "discovered_by": "build-server"
+    },
+    {
+      "id": "20260705T142210Z-3a4b5",
+      "timestamp": "2026-07-05T14:22:10Z",
+      "command": "lint",
+      "llmlint_version": "0.5.0",
+      "exit_code": 1,
+      "repository": "github.example.com/acme/storefront",
+      "directory": "/srv/example/storefront",
+      "counts": {"pass": 1, "fail": 1, "not_relevant": 1, "skipped": 0, "ignored": 0, "errored": 0},
+      "diff": {
+        "base": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "head": null,
+        "base_url": "https://github.example.com/acme/storefront/commit/6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "head_url": null,
+        "compare_url": null,
+        "files": [{"path": "src/cart.ts", "added": 4, "removed": 2}],
+        "patch": true
+      },
+      "labels": {"branch": "raise-cart-limit"},
+      "harness_labels": {"team": "checkout"},
+      "recorded": "full",
+      "discovered_by": "local"
+    },
+    {
+      "id": "20260702T164500Z-2e3f4",
+      "timestamp": "2026-07-02T16:45:00Z",
+      "command": "lint",
+      "llmlint_version": "0.5.0",
+      "exit_code": 0,
+      "repository": "github.example.com/acme/shared-rules",
+      "directory": "/srv/example/laptop/shared-rules",
+      "counts": {"pass": 1, "fail": 0, "not_relevant": 0, "skipped": 0, "ignored": 1, "errored": 0},
+      "diff": null,
+      "labels": {},
+      "harness_labels": {},
+      "recorded": "full",
+      "discovered_by": "laptop-archive"
+    },
+    {
+      "id": "20260701T101530Z-1c2d3",
+      "timestamp": "2026-07-01T10:15:30Z",
+      "command": "lint",
+      "llmlint_version": "0.5.0",
+      "exit_code": 0,
+      "repository": "github.example.com/acme/storefront",
+      "directory": "/srv/example/storefront",
+      "counts": {"pass": 1, "fail": 0, "not_relevant": 0, "skipped": 2, "ignored": 0, "errored": 0},
+      "diff": {
+        "base": "97b9cc58424cb3ff29aa92993514c6f61e301a03",
+        "head": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "base_url": "https://github.example.com/acme/storefront/commit/97b9cc58424cb3ff29aa92993514c6f61e301a03",
+        "head_url": "https://github.example.com/acme/storefront/commit/6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "compare_url": "https://github.example.com/acme/storefront/compare/97b9cc58424cb3ff29aa92993514c6f61e301a03...6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+        "files": [{"path": "docs/returns.md", "added": 9, "removed": 0}],
+        "patch": true
+      },
+      "labels": {"branch": "returns-guide"},
+      "harness_labels": {},
+      "recorded": "full",
+      "discovered_by": "local"
+    },
+    {
+      "id": "20260612T080000Z-0a1b2",
+      "timestamp": "2026-06-12T08:00:00Z",
+      "command": "lint",
+      "llmlint_version": "0.4.2",
+      "exit_code": 1,
+      "repository": null,
+      "directory": "/srv/example/old-checkout",
+      "counts": {"pass": 1, "fail": 1, "not_relevant": 0, "skipped": 0, "ignored": 0, "errored": 0},
+      "diff": null,
+      "labels": {},
+      "harness_labels": {},
+      "recorded": "outcomes-only",
+      "discovered_by": "local"
+    }
+  ],
+  "next_cursor": null,
+  "total": 5
+}

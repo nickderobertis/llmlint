@@ -1,0 +1,1130 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "$ref": "#/$defs/RunId"
+    },
+    "timestamp": {
+      "$ref": "#/$defs/Timestamp"
+    },
+    "command": {
+      "$ref": "#/$defs/CommandName"
+    },
+    "llmlint_version": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ToolVersion"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "exit_code": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32"
+    },
+    "repository": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RepositoryId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The repository, as `host/owner/name`."
+    },
+    "directory": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Directory"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The directory it ran in."
+    },
+    "counts": {
+      "$ref": "#/$defs/Counts"
+    },
+    "diff": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DiffFacts"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The change it judged; `null` when it judged whole files, or when that was\nnever recorded (`recorded` tells the two apart)."
+    },
+    "labels": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$": {
+          "$ref": "#/$defs/LabelValue"
+        }
+      },
+      "description": "The labels the caller gave the run."
+    },
+    "harness_labels": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$": {
+          "$ref": "#/$defs/LabelValue"
+        }
+      },
+      "description": "The labels the harness's own history holds for it."
+    },
+    "recorded": {
+      "$ref": "#/$defs/Recorded"
+    },
+    "discovered_by": {
+      "$ref": "#/$defs/DiscoveredBy",
+      "description": "The discovery plugin it came through, `local` being this machine's own\nhistory. llmlint writes the registered name over whatever a\n`discovery-answer` gives."
+    },
+    "rule_set": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RuleSet"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The rules it ran with."
+    },
+    "outcomes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RuleOutcome"
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What kept judges from answering."
+    },
+    "conversations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Conversation"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "timestamp",
+    "command",
+    "llmlint_version",
+    "exit_code",
+    "repository",
+    "directory",
+    "counts",
+    "diff",
+    "labels",
+    "harness_labels",
+    "recorded",
+    "discovered_by",
+    "rule_set",
+    "outcomes",
+    "errors",
+    "conversations"
+  ],
+  "description": "One run, with everything recorded about it.",
+  "title": "HistoryRun",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "RunId": {
+      "description": "The id of one llmlint run.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "Timestamp": {
+      "description": "A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).",
+      "type": "string",
+      "pattern": "^(?:[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)T(?:[01][0-9]|2[0-3]):[0-5][0-9]:(?:[0-5][0-9]|60)(?:\\.[0-9]+)?Z$"
+    },
+    "CommandName": {
+      "description": "The llmlint command that ran, as typed (`lint`, `lint-config`). A later\nllmlint may record others, which is no change to this document's shape.",
+      "type": "string",
+      "pattern": "^[a-z]+(?:-[a-z]+)*$"
+    },
+    "ToolVersion": {
+      "description": "A released tool's version (`0.5.0`).",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$"
+    },
+    "RepositoryId": {
+      "description": "A hosted repository, as `host/owner/name`. An owner may itself be nested\n(`host/group/team/name`).",
+      "type": "string",
+      "pattern": "^[^/\\s]+(?:/[^/\\s]+){2,}$"
+    },
+    "Directory": {
+      "description": "A directory's absolute path, on whichever platform recorded it.",
+      "type": "string",
+      "pattern": "^(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)"
+    },
+    "Counts": {
+      "type": "object",
+      "properties": {
+        "pass": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fail": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "not_relevant": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "ignored": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "errored": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pass",
+        "fail",
+        "not_relevant",
+        "skipped",
+        "ignored",
+        "errored"
+      ],
+      "description": "How many times each outcome occurred."
+    },
+    "DiffFacts": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit the change is taken from."
+        },
+        "head": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit judged; `null` when the working tree was."
+        },
+        "base_url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compare_url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a person can read the change."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiffFile"
+          }
+        },
+        "patch": {
+          "type": "boolean",
+          "description": "Whether the diff's text is kept (`history-diff` gives it)."
+        }
+      },
+      "required": [
+        "base",
+        "head",
+        "base_url",
+        "head_url",
+        "compare_url",
+        "files",
+        "patch"
+      ],
+      "description": "The change a run judged."
+    },
+    "CommitId": {
+      "description": "A commit's full id, as git writes it: 40 (SHA-1) or 64 (SHA-256)\nlowercase hexadecimal digits.",
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "Url": {
+      "description": "A web address a person can open.",
+      "type": "string",
+      "pattern": "^https?://\\S+$"
+    },
+    "DiffFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/FilePath"
+        },
+        "added": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Lines added; `null` where lines are not counted (a binary file)."
+        },
+        "removed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Lines removed; `null` where lines are not counted (a binary file)."
+        }
+      },
+      "required": [
+        "path",
+        "added",
+        "removed"
+      ],
+      "description": "One file of a judged diff."
+    },
+    "FilePath": {
+      "description": "A file's path as it was recorded: never blank, and otherwise unchecked,\nsince a file may have any name and a judge may misname one.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "LabelValue": {
+      "description": "A label's value: 1 to 256 characters, none of them a control character.",
+      "type": "string",
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]{1,256}$"
+    },
+    "Recorded": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "full",
+          "description": "Everything these documents hold."
+        },
+        {
+          "type": "string",
+          "const": "outcomes-only",
+          "description": "Its outcomes alone: an older llmlint recorded it."
+        }
+      ],
+      "description": "How much of a run was recorded."
+    },
+    "DiscoveredBy": {
+      "description": "Where a row came from: `local`, this machine's own history, or the name of the discovery plugin it came through.",
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "local"
+        },
+        {
+          "$ref": "#/$defs/DiscoveryName"
+        }
+      ]
+    },
+    "DiscoveryName": {
+      "description": "The name a discovery plugin is registered under.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]+$"
+    },
+    "RuleSet": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The repository, as `host/owner/name`."
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Source"
+          },
+          "description": "Every file that declares or overrides one of the rules."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Agent"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuleDefinition"
+          },
+          "description": "The rules, in config order."
+        }
+      },
+      "required": [
+        "schema_version",
+        "repository",
+        "sources",
+        "agents",
+        "rules"
+      ],
+      "description": "The rules one repository is judged by, complete on its own."
+    },
+    "Source": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SourceId"
+        },
+        "kind": {
+          "$ref": "#/$defs/SourceKind"
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hosted repository, as `host/owner/name`."
+        },
+        "path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilePath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file's path: in its repository, else on its machine."
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Revision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit, branch or tag the file was read at."
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeclaredVersion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The version the file declares."
+        },
+        "pin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VersionPin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The version the config asked for (the `1` of `…@1`)."
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a person can read the file."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "repository",
+        "path",
+        "ref",
+        "version",
+        "pin",
+        "url"
+      ],
+      "description": "The file that declares a rule."
+    },
+    "SourceId": {
+      "description": "The id of a file that declares rules: `host/owner/name/path` where the file\nlives in a hosted repository, whether it was read from a checkout or from a\nplugin address naming that repository; else the plugin address without its\npin; else `local:` and the absolute path.",
+      "type": "string",
+      "pattern": "^(?:[^/:\\s]+(?::[0-9]+)?(?:/[^/\\r\\n]+){3,}|(?:https?|file)://[^\\r\\n]+|local:(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)[^\\r\\n]*)$"
+    },
+    "SourceKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "plugin",
+          "description": "A shared rule set a config names under `plugins`."
+        },
+        {
+          "type": "string",
+          "const": "file",
+          "description": "A config file."
+        }
+      ],
+      "description": "What kind of file declares a rule."
+    },
+    "Revision": {
+      "description": "What a file was read at: a commit, a branch or a tag.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "DeclaredVersion": {
+      "description": "The version a rule set declares: 1 to 3 numbers (`2`, `2.1`, `2.1.0`).",
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+){0,2}$"
+    },
+    "VersionPin": {
+      "description": "The version of a rule set a config asks for: the leading numbers of the ones\nit takes (the `1` of `…@1`).",
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+){0,2}$"
+    },
+    "Agent": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The agent's name, `default` for the one a rule naming none gets."
+        },
+        "framing": {
+          "type": "string",
+          "description": "The reviewer context its prompt gives it, empty when it sets none."
+        }
+      },
+      "required": [
+        "name",
+        "framing"
+      ],
+      "description": "An agent that judges rules."
+    },
+    "RuleDefinition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RuleId"
+        },
+        "name": {
+          "type": "string",
+          "description": "The rule's name."
+        },
+        "description": {
+          "type": "string",
+          "description": "The invariant the judge evaluates."
+        },
+        "agent": {
+          "type": "string",
+          "description": "The name of the agent that judges it."
+        },
+        "judges": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many independent judges vote on it."
+        },
+        "files": {
+          "$ref": "#/$defs/RuleFiles",
+          "description": "The files it covers."
+        },
+        "relevance": {
+          "$ref": "#/$defs/Relevance",
+          "description": "`true` when it is always judged, `false` when never, else the condition\nthe judge decides first."
+        },
+        "rationale": {
+          "type": "boolean",
+          "description": "Whether the judge must give its reasoning."
+        },
+        "require_line_attribution": {
+          "type": "boolean",
+          "description": "Whether every violation must name a file and a line."
+        },
+        "source": {
+          "$ref": "#/$defs/Source",
+          "description": "The file that declares it."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Where in that file, counted from 1."
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a person can read that line."
+        },
+        "overrides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuleOverride"
+          },
+          "description": "The fields other configs changed, in the order they were applied."
+        },
+        "digest": {
+          "$ref": "#/$defs/Digest"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "agent",
+        "judges",
+        "files",
+        "relevance",
+        "rationale",
+        "require_line_attribution",
+        "source",
+        "line",
+        "url",
+        "overrides",
+        "digest"
+      ],
+      "description": "One rule, as the judge is given it."
+    },
+    "RuleId": {
+      "description": "A rule's id: the id of the source that declares it, `#`, and its name.\nOne definition is one rule in every repository that uses it. Nothing\nstands before the `#` where the source was never recorded.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]*#[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "RuleFiles": {
+      "type": "object",
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Glob"
+          }
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Glob"
+          },
+          "description": "Taken from what `include` selects."
+        }
+      },
+      "required": [
+        "include",
+        "exclude"
+      ],
+      "description": "The globs that say which files a rule covers."
+    },
+    "Glob": {
+      "description": "A pattern that selects files by path.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "Relevance": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`true` (the default): always evaluate — the judge may not opt out.\n`false`: never evaluate — the rule is statically not applicable and is\nreported as not relevant without calling a judge."
+        },
+        {
+          "type": "string",
+          "description": "A natural-language condition describing when the rule applies. The judge\ndecides whether it holds for the change *before* evaluating the verdict,\nand reports the rule \"not relevant\" (with no verdict) when it does not."
+        }
+      ],
+      "description": "When a rule should be evaluated. Mirrors the `description`/verdict split: a\nboolean is resolved deterministically by llmlint, a string is a\nnatural-language condition the judge decides about the change first."
+    },
+    "RuleOverride": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/FieldName",
+          "description": "The field's name, as a config spells it."
+        },
+        "source": {
+          "$ref": "#/$defs/Source",
+          "description": "The file that changed it."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Where in that file, counted from 1."
+        },
+        "url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Url"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where a person can read that line."
+        }
+      },
+      "required": [
+        "field",
+        "source",
+        "line",
+        "url"
+      ],
+      "description": "One field of a rule that a config changed from what the rule's source says."
+    },
+    "FieldName": {
+      "description": "The name of a rule's field, as a config spells it (`judges`). A later\nllmlint may give a rule others, which is no change to this document's\nshape.",
+      "type": "string",
+      "pattern": "^[a-z]+(?:_[a-z]+)*$"
+    },
+    "Digest": {
+      "description": "The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:\ntwo evaluations with one digest judged the same wording.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "RuleOutcome": {
+      "type": "object",
+      "properties": {
+        "rule_id": {
+          "$ref": "#/$defs/RuleId"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        },
+        "rationale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "votes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Votes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`null` when no judge was asked."
+        },
+        "judges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Judge"
+          },
+          "description": "Each judge's answer, empty where only the vote was kept."
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Violation"
+          }
+        },
+        "skip_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SkipReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why no judge was asked."
+        },
+        "conversations": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "description": "Where it was judged: indexes, from 0, into the run's `conversations`."
+        }
+      },
+      "required": [
+        "rule_id",
+        "outcome",
+        "rationale",
+        "votes",
+        "judges",
+        "violations",
+        "skip_reason",
+        "conversations"
+      ],
+      "description": "How one rule came out of one run."
+    },
+    "Outcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "pass",
+          "description": "Judged, and it held."
+        },
+        {
+          "type": "string",
+          "const": "fail",
+          "description": "Judged, and it was violated."
+        },
+        {
+          "type": "string",
+          "const": "not_relevant",
+          "description": "It does not apply to the change."
+        },
+        {
+          "type": "string",
+          "const": "skipped",
+          "description": "No file it covers was in the run."
+        },
+        {
+          "type": "string",
+          "const": "ignored",
+          "description": "Every file it covers is suppressed by an ignore directive."
+        },
+        {
+          "type": "string",
+          "const": "errored",
+          "description": "No usable verdict came back."
+        }
+      ],
+      "description": "How a rule came out of a run."
+    },
+    "Votes": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many voted."
+        },
+        "hold": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many found that the rule held."
+        }
+      },
+      "required": [
+        "total",
+        "hold"
+      ],
+      "description": "How the judges voted."
+    },
+    "Judge": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/JudgeOutcome"
+        },
+        "rationale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Violation"
+          },
+          "description": "What this judge reported, empty where only the rule's own were kept."
+        }
+      },
+      "required": [
+        "outcome",
+        "rationale",
+        "violations"
+      ],
+      "description": "One judge's answer."
+    },
+    "JudgeOutcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "pass",
+          "description": "The rule applies, and it held."
+        },
+        {
+          "type": "string",
+          "const": "fail",
+          "description": "The rule applies, and it was violated."
+        },
+        {
+          "type": "string",
+          "const": "not_relevant",
+          "description": "The rule does not apply to the change."
+        }
+      ],
+      "description": "What one judge found, in the words `Outcome` has for it."
+    },
+    "Violation": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilePath"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file, relative to the run's directory."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The first line, counted from 1."
+        },
+        "end_line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The last line, where the violation spans several."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What is wrong there."
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "end_line",
+        "message"
+      ],
+      "description": "One place a rule was violated, as the judge reported it."
+    },
+    "SkipReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "no-files",
+          "description": "No file it covers was in the run."
+        },
+        {
+          "type": "string",
+          "const": "all-files-ignored",
+          "description": "Every file it covers is suppressed by an ignore directive."
+        },
+        {
+          "type": "string",
+          "const": "never-relevant",
+          "description": "Its config says it is never relevant."
+        }
+      ],
+      "description": "Why no judge was asked about a rule."
+    },
+    "Conversation": {
+      "type": "object",
+      "properties": {
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuleId"
+          },
+          "description": "The rules judged in it."
+        },
+        "harness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HarnessName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The harness's session id."
+        },
+        "project": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The project the harness's history files it under."
+        },
+        "history_dir": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Directory"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The directory of that history."
+        },
+        "history_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HistoryRecordId"
+          },
+          "description": "The records that history holds for it."
+        },
+        "state": {
+          "$ref": "#/$defs/ConversationState"
+        }
+      },
+      "required": [
+        "rules",
+        "harness",
+        "model",
+        "session",
+        "project",
+        "history_dir",
+        "history_ids",
+        "state"
+      ],
+      "description": "One session a judge held with a model."
+    },
+    "HarnessName": {
+      "description": "A harness's name, as oneharness spells it (`claude-code`).",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "ModelName": {
+      "description": "A model's name, as its harness spells it.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "SessionId": {
+      "description": "The harness's own id of a session.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "ProjectId": {
+      "description": "The project the harness's history files a session under.",
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "HistoryRecordId": {
+      "description": "The id of one record in the harness's history.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "ConversationState": {
+      "type": "string",
+      "enum": [
+        "recorded",
+        "not-recorded"
+      ],
+      "description": "Whether the harness kept a conversation."
+    }
+  }
+}

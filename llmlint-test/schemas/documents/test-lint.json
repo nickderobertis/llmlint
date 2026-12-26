@@ -1,0 +1,163 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "suite": {
+      "$ref": "#/$defs/SuiteId",
+      "description": "The suite run's id."
+    },
+    "case": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "The case's name."
+    },
+    "what": {
+      "$ref": "#/$defs/LintPart",
+      "description": "Which of `run`, `diff` and `conversation` is given."
+    },
+    "run": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LlmlintRun"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "diff": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LlmlintDiff"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "conversation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LlmlintConversation"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "unavailable": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LintUnavailable"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Why none is given; `null` when one is."
+    },
+    "needs": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ToolVersion"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The llmlint version `older-llmlint` asks for."
+    }
+  },
+  "required": [
+    "schema_version",
+    "suite",
+    "case",
+    "what",
+    "run",
+    "diff",
+    "conversation",
+    "unavailable",
+    "needs"
+  ],
+  "description": "The lint run behind one case of one suite run, or a part of it.",
+  "title": "TestLint",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "SuiteId": {
+      "description": "The id of one suite run.",
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "LintPart": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "run",
+          "description": "The run itself."
+        },
+        {
+          "type": "string",
+          "const": "diff",
+          "description": "Its diff."
+        },
+        {
+          "type": "string",
+          "const": "conversation",
+          "description": "One of its conversations."
+        }
+      ],
+      "description": "What part of a case's lint run to read."
+    },
+    "LlmlintRun": {
+      "description": "llmlint's own `history-run` document, as llmlint wrote it; `llmlint schema history-run` describes it.",
+      "type": "object",
+      "additionalProperties": true,
+      "x-llmlint-schema": "history-run"
+    },
+    "LlmlintDiff": {
+      "description": "llmlint's own `history-diff` document, as llmlint wrote it; `llmlint schema history-diff` describes it.",
+      "type": "object",
+      "additionalProperties": true,
+      "x-llmlint-schema": "history-diff"
+    },
+    "LlmlintConversation": {
+      "description": "llmlint's own `history-conversation` document, as llmlint wrote it; `llmlint schema history-conversation` describes it.",
+      "type": "object",
+      "additionalProperties": true,
+      "x-llmlint-schema": "history-conversation"
+    },
+    "LintUnavailable": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "no-lint-run",
+          "description": "The case never ran llmlint."
+        },
+        {
+          "type": "string",
+          "const": "missing",
+          "description": "The run is gone."
+        },
+        {
+          "type": "string",
+          "const": "older-llmlint",
+          "description": "The llmlint here is older than the one that can answer; `needs` names it."
+        },
+        {
+          "type": "string",
+          "const": "unreachable",
+          "description": "The discovery plugin that holds it did not answer."
+        }
+      ],
+      "description": "Why llmlint could not be asked about a case's lint run."
+    },
+    "ToolVersion": {
+      "description": "A released tool's version (`0.5.0`).",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$"
+    }
+  }
+}

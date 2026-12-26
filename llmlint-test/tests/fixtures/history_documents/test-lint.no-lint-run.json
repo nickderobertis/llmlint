@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "suite": "20260706T112005Z-b2c3d",
+  "case": "refund taken as text",
+  "what": "run",
+  "run": null,
+  "diff": null,
+  "conversation": null,
+  "unavailable": "no-lint-run",
+  "needs": null
+}

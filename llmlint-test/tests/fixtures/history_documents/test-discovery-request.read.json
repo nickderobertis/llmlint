@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "request": "read",
+  "suite": "20260706T112005Z-b2c3d",
+  "case": "card fee held as a float",
+  "what": "conversation",
+  "index": 0
+}

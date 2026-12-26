@@ -27,6 +27,7 @@
 pub mod carry;
 pub mod cases;
 pub mod cli;
+pub mod documents;
 mod error;
 pub mod judge;
 pub mod llmlint;
@@ -48,6 +49,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use documents::DocumentName;
 pub use error::{Error, IoAction, Program, Result};
 use names::{CaseName, PullRequest};
 pub use report::SuiteReport;
@@ -173,20 +175,27 @@ pub struct SuiteRequest {
 }
 
 /// Which JSON Schema `schema` prints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SchemaTarget {
     /// The settings file, `llmlint-test.yaml`.
     Config,
     /// A case file.
     Case,
+    /// Every document, in one schema (the default).
+    #[default]
+    Documents,
+    /// One document.
+    #[serde(untagged)]
+    Document(DocumentName),
 }
 
-/// `schema <target>`.
+/// `schema [target]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SchemaRequest {
-    /// The schema.
+    /// The schema (default: every document's, in one).
+    #[serde(default)]
     pub target: SchemaTarget,
 }
 
@@ -277,13 +286,15 @@ pub fn run(request: &SuiteRequest) -> Result<SuiteReport> {
     )
 }
 
-/// The JSON Schema of the settings file or a case file.
+/// The JSON Schema of the settings file, a case file, or the documents.
 pub fn schema(target: SchemaTarget) -> Value {
     match target {
         SchemaTarget::Config => settings::schema(),
         SchemaTarget::Case => {
             serde_json::to_value(schemars::schema_for!(cases::CaseFile)).expect("schema is JSON")
         }
+        SchemaTarget::Documents => documents::bundle(),
+        SchemaTarget::Document(name) => documents::schema(name),
     }
 }
 

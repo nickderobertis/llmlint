@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "suite": "20260706T101500Z-a1b2c",
+  "case": "declined card message loses its advice",
+  "what": "diff",
+  "run": null,
+  "diff": null,
+  "conversation": null,
+  "unavailable": "older-llmlint",
+  "needs": "0.5.0"
+}

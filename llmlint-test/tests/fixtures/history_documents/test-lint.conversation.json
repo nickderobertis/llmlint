@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "suite": "20260706T101500Z-a1b2c",
+  "case": "cart limit left stale in the README",
+  "what": "conversation",
+  "run": null,
+  "diff": null,
+  "conversation": {
+    "schema_version": 1,
+    "run": "20260706T101502Z-5e6f7",
+    "index": 0,
+    "conversation": {
+      "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior"],
+      "harness": "claude-code",
+      "model": "example-model",
+      "session": "5d0c1a52-0000-4000-8000-000000000041",
+      "project": "/srv/example/tmp/snapshot-1",
+      "history_dir": "/srv/example/home/.local/state/oneharness/history",
+      "history_ids": ["019fd7f8-0000-7000-8000-000000000041"],
+      "state": "recorded"
+    },
+    "records": [
+      {
+        "schema_version": "1.1",
+        "history_id": "019fd7f8-0000-7000-8000-000000000041",
+        "session": "judge-the-change-20260706T101503Z-6161",
+        "name": "judge-the-change",
+        "project": "/srv/example/tmp/snapshot-1",
+        "timestamp": "2026-07-06T10:15:03Z",
+        "harness": "claude-code",
+        "harness_id": "claude-code",
+        "model": "example-model",
+        "prompt": "Judge the change against each rule.",
+        "permission_mode": "read-only",
+        "status": "ok",
+        "exit_code": 0,
+        "duration_ms": 8800,
+        "finished_at": "2026-07-06T10:15:12Z",
+        "text": "{\"docs_match_behavior\": {\"rationale\": \"The limit is 50 lines now, and README.md still tells a shopper it is 20.\", \"holds\": false}}",
+        "text_source": "stream-json:result",
+        "usage": {
+          "input_tokens": 2100,
+          "output_tokens": 90,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0,
+          "cost_usd": 0.0079
+        },
+        "session_id": "5d0c1a52-0000-4000-8000-000000000041",
+        "events": null,
+        "failure_kind": null
+      }
+    ],
+    "unavailable": null
+  },
+  "unavailable": null,
+  "needs": null
+}

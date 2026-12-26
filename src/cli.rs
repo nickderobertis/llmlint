@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::history::documents::DocumentName;
 use crate::io::diff::DiffBackend;
 
 #[derive(Parser, Debug)]
@@ -98,6 +99,12 @@ pub enum Command {
     /// to exist. `llmlint plugins clear` empties the cache so the next run
     /// refetches. Deterministic: no model, oneharness, or network call.
     Plugins(PluginsArgs),
+    /// Print the JSON Schema (2020-12) of one of the documents llmlint's rules,
+    /// runs and rule history are written in, or with no NAME one schema holding
+    /// every document. What an SDK is generated from, and what a discovery plugin
+    /// (a program that supplies history from somewhere else) is written against.
+    /// Reads no config and makes no model call.
+    Schema(SchemaArgs),
     /// Print one stable SHA-256 digest of everything that decides a `lint`
     /// verdict, as exactly one line of 64 lowercase hex characters — the cache
     /// key for a judged-lint result (e.g. an Nx `runtime` input), so a verdict is
@@ -960,6 +967,14 @@ pub struct HistoryArgs {
     /// Default: cwd.
     #[arg(long = "cwd", value_name = "DIR")]
     pub cwd: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+pub struct SchemaArgs {
+    /// The document. Omitted: every document, in one schema whose `properties`
+    /// map each name to its type.
+    #[arg(value_enum, value_name = "NAME")]
+    pub name: Option<DocumentName>,
 }
 
 #[derive(Args, Debug)]

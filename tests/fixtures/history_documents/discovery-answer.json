@@ -1,0 +1,315 @@
+{
+  "schema_version": 1,
+  "runs": [
+    {
+      "schema_version": 1,
+      "id": "20260706T091244Z-4c5d6",
+      "timestamp": "2026-07-06T09:12:44Z",
+      "command": "lint",
+      "llmlint_version": "0.5.0",
+      "exit_code": 1,
+      "repository": "github.example.com/acme/billing",
+      "directory": "/srv/example/build/billing",
+      "counts": {"pass": 1, "fail": 1, "not_relevant": 0, "skipped": 0, "ignored": 0, "errored": 1},
+      "diff": {
+        "base": "eb816a893aae8be06f29f75da9115c70a1c73ebe",
+        "head": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+        "base_url": "https://github.example.com/acme/billing/commit/eb816a893aae8be06f29f75da9115c70a1c73ebe",
+        "head_url": "https://github.example.com/acme/billing/commit/86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+        "compare_url": "https://github.example.com/acme/billing/compare/eb816a893aae8be06f29f75da9115c70a1c73ebe...86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+        "files": [
+          {"path": "docs/discount-flow.png", "added": null, "removed": null},
+          {"path": "src/discounts.py", "added": 12, "removed": 3}
+        ],
+        "patch": false
+      },
+      "labels": {"branch": "loyalty-discount"},
+      "harness_labels": {"team": "payments"},
+      "recorded": "full",
+      "discovered_by": "build-server",
+      "rule_set": {
+        "schema_version": 1,
+        "repository": "github.example.com/acme/billing",
+        "sources": [
+          {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+            "kind": "plugin",
+            "repository": "github.example.com/acme/shared-rules",
+            "path": "rules/shared.yml",
+            "ref": "v2.1.0",
+            "version": "2.1.0",
+            "pin": "2",
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+          },
+          {
+            "id": "github.example.com/acme/billing/llmlint.yml",
+            "kind": "file",
+            "repository": "github.example.com/acme/billing",
+            "path": "llmlint.yml",
+            "ref": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+            "version": null,
+            "pin": null,
+            "url": "https://github.example.com/acme/billing/blob/86436258cac9c27c5f9f4911b13c1babc9ea9b7c/llmlint.yml"
+          }
+        ],
+        "agents": [
+          {"name": "default", "framing": ""},
+          {"name": "specialist", "framing": "You review the messages a person reads."}
+        ],
+        "rules": [
+          {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+            "name": "docs_match_behavior",
+            "description": "Every statement a README or a guide makes about behavior the change touches is still true after it: a limit, a default, an option or an output that changed is changed there too.",
+            "agent": "default",
+            "judges": 1,
+            "files": {"include": ["**/*.md", "src/**"], "exclude": []},
+            "relevance": true,
+            "rationale": true,
+            "require_line_attribution": true,
+            "source": {
+              "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+              "kind": "plugin",
+              "repository": "github.example.com/acme/shared-rules",
+              "path": "rules/shared.yml",
+              "ref": "v2.1.0",
+              "version": "2.1.0",
+              "pin": "2",
+              "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+            },
+            "line": 4,
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4",
+            "overrides": [],
+            "digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+          },
+          {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+            "name": "errors_say_what_to_do",
+            "description": "An error a person can see says what went wrong and what they can do next. A bare code or a restated exception fails.",
+            "agent": "specialist",
+            "judges": 1,
+            "files": {"include": ["src/**"], "exclude": ["src/generated/**"]},
+            "relevance": true,
+            "rationale": true,
+            "require_line_attribution": true,
+            "source": {
+              "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+              "kind": "plugin",
+              "repository": "github.example.com/acme/shared-rules",
+              "path": "rules/shared.yml",
+              "ref": "v2.1.0",
+              "version": "2.1.0",
+              "pin": "2",
+              "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+            },
+            "line": 12,
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12",
+            "overrides": [],
+            "digest": "3fc18e08ce5cece7c00e90f0b53e54e8362a219a029774d3aac759c2ad50dd87"
+          },
+          {
+            "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+            "name": "money_is_exact",
+            "description": "An amount of money is a Decimal built from text, never from a float.",
+            "agent": "default",
+            "judges": 1,
+            "files": {"include": ["src/**/*.py"], "exclude": []},
+            "relevance": true,
+            "rationale": true,
+            "require_line_attribution": true,
+            "source": {
+              "id": "github.example.com/acme/billing/llmlint.yml",
+              "kind": "file",
+              "repository": "github.example.com/acme/billing",
+              "path": "llmlint.yml",
+              "ref": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+              "version": null,
+              "pin": null,
+              "url": "https://github.example.com/acme/billing/blob/86436258cac9c27c5f9f4911b13c1babc9ea9b7c/llmlint.yml"
+            },
+            "line": 5,
+            "url": "https://github.example.com/acme/billing/blob/86436258cac9c27c5f9f4911b13c1babc9ea9b7c/llmlint.yml#L5",
+            "overrides": [],
+            "digest": "9023214ad91096f3c9a978929ac4ed39c06cebdd53b84fae942c7c4f680b5802"
+          }
+        ]
+      },
+      "outcomes": [
+        {
+          "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+          "outcome": "pass",
+          "rationale": "docs/discounts.md leaves the rate to the code and names no number the change makes wrong.",
+          "votes": {"total": 1, "hold": 1},
+          "judges": [],
+          "violations": [],
+          "skip_reason": null,
+          "conversations": [0]
+        },
+        {
+          "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+          "outcome": "errored",
+          "rationale": null,
+          "votes": null,
+          "judges": [],
+          "violations": [],
+          "skip_reason": null,
+          "conversations": [1]
+        },
+        {
+          "rule_id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+          "outcome": "fail",
+          "rationale": "The discount is multiplied as a float before it becomes a Decimal.",
+          "votes": {"total": 1, "hold": 0},
+          "judges": [],
+          "violations": [
+            {
+              "file": "src/discounts.py",
+              "line": 18,
+              "end_line": 20,
+              "message": "`Decimal(total * 0.05)` keeps the float's error."
+            }
+          ],
+          "skip_reason": null,
+          "conversations": [0]
+        }
+      ],
+      "errors": ["agent \"specialist\": the judge did not answer within 300 seconds"],
+      "conversations": [
+        {
+          "rules": [
+            "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+            "github.example.com/acme/billing/llmlint.yml#money_is_exact"
+          ],
+          "harness": "claude-code",
+          "model": "example-model",
+          "session": "5d0c1a52-0000-4000-8000-000000000031",
+          "project": "/srv/example/build/billing",
+          "history_dir": "/srv/example/build/home/.local/state/oneharness/history",
+          "history_ids": ["019fd7c0-0000-7000-8000-000000000031"],
+          "state": "recorded"
+        },
+        {
+          "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do"],
+          "harness": "claude-code",
+          "model": null,
+          "session": null,
+          "project": null,
+          "history_dir": null,
+          "history_ids": [],
+          "state": "not-recorded"
+        }
+      ]
+    }
+  ],
+  "rule_sets": [
+    {
+      "schema_version": 1,
+      "repository": "github.example.com/acme/billing",
+      "sources": [
+        {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.example.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v2.1.0",
+          "version": "2.1.0",
+          "pin": "2",
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+        },
+        {
+          "id": "github.example.com/acme/billing/llmlint.yml",
+          "kind": "file",
+          "repository": "github.example.com/acme/billing",
+          "path": "llmlint.yml",
+          "ref": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+          "version": null,
+          "pin": null,
+          "url": "https://github.example.com/acme/billing/blob/86436258cac9c27c5f9f4911b13c1babc9ea9b7c/llmlint.yml"
+        }
+      ],
+      "agents": [
+        {"name": "default", "framing": ""},
+        {"name": "specialist", "framing": "You review the messages a person reads."}
+      ],
+      "rules": [
+        {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+          "name": "docs_match_behavior",
+          "description": "Every statement a README or a guide makes about behavior the change touches is still true after it: a limit, a default, an option or an output that changed is changed there too.",
+          "agent": "default",
+          "judges": 1,
+          "files": {"include": ["**/*.md", "src/**"], "exclude": []},
+          "relevance": true,
+          "rationale": true,
+          "require_line_attribution": true,
+          "source": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+            "kind": "plugin",
+            "repository": "github.example.com/acme/shared-rules",
+            "path": "rules/shared.yml",
+            "ref": "v2.1.0",
+            "version": "2.1.0",
+            "pin": "2",
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+          },
+          "line": 4,
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4",
+          "overrides": [],
+          "digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+        },
+        {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+          "name": "errors_say_what_to_do",
+          "description": "An error a person can see says what went wrong and what they can do next. A bare code or a restated exception fails.",
+          "agent": "specialist",
+          "judges": 1,
+          "files": {"include": ["src/**"], "exclude": ["src/generated/**"]},
+          "relevance": true,
+          "rationale": true,
+          "require_line_attribution": true,
+          "source": {
+            "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+            "kind": "plugin",
+            "repository": "github.example.com/acme/shared-rules",
+            "path": "rules/shared.yml",
+            "ref": "v2.1.0",
+            "version": "2.1.0",
+            "pin": "2",
+            "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+          },
+          "line": 12,
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12",
+          "overrides": [],
+          "digest": "3fc18e08ce5cece7c00e90f0b53e54e8362a219a029774d3aac759c2ad50dd87"
+        },
+        {
+          "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+          "name": "money_is_exact",
+          "description": "An amount of money is a Decimal built from text, never from a float.",
+          "agent": "default",
+          "judges": 1,
+          "files": {"include": ["src/**/*.py"], "exclude": []},
+          "relevance": true,
+          "rationale": true,
+          "require_line_attribution": true,
+          "source": {
+            "id": "github.example.com/acme/billing/llmlint.yml",
+            "kind": "file",
+            "repository": "github.example.com/acme/billing",
+            "path": "llmlint.yml",
+            "ref": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+            "version": null,
+            "pin": null,
+            "url": "https://github.example.com/acme/billing/blob/86436258cac9c27c5f9f4911b13c1babc9ea9b7c/llmlint.yml"
+          },
+          "line": 5,
+          "url": "https://github.example.com/acme/billing/blob/86436258cac9c27c5f9f4911b13c1babc9ea9b7c/llmlint.yml#L5",
+          "overrides": [],
+          "digest": "9023214ad91096f3c9a978929ac4ed39c06cebdd53b84fae942c7c4f680b5802"
+        }
+      ]
+    }
+  ],
+  "cursor": "2026-07-06T09:12:44Z",
+  "more": false
+}
