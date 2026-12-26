@@ -44,7 +44,13 @@ impl Machine {
         for (path, text) in files {
             self.p.write(&format!("{name}/{path}"), text);
         }
+        // As llmlint, started in it, spells it: macOS keeps temp files behind a link.
         let path = self.p.path().join(name);
+        let path = if cfg!(unix) {
+            path.canonicalize().unwrap()
+        } else {
+            path
+        };
         git(&path, &["init", "-q", "-b", "main"]);
         git(&path, &["config", "user.email", "judge@example.com"]);
         git(&path, &["config", "user.name", "judge"]);

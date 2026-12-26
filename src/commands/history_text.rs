@@ -669,6 +669,7 @@ pub fn rule(
                         .as_ref()
                         .and_then(|digest| named.get(digest.as_str()).cloned())
                         .unwrap_or_else(|| UNKNOWN.to_string()),
+                    evaluation.run.as_str().to_string(),
                     match why.is_empty() {
                         true => UNKNOWN.to_string(),
                         false => why.join(" | "),
@@ -678,9 +679,23 @@ pub fn rule(
             .collect();
         out.push('\n');
         out.push_str(&table(
-            &["WHEN", "REPOSITORY", "CHANGE", "OUTCOME", "WORDING", "WHY"],
+            &[
+                "WHEN",
+                "REPOSITORY",
+                "CHANGE",
+                "OUTCOME",
+                "WORDING",
+                "RUN",
+                "WHY",
+            ],
             &rows,
         ));
+    }
+    if !document.evaluations.is_empty() {
+        out.push_str(
+            "\nWhat a run judged: llmlint history run <RUN>. What its judge said: llmlint history \
+             conversation <RUN> <INDEX>\n",
+        );
     }
     if document.versions.len() > 1 {
         out.push_str("\nA wording is named by when it was first seen:\n");

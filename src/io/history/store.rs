@@ -325,8 +325,13 @@ impl Store {
         }
         private_directory(&self.directory.join(STORE))?;
         let lock = self.lock()?;
-        lock.lock()
-            .map_err(|e| io_err(format!("locking {}", self.at("lock").display()), e))?;
+        match lock.lock() {
+            Ok(()) => {}
+            // A filesystem with no locks still keeps the run: each file is moved into
+            // place whole, and the index is checked against the runs on every read.
+            Err(e) if e.kind() == ErrorKind::Unsupported => {}
+            Err(e) => return Err(io_err(format!("locking {}", self.at("lock").display()), e)),
+        }
         // Another llmlint may have moved the store on before it was held.
         self.check_form()?;
         for name in [

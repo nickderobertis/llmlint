@@ -120,6 +120,15 @@ fn a_shared_rule_has_one_history_and_a_namesake_has_its_own() {
         assert_eq!(diff["unavailable"], Value::Null);
     }
 
+    // From a row a person reads, to its run, to the conversation behind it.
+    let text = machine.text(&["history", "rule", &shared_id]);
+    let row = text.lines().find(|l| l.contains("  failed  ")).unwrap();
+    let from_row = failed["run"].as_str().unwrap();
+    assert!(row.contains(from_row), "{text}");
+    let run = machine.text(&["history", "run", from_row]);
+    assert!(run.contains("The message gives no next step."), "{run}");
+    assert!(run.contains("conversation 0"), "{run}");
+
     let namesake = machine.ask(&[
         "history",
         "rule",
