@@ -76,6 +76,22 @@ test("the dialog works by keyboard, and Escape closes it with nothing removed", 
   expect(prunes(journey.server.asked).every(({ body }) => isPrune(body) && !body.apply)).toBe(true);
 });
 
+test("a source that removes nothing still shows what each tool takes, and offers no removal", async ({
+  page,
+  journey,
+}) => {
+  await journey.explorer("/storage", "no-removal");
+  for (const [tool, runs] of [
+    ["llmlint", `${journey.server.history.runs.length} runs`],
+    ["llmlint-test", `${journey.server.history.tests?.suites.length} suite runs`],
+  ] as const) {
+    const storage = page.getByRole("region", { name: `${tool} storage` });
+    await expect(storage).toContainText(`in ${runs}`);
+    await expect(storage.getByRole("table", { name: `${tool} by repository` })).toBeVisible();
+  }
+  await expect(page.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+});
+
 test("a refused removal shows the server's words and keeps the dialog", async ({ page, journey }) => {
   journey.server.intercept = ({ body }) =>
     isPrune(body) && body.apply ? refusal("this server removes nothing") : undefined;

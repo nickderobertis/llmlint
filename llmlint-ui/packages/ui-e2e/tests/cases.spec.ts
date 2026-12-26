@@ -122,3 +122,21 @@ test("a recorded run opens the lint run behind it and its conversation, and lead
   await runs.getByRole("link", { name: "Suite run" }).click();
   await expect(page.getByRole("article", { name: "Suite run" })).toContainText("4 of 8 cases as expected");
 });
+
+test("a product that draws no conversations links to none, and an address of one opens its lint run", async ({
+  page,
+  journey,
+}) => {
+  await journey.explorer(casePage("bare_failure_text"), "no-conversations");
+  const runs = rowsOf(page, "Runs of this case, newest first");
+  await expect(page.getByRole("link", { name: /Conversation/ })).toHaveCount(0);
+  await runs.getByRole("link", { name: "Lint run of bare_failure_text" }).click();
+  const run = page.getByRole("article", { name: "Run" });
+  await expect(run.getByRole("region", { name: "Result" })).toContainText("1 of 2 failed");
+  await expect(page.getByRole("link", { name: /Conversation/ })).toHaveCount(0);
+  const { hash } = new URL(page.url());
+  // Another product's link to the first conversation of the same lint run.
+  await journey.explorer(`${hash.slice(1).split("?")[0]}/0`, "no-conversations");
+  await expect(run.getByRole("region", { name: "Result" })).toContainText("1 of 2 failed");
+  await expect(page.getByText("README.md still says 20 lines")).toHaveCount(0);
+});

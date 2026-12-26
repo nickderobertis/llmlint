@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback } from "react";
-import type { ConversationProps, PartsAddress, RenderConversation, TestParts } from "../explorer/parts.ts";
+import type { PartsAddress, RenderConversation, TestParts } from "../explorer/parts.ts";
 import { wholeNumber } from "../shared/check.ts";
 import { useWidth } from "../shared/measure.ts";
 import { Asked } from "../shared/parts.tsx";
@@ -30,15 +30,21 @@ export function testParts(source: LlmlintTestDataSource): TestParts {
   function PartsProvider({
     children,
     addressOf,
+    conversations,
     hrefFor,
     renderLink,
   }: {
     children?: ReactNode;
     addressOf: ((path: readonly string[], parameters?: Record<string, string>) => string) | undefined;
+    conversations: boolean;
     hrefFor: HrefFor;
     renderLink?: RenderLink | undefined;
   }): ReactNode {
-    const testHrefFor = useCallback<TestHrefFor>((target) => addressOf?.(...addressFor(target)), [addressOf]);
+    const testHrefFor = useCallback<TestHrefFor>(
+      (target) =>
+        target.view === "lint-conversation" && !conversations ? undefined : addressOf?.(...addressFor(target)),
+      [addressOf, conversations],
+    );
     return (
       <LlmlintTestDataProvider source={source} testHrefFor={testHrefFor} hrefFor={hrefFor} renderLink={renderLink}>
         {children}
@@ -127,7 +133,7 @@ function TestsView({
         </SwitchLink>
       </nav>
       {suites && first && second !== undefined ? (
-        conversation === undefined ? (
+        conversation === undefined || !renderConversation ? (
           <>
             <CaseTrail suite={first} name={second} />
             <CaseLintRun suite={first} name={second} focus={focus} />
@@ -221,7 +227,7 @@ function CaseConversationView({
   suite: string;
   name: string;
   index: number;
-  render: ((props: ConversationProps) => ReactNode) | undefined;
+  render: RenderConversation;
 }): ReactNode {
   const asked = useTestConversation({ suite, case: name, index });
   const hrefFor = useTestHref();
@@ -232,7 +238,7 @@ function CaseConversationView({
       <p className="llmlint-trail">
         <OwnLink to={hrefFor({ view: "lint-run", suite, case: name })}>← Lint run of {name}</OwnLink>
       </p>
-      {!data || !render ? (
+      {!data ? (
         <Asked asked={asked} what="the conversation" />
       ) : data.document ? (
         render({ conversation: data.document, source: source.data?.discovered_by })

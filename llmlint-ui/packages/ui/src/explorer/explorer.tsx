@@ -81,6 +81,7 @@ function Addressed({ tests, wanted, ...rest }: Shared & { tests: TestParts | und
   return (
     <tests.Provider
       addressOf={wanted.includes("cases") ? addressOf : undefined}
+      conversations={rest.renderConversation !== undefined}
       hrefFor={hrefFor}
       renderLink={renderLink}
     >

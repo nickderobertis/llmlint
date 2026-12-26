@@ -29,6 +29,8 @@ export interface TestParts {
     children?: ReactNode;
     /** The address of one of its views, by the segments and parameters after its own first. */
     addressOf: ((path: readonly string[], parameters?: Record<string, string>) => string) | undefined;
+    /** Whether a conversation can be drawn; without, none is linked to. */
+    conversations: boolean;
     hrefFor: HrefFor;
     renderLink?: RenderLink | undefined;
   }>;

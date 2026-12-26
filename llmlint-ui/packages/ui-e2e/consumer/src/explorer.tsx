@@ -3,14 +3,26 @@ import "./oneharness.css";
 import "@llmlint/ui/styles.css";
 import "./page.css";
 import { createHttpSource } from "@llmlint/ui/data";
-import { type ExplorerAddress, type ExplorerView, type ExplorerViews, LlmlintExplorer } from "@llmlint/ui/explorer";
+import {
+  type ConversationProps,
+  type ExplorerAddress,
+  type ExplorerView,
+  type ExplorerViews,
+  LlmlintExplorer,
+} from "@llmlint/ui/explorer";
 import { createHttpTestSource, testParts } from "@llmlint/ui/tests";
 import { RunConversation } from "@llmlint/ui/transcript";
 import { Component, type ReactNode } from "react";
 import { query, show } from "./page.ts";
 
-const source = createHttpSource({ baseUrl: "/api" });
-const tests = query.has("no-tests") ? undefined : testParts(createHttpTestSource({ baseUrl: "/api" }));
+/** `given`, or the same source by one who offers no removal through it. */
+function offered<S extends { prune?: unknown }>(given: S): S {
+  if (query.has("no-removal")) delete given.prune;
+  return given;
+}
+
+const source = offered(createHttpSource({ baseUrl: "/api" }));
+const tests = query.has("no-tests") ? undefined : testParts(offered(createHttpTestSource({ baseUrl: "/api" })));
 // The journey names views, an empty list among them, as a caller with no types could.
 const views = query.get("views")?.split(",").filter(Boolean) as ExplorerView[] | undefined;
 
@@ -42,7 +54,9 @@ show(
       {...(tests ? { tests } : {})}
       {...(query.has("own-address") ? { address: own } : {})}
       {...(views ? { views: views as unknown as ExplorerViews } : {})}
-      renderConversation={(props) => <RunConversation {...props} />}
+      {...(query.has("no-conversations")
+        ? {}
+        : { renderConversation: (props: ConversationProps) => <RunConversation {...props} /> })}
     />
   </Refused>,
 );
