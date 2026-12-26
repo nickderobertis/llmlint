@@ -1,0 +1,158 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "run": {
+      "type": "string",
+      "description": "The run's id."
+    },
+    "index": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0,
+      "description": "Which of the run's `conversations`, from 0."
+    },
+    "conversation": {
+      "$ref": "#/$defs/Conversation"
+    },
+    "records": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": true,
+      "description": "The session's records in file order, exactly as `oneharness history show\n--format json` prints them."
+    },
+    "unavailable": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Unavailable"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Why there are no `records`; `null` when there are."
+    }
+  },
+  "required": [
+    "schema_version",
+    "run",
+    "index",
+    "conversation",
+    "records",
+    "unavailable"
+  ],
+  "description": "One conversation of one run, with its transcript.",
+  "title": "HistoryConversation",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Conversation": {
+      "type": "object",
+      "properties": {
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuleId"
+          },
+          "description": "The rules judged in it."
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The harness's session id."
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The project the harness's history files it under."
+        },
+        "history_dir": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The directory of that history."
+        },
+        "history_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The records that history holds for it."
+        },
+        "state": {
+          "$ref": "#/$defs/ConversationState"
+        }
+      },
+      "required": [
+        "rules",
+        "harness",
+        "model",
+        "session",
+        "project",
+        "history_dir",
+        "history_ids",
+        "state"
+      ],
+      "description": "One session a judge held with a model."
+    },
+    "RuleId": {
+      "description": "A rule's id: the id of the source that declares it, `#`, and its name.\nOne definition is one rule in every repository that uses it. Nothing\nstands before the `#` where the source was never recorded.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]*#[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "ConversationState": {
+      "type": "string",
+      "enum": [
+        "recorded",
+        "not-recorded"
+      ],
+      "description": "Whether the harness kept a conversation."
+    },
+    "Unavailable": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "not-recorded",
+          "description": "It was never recorded."
+        },
+        {
+          "type": "string",
+          "const": "missing",
+          "description": "It was recorded, and is gone."
+        },
+        {
+          "type": "string",
+          "const": "unreadable",
+          "description": "It is there, and cannot be read."
+        },
+        {
+          "type": "string",
+          "const": "unreachable",
+          "description": "The discovery plugin that holds it did not answer."
+        }
+      ],
+      "description": "Why something a run points to cannot be given."
+    }
+  }
+}

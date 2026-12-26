@@ -1,0 +1,87 @@
+{
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "string",
+          "const": "discover"
+        },
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The `cursor` the plugin last answered with; `null` the first time."
+        }
+      },
+      "required": [
+        "request",
+        "schema_version",
+        "cursor"
+      ],
+      "description": "Asks for the runs recorded since `cursor`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "string",
+          "const": "read"
+        },
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "run": {
+          "type": "string",
+          "description": "The run's id."
+        },
+        "what": {
+          "$ref": "#/$defs/ReadPart"
+        },
+        "index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Which of the run's `conversations`, from 0; `null` for a `diff`."
+        }
+      },
+      "required": [
+        "request",
+        "schema_version",
+        "run",
+        "what",
+        "index"
+      ],
+      "description": "Asks for the text behind one run it gave."
+    }
+  ],
+  "description": "What llmlint writes to a discovery plugin, as one JSON document on its\nstandard input.",
+  "title": "DiscoveryRequest",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ReadPart": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "diff",
+          "description": "Its diff: the answer holds a `history-diff`."
+        },
+        {
+          "type": "string",
+          "const": "conversation",
+          "description": "One conversation: the answer holds a `history-conversation`."
+        }
+      ],
+      "description": "What part of a run to read."
+    }
+  }
+}

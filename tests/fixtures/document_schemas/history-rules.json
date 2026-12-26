@@ -1,0 +1,614 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "discovery": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Discovery"
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SourceCounts"
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RuleRow"
+      }
+    },
+    "next_cursor": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Asks for the next page; `null` on the last."
+    },
+    "total": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "description": "How many rows every page holds together."
+    }
+  },
+  "required": [
+    "schema_version",
+    "discovery",
+    "sources",
+    "rows",
+    "next_cursor",
+    "total"
+  ],
+  "description": "A page of rules, with how each has fared.",
+  "title": "HistoryRules",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Discovery": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name it is registered under."
+        },
+        "state": {
+          "$ref": "#/$defs/DiscoveryState"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiscoveryReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it is unavailable; `null` when `ok`."
+        },
+        "retry_after_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "How long it asked to be left alone."
+        },
+        "missing_env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The names of the variables its entry asks for that are not set."
+        },
+        "last_reached": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it last answered; `null` if never."
+        },
+        "more": {
+          "type": "boolean",
+          "description": "Whether the last refresh stopped with more to fetch."
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "reason",
+        "retry_after_seconds",
+        "missing_env",
+        "last_reached",
+        "more"
+      ],
+      "description": "One registered discovery plugin: a program supplying history from somewhere\nother than this machine's files. It never holds the plugin's own error text\nor a variable's value."
+    },
+    "DiscoveryState": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "unavailable"
+      ],
+      "description": "Whether a discovery plugin answered."
+    },
+    "DiscoveryReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "not-yet-reached",
+          "description": "It has not been asked yet."
+        },
+        {
+          "type": "string",
+          "const": "not-started",
+          "description": "Its program could not be started."
+        },
+        {
+          "type": "string",
+          "const": "crashed",
+          "description": "It ended without answering."
+        },
+        {
+          "type": "string",
+          "const": "timed-out",
+          "description": "It did not answer in time."
+        },
+        {
+          "type": "string",
+          "const": "invalid-answer",
+          "description": "Its answer was not the document it was asked for."
+        },
+        {
+          "type": "string",
+          "const": "unsupported-version",
+          "description": "It speaks a `schema_version` that is not read here."
+        },
+        {
+          "type": "string",
+          "const": "config",
+          "description": "It answered that its configuration is wrong."
+        },
+        {
+          "type": "string",
+          "const": "auth",
+          "description": "It answered that it was refused access."
+        },
+        {
+          "type": "string",
+          "const": "rate-limited",
+          "description": "It answered that it must wait."
+        },
+        {
+          "type": "string",
+          "const": "unavailable",
+          "description": "It answered that what it reads from is unavailable."
+        }
+      ],
+      "description": "Why a discovery plugin is unavailable."
+    },
+    "Timestamp": {
+      "description": "A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).",
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?Z$"
+    },
+    "SourceCounts": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "rules": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "How many of its rules were evaluated."
+        },
+        "counts": {
+          "$ref": "#/$defs/Counts",
+          "description": "Every evaluation of them."
+        }
+      },
+      "required": [
+        "source",
+        "rules",
+        "counts"
+      ],
+      "description": "A source and what its rules add up to."
+    },
+    "Source": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "`host/owner/name/path` where the file lives in a hosted repository,\nwhether it was read from a checkout or from a plugin address naming that\nrepository; else the plugin address without its pin; else `local:` and\nthe absolute path."
+        },
+        "kind": {
+          "$ref": "#/$defs/SourceKind"
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The hosted repository, as `host/owner/name`."
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The file's path: in its repository, else on its machine."
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The commit, branch or tag the file was read at."
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The version the file declares."
+        },
+        "pin": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The version the config asked for (the `1` of `…@1`)."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a person can read the file."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "repository",
+        "path",
+        "ref",
+        "version",
+        "pin",
+        "url"
+      ],
+      "description": "The file that declares a rule."
+    },
+    "SourceKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "plugin",
+          "description": "A shared rule set a config names under `plugins`."
+        },
+        {
+          "type": "string",
+          "const": "file",
+          "description": "A config file."
+        }
+      ],
+      "description": "What kind of file declares a rule."
+    },
+    "Counts": {
+      "type": "object",
+      "properties": {
+        "pass": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fail": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "not_relevant": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "ignored": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "errored": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pass",
+        "fail",
+        "not_relevant",
+        "skipped",
+        "ignored",
+        "errored"
+      ],
+      "description": "How many times each outcome occurred."
+    },
+    "RuleRow": {
+      "type": "object",
+      "properties": {
+        "definition": {
+          "$ref": "#/$defs/RuleDefinition"
+        },
+        "repositories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The repositories it was evaluated in."
+        },
+        "counts": {
+          "$ref": "#/$defs/Counts"
+        },
+        "last_evaluated": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_failed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecentEvaluation"
+          },
+          "description": "Its newest 20 evaluations, oldest first."
+        }
+      },
+      "required": [
+        "definition",
+        "repositories",
+        "counts",
+        "last_evaluated",
+        "last_failed",
+        "recent"
+      ],
+      "description": "One rule and how it has fared."
+    },
+    "RuleDefinition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RuleId"
+        },
+        "name": {
+          "type": "string",
+          "description": "The rule's name."
+        },
+        "description": {
+          "type": "string",
+          "description": "The invariant the judge evaluates."
+        },
+        "agent": {
+          "type": "string",
+          "description": "The name of the agent that judges it."
+        },
+        "judges": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many independent judges vote on it."
+        },
+        "files": {
+          "$ref": "#/$defs/RuleFiles",
+          "description": "The files it covers."
+        },
+        "relevance": {
+          "$ref": "#/$defs/Relevance",
+          "description": "`true` when it is always judged, `false` when never, else the condition\nthe judge decides first."
+        },
+        "rationale": {
+          "type": "boolean",
+          "description": "Whether the judge must give its reasoning."
+        },
+        "require_line_attribution": {
+          "type": "boolean",
+          "description": "Whether every violation must name a file and a line."
+        },
+        "source": {
+          "$ref": "#/$defs/Source",
+          "description": "The file that declares it."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Where in that file, counted from 1."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a person can read that line."
+        },
+        "overrides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuleOverride"
+          },
+          "description": "The fields other configs changed, in the order they were applied."
+        },
+        "digest": {
+          "$ref": "#/$defs/Digest"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "agent",
+        "judges",
+        "files",
+        "relevance",
+        "rationale",
+        "require_line_attribution",
+        "source",
+        "line",
+        "url",
+        "overrides",
+        "digest"
+      ],
+      "description": "One rule, as the judge is given it."
+    },
+    "RuleId": {
+      "description": "A rule's id: the id of the source that declares it, `#`, and its name.\nOne definition is one rule in every repository that uses it. Nothing\nstands before the `#` where the source was never recorded.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]*#[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "RuleFiles": {
+      "type": "object",
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Taken from what `include` selects."
+        }
+      },
+      "required": [
+        "include",
+        "exclude"
+      ],
+      "description": "The globs that say which files a rule covers."
+    },
+    "Relevance": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`true` (the default): always evaluate — the judge may not opt out.\n`false`: never evaluate — the rule is statically not applicable and is\nreported as not relevant without calling a judge."
+        },
+        {
+          "type": "string",
+          "description": "A natural-language condition describing when the rule applies. The judge\ndecides whether it holds for the change *before* evaluating the verdict,\nand reports the rule \"not relevant\" (with no verdict) when it does not."
+        }
+      ],
+      "description": "When a rule should be evaluated. Mirrors the `description`/verdict split: a\nboolean is resolved deterministically by llmlint, a string is a\nnatural-language condition the judge decides about the change first."
+    },
+    "RuleOverride": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "description": "The field's name, as a config spells it."
+        },
+        "source": {
+          "$ref": "#/$defs/Source",
+          "description": "The file that changed it."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Where in that file, counted from 1."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a person can read that line."
+        }
+      },
+      "required": [
+        "field",
+        "source",
+        "line",
+        "url"
+      ],
+      "description": "One field of a rule that a config changed from what the rule's source says."
+    },
+    "Digest": {
+      "description": "The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:\ntwo evaluations with one digest judged the same wording.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "RecentEvaluation": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "type": "string",
+          "description": "The run's id."
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        }
+      },
+      "required": [
+        "run",
+        "timestamp",
+        "outcome"
+      ],
+      "description": "One evaluation of a rule, briefly."
+    },
+    "Outcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "pass",
+          "description": "Judged, and it held."
+        },
+        {
+          "type": "string",
+          "const": "fail",
+          "description": "Judged, and it was violated."
+        },
+        {
+          "type": "string",
+          "const": "not_relevant",
+          "description": "It does not apply to the change."
+        },
+        {
+          "type": "string",
+          "const": "skipped",
+          "description": "No file it covers was in the run."
+        },
+        {
+          "type": "string",
+          "const": "ignored",
+          "description": "Every file it covers is suppressed by an ignore directive."
+        },
+        {
+          "type": "string",
+          "const": "errored",
+          "description": "No usable verdict came back."
+        }
+      ],
+      "description": "How a rule came out of a run."
+    }
+  }
+}

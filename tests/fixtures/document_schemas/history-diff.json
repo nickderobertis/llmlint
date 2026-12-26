@@ -1,0 +1,169 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "run": {
+      "type": "string",
+      "description": "The run's id."
+    },
+    "diff": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DiffFacts"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The change; `null` when the run judged no diff."
+    },
+    "patch": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The diff's text."
+    },
+    "unavailable": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Unavailable"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Why there is no `patch`: `not-recorded` when there was a diff and its text\nwas not kept. `null` when there is a `patch`, and when the run judged no\ndiff at all, since then nothing is missing."
+    }
+  },
+  "required": [
+    "schema_version",
+    "run",
+    "diff",
+    "patch",
+    "unavailable"
+  ],
+  "description": "The change one run judged, with its text.",
+  "title": "HistoryDiff",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "DiffFacts": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The commit the change is taken from."
+        },
+        "head": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The commit judged; `null` when the working tree was."
+        },
+        "base_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "compare_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a person can read the change."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiffFile"
+          }
+        },
+        "patch": {
+          "type": "boolean",
+          "description": "Whether the diff's text is kept (`history-diff` gives it)."
+        }
+      },
+      "required": [
+        "base",
+        "head",
+        "base_url",
+        "head_url",
+        "compare_url",
+        "files",
+        "patch"
+      ],
+      "description": "The change a run judged."
+    },
+    "DiffFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "added": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Lines added; `null` where lines are not counted (a binary file)."
+        },
+        "removed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Lines removed; `null` where lines are not counted (a binary file)."
+        }
+      },
+      "required": [
+        "path",
+        "added",
+        "removed"
+      ],
+      "description": "One file of a judged diff."
+    },
+    "Unavailable": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "not-recorded",
+          "description": "It was never recorded."
+        },
+        {
+          "type": "string",
+          "const": "missing",
+          "description": "It was recorded, and is gone."
+        },
+        {
+          "type": "string",
+          "const": "unreadable",
+          "description": "It is there, and cannot be read."
+        },
+        {
+          "type": "string",
+          "const": "unreachable",
+          "description": "The discovery plugin that holds it did not answer."
+        }
+      ],
+      "description": "Why something a run points to cannot be given."
+    }
+  }
+}

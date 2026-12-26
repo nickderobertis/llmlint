@@ -1,0 +1,317 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "repository": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The repository, as `host/owner/name`."
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Source"
+      },
+      "description": "Every file that declares or overrides one of the rules."
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Agent"
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RuleDefinition"
+      },
+      "description": "The rules, in config order."
+    }
+  },
+  "required": [
+    "schema_version",
+    "repository",
+    "sources",
+    "agents",
+    "rules"
+  ],
+  "description": "The rules one repository is judged by, complete on its own.",
+  "title": "RuleSet",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Source": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "`host/owner/name/path` where the file lives in a hosted repository,\nwhether it was read from a checkout or from a plugin address naming that\nrepository; else the plugin address without its pin; else `local:` and\nthe absolute path."
+        },
+        "kind": {
+          "$ref": "#/$defs/SourceKind"
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The hosted repository, as `host/owner/name`."
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The file's path: in its repository, else on its machine."
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The commit, branch or tag the file was read at."
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The version the file declares."
+        },
+        "pin": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The version the config asked for (the `1` of `…@1`)."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a person can read the file."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "repository",
+        "path",
+        "ref",
+        "version",
+        "pin",
+        "url"
+      ],
+      "description": "The file that declares a rule."
+    },
+    "SourceKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "plugin",
+          "description": "A shared rule set a config names under `plugins`."
+        },
+        {
+          "type": "string",
+          "const": "file",
+          "description": "A config file."
+        }
+      ],
+      "description": "What kind of file declares a rule."
+    },
+    "Agent": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The agent's name, `default` for the one a rule naming none gets."
+        },
+        "framing": {
+          "type": "string",
+          "description": "The reviewer context its prompt gives it, empty when it sets none."
+        }
+      },
+      "required": [
+        "name",
+        "framing"
+      ],
+      "description": "An agent that judges rules."
+    },
+    "RuleDefinition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RuleId"
+        },
+        "name": {
+          "type": "string",
+          "description": "The rule's name."
+        },
+        "description": {
+          "type": "string",
+          "description": "The invariant the judge evaluates."
+        },
+        "agent": {
+          "type": "string",
+          "description": "The name of the agent that judges it."
+        },
+        "judges": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many independent judges vote on it."
+        },
+        "files": {
+          "$ref": "#/$defs/RuleFiles",
+          "description": "The files it covers."
+        },
+        "relevance": {
+          "$ref": "#/$defs/Relevance",
+          "description": "`true` when it is always judged, `false` when never, else the condition\nthe judge decides first."
+        },
+        "rationale": {
+          "type": "boolean",
+          "description": "Whether the judge must give its reasoning."
+        },
+        "require_line_attribution": {
+          "type": "boolean",
+          "description": "Whether every violation must name a file and a line."
+        },
+        "source": {
+          "$ref": "#/$defs/Source",
+          "description": "The file that declares it."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Where in that file, counted from 1."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a person can read that line."
+        },
+        "overrides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuleOverride"
+          },
+          "description": "The fields other configs changed, in the order they were applied."
+        },
+        "digest": {
+          "$ref": "#/$defs/Digest"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "agent",
+        "judges",
+        "files",
+        "relevance",
+        "rationale",
+        "require_line_attribution",
+        "source",
+        "line",
+        "url",
+        "overrides",
+        "digest"
+      ],
+      "description": "One rule, as the judge is given it."
+    },
+    "RuleId": {
+      "description": "A rule's id: the id of the source that declares it, `#`, and its name.\nOne definition is one rule in every repository that uses it. Nothing\nstands before the `#` where the source was never recorded.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]*#[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "RuleFiles": {
+      "type": "object",
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Taken from what `include` selects."
+        }
+      },
+      "required": [
+        "include",
+        "exclude"
+      ],
+      "description": "The globs that say which files a rule covers."
+    },
+    "Relevance": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "description": "`true` (the default): always evaluate — the judge may not opt out.\n`false`: never evaluate — the rule is statically not applicable and is\nreported as not relevant without calling a judge."
+        },
+        {
+          "type": "string",
+          "description": "A natural-language condition describing when the rule applies. The judge\ndecides whether it holds for the change *before* evaluating the verdict,\nand reports the rule \"not relevant\" (with no verdict) when it does not."
+        }
+      ],
+      "description": "When a rule should be evaluated. Mirrors the `description`/verdict split: a\nboolean is resolved deterministically by llmlint, a string is a\nnatural-language condition the judge decides about the change first."
+    },
+    "RuleOverride": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "description": "The field's name, as a config spells it."
+        },
+        "source": {
+          "$ref": "#/$defs/Source",
+          "description": "The file that changed it."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Where in that file, counted from 1."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a person can read that line."
+        }
+      },
+      "required": [
+        "field",
+        "source",
+        "line",
+        "url"
+      ],
+      "description": "One field of a rule that a config changed from what the rule's source says."
+    },
+    "Digest": {
+      "description": "The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:\ntwo evaluations with one digest judged the same wording.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

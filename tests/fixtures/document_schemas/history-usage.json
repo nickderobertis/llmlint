@@ -1,0 +1,131 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "directory": {
+      "type": "string",
+      "description": "The history directory."
+    },
+    "bytes": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "runs": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "diff_bytes": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "description": "The part of `bytes` that kept diffs take."
+    },
+    "oldest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "When the oldest run was; `null` when there is none."
+    },
+    "newest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "When the newest run was; `null` when there is none."
+    },
+    "repositories": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RepositoryUsage"
+      }
+    },
+    "discovered": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DiscoveredUsage"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "directory",
+    "bytes",
+    "runs",
+    "diff_bytes",
+    "oldest",
+    "newest",
+    "repositories",
+    "discovered"
+  ],
+  "description": "The disk history takes: this machine's own, and apart from it what is indexed\nfrom each discovery plugin.",
+  "title": "HistoryUsage",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Timestamp": {
+      "description": "A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).",
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?Z$"
+    },
+    "RepositoryUsage": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The repository, as `host/owner/name`."
+        },
+        "runs": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "repository",
+        "runs",
+        "bytes"
+      ],
+      "description": "The disk one repository's history takes."
+    },
+    "DiscoveredUsage": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The discovery plugin's name."
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "bytes"
+      ],
+      "description": "The disk what is indexed from one discovery plugin takes."
+    }
+  }
+}

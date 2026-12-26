@@ -28,6 +28,7 @@ mod prompt_size;
 mod reading_other_rules;
 mod rule_file_filters;
 mod rules;
+mod schema;
 mod shared_rule_sets;
 
 fn mock_path() -> PathBuf {
