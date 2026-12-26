@@ -119,7 +119,7 @@ pub fn run(question: HistoryQuestion) -> Result<i32> {
             )?;
             let refresh = history.refresh(args.only.discovered_by.as_ref())?;
             print(&args.ask, &refresh, || {
-                standing(&history, &refresh.discovery)
+                shown(&history, standing(&history, &refresh.discovery)?)
             })
         }
     }
@@ -169,8 +169,9 @@ fn over_all(history: &History, text: String) -> Result<String> {
     shown(history, text + &standing)
 }
 
-/// `text` for a terminal. What a discovery plugin wrote must not steer it, so no
-/// control character but a line's end or a tab is left where one is registered.
+/// `text` for a terminal. What a discovery plugin wrote, or its entry holds, must not
+/// steer it, so no control character but a line's end or a tab is left where one is
+/// registered.
 fn shown(history: &History, text: String) -> Result<String> {
     if !has_plugins(&history.discovery()?) {
         return Ok(text);

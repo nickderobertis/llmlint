@@ -292,11 +292,9 @@ pub fn user_level_discovery() -> Result<Option<(PathBuf, Vec<DiscoveryPlugin>)>>
     }
     let origin = path.display().to_string();
     if let Err(e) = discovery_alone::<IgnoredAny>(&text) {
-        // One that may name plugins must not read as naming none.
-        return match text.contains("discovery") {
-            true => Err(parse_error(&text, &origin, &e)),
-            false => Ok(None),
-        };
+        // One that may name plugins, however the key is spelled, must not read as
+        // naming none.
+        return Err(parse_error(&text, &origin, &e));
     }
     Ok(discovery_entries(&text, &origin)?.map(|plugins| (path, plugins)))
 }

@@ -1377,6 +1377,16 @@ fn a_malformed_entry_is_refused_by_the_layer_it_is_in_and_repeats_no_value() {
             "{said}"
         );
     }
+    // Nor does a question take one for naming no plugin, however the key is spelled.
+    for key in ["discovery", r#""disco\u0076ery""#] {
+        let config = format!("history:\n  {key}:\n    - {{name: a-b, {env}\n  nope: [");
+        fs::write(machine.home().join(".llmlint.yml"), config).unwrap();
+        let refused = machine.refusal(&["history", "runs"]);
+        assert!(
+            refused.contains(".llmlint.yml") && !refused.contains(secret),
+            "{key}: {refused}"
+        );
+    }
     // One broken elsewhere, naming no plugin, leaves past runs readable as ever.
     fs::write(machine.home().join(".llmlint.yml"), "rules: {{{\n").unwrap();
     assert_eq!(names(&machine.ask(&["history", "runs"])), ["local"]);
@@ -1909,7 +1919,7 @@ fn the_readmes_example_is_the_committed_plugin_and_works_as_written() {
     assert!(conversation.contains("Judge the change"), "{conversation}");
 }
 
-/// What a plugin writes cannot steer the terminal it is shown on.
+/// What a plugin writes, or its entry holds, cannot steer the terminal it is shown on.
 #[test]
 fn text_for_a_person_carries_no_control_character_of_a_plugins() {
     let machine = Machine::new();
@@ -1919,6 +1929,22 @@ fn text_for_a_person_carries_no_control_character_of_a_plugins() {
     register(&machine, &[over(&folder, "other-machine", &[])]);
     let text = machine.text(&["history", "run", JUDGED, "--refresh"]);
     assert!(text.contains("It[2Jfails."), "{text:?}");
+
+    // Nor the name of a variable its entry asks for, which is said when it is not set.
+    let mut entry = over(&folder, "other-machine", &[]);
+    entry["env"] = json!(["A_\u{1b}[2JTOKEN"]);
+    register(&machine, &[entry]);
+    for question in [
+        &["history", "refresh"][..],
+        &["history", "runs", "--refresh"],
+        &["history", "runs"],
+    ] {
+        let text = machine.text(question);
+        assert!(
+            text.contains("not set: A_[2JTOKEN"),
+            "{question:?}: {text:?}"
+        );
+    }
 }
 
 #[test]
