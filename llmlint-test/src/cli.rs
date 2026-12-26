@@ -91,6 +91,7 @@ pub enum Command {
         #[command(flatten)]
         suite: SuiteArgs,
     },
+    // llmlint: ignore[new_command_or_client_gets_its_own_project] another command over the one suite, through the same parser, `Request`, settings, validation and llmlint probe as `check` and `run`: a project of its own would depend on all of llmlint-test, and so be selected by whatever selects it
     /// Give each verdict the cases expect as an example of its rule: the
     /// commit's change, and the places and reasons the case holds llmlint to.
     /// No model turn.

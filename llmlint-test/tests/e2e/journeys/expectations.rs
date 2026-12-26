@@ -562,7 +562,7 @@ fn a_passed_rules_rationale_is_held_to_the_place_in_the_one_judge_call() {
         places(&[
             "range: \"3:18-25\"",
             "range: 20, side: before",
-            "range: 3-4"
+            "range: \"3:11-4:6\""
         ])
     ));
     s.verdicts(
@@ -598,8 +598,8 @@ fn a_passed_rules_rationale_is_held_to_the_place_in_the_one_judge_call() {
          characters 18 to 25\nWhat stands there:\nRefusé 💳\n",
         "Place: src/pay.tsx, line 20 (before the change, which removed it)\nWhat stands \
          there:\nline 20\n",
-        "Place: src/pay.tsx, lines 3 to 4\nWhat stands there:\nthrow new Error(\"Refusé \
-         💳\");\nreturn null;\n",
+        "Place: src/pay.tsx, line 3, character 11 to line 4, character 6\nWhat stands there:\n\
+         Error(\"Refusé 💳\");\nreturn\n",
         "## e5\nRule: r\nRationale:\nThe refusal names the card.\nExpectation:\nsays what to do \
          next\n",
     ] {
