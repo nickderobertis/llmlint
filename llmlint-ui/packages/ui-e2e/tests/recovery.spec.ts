@@ -270,8 +270,17 @@ test("a source changed in place shows nothing of the one before, late answers in
   await page.waitForLoadState("networkidle");
   await expect(rows(page)).toHaveCount(50);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  // Back to the first, whose routes this server has not: its refusal is shown, and none of the other's rows.
+  // Back to the first, whose routes this server has not: while it is asked and once it has refused,
+  // none of the other's rows are shown.
+  let refuse = (): void => undefined;
+  const asked = new Promise<undefined>((done) => {
+    refuse = () => done(undefined);
+  });
+  journey.server.intercept = ({ path }) => (path.startsWith("/first/") ? asked : undefined);
   await page.getByRole("button", { name: "Use the other source" }).click();
+  await expect(page.getByText("Reading the runs…")).toBeVisible();
+  await expect(rows(page)).toHaveCount(0);
+  refuse();
   await expect(page.getByRole("alert")).toContainText("there is no route /first/runs");
   await expect(rows(page)).toHaveCount(0);
 });

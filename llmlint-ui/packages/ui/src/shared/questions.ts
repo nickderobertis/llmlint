@@ -178,7 +178,7 @@ export class Questions {
 
 /**
  * Ask `ask` once per distinct `key`; `undefined` asks nothing. While a new key of the same `group`
- * is answered, the last answer stays, so a filter does not blank its list.
+ * is answered, the last answer stays, so a filter does not blank its list. Another source's never does.
  */
 export function useQuestion<T>(
   questions: Questions,
@@ -198,12 +198,15 @@ export function useQuestion<T>(
   );
   const read = () => (key === undefined ? IDLE : questions.read(key));
   const snapshot = useSyncExternalStore(subscribe, read, () => (key === undefined ? IDLE : WAITING));
-  const last = useRef<{ group: string; pages: readonly unknown[] }>(undefined);
+  const last = useRef<{ questions: Questions; group: string; pages: readonly unknown[] }>(undefined);
   useEffect(() => {
-    if (snapshot.pages.length > 0) last.current = { group, pages: snapshot.pages };
+    if (snapshot.pages.length > 0) last.current = { questions, group, pages: snapshot.pages };
   });
   const kept =
-    snapshot.loading && snapshot.pages.length === 0 && last.current?.group === group
+    snapshot.loading &&
+    snapshot.pages.length === 0 &&
+    last.current?.questions === questions &&
+    last.current.group === group
       ? last.current.pages
       : snapshot.pages;
   return useMemo(() => {
