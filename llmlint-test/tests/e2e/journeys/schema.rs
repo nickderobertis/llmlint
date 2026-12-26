@@ -156,3 +156,37 @@ fn a_document_of_llmlints_is_named_for_the_built_llmlint_to_describe_and_not_cop
         assert!(says.contains(&format!("`llmlint schema {name}`")), "{says}");
     }
 }
+
+/// Every llmlint document the examples hold, beside the name it is described by.
+fn held(value: &Value, found: &mut Vec<(&'static str, Value)>) {
+    if value.get("what").is_some() && value.get("needs").is_some() {
+        for (member, name) in [
+            ("run", "history-run"),
+            ("diff", "history-diff"),
+            ("conversation", "history-conversation"),
+        ] {
+            if !value[member].is_null() {
+                found.push((name, value[member].clone()));
+            }
+        }
+    } else if let Some(members) = value.as_object() {
+        members.values().for_each(|member| held(member, found));
+    }
+}
+
+#[test]
+fn every_llmlint_document_an_example_holds_is_one_the_built_llmlint_describes() {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(package("tests/fixtures/history_documents")).unwrap() {
+        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        held(&serde_json::from_str(&text).unwrap(), &mut found);
+    }
+    for name in ["history-run", "history-diff", "history-conversation"] {
+        assert!(found.iter().any(|(held, _)| *held == name), "no {name}");
+    }
+    for (name, document) in &found {
+        if let Err(error) = jsonschema::validate(&llmlint_schema(&[name]), document) {
+            panic!("{name}: {error} at {}", error.instance_path());
+        }
+    }
+}

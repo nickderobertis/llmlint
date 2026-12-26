@@ -959,6 +959,16 @@ macro_rules! documents {
                     $(DocumentName::$type => generator.subschema_for::<$type>(),)+
                 }
             }
+
+            /// Read `document` and write it again.
+            #[cfg(test)]
+            fn round_trip(self, document: &Value) -> serde_json::Result<Value> {
+                match self {
+                    $(DocumentName::$type => {
+                        serde_json::to_value(serde_json::from_value::<$type>(document.clone())?)
+                    })+
+                }
+            }
         }
     };
 }
@@ -1034,9 +1044,37 @@ mod tests {
     use super::*;
 
     const SCHEMAS: &str = "tests/fixtures/document_schemas";
+    const EXAMPLES: &str = "tests/fixtures/history_documents";
 
     fn at(directory: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join(directory)
+    }
+
+    /// Every example, as (its file's stem, its document, its JSON). The stem up
+    /// to the first dot is the document's name.
+    fn examples() -> Vec<(String, DocumentName, Value)> {
+        let mut examples: Vec<_> = std::fs::read_dir(at(EXAMPLES))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .map(|path| {
+                let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
+                let document = stem.split('.').next().unwrap();
+                let name = *DocumentName::ALL
+                    .iter()
+                    .find(|name| name.as_str() == document)
+                    .unwrap_or_else(|| panic!("{stem}: no document {document:?}"));
+                let text = std::fs::read_to_string(&path).unwrap();
+                (stem, name, serde_json::from_str(&text).unwrap())
+            })
+            .collect();
+        examples.sort_by(|a, b| a.0.cmp(&b.0));
+        examples
+    }
+
+    fn example(stem: &str) -> Value {
+        let (_, _, document) = examples().into_iter().find(|e| e.0 == stem).unwrap();
+        document
     }
 
     #[test]
@@ -1079,5 +1117,107 @@ mod tests {
                 path.display()
             );
         }
+    }
+
+    #[test]
+    fn every_document_has_an_example_that_its_schema_and_its_type_both_take_whole() {
+        let examples = examples();
+        for name in DocumentName::ALL {
+            assert!(
+                examples.iter().any(|e| e.1 == *name),
+                "{} has no example",
+                name.as_str()
+            );
+        }
+        for (stem, name, document) in &examples {
+            if let Err(error) = jsonschema::validate(&schema(*name), document) {
+                panic!("{stem}: {error} at {}", error.instance_path());
+            }
+            let read = name
+                .round_trip(document)
+                .unwrap_or_else(|e| panic!("{stem}: {e}"));
+            assert_eq!(&read, document, "{stem}");
+        }
+    }
+
+    /// The paths of every object member and list item in `value`.
+    fn pointers(value: &Value, at: String, out: &mut Vec<String>) {
+        let children: Vec<(String, &Value)> = match value {
+            Value::Object(members) => members.iter().map(|(k, v)| (k.clone(), v)).collect(),
+            Value::Array(items) => items
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (i.to_string(), v))
+                .collect(),
+            _ => return,
+        };
+        for (key, child) in children {
+            let path = format!("{at}/{}", key.replace('~', "~0").replace('/', "~1"));
+            out.push(path.clone());
+            pointers(child, path, out);
+        }
+    }
+
+    /// What a program written against the schema sends is what is read: with any
+    /// one member of any example gone, or any one value replaced by one no
+    /// document uses, the schema and the type agree on whether it still stands.
+    #[test]
+    fn the_schema_and_the_type_refuse_the_same_documents() {
+        for (stem, name, document) in examples() {
+            let schema = schema(name);
+            let validator = jsonschema::validator_for(&schema).unwrap();
+            let agree = |altered: &Value, how: String| {
+                assert_eq!(
+                    validator.is_valid(altered),
+                    name.round_trip(altered).is_ok(),
+                    "{stem}: {how}"
+                );
+            };
+            let mut paths = Vec::new();
+            pointers(&document, String::new(), &mut paths);
+            for path in paths {
+                let mut altered = document.clone();
+                *altered.pointer_mut(&path).unwrap() = json!("no such word");
+                agree(&altered, format!("{path} replaced"));
+
+                let (parent, key) = path.rsplit_once('/').unwrap();
+                let mut altered = document.clone();
+                let key = key.replace("~1", "/").replace("~0", "~");
+                if let Some(Value::Object(members)) = altered.pointer_mut(parent) {
+                    members.shift_remove(&key);
+                    agree(&altered, format!("{path} removed"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_member_nobody_declared_is_ignored() {
+        for (stem, name, document) in examples() {
+            let mut grown = document.clone();
+            grown["a_later_member"] = json!({"any": 1});
+            assert!(
+                jsonschema::is_valid(&schema(name), &grown),
+                "{stem}: the schema refuses an unknown member"
+            );
+            assert_eq!(name.round_trip(&grown).unwrap(), document, "{stem}");
+        }
+    }
+
+    #[test]
+    fn a_refused_document_says_why() {
+        let refused = |name: DocumentName, document: Value| {
+            name.round_trip(&document).unwrap_err().to_string()
+        };
+        let mut later = example("history-prune");
+        later["schema_version"] = json!(2);
+        assert!(refused(DocumentName::HistoryPrune, later).contains("schema_version is 2"));
+
+        let mut answer = example("discovery-answer");
+        answer["runs"][0]["timestamp"] = json!("yesterday");
+        assert!(refused(DocumentName::DiscoveryAnswer, answer).contains("\"yesterday\""));
+
+        let empty = json!({"schema_version": 1});
+        assert!(refused(DocumentName::DiscoveryAnswer, empty).contains("`runs`"));
     }
 }

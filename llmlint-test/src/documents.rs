@@ -1022,6 +1022,16 @@ macro_rules! documents {
                     $(DocumentName::$type => generator.subschema_for::<$type>(),)+
                 }
             }
+
+            /// Read `document` and write it again.
+            #[cfg(test)]
+            fn round_trip(self, document: &Value) -> serde_json::Result<Value> {
+                match self {
+                    $(DocumentName::$type => {
+                        serde_json::to_value(serde_json::from_value::<$type>(document.clone())?)
+                    })+
+                }
+            }
         }
     };
 }
@@ -1095,9 +1105,37 @@ mod tests {
     use super::*;
 
     const SCHEMAS: &str = "schemas/documents";
+    const EXAMPLES: &str = "tests/fixtures/history_documents";
 
     fn at(directory: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join(directory)
+    }
+
+    /// Every example, as (its file's stem, its document, its JSON). The stem up
+    /// to the first dot is the document's name.
+    fn examples() -> Vec<(String, DocumentName, Value)> {
+        let mut examples: Vec<_> = std::fs::read_dir(at(EXAMPLES))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .map(|path| {
+                let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
+                let document = stem.split('.').next().unwrap();
+                let name = *DocumentName::ALL
+                    .iter()
+                    .find(|name| name.as_str() == document)
+                    .unwrap_or_else(|| panic!("{stem}: no document {document:?}"));
+                let text = std::fs::read_to_string(&path).unwrap();
+                (stem, name, serde_json::from_str(&text).unwrap())
+            })
+            .collect();
+        examples.sort_by(|a, b| a.0.cmp(&b.0));
+        examples
+    }
+
+    fn example(stem: &str) -> Value {
+        let (_, _, document) = examples().into_iter().find(|e| e.0 == stem).unwrap();
+        document
     }
 
     #[test]
@@ -1140,5 +1178,172 @@ mod tests {
                 path.display()
             );
         }
+    }
+
+    #[test]
+    fn every_document_has_an_example_that_its_schema_and_its_type_both_take_whole() {
+        let examples = examples();
+        for name in DocumentName::ALL {
+            assert!(
+                examples.iter().any(|e| e.1 == *name),
+                "{} has no example",
+                name.as_str()
+            );
+        }
+        for (stem, name, document) in &examples {
+            if let Err(error) = jsonschema::validate(&schema(*name), document) {
+                panic!("{stem}: {error} at {}", error.instance_path());
+            }
+            let read = name
+                .round_trip(document)
+                .unwrap_or_else(|e| panic!("{stem}: {e}"));
+            assert_eq!(&read, document, "{stem}");
+        }
+    }
+
+    /// The paths of every object member and list item in `value`.
+    fn pointers(value: &Value, at: String, out: &mut Vec<String>) {
+        let children: Vec<(String, &Value)> = match value {
+            Value::Object(members) => members.iter().map(|(k, v)| (k.clone(), v)).collect(),
+            Value::Array(items) => items
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (i.to_string(), v))
+                .collect(),
+            _ => return,
+        };
+        for (key, child) in children {
+            let path = format!("{at}/{}", key.replace('~', "~0").replace('/', "~1"));
+            out.push(path.clone());
+            pointers(child, path, out);
+        }
+    }
+
+    /// What a program written against the schema sends is what is read: with any
+    /// one member of any example gone, or any one value replaced by one no
+    /// document uses, the schema and the type agree on whether it still stands.
+    #[test]
+    fn the_schema_and_the_type_refuse_the_same_documents() {
+        for (stem, name, document) in examples() {
+            let schema = schema(name);
+            let validator = jsonschema::validator_for(&schema).unwrap();
+            let agree = |altered: &Value, how: String| {
+                assert_eq!(
+                    validator.is_valid(altered),
+                    name.round_trip(altered).is_ok(),
+                    "{stem}: {how}"
+                );
+            };
+            let mut paths = Vec::new();
+            pointers(&document, String::new(), &mut paths);
+            for path in paths {
+                let mut altered = document.clone();
+                *altered.pointer_mut(&path).unwrap() = json!("no such word");
+                agree(&altered, format!("{path} replaced"));
+
+                let (parent, key) = path.rsplit_once('/').unwrap();
+                let mut altered = document.clone();
+                let key = key.replace("~1", "/").replace("~0", "~");
+                if let Some(Value::Object(members)) = altered.pointer_mut(parent) {
+                    members.shift_remove(&key);
+                    agree(&altered, format!("{path} removed"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_member_nobody_declared_is_ignored() {
+        for (stem, name, document) in examples() {
+            let mut grown = document.clone();
+            grown["a_later_member"] = json!({"any": 1});
+            assert!(
+                jsonschema::is_valid(&schema(name), &grown),
+                "{stem}: the schema refuses an unknown member"
+            );
+            assert_eq!(name.round_trip(&grown).unwrap(), document, "{stem}");
+        }
+    }
+
+    /// llmlint may judge a rule no case expects anything of, and the plugin that
+    /// found it is the only one who can say what came of it.
+    #[test]
+    fn a_discovery_answer_keeps_what_was_judged_beside_what_was_expected() {
+        let answer = example("test-discovery-answer");
+        let expected: Vec<&Value> = answer["suites"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|suite| suite["cases"].as_array().unwrap())
+            .flat_map(|case| case["expectations"].as_array().unwrap())
+            .map(|expectation| &expectation["rule"]["id"])
+            .collect();
+        let read = DocumentName::TestDiscoveryAnswer
+            .round_trip(&answer)
+            .unwrap();
+        let unexpected = read["evaluations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|evaluation| !expected.contains(&&evaluation["rule"]["id"]))
+            .expect("the example judges a rule no case expects anything of");
+        assert_eq!(unexpected["outcome"], "fail");
+        assert!(unexpected["rationale"].is_string());
+        assert_eq!(unexpected["violations"].as_array().unwrap().len(), 1);
+        let wording = read["wordings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|wording| wording["digest"] == unexpected["definition_digest"])
+            .expect("its wording is carried");
+        assert_eq!(wording["rule"]["id"], unexpected["rule"]["id"]);
+        assert!(!wording["description"].as_str().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_discovery_answer_naming_a_wording_it_does_not_carry_is_refused() {
+        let answer = example("test-discovery-answer");
+        let refused = |answer: &Value| {
+            DocumentName::TestDiscoveryAnswer
+                .round_trip(answer)
+                .unwrap_err()
+                .to_string()
+        };
+
+        let mut dropped = answer.clone();
+        let gone = dropped["wordings"].as_array_mut().unwrap().remove(0);
+        let message = refused(&dropped);
+        assert!(
+            message.contains(gone["digest"].as_str().unwrap()),
+            "{message}"
+        );
+        assert!(message.contains("`wordings`"), "{message}");
+
+        // A wording is one rule's: another rule's of the same digest is no answer.
+        let mut anothers = answer.clone();
+        anothers["wordings"][0]["rule"] = anothers["wordings"][1]["rule"].clone();
+        refused(&anothers);
+
+        // An evaluation whose wording was never recorded names none.
+        let mut unrecorded = dropped;
+        for evaluation in unrecorded["evaluations"].as_array_mut().unwrap() {
+            if evaluation["definition_digest"] == gone["digest"] {
+                evaluation["definition_digest"] = Value::Null;
+            }
+        }
+        assert_eq!(
+            DocumentName::TestDiscoveryAnswer
+                .round_trip(&unrecorded)
+                .unwrap(),
+            unrecorded
+        );
+    }
+
+    #[test]
+    fn a_refused_document_says_why() {
+        let mut later = example("test-prune");
+        later["schema_version"] = json!(2);
+        let error = DocumentName::TestPrune.round_trip(&later).unwrap_err();
+        assert!(error.to_string().contains("schema_version is 2"), "{error}");
     }
 }
