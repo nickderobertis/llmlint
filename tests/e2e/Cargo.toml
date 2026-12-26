@@ -31,6 +31,7 @@ serde_json.workspace = true
 assert_cmd.workspace = true
 # Reads what a history directory holds, to prove what it does not.
 flate2.workspace = true
+httpdate.workspace = true
 predicates.workspace = true
 # Holds each answer about history to the schema `llmlint schema` prints.
 jsonschema.workspace = true
