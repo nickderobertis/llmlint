@@ -1,0 +1,1114 @@
+//! The documents llmlint-test's suite runs, cases and examples are written in:
+//! the one declaration of each, whose JSON Schema `llmlint-test schema` prints,
+//! the goldens under `schemas/documents/` pin (regenerate with
+//! `LLMLINT_UPDATE_SCHEMA=1 cargo test --manifest-path llmlint-test/Cargo.toml
+//! -p llmlint-test --lib documents`), and `sdks/typescript` generates its types
+//! from.
+//!
+//! What holds for all of them:
+//!
+//! - One JSON object, with [`SchemaVersion`] as `schema_version`.
+//! - A fact that was never recorded is `null`, and its key is still written: a
+//!   missing key is refused, never read as `null`.
+//! - A reader ignores members it does not know. A new member is optional, with
+//!   its default stated (`#[serde(default, skip_serializing_if = …)]` keeps it
+//!   out of the schema's `required`); any other change raises `schema_version`.
+//! - A whole llmlint document held here ([`LlmlintRun`] and its like) is carried
+//!   as llmlint wrote it: the schema names the `llmlint schema` that describes
+//!   it and copies nothing. The small shapes both tools use ([`Source`],
+//!   [`Discovery`], [`Counts`], …) are declared again, and a journey holds each
+//!   equal to what the built `llmlint schema` prints.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+
+use schemars::generate::SchemaSettings;
+use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::{json, Map, Value};
+
+use crate::cases::Verdict;
+use crate::names::{CaseName, ExpectationText, PullRequest, RuleName};
+
+/// The version every document is at.
+pub const SCHEMA_VERSION: u64 = 1;
+
+/// A document's `schema_version`: always [`SCHEMA_VERSION`], so a document of
+/// another version is refused where it is read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SchemaVersion;
+
+impl Serialize for SchemaVersion {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(SCHEMA_VERSION)
+    }
+}
+
+impl<'de> Deserialize<'de> for SchemaVersion {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match u64::deserialize(deserializer)? {
+            SCHEMA_VERSION => Ok(SchemaVersion),
+            other => Err(de::Error::custom(format!(
+                "schema_version is {other}; only {SCHEMA_VERSION} is read here"
+            ))),
+        }
+    }
+}
+
+impl JsonSchema for SchemaVersion {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "SchemaVersion".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({"type": "integer", "const": SCHEMA_VERSION})
+    }
+}
+
+/// Read a key that must be written, `null` included: serde reads a missing
+/// `Option` as `None` unless the field names its own reader.
+fn written<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Option::deserialize(deserializer)
+}
+
+/// A string held to one pattern, which is both its check and its JSON Schema.
+/// Patterns keep to what `regex` and ECMA-262 read alike.
+macro_rules! patterned {
+    ($(#[doc = $doc:literal])+ $name:ident, $pattern:literal) => {
+        $(#[doc = $doc])+
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(try_from = "String", into = "String")]
+        pub struct $name(String);
+
+        impl $name {
+            /// The text.
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = String;
+
+            fn try_from(text: String) -> Result<Self, String> {
+                static PATTERN: std::sync::LazyLock<regex::Regex> =
+                    std::sync::LazyLock::new(|| {
+                        regex::Regex::new($pattern).expect("the pattern is a constant")
+                    });
+                if PATTERN.is_match(&text) {
+                    Ok($name(text))
+                } else {
+                    Err(format!(
+                        "{text:?} is no {}: it must match {}",
+                        stringify!($name),
+                        $pattern
+                    ))
+                }
+            }
+        }
+
+        impl From<$name> for String {
+            fn from(value: $name) -> String {
+                value.0
+            }
+        }
+
+        impl JsonSchema for $name {
+            fn schema_name() -> Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn json_schema(_: &mut SchemaGenerator) -> Schema {
+                json_schema!({
+                    "description": concat!($($doc, "\n"),+).trim().replace("\n ", "\n"),
+                    "type": "string",
+                    "pattern": $pattern
+                })
+            }
+        }
+    };
+}
+
+patterned!(
+    /// A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).
+    Timestamp,
+    r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?Z$"
+);
+
+patterned!(
+    /// A rule's id: the id of the source that declares it, `#`, and its name.
+    /// One definition is one rule in every repository that uses it. Nothing
+    /// stands before the `#` where the source was never recorded.
+    RuleId,
+    r"^[^\r\n]*#[A-Za-z][A-Za-z0-9_]*$"
+);
+
+patterned!(
+    /// The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:
+    /// two evaluations with one digest judged the same wording.
+    Digest,
+    r"^[0-9a-f]{64}$"
+);
+
+/// How a rule came out of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// Judged, and it held.
+    Pass,
+    /// Judged, and it was violated.
+    Fail,
+    /// It does not apply to the change.
+    NotRelevant,
+    /// No file it covers was in the run.
+    Skipped,
+    /// Every file it covers is suppressed by an ignore directive.
+    Ignored,
+    /// No usable verdict came back.
+    Errored,
+}
+
+/// How many times each outcome occurred.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Counts {
+    pub pass: u64,
+    pub fail: u64,
+    pub not_relevant: u64,
+    pub skipped: u64,
+    pub ignored: u64,
+    pub errored: u64,
+}
+
+/// One place a rule was violated, as the judge reported it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Violation {
+    /// The file, relative to the run's directory.
+    #[serde(deserialize_with = "written")]
+    pub file: Option<String>,
+    /// The first line, counted from 1.
+    #[serde(deserialize_with = "written")]
+    pub line: Option<u64>,
+    /// The last line, where the violation spans several.
+    #[serde(deserialize_with = "written")]
+    pub end_line: Option<u64>,
+    /// What is wrong there.
+    #[serde(deserialize_with = "written")]
+    pub message: Option<String>,
+}
+
+/// What kind of file declares a rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SourceKind {
+    /// A shared rule set a config names under `plugins`.
+    Plugin,
+    /// A config file.
+    File,
+}
+
+/// The file that declares a rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Source {
+    /// `host/owner/name/path` where the file lives in a hosted repository,
+    /// whether it was read from a checkout or from a plugin address naming that
+    /// repository; else the plugin address without its pin; else `local:` and
+    /// the absolute path.
+    pub id: String,
+    pub kind: SourceKind,
+    /// The hosted repository, as `host/owner/name`.
+    #[serde(deserialize_with = "written")]
+    pub repository: Option<String>,
+    /// The file's path: in its repository, else on its machine.
+    #[serde(deserialize_with = "written")]
+    pub path: Option<String>,
+    /// The commit, branch or tag the file was read at.
+    #[serde(deserialize_with = "written")]
+    pub r#ref: Option<String>,
+    /// The version the file declares.
+    #[serde(deserialize_with = "written")]
+    pub version: Option<String>,
+    /// The version the config asked for (the `1` of `…@1`).
+    #[serde(deserialize_with = "written")]
+    pub pin: Option<String>,
+    /// Where a person can read the file.
+    #[serde(deserialize_with = "written")]
+    pub url: Option<String>,
+}
+
+/// Whether a discovery plugin answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscoveryState {
+    Ok,
+    Unavailable,
+}
+
+/// Why a discovery plugin is unavailable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscoveryReason {
+    /// It has not been asked yet.
+    NotYetReached,
+    /// Its program could not be started.
+    NotStarted,
+    /// It ended without answering.
+    Crashed,
+    /// It did not answer in time.
+    TimedOut,
+    /// Its answer was not the document it was asked for.
+    InvalidAnswer,
+    /// It speaks a `schema_version` that is not read here.
+    UnsupportedVersion,
+    /// It answered that its configuration is wrong.
+    Config,
+    /// It answered that it was refused access.
+    Auth,
+    /// It answered that it must wait.
+    RateLimited,
+    /// It answered that what it reads from is unavailable.
+    Unavailable,
+}
+
+/// One registered discovery plugin: a program supplying history from somewhere
+/// other than this machine's files. It never holds the plugin's own error text
+/// or a variable's value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Discovery {
+    /// The name it is registered under.
+    pub name: String,
+    pub state: DiscoveryState,
+    /// Why it is unavailable; `null` when `ok`.
+    #[serde(deserialize_with = "written")]
+    pub reason: Option<DiscoveryReason>,
+    /// How long it asked to be left alone.
+    #[serde(deserialize_with = "written")]
+    pub retry_after_seconds: Option<u64>,
+    /// The names of the variables its entry asks for that are not set.
+    pub missing_env: Vec<String>,
+    /// When it last answered; `null` if never.
+    #[serde(deserialize_with = "written")]
+    pub last_reached: Option<Timestamp>,
+    /// Whether the last refresh stopped with more to fetch.
+    pub more: bool,
+}
+
+/// One wording a rule has had.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RuleVersion {
+    pub digest: Digest,
+    pub description: String,
+    pub first_seen: Timestamp,
+    pub last_seen: Timestamp,
+}
+
+/// Whether the harness kept a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConversationState {
+    Recorded,
+    NotRecorded,
+}
+
+/// The disk what is indexed from one discovery plugin takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiscoveredUsage {
+    /// The discovery plugin's name.
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// What kept a discovery plugin from answering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscoveryErrorKind {
+    /// Its configuration is wrong.
+    Config,
+    /// It was refused access.
+    Auth,
+    /// It must wait before asking again.
+    RateLimited,
+    /// What it reads from is unavailable.
+    Unavailable,
+}
+
+/// A discovery plugin's failure to answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiscoveryError {
+    pub kind: DiscoveryErrorKind,
+    /// How long to leave it alone.
+    #[serde(deserialize_with = "written")]
+    pub retry_after_seconds: Option<u64>,
+}
+
+/// The extension keyword that names, in a schema here, the `llmlint schema` that
+/// describes the object it stands on.
+pub const LLMLINT_SCHEMA_KEYWORD: &str = "x-llmlint-schema";
+
+macro_rules! llmlint_document {
+    ($name:ident, $document:literal) => {
+        #[doc = concat!("llmlint's own `", $document, "` document, as llmlint wrote it.")]
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(pub Map<String, Value>);
+
+        impl JsonSchema for $name {
+            fn schema_name() -> Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn json_schema(_: &mut SchemaGenerator) -> Schema {
+                json_schema!({
+                    "description": concat!(
+                        "llmlint's own `", $document, "` document, as llmlint wrote it; `llmlint schema ",
+                        $document, "` describes it."
+                    ),
+                    "type": "object",
+                    "additionalProperties": true,
+                    LLMLINT_SCHEMA_KEYWORD: $document
+                })
+            }
+        }
+    };
+}
+
+llmlint_document!(LlmlintRun, "history-run");
+llmlint_document!(LlmlintDiff, "history-diff");
+llmlint_document!(LlmlintConversation, "history-conversation");
+
+/// A rule, as a test names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RuleRef {
+    /// The rule's id, which joins its tests to its history; `null` for a rule no
+    /// config declares.
+    #[serde(deserialize_with = "written")]
+    pub id: Option<RuleId>,
+    pub name: RuleName,
+    /// The file that declares it.
+    #[serde(deserialize_with = "written")]
+    pub source: Option<Source>,
+    /// Where a person can read it.
+    #[serde(deserialize_with = "written")]
+    pub url: Option<String>,
+}
+
+/// One end of a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Position {
+    /// Counted from 1.
+    pub line: u64,
+    /// Counted from 1; `null` when the place is whole lines.
+    #[serde(deserialize_with = "written")]
+    pub column: Option<u64>,
+}
+
+/// Which side of a change a place is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    /// The file as the change left it.
+    After,
+    /// The file before the change: removed lines.
+    Before,
+}
+
+/// A place in a commit's change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Place {
+    pub path: String,
+    pub start: Position,
+    pub end: Position,
+    pub side: Side,
+    /// What stands there, read from the commit and never written by a person.
+    pub text: String,
+}
+
+/// What a case expects of a rule: the key its case file gives, and that key's
+/// value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", content = "expected", rename_all = "lowercase")]
+pub enum Expected {
+    /// The verdict.
+    Result(Verdict),
+    /// Whether the rule applies at all.
+    Relevant(bool),
+    /// What its rationale says.
+    Rationale(ExpectationText),
+    /// Where it is violated.
+    At(Place),
+}
+
+/// One expectation of a case, and what llmlint said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Expectation {
+    pub rule: RuleRef,
+    #[serde(flatten)]
+    pub expected: Expected,
+    /// Whether it held; `null` when the case ended before it was decided.
+    #[serde(deserialize_with = "written")]
+    pub met: Option<bool>,
+    /// The outcome llmlint gave the rule.
+    #[serde(deserialize_with = "written")]
+    pub actual: Option<Outcome>,
+    /// The rationale llmlint gave.
+    #[serde(deserialize_with = "written")]
+    pub rationale: Option<String>,
+    /// The violations llmlint gave.
+    pub violations: Vec<Violation>,
+    /// Why it did or did not hold.
+    #[serde(deserialize_with = "written")]
+    pub reason: Option<String>,
+    /// Every place llmlint named, for `at` alone.
+    pub cited: Vec<Place>,
+}
+
+/// One conversation of a case's lint run, briefly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CaseConversation {
+    /// Which of the lint run's `conversations`, from 0.
+    pub index: u32,
+    /// The rules judged in it.
+    pub rules: Vec<RuleId>,
+    pub state: ConversationState,
+}
+
+/// One case, as one suite run ran it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CaseRun {
+    pub name: CaseName,
+    /// The commit's subject line.
+    #[serde(deserialize_with = "written")]
+    pub subject: Option<String>,
+    pub commit: String,
+    /// The commit's parent; `null` for a root commit.
+    #[serde(deserialize_with = "written")]
+    pub base: Option<String>,
+    /// The pull request whose history holds the commit, where the case names one.
+    #[serde(deserialize_with = "written")]
+    pub pull_request: Option<PullRequest>,
+    /// Where a person can read the commit.
+    #[serde(deserialize_with = "written")]
+    pub url: Option<String>,
+    /// llmlint-test's own word for how it ended: shown, never interpreted.
+    pub status: String,
+    /// Why it ended without the result its status implies, as the report says
+    /// it; `null` when there is nothing to say.
+    #[serde(deserialize_with = "written")]
+    pub reason: Option<String>,
+    /// Whether it answered as expected.
+    pub passed: bool,
+    pub seconds: f64,
+    /// The id of its llmlint run; `null` where llmlint never ran.
+    #[serde(deserialize_with = "written")]
+    pub lint_run: Option<String>,
+    pub conversations: Vec<CaseConversation>,
+    pub expectations: Vec<Expectation>,
+}
+
+/// One execution of llmlint-test.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SuiteRow {
+    pub id: String,
+    pub started: Timestamp,
+    #[serde(deserialize_with = "written")]
+    pub finished: Option<Timestamp>,
+    /// The repository, as `host/owner/name`.
+    #[serde(deserialize_with = "written")]
+    pub repository: Option<String>,
+    /// The directory it ran in.
+    #[serde(deserialize_with = "written")]
+    pub directory: Option<String>,
+    /// llmlint-test's version.
+    pub tool_version: String,
+    #[serde(deserialize_with = "written")]
+    pub llmlint_version: Option<String>,
+    /// The labels the harness's own history holds for it.
+    pub harness_labels: BTreeMap<String, String>,
+    /// How many cases it ran. A `test-suite` holds the cases themselves too, as
+    /// `cases`.
+    pub case_count: u64,
+    /// How many of them answered as expected.
+    pub passed_count: u64,
+    /// The discovery plugin it came through, `local` being this machine's own
+    /// history. llmlint-test writes the registered name over whatever a
+    /// `test-discovery-answer` gives.
+    pub discovered_by: String,
+}
+
+/// One case and what its expectations say of one rule, for showing the rule by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Example {
+    /// The rule's id; `null` for a rule no config declares.
+    #[serde(deserialize_with = "written")]
+    pub rule_id: Option<RuleId>,
+    /// The rule's name.
+    pub rule: RuleName,
+    /// What the rule should say of the change.
+    pub verdict: Verdict,
+    /// The case's name.
+    pub case: CaseName,
+    /// The commit's subject line.
+    #[serde(deserialize_with = "written")]
+    pub subject: Option<String>,
+    /// The repository, as `host/owner/name`.
+    #[serde(deserialize_with = "written")]
+    pub repository: Option<String>,
+    pub commit: String,
+    /// The commit's parent; `null` for a root commit.
+    #[serde(deserialize_with = "written")]
+    pub base: Option<String>,
+    /// The pull request whose history holds the commit, where the case names one.
+    #[serde(deserialize_with = "written")]
+    pub pull_request: Option<PullRequest>,
+    /// Where a person can read the commit.
+    #[serde(deserialize_with = "written")]
+    pub url: Option<String>,
+    /// The paths the commit changed.
+    pub files: Vec<String>,
+    /// The commit's own change, as a diff.
+    pub patch: String,
+    /// Where the case expects the rule to be violated, empty when it says
+    /// nothing.
+    pub at: Vec<Place>,
+    /// What the case expects the rule's rationale to say, empty when it says
+    /// nothing.
+    pub rationales: Vec<ExpectationText>,
+}
+
+/// Passing and failing examples of rules, complete on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RuleExamples {
+    pub schema_version: SchemaVersion,
+    pub examples: Vec<Example>,
+}
+
+/// A page of suite runs, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TestSuites {
+    pub schema_version: SchemaVersion,
+    pub discovery: Vec<Discovery>,
+    pub rows: Vec<SuiteRow>,
+    /// Asks for the next page; `null` on the last.
+    #[serde(deserialize_with = "written")]
+    pub next_cursor: Option<String>,
+    /// How many rows every page holds together.
+    pub total: u64,
+}
+
+/// One suite run, with every case it ran.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TestSuite {
+    pub schema_version: SchemaVersion,
+    #[serde(flatten)]
+    pub row: SuiteRow,
+    /// Every case it ran, in the order it ran them; `case_count` is how many.
+    pub cases: Vec<CaseRun>,
+}
+
+/// One run of a case, briefly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RecentCase {
+    /// The suite run's id.
+    pub suite: String,
+    pub timestamp: Timestamp,
+    /// llmlint-test's own word for how it ended: shown, never interpreted.
+    pub status: String,
+    pub passed: bool,
+}
+
+/// One case and how it has fared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CaseRow {
+    pub name: CaseName,
+    /// The repository, as `host/owner/name`.
+    #[serde(deserialize_with = "written")]
+    pub repository: Option<String>,
+    /// The commit's subject line.
+    #[serde(deserialize_with = "written")]
+    pub subject: Option<String>,
+    pub commit: String,
+    /// The commit's parent; `null` for a root commit.
+    #[serde(deserialize_with = "written")]
+    pub base: Option<String>,
+    /// The pull request whose history holds the commit, where the case names one.
+    #[serde(deserialize_with = "written")]
+    pub pull_request: Option<PullRequest>,
+    /// Where a person can read the commit.
+    #[serde(deserialize_with = "written")]
+    pub url: Option<String>,
+    /// The rules it expects something of.
+    pub rules: Vec<RuleRef>,
+    /// How its latest run ended, in llmlint-test's own word: shown, never
+    /// interpreted.
+    pub status: String,
+    /// Whether its latest run answered as expected.
+    pub passed: bool,
+    /// When its latest run was.
+    pub last_run: Timestamp,
+    /// Its newest 20 runs, oldest first.
+    pub recent: Vec<RecentCase>,
+}
+
+/// A page of cases, with how each has fared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TestCases {
+    pub schema_version: SchemaVersion,
+    pub discovery: Vec<Discovery>,
+    pub rows: Vec<CaseRow>,
+    /// Asks for the next page; `null` on the last.
+    #[serde(deserialize_with = "written")]
+    pub next_cursor: Option<String>,
+    /// How many rows every page holds together.
+    pub total: u64,
+}
+
+/// One run of one case, with the suite run it was part of.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CaseRunInSuite {
+    /// The suite run's id.
+    pub suite: String,
+    pub timestamp: Timestamp,
+    #[serde(flatten)]
+    pub run: CaseRun,
+}
+
+/// One case and a page of its runs, newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TestCase {
+    pub schema_version: SchemaVersion,
+    pub discovery: Vec<Discovery>,
+    #[serde(flatten)]
+    pub row: CaseRow,
+    pub runs: Vec<CaseRunInSuite>,
+    /// Asks for the next page of `runs`; `null` on the last.
+    #[serde(deserialize_with = "written")]
+    pub next_cursor: Option<String>,
+    /// How many `runs` every page holds together.
+    pub total: u64,
+}
+
+/// One time a test judged a rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TestEvaluation {
+    /// The suite run's id.
+    pub suite: String,
+    /// The case's name.
+    pub case: CaseName,
+    pub timestamp: Timestamp,
+    /// The repository, as `host/owner/name`.
+    #[serde(deserialize_with = "written")]
+    pub repository: Option<String>,
+    pub commit: String,
+    /// Where a person can read the commit.
+    #[serde(deserialize_with = "written")]
+    pub url: Option<String>,
+    /// The paths the commit changed.
+    pub files: Vec<String>,
+    pub outcome: Outcome,
+    #[serde(deserialize_with = "written")]
+    pub rationale: Option<String>,
+    pub violations: Vec<Violation>,
+    /// Which wording was judged.
+    #[serde(deserialize_with = "written")]
+    pub definition_digest: Option<Digest>,
+}
+
+/// Every time a test judged one rule: a page of them, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TestEvaluations {
+    pub schema_version: SchemaVersion,
+    pub discovery: Vec<Discovery>,
+    pub rule: RuleRef,
+    /// Its wordings, newest first.
+    pub versions: Vec<RuleVersion>,
+    pub counts: Counts,
+    pub evaluations: Vec<TestEvaluation>,
+    /// Asks for the next page of `evaluations`; `null` on the last.
+    #[serde(deserialize_with = "written")]
+    pub next_cursor: Option<String>,
+    /// How many `evaluations` every page holds together.
+    pub total: u64,
+}
+
+/// What part of a case's lint run to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum LintPart {
+    /// The run itself.
+    Run,
+    /// Its diff.
+    Diff,
+    /// One of its conversations.
+    Conversation,
+}
+
+/// Why llmlint could not be asked about a case's lint run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum LintUnavailable {
+    /// The case never ran llmlint.
+    NoLintRun,
+    /// The run is gone.
+    Missing,
+    /// The llmlint here is older than the one that can answer; `needs` names it.
+    OlderLlmlint,
+    /// The discovery plugin that holds it did not answer.
+    Unreachable,
+}
+
+/// The lint run behind one case of one suite run, or a part of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TestLint {
+    pub schema_version: SchemaVersion,
+    /// The suite run's id.
+    pub suite: String,
+    /// The case's name.
+    pub case: CaseName,
+    /// Which of `run`, `diff` and `conversation` is given.
+    pub what: LintPart,
+    #[serde(deserialize_with = "written")]
+    pub run: Option<LlmlintRun>,
+    #[serde(deserialize_with = "written")]
+    pub diff: Option<LlmlintDiff>,
+    #[serde(deserialize_with = "written")]
+    pub conversation: Option<LlmlintConversation>,
+    /// Why none is given; `null` when one is.
+    #[serde(deserialize_with = "written")]
+    pub unavailable: Option<LintUnavailable>,
+    /// The llmlint version `older-llmlint` asks for.
+    #[serde(deserialize_with = "written")]
+    pub needs: Option<String>,
+}
+
+/// The disk one repository's suite runs take.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RepositoryTestUsage {
+    /// The repository, as `host/owner/name`.
+    #[serde(deserialize_with = "written")]
+    pub repository: Option<String>,
+    pub suites: u64,
+    pub bytes: u64,
+}
+
+/// The disk suite runs take: this machine's own, and apart from it what is
+/// indexed from each discovery plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TestUsage {
+    pub schema_version: SchemaVersion,
+    /// The history directory.
+    pub directory: String,
+    pub bytes: u64,
+    pub suites: u64,
+    /// The part of `bytes` that the suites' lint runs take.
+    pub lint_bytes: u64,
+    /// When the oldest suite run was; `null` when there is none.
+    #[serde(deserialize_with = "written")]
+    pub oldest: Option<Timestamp>,
+    /// When the newest suite run was; `null` when there is none.
+    #[serde(deserialize_with = "written")]
+    pub newest: Option<Timestamp>,
+    pub repositories: Vec<RepositoryTestUsage>,
+    pub discovered: Vec<DiscoveredUsage>,
+}
+
+/// What a prune removes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TestPrune {
+    pub schema_version: SchemaVersion,
+    pub suites: u64,
+    /// The suites' lint runs.
+    pub runs: u64,
+    pub bytes: u64,
+    /// Whether it was removed, rather than only counted.
+    pub applied: bool,
+}
+
+/// Where each discovery plugin stands after being asked for what is new.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TestRefresh {
+    pub schema_version: SchemaVersion,
+    pub discovery: Vec<Discovery>,
+}
+
+/// What llmlint-test writes to a discovery plugin, as one JSON document on its
+/// standard input.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "request", rename_all = "kebab-case")]
+pub enum TestDiscoveryRequest {
+    /// Asks for the suite runs recorded since `cursor`.
+    Discover {
+        schema_version: SchemaVersion,
+        /// The `cursor` the plugin last answered with; `null` the first time.
+        #[serde(deserialize_with = "written")]
+        cursor: Option<String>,
+    },
+    /// Asks for the lint run behind one case of a suite run it gave.
+    Read {
+        schema_version: SchemaVersion,
+        /// The suite run's id.
+        suite: String,
+        /// The case's name.
+        case: CaseName,
+        what: LintPart,
+        /// Which of the lint run's `conversations`, from 0; `null` for a `run` or
+        /// a `diff`.
+        #[serde(deserialize_with = "written")]
+        index: Option<u32>,
+    },
+}
+
+/// One time a test judged a rule, with the rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RuleEvaluation {
+    pub rule: RuleRef,
+    #[serde(flatten)]
+    pub evaluation: TestEvaluation,
+}
+
+/// The text behind one `definition_digest`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Wording {
+    pub rule: RuleRef,
+    pub digest: Digest,
+    pub description: String,
+}
+
+/// What a discovery plugin found: its answer to `discover`.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct TestDiscovered {
+    pub schema_version: SchemaVersion,
+    /// Suite runs recorded since the request's `cursor`.
+    pub suites: Vec<TestSuite>,
+    /// Every rule judged in those suite runs, one no case expects anything of
+    /// included.
+    pub evaluations: Vec<RuleEvaluation>,
+    /// The wording behind every `definition_digest` in `evaluations`: an answer
+    /// naming one it does not carry here, for that rule, is refused.
+    pub wordings: Vec<Wording>,
+    /// What the next `discover` should carry to get only what is newer.
+    #[serde(deserialize_with = "written")]
+    pub cursor: Option<String>,
+    /// Whether there is already more to ask for.
+    pub more: bool,
+}
+
+impl<'de> Deserialize<'de> for TestDiscovered {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Answer {
+            schema_version: SchemaVersion,
+            suites: Vec<TestSuite>,
+            evaluations: Vec<RuleEvaluation>,
+            wordings: Vec<Wording>,
+            #[serde(deserialize_with = "written")]
+            cursor: Option<String>,
+            more: bool,
+        }
+        let answer = Answer::deserialize(deserializer)?;
+        let carried: BTreeSet<_> = answer
+            .wordings
+            .iter()
+            .map(|wording| (&wording.rule.id, &wording.rule.name, &wording.digest))
+            .collect();
+        for RuleEvaluation { rule, evaluation } in &answer.evaluations {
+            let Some(digest) = &evaluation.definition_digest else {
+                continue;
+            };
+            if !carried.contains(&(&rule.id, &rule.name, digest)) {
+                return Err(de::Error::custom(format!(
+                    "the evaluation of rule {} by case {:?} names wording {}, which `wordings` \
+                     does not carry",
+                    rule.id.as_ref().map_or(&*rule.name, RuleId::as_str),
+                    &*evaluation.case,
+                    digest.as_str()
+                )));
+            }
+        }
+        Ok(TestDiscovered {
+            schema_version: answer.schema_version,
+            suites: answer.suites,
+            evaluations: answer.evaluations,
+            wordings: answer.wordings,
+            cursor: answer.cursor,
+            more: answer.more,
+        })
+    }
+}
+
+/// The answer to a `read`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TestRead {
+    pub schema_version: SchemaVersion,
+    pub lint: TestLint,
+}
+
+/// The answer to any request a discovery plugin cannot serve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TestDiscoveryRefusal {
+    pub schema_version: SchemaVersion,
+    pub error: DiscoveryError,
+}
+
+/// What a discovery plugin writes back, as one JSON document on its standard
+/// output. Which answer it is shows in its members: `error` is read first, then
+/// `lint`.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum TestDiscoveryAnswer {
+    Error(TestDiscoveryRefusal),
+    Lint(Box<TestRead>),
+    Discovered(TestDiscovered),
+}
+
+// By member rather than `untagged`, whose only error is that no variant matched:
+// a plugin's author needs to be told which member is wrong.
+impl<'de> Deserialize<'de> for TestDiscoveryAnswer {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let answer = Value::deserialize(deserializer)?;
+        let holds = |member: &str| answer.get(member).is_some();
+        if holds("error") {
+            serde_json::from_value(answer).map(TestDiscoveryAnswer::Error)
+        } else if holds("lint") {
+            serde_json::from_value(answer).map(TestDiscoveryAnswer::Lint)
+        } else {
+            serde_json::from_value(answer).map(TestDiscoveryAnswer::Discovered)
+        }
+        .map_err(de::Error::custom)
+    }
+}
+
+/// Every document: its type, its name on the command line and in the bundle, and
+/// nothing else, so none can be declared without a schema.
+macro_rules! documents {
+    ($($(#[doc = $doc:literal])+ $type:ident = $name:literal,)+) => {
+        /// A document's name.
+        #[derive(
+            Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, clap::ValueEnum,
+        )]
+        pub enum DocumentName {
+            $($(#[doc = $doc])+ #[serde(rename = $name)] #[value(name = $name)] $type,)+
+        }
+
+        impl DocumentName {
+            /// Every document, in the order they are declared.
+            pub const ALL: &'static [DocumentName] = &[$(DocumentName::$type,)+];
+
+            /// The name itself.
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(DocumentName::$type => $name,)+
+                }
+            }
+
+            fn root_schema(self) -> Schema {
+                match self {
+                    $(DocumentName::$type => generator().into_root_schema_for::<$type>(),)+
+                }
+            }
+
+            fn define(self, generator: &mut SchemaGenerator) -> Schema {
+                match self {
+                    $(DocumentName::$type => generator.subschema_for::<$type>(),)+
+                }
+            }
+        }
+    };
+}
+
+documents! {
+    /// Passing and failing examples of rules.
+    RuleExamples = "rule-examples",
+    /// A page of suite runs.
+    TestSuites = "test-suites",
+    /// One suite run, with every case it ran.
+    TestSuite = "test-suite",
+    /// A page of cases, with how each has fared.
+    TestCases = "test-cases",
+    /// One case and its runs.
+    TestCase = "test-case",
+    /// Every time a test judged one rule.
+    TestEvaluations = "test-evaluations",
+    /// The lint run behind one case of one suite run.
+    TestLint = "test-lint",
+    /// The disk suite runs take.
+    TestUsage = "test-usage",
+    /// What a prune removes.
+    TestPrune = "test-prune",
+    /// Where each discovery plugin stands after a refresh.
+    TestRefresh = "test-refresh",
+    /// What llmlint-test writes to a discovery plugin.
+    TestDiscoveryRequest = "test-discovery-request",
+    /// What a discovery plugin writes back.
+    TestDiscoveryAnswer = "test-discovery-answer",
+}
+
+// The schema of what is written, not of what is accepted: only there is a
+// nullable member required.
+fn generator() -> SchemaGenerator {
+    SchemaSettings::draft2020_12()
+        .for_serialize()
+        .into_generator()
+}
+
+/// One document's JSON Schema (2020-12).
+pub fn schema(name: DocumentName) -> Value {
+    name.root_schema().to_value()
+}
+
+/// Every document in one JSON Schema: `properties` maps each document's name to
+/// its type, and `$defs` holds every type once.
+pub fn bundle() -> Value {
+    let mut generator = generator();
+    let properties: Map<String, Value> = DocumentName::ALL
+        .iter()
+        .map(|name| {
+            let schema = name.define(&mut generator);
+            (name.as_str().to_string(), schema.to_value())
+        })
+        .collect();
+    json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Documents",
+        "description": "Every llmlint-test document, by name.",
+        "type": "object",
+        "properties": properties,
+        "required": DocumentName::ALL.iter().map(|n| n.as_str()).collect::<Vec<_>>(),
+        "$defs": generator.take_definitions(true),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+
+    const SCHEMAS: &str = "schemas/documents";
+
+    fn at(directory: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(directory)
+    }
+
+    #[test]
+    fn committed_schemas_match_the_types() {
+        let mut schemas = vec![("bundle", bundle())];
+        schemas.extend(DocumentName::ALL.iter().map(|n| (n.as_str(), schema(*n))));
+        for (name, schema) in schemas {
+            let path = at(SCHEMAS).join(format!("{name}.json"));
+            let generated = format!("{}\n", serde_json::to_string_pretty(&schema).unwrap());
+            if std::env::var_os("LLMLINT_UPDATE_SCHEMA").is_some() {
+                std::fs::write(&path, &generated).unwrap();
+            }
+            assert!(
+                std::fs::read_to_string(&path).unwrap_or_default() == generated,
+                "{} is stale; regenerate with LLMLINT_UPDATE_SCHEMA=1",
+                path.display()
+            );
+        }
+    }
+}

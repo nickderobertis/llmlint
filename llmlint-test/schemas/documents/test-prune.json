@@ -1,0 +1,39 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "suites": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "runs": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "description": "The suites' lint runs."
+    },
+    "bytes": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "applied": {
+      "type": "boolean",
+      "description": "Whether it was removed, rather than only counted."
+    }
+  },
+  "required": [
+    "schema_version",
+    "suites",
+    "runs",
+    "bytes",
+    "applied"
+  ],
+  "description": "What a prune removes.",
+  "title": "TestPrune",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

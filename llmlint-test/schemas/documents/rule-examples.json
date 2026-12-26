@@ -1,0 +1,226 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "examples": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Example"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "examples"
+  ],
+  "description": "Passing and failing examples of rules, complete on its own.",
+  "title": "RuleExamples",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Example": {
+      "type": "object",
+      "properties": {
+        "rule_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuleId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The rule's id; `null` for a rule no config declares."
+        },
+        "rule": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z][A-Za-z0-9_]*)$",
+          "description": "The rule's name."
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict",
+          "description": "What the rule should say of the change."
+        },
+        "case": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "The case's name."
+        },
+        "subject": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The commit's subject line."
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The repository, as `host/owner/name`."
+        },
+        "commit": {
+          "type": "string"
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The commit's parent; `null` for a root commit."
+        },
+        "pull_request": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "description": "The pull request whose history holds the commit, where the case names one."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a person can read the commit."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The paths the commit changed."
+        },
+        "patch": {
+          "type": "string",
+          "description": "The commit's own change, as a diff."
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Place"
+          },
+          "description": "Where the case expects the rule to be violated, empty when it says\nnothing."
+        },
+        "rationales": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "What the case expects the rule's rationale to say, empty when it says\nnothing."
+        }
+      },
+      "required": [
+        "rule_id",
+        "rule",
+        "verdict",
+        "case",
+        "subject",
+        "repository",
+        "commit",
+        "base",
+        "pull_request",
+        "url",
+        "files",
+        "patch",
+        "at",
+        "rationales"
+      ],
+      "description": "One case and what its expectations say of one rule, for showing the rule by."
+    },
+    "RuleId": {
+      "description": "A rule's id: the id of the source that declares it, `#`, and its name.\nOne definition is one rule in every repository that uses it. Nothing\nstands before the `#` where the source was never recorded.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]*#[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "Verdict": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "pass",
+          "description": "The rule held."
+        },
+        {
+          "type": "string",
+          "const": "fail",
+          "description": "The rule was violated."
+        }
+      ],
+      "description": "A rule's verdict."
+    },
+    "Place": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "start": {
+          "$ref": "#/$defs/Position"
+        },
+        "end": {
+          "$ref": "#/$defs/Position"
+        },
+        "side": {
+          "$ref": "#/$defs/Side"
+        },
+        "text": {
+          "type": "string",
+          "description": "What stands there, read from the commit and never written by a person."
+        }
+      },
+      "required": [
+        "path",
+        "start",
+        "end",
+        "side",
+        "text"
+      ],
+      "description": "A place in a commit's change."
+    },
+    "Position": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Counted from 1."
+        },
+        "column": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Counted from 1; `null` when the place is whole lines."
+        }
+      },
+      "required": [
+        "line",
+        "column"
+      ],
+      "description": "One end of a place."
+    },
+    "Side": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "after",
+          "description": "The file as the change left it."
+        },
+        {
+          "type": "string",
+          "const": "before",
+          "description": "The file before the change: removed lines."
+        }
+      ],
+      "description": "Which side of a change a place is on."
+    }
+  }
+}

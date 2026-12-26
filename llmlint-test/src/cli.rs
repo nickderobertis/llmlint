@@ -3,12 +3,16 @@
 //! chooses how the response is rendered, never what runs.
 
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use crate::names::{CaseName, PullRequest};
 
+use clap::builder::PossibleValue;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use crate::{Options, RegisterRequest, Request, SchemaRequest, SchemaTarget, SuiteRequest};
+use crate::{
+    DocumentName, Options, RegisterRequest, Request, SchemaRequest, SchemaTarget, SuiteRequest,
+};
 
 /// How the response is printed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -86,11 +90,13 @@ pub enum Command {
         #[command(flatten)]
         suite: SuiteArgs,
     },
-    /// Print the JSON Schema of the settings file or a case file.
+    /// Print the JSON Schema of the settings file, a case file, or a document
+    /// llmlint-test's suite runs, cases and examples are written in.
     Schema {
-        /// Which schema.
-        #[arg(value_enum)]
-        target: SchemaArg,
+        /// Which schema [default: every document's, in one schema whose
+        /// `properties` map each name to its type].
+        #[arg(value_enum, value_name = "NAME")]
+        target: Option<SchemaArg>,
         #[command(flatten)]
         common: Common,
     },
@@ -112,13 +118,36 @@ pub struct SuiteArgs {
     pub common: Common,
 }
 
-/// `schema`'s target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+/// `schema`'s target: `config`, `case`, or a document's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchemaArg {
     /// The settings file.
     Config,
     /// A case file.
     Case,
+    /// A document.
+    Document(DocumentName),
+}
+
+// By hand: clap's derive takes no variant that wraps another set of names.
+impl ValueEnum for SchemaArg {
+    fn value_variants<'a>() -> &'a [Self] {
+        static ALL: LazyLock<Vec<SchemaArg>> = LazyLock::new(|| {
+            [SchemaArg::Config, SchemaArg::Case]
+                .into_iter()
+                .chain(DocumentName::ALL.iter().copied().map(SchemaArg::Document))
+                .collect()
+        });
+        &ALL
+    }
+
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        match self {
+            SchemaArg::Config => Some(PossibleValue::new("config").help("The settings file")),
+            SchemaArg::Case => Some(PossibleValue::new("case").help("A case file")),
+            SchemaArg::Document(name) => name.to_possible_value(),
+        }
+    }
 }
 
 impl Cli {
@@ -152,8 +181,10 @@ impl Cli {
             Command::Schema { target, common } => (
                 Request::Schema(SchemaRequest {
                     target: match target {
-                        SchemaArg::Config => SchemaTarget::Config,
-                        SchemaArg::Case => SchemaTarget::Case,
+                        None => SchemaTarget::Documents,
+                        Some(SchemaArg::Config) => SchemaTarget::Config,
+                        Some(SchemaArg::Case) => SchemaTarget::Case,
+                        Some(SchemaArg::Document(name)) => SchemaTarget::Document(name),
                     },
                 }),
                 common.format,
