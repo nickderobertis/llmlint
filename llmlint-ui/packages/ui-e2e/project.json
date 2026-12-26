@@ -40,7 +40,14 @@
       "options": {
         "command": "tsc --build llmlint-ui/packages/ui-e2e"
       },
-      "dependsOn": ["^typecheck"],
+      "dependsOn": [
+        "^typecheck",
+        {
+          "projects": ["ui"],
+          "target": "build"
+        }
+      ],
+      "//": "The journeys import the package as a consumer does, so its types are those its build writes.",
       "cache": true,
       "inputs": ["default", "^default"],
       "outputs": ["{workspaceRoot}/dist/typescript/llmlint-ui-packages-ui-e2e"]
