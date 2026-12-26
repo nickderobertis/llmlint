@@ -186,3 +186,17 @@ test("every Nx started from inside a task goes through scripts/nx", () => {
     expect([...wrapped], "the known nested Nx callers").toContain(f);
   }
 });
+
+// Nx restores only what a target declares: a tsconfig writing elsewhere would leave
+// a cached typecheck restoring nothing.
+test("each typecheck declares the directory its tsconfig writes to", () => {
+  const checked = Object.values(nodes).flatMap(({ data }) => {
+    const [, directory] = commandOf(data.targets?.typecheck).match(/^tsc --build (\S+)$/) ?? [];
+    if (!directory) return [];
+    const { outDir } = JSON.parse(readFileSync(join(REPO, directory, "tsconfig.json"), "utf8")).compilerOptions;
+    const declared = data.targets.typecheck.outputs.map((o) => o.replace("{workspaceRoot}", REPO));
+    expect(declared, directory).toEqual([resolve(REPO, directory, outDir)]);
+    return [directory];
+  });
+  expect(checked.sort()).toEqual(["llmlint-test/sdks/typescript", "sdks/typescript", "tools/typescript"]);
+});

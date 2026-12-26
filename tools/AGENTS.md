@@ -1,7 +1,7 @@
 # tools/AGENTS.md — the workspace project
 
 Repo-level checks over the whole project graph. It depends on no project; its
-inputs name what its checks read (every project definition, manifest, shell
+inputs name what its checks read (every project definition, manifest, tsconfig, shell
 script and workflow), so an edit to one of those selects it. Its `lint` and `test` are uncached (about a
 second each): they judge the graph's edges, and Nx does not count a change to
 another project's `implicitDependencies` as a change to a task's inputs, so a
