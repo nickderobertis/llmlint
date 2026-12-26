@@ -1,0 +1,14 @@
+# The budget @llmlint/ui holds itself to, checked by its `budgets` target.
+schema_version: 1
+budgets:
+  - id: llmlint-ui-library-gzip-kb
+    description: >-
+      Gzipped kilobytes a consumer's bundle gains from importing everything @llmlint/ui exports and
+      its stylesheet, as one minified production bundle, with React, the optional @oneharness/ui and
+      the language grammars, which load on demand, left out. It protects what taking the library
+      costs a product to download.
+    measure: reported
+    command: [node, budgets/bundle-size.mjs]
+    unit: kb
+    direction: max
+    threshold: 75

@@ -1,12 +1,13 @@
 {
-  "//": "Module-boundary rules for the project graph, in Nx's depConstraints shape. A project tagged sourceTag may depend (a Cargo path dependency of any kind, or an Nx implicitDependency) only on projects carrying one of onlyDependOnTags. Enforced by tools/check-project-boundaries.mjs, the workspace project's lint target. The point: the published llmlint crate (type:app), the plugin contract, the fixture and the tooling can never be made to depend on an expensive project (e2e, external, live, capture, bench), which would drag that suite behind every change, and no expensive project may depend on another. The llmlint-test package's projects are held to the same rules by their tags: llmlint-test (type:app) may depend on no expensive project, llmlint-test-e2e (type:e2e) only on the apps and the fixture it drives, llmlint-test-live (type:live) only on the apps.",
+  "//": "Module-boundary rules for the project graph, in Nx's depConstraints shape. A project tagged sourceTag may depend (a Cargo path dependency of any kind, or an Nx implicitDependency) only on projects carrying one of onlyDependOnTags. Enforced by tools/check-project-boundaries.mjs, the workspace project's lint target. The point: the published llmlint crate (type:app), the plugin contract, the fixture and the tooling can never be made to depend on an expensive project (e2e, external, live, capture, bench), which would drag that suite behind every change, and no expensive project may depend on another. The llmlint-test package's projects are held to the same rules by their tags: llmlint-test (type:app) may depend on no expensive project, llmlint-test-e2e (type:e2e) only on the apps and the fixture it drives, llmlint-test-live (type:live) only on the apps. The component library (type:ui) reads documents alone: the SDKs' types and the made-up histories, never a crate.",
   "depConstraints": [
     { "sourceTag": "type:app", "onlyDependOnTags": ["type:app", "type:contract"] },
     { "sourceTag": "type:contract", "onlyDependOnTags": ["type:contract"] },
-    { "sourceTag": "type:fixture", "onlyDependOnTags": ["type:app", "type:contract"] },
+    { "sourceTag": "type:fixture", "onlyDependOnTags": ["type:app", "type:contract", "type:sdk"] },
     { "sourceTag": "type:tooling", "onlyDependOnTags": ["type:app", "type:contract", "type:tooling"] },
     { "sourceTag": "type:sdk", "onlyDependOnTags": ["type:contract", "type:tooling"] },
-    { "sourceTag": "type:e2e", "onlyDependOnTags": ["type:app", "type:contract", "type:fixture"] },
+    { "sourceTag": "type:ui", "onlyDependOnTags": ["type:sdk", "type:fixture", "type:tooling"] },
+    { "sourceTag": "type:e2e", "onlyDependOnTags": ["type:app", "type:contract", "type:fixture", "type:ui"] },
     { "sourceTag": "type:external", "onlyDependOnTags": ["type:app", "type:contract", "type:fixture", "type:tooling"] },
     { "sourceTag": "type:live", "onlyDependOnTags": ["type:app", "type:contract"] },
     { "sourceTag": "type:capture", "onlyDependOnTags": ["type:app", "type:contract", "type:fixture", "type:tooling"] },

@@ -1,0 +1,5 @@
+[test]
+preload = ["./test/dom.ts"]
+coverageThreshold = { lines = 0.95 }
+coverageSkipTestFiles = true
+coveragePathIgnorePatterns = ["../ui-fixtures/**", "test/**"]

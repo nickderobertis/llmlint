@@ -42,7 +42,7 @@ follow-ups (see "After the main task").
 ## Stack and composition
 
 - References composed: base.md, project-graph.md, shapes/cli.md,
-  languages/rust.md, languages/bash.md, languages/typescript.md,
+  shapes/react.md, languages/rust.md, languages/bash.md, languages/typescript.md,
   intersections/rust-cli.md, ci.md, releasing.md, llmlint.md (`llmlint.yml` pins
   each one's rule fragment).
 
@@ -52,7 +52,8 @@ ships its documents as an npm package of generated types (`sdks/typescript`,
 `llmlint-test/sdks/typescript`): one bun workspace and root `bun.lock`, Biome
 (`biome.json`) to format and lint, `tsc` (`tsconfig.base.json`, `strict`) as the
 `typecheck` target, and `bun test`, with the 95% line floor in the `bunfig.toml`
-of each project that has lines to run. Four other languages are
+of each project that has lines to run. React is composed for `@llmlint/ui`
+(`llmlint-ui/packages/ui`), the component library. Four other languages are
 **supporting tooling** only, neither built nor shipped: **PowerShell**
 (`tests/win-color/win-console-color.ps1`, which must read back a real Windows
 console buffer), **Python** (`screenshots/demo-gif.py`, the README GIF),
@@ -85,6 +86,11 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
   generated from its committed schema bundle, an input rather than an edge to
   its crate. `typescript-tools` (`type:tooling`, `tools/typescript`) — the
   generator and example check both run.
+- `ui` (`type:ui`, `llmlint-ui/packages/ui`) — `@llmlint/ui`, React components
+  over both tools' documents; it reads the SDKs' types and no crate.
+  `ui-fixtures` (`type:fixture`) — made-up histories and a server answering for
+  them. `ui-e2e` (`type:e2e`) — its journeys in a real browser and as an
+  installed package.
 - `npm-tooling` (`type:tooling`, `npm/`) — the npm build, publish, verify and
   recovery scripts, the launcher and the two package templates.
 - `npm-packaging` (`type:external`, `tests/npm-packaging/`) — their offline

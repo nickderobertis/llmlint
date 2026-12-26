@@ -5,7 +5,10 @@
       "sdks/typescript/**",
       "llmlint-test/sdks/typescript/**",
       "tools/typescript/**",
+      "llmlint-ui/packages/**",
       "!**/node_modules",
+      "!llmlint-ui/packages/ui/dist",
+      "!llmlint-ui/packages/ui-e2e/test-results",
       "!**/src/generated"
     ]
   },
@@ -27,5 +30,11 @@
         "organizeImports": "on"
       }
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["llmlint-ui/packages/ui-e2e/consumer/src/oneharness.css"],
+      "css": { "parser": { "tailwindDirectives": true } }
+    }
+  ]
 }

@@ -30,6 +30,7 @@
       "Bash(just lint-workflows)",
       "Bash(just shell-tools)",
       "Bash(just actionlint-tools)",
+      "Bash(just ui-browser)",
       "Bash(just test)",
       "Bash(just test --all)",
       "Bash(just test-e2e)",
