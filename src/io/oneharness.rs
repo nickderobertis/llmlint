@@ -243,9 +243,7 @@ fn judge_call(stdout: &[u8], cwd: &Path) -> Option<JudgeCall> {
         .or(report.results.last());
     Some(JudgeCall {
         harness: answered.and_then(|r| r.harness.clone()?.try_into().ok()),
-        model: answered
-            .and_then(|r| r.observed_model.clone().or(r.model.clone()))
-            .and_then(|model| model.try_into().ok()),
+        model: answered.and_then(|r| r.observed_model.clone().or(r.model.clone())),
         session: report
             .history_file
             .as_deref()
@@ -303,11 +301,11 @@ struct RunResult {
     /// The harness this result is for; used to match the fallback winner.
     #[serde(default)]
     harness: Option<String>,
-    #[serde(default)]
-    model: Option<String>,
+    #[serde(default, deserialize_with = "model_name")]
+    model: Option<ModelName>,
     /// The model the harness itself reported, over the one asked for.
-    #[serde(default)]
-    observed_model: Option<String>,
+    #[serde(default, deserialize_with = "model_name")]
+    observed_model: Option<ModelName>,
     #[serde(default)]
     status: Option<String>,
     #[serde(default)]
@@ -325,6 +323,14 @@ struct RunResult {
     failure_kind: Option<String>,
     #[serde(default)]
     error: Option<String>,
+}
+
+/// A model's name, none for a blank one: history is no reason to refuse a verdict.
+fn model_name<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<ModelName>, D::Error> {
+    let name = Option::<String>::deserialize(deserializer)?;
+    Ok(name.and_then(|name| name.try_into().ok()))
 }
 
 impl RunResult {
@@ -1115,6 +1121,7 @@ mod tests {
         assert_eq!(model(answered, asked.clone()).as_deref(), Some("answered"));
         assert_eq!(model(Value::Null, asked).as_deref(), Some("asked"));
         assert_eq!(model(Value::Null, Value::Null), None);
+        assert_eq!(model(json!(""), json!("asked")).as_deref(), Some("asked"));
         assert_eq!(judge_call(b"no report", Path::new("/srv")), None);
     }
 

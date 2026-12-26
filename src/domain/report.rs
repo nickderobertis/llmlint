@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::domain::plan::PlanExplanation;
 use crate::domain::verdict::{Outcome, RuleOutcome, Violation};
+use crate::history::documents::RunId;
 
 // Status styling for the human report. A red failure and green pass are the
 // signal a reader scans for; skips are de-emphasized (dim yellow) and run errors
@@ -161,7 +162,7 @@ impl Report {
     ///
     /// `history_id` is the id of the run's history record, and its key is left out
     /// when the run was not recorded.
-    pub fn to_output_json(&self, history_id: Option<&str>) -> Value {
+    pub fn to_output_json(&self, history_id: Option<&RunId>) -> Value {
         let mut obj = self.to_json();
         if let Value::Object(map) = &mut obj {
             map.insert(

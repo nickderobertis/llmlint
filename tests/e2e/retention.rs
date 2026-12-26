@@ -249,6 +249,15 @@ fn the_last_of_two_opposite_flags_wins() {
     };
     assert_eq!(run(&["--history", "--no-history"]), None);
     assert!(run(&["--no-history", "--history"]).is_some());
+    // The flag is above the older off-switch too.
+    for (flags, records) in [(vec![], false), (vec!["--history"], true)] {
+        let mut command = shop.command(&flags, verdicts());
+        command
+            .env("LLMLINT_NO_HISTORY", "1")
+            .args(["--format", "json"]);
+        let report: Value = serde_json::from_slice(&command.output().unwrap().stdout).unwrap();
+        assert_eq!(report.get("history_id").is_some(), records, "{flags:?}");
+    }
     for (flags, kept) in [
         (["--history-diffs", "--no-history-diffs"], false),
         (["--no-history-diffs", "--history-diffs"], true),

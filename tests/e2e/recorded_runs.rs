@@ -413,6 +413,12 @@ fn a_history_a_newer_llmlint_changed_is_refused_and_left_alone() {
     let mut newer: Value = serde_json::from_str(&fs::read_to_string(&form).unwrap()).unwrap();
     newer["form"] = json!(newer["form"].as_u64().unwrap() + 1);
     newer["llmlint"] = json!("98.7.6");
+    // One that says nothing readable is refused too, and stays as it was.
+    fs::write(&form, "{ torn").unwrap();
+    let said = machine.refusal(&["history", "runs"]);
+    assert!(said.contains("does not say which llmlint wrote"), "{said}");
+    machine.refusal(&["history", "prune", "--run", &id, "--yes"]);
+    assert_eq!(fs::read_to_string(&form).unwrap(), "{ torn");
     fs::write(&form, newer.to_string()).unwrap();
     let contents = || -> Vec<(PathBuf, Vec<u8>)> {
         let files = tree(&machine.history()).into_iter();

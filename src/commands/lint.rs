@@ -22,7 +22,7 @@ use crate::domain::template::{self};
 use crate::domain::verdict::{Outcome, RuleOutcome, RuleVerdict};
 use crate::domain::{applicability, attribution, diffmodel, ignore, promptsize, schema, vote};
 use crate::errors::{io_err, Error, Result};
-use crate::history::documents::{self, CommandName};
+use crate::history::documents::{self, CommandName, RunId};
 use crate::io::configfs::RuleScope;
 use crate::io::rule_set::Declarations;
 use crate::io::{assets, configfs, diff, env, files, history, oneharness};
@@ -625,7 +625,7 @@ fn finish(
         subject.and_then(|subject| recording::keep(settings, identity, subject, judged, report))
     });
     let id = match &recorded {
-        Some(Ok(id)) => Some(id.as_str()),
+        Some(Ok(id)) => Some(id),
         _ => None,
     };
     emit(report, args.format, args.verbose, args.color, id);
@@ -1207,7 +1207,7 @@ fn emit(
     format: OutputFormat,
     verbosity: u8,
     color: ColorChoice,
-    history_id: Option<&str>,
+    history_id: Option<&RunId>,
 ) {
     match format {
         OutputFormat::Human => {

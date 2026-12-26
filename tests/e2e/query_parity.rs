@@ -5,7 +5,8 @@
 
 use std::path::Path;
 
-use llmlint::history::documents::{schema, DocumentName, Outcome, PruneMode, SessionId};
+use llmlint::history::documents::{schema, DocumentName, Outcome, PruneMode, SessionId, Url};
+use llmlint::history::links::{LinkRequest, LinkResolver, LinksUnavailable, NoLinks};
 use llmlint::history::query::{
     EvaluationSort, Filters, Page, PruneQuery, PruneRuns, RuleQuery, RuleSort, RulesQuery,
     RunSelector, RunSort, RunsQuery,
@@ -547,6 +548,28 @@ fn a_conversation_nothing_can_read_is_an_answer_that_says_so() {
             "{warned}"
         );
     }
+}
+
+/// A resolver that loses an address.
+struct Short;
+
+impl LinkResolver for Short {
+    fn resolve(&self, requests: &[LinkRequest]) -> Result<Vec<Option<Url>>, LinksUnavailable> {
+        Ok(vec![None; requests.len() - 1])
+    }
+}
+
+#[test]
+fn a_resolver_that_answers_short_leaves_the_whole_answer_without_links() {
+    let machine = Machine::new();
+    let (run, _) = asked_of(&machine);
+    let answer = |history: History| history.run(&selector(&run)).unwrap();
+    let short = answer(sdk(&machine).with_links(Short));
+    let none = answer(sdk(&machine).with_links(NoLinks));
+    assert_eq!(short.document, none.document);
+    assert_eq!(none.links_unavailable, None);
+    let why = short.links_unavailable.unwrap().to_string();
+    assert!(why.contains("came back"), "{why}");
 }
 
 #[test]
