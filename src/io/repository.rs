@@ -2,9 +2,9 @@
 //! best-effort: a fact git cannot give is absent, never an error.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::history::documents::{CommitId, RepositoryId};
+use crate::history::documents::{CommitId, FilePath, RepositoryId};
 use crate::history::identity::repository_of;
 use crate::io::diff::git_command;
 
@@ -23,13 +23,13 @@ pub struct Checkout {
 #[derive(Debug, Default)]
 pub struct Checkouts {
     /// By the top of the work tree, as git names it.
-    seen: BTreeMap<String, Checkout>,
+    seen: BTreeMap<PathBuf, Checkout>,
 }
 
 impl Checkouts {
-    /// The checkout `directory` is in, and the directory's path inside it (empty at
-    /// its root, else ending in `/`).
-    pub fn of(&mut self, directory: &Path) -> Option<(Checkout, String)> {
+    /// The checkout `directory` is in, and the directory's path inside it, `None` at
+    /// its root.
+    pub fn of(&mut self, directory: &Path) -> Option<(Checkout, Option<FilePath>)> {
         let answer = git(
             directory,
             &["rev-parse", "--show-toplevel", "--show-prefix"],
@@ -37,9 +37,13 @@ impl Checkouts {
         let (top, prefix) = answer.split_once('\n')?;
         let checkout = self
             .seen
-            .entry(top.to_string())
+            .entry(PathBuf::from(top))
             .or_insert_with(|| read(directory));
-        Some((checkout.clone(), prefix.trim_end_matches('\n').to_string()))
+        let inside = prefix.trim_end_matches('\n').trim_end_matches('/');
+        Some((
+            checkout.clone(),
+            FilePath::try_from(inside.to_string()).ok(),
+        ))
     }
 }
 

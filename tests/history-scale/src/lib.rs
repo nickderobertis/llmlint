@@ -16,6 +16,7 @@ use llmlint::history::documents::{
 use llmlint::history::identity::{hosted_source, rule_id, wording_digest};
 use llmlint::history::recording::{JudgedDiff, Position, Recording};
 use llmlint::history::History;
+use llmlint::io::configfs::SourceKey;
 
 /// How large a history to make.
 #[derive(Debug, Clone, Copy)]
@@ -180,13 +181,13 @@ pub fn generate(directory: &Path, shape: Shape, seed: u64) -> Result<()> {
 
 fn rule(n: usize, seeded: &mut Seeded) -> Result<RuleDefinition> {
     let repository = held(format!("github.com/example/rules-{}", n % 8))?;
-    let path = format!("rules/{}.yml", n % 3);
+    let path = held(format!("rules/{}.yml", n % 3))?;
     let source = Source {
         id: hosted_source(&repository, &path)
             .ok_or_else(|| Error::History("a made-up source has no id".into()))?,
         kind: SourceKind::Plugin,
         repository: Some(repository),
-        path: Some(held(path)?),
+        path: Some(path),
         r#ref: Some(held("v1.2.0")?),
         version: Some(held("1.2.0")?),
         pin: Some(held("1")?),
@@ -304,7 +305,7 @@ fn run(
         command: held("lint")?,
         directory: format!("/srv/example/project-{repository}").into(),
         exit_code: 1,
-        config_files: vec!["llmlint.yml".into()],
+        config_files: vec![SourceKey::local(Path::new("/srv/example/llmlint.yml"))],
         labels: Default::default(),
         harness_labels: Default::default(),
         report: Report::new(tallied, Vec::new()),

@@ -180,7 +180,7 @@ impl Files<'_> {
                 .get_key_value(key)
                 .ok_or_else(|| Error::Io(format!("{key} was loaded and its text was not kept")))?;
             let file = DeclaringFile {
-                source: self.source(key, document)?,
+                source: self.source(source, document)?,
                 lines: Lines::of(&document.text),
             };
             self.read.insert(source.clone(), file);
@@ -188,7 +188,7 @@ impl Files<'_> {
         Ok(&self.read[key])
     }
 
-    fn source(&mut self, key: &str, document: &Document) -> Result<Source> {
+    fn source(&mut self, key: &SourceKey, document: &Document) -> Result<Source> {
         let mut source = match &document.read_from {
             PluginRef::Remote { url, .. } => {
                 match (hosted_file(url), url.strip_prefix("file://")) {
@@ -196,7 +196,7 @@ impl Files<'_> {
                         repository: Some(file.repository.clone()),
                         path: Some(file.path.clone()),
                         r#ref: Some(file.revision),
-                        ..source_at(hosted_source(&file.repository, file.path.as_str()), key)?
+                        ..source_at(hosted_source(&file.repository, &file.path), key)?
                     },
                     (None, Some(path)) => self.local(&file_path(path), key)?,
                     (None, None) => source_at(address_source(url), key)?,
@@ -224,15 +224,20 @@ impl Files<'_> {
 
     /// A file on this machine: the hosted repository's, where it is in a checkout
     /// of one, and so the same file a plugin address naming that repository reads.
-    fn local(&mut self, path: &Path, key: &str) -> Result<Source> {
+    fn local(&mut self, path: &Path, key: &SourceKey) -> Result<Source> {
         let place = path.parent().zip(path.file_name()).and_then(|(dir, name)| {
             let (checkout, inside) = self.checkouts.of(dir)?;
-            let path = format!("{inside}{}", name.to_string_lossy());
+            let name = name.to_string_lossy();
+            let path = match inside {
+                Some(inside) => format!("{}/{name}", inside.as_str()),
+                None => name.into_owned(),
+            };
+            let path = FilePath::try_from(path).ok()?;
             Some((checkout.repository?, path, checkout.held))
         });
         match place {
             Some((repository, inside, held_at)) => Ok(Source {
-                path: FilePath::try_from(inside.clone()).ok(),
+                path: Some(inside.clone()),
                 r#ref: held_at.and_then(|commit| commit.as_str().to_string().try_into().ok()),
                 ..source_at(hosted_source(&repository, &inside), key).map(|source| Source {
                     repository: Some(repository),
@@ -259,9 +264,14 @@ fn file_path(path: &str) -> PathBuf {
     PathBuf::from(drive.unwrap_or(path))
 }
 
-fn source_at(id: Option<SourceId>, key: &str) -> Result<Source> {
+fn source_at(id: Option<SourceId>, key: &SourceKey) -> Result<Source> {
     Ok(Source {
-        id: id.ok_or_else(|| Error::Io(format!("{key:?} cannot be named as a rule's source")))?,
+        id: id.ok_or_else(|| {
+            Error::Io(format!(
+                "{:?} cannot be named as a rule's source",
+                key.as_str()
+            ))
+        })?,
         kind: SourceKind::File,
         repository: None,
         path: None,

@@ -255,6 +255,38 @@ fn a_damaged_store_answers_with_what_is_left_of_it() {
     assert_eq!(listed, runs.iter().cloned().chain([next]).collect());
 }
 
+#[test]
+fn a_shared_text_that_changed_is_damage_until_a_run_mends_it() {
+    let machine = Machine::new();
+    let shop = shop(&machine);
+    let store = machine.history().join("store");
+    let run = shop.lint(&["--diff"], verdicts());
+    let whole = machine.ask(&["history", "run", &run]);
+    let diff = machine.ask(&["history", "diff", &run]);
+    let files = |name: &str| tree(&store.join(name)).into_iter().map(|f| f.0);
+    let rule_text = files("texts")
+        .find(|path| fs::read_to_string(path).unwrap().contains(RULE))
+        .unwrap();
+    let patch = files("patches").next().unwrap();
+
+    // Each is still a readable file, of something this run never said.
+    fs::write(&rule_text, "Another rule entirely.").unwrap();
+    let mut other = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+    other.write_all(b"diff --git a/other b/other\n").unwrap();
+    fs::write(&patch, other.finish().unwrap()).unwrap();
+    let damaged = machine.ask(&["history", "run", &run]);
+    assert_eq!(damaged["recorded"], "outcomes-only", "{damaged:#}");
+    assert_eq!(damaged["outcomes"][0]["outcome"], "pass");
+    assert!(!damaged.to_string().contains("Another rule"), "{damaged:#}");
+    let unread = machine.ask(&["history", "diff", &run]);
+    assert_eq!(unread["patch"], Value::Null, "{unread:#}");
+
+    // The next run under the same rule and over the same diff stores both again.
+    shop.lint(&["--diff"], verdicts());
+    assert_eq!(machine.ask(&["history", "run", &run]), whole);
+    assert_eq!(machine.ask(&["history", "diff", &run]), diff);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_history_that_cannot_be_written_can_still_be_asked() {

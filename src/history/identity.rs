@@ -95,8 +95,8 @@ pub fn hosted_file(address: &str) -> Option<HostedFile> {
 }
 
 /// The id of the file at `path` in `repository`.
-pub fn hosted_source(repository: &RepositoryId, path: &str) -> Option<SourceId> {
-    SourceId::try_from(format!("{}/{path}", repository.as_str())).ok()
+pub fn hosted_source(repository: &RepositoryId, path: &FilePath) -> Option<SourceId> {
+    SourceId::try_from(format!("{}/{}", repository.as_str(), path.as_str())).ok()
 }
 
 /// The id of a plugin address that names no hosted repository: the address, with
@@ -198,7 +198,7 @@ mod tests {
             ),
         ] {
             let file = hosted_file(address).unwrap_or_else(|| panic!("{address}"));
-            let source = hosted_source(&file.repository, file.path.as_str()).unwrap();
+            let source = hosted_source(&file.repository, &file.path).unwrap();
             assert_eq!(source.as_str(), id, "{address}");
             assert_eq!(file.revision.as_str(), revision, "{address}");
         }

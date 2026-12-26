@@ -10,6 +10,7 @@ use super::documents::{
 };
 use crate::domain::labels::Labels;
 use crate::domain::report::Report;
+use crate::io::configfs::SourceKey;
 
 /// Where in a hosted repository a run ran.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -95,7 +96,7 @@ pub struct Recording {
     pub directory: PathBuf,
     pub exit_code: i32,
     /// The configs and plugins it read, as `llmlint history` lists them.
-    pub config_files: Vec<String>,
+    pub config_files: Vec<SourceKey>,
     pub labels: Labels,
     pub harness_labels: Labels,
     pub report: Report,

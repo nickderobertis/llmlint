@@ -21,6 +21,7 @@ use crate::cli::{HistoryArgs, OutputFormat};
 use crate::commands::history_questions;
 use crate::domain::labels::{self, Label};
 use crate::errors::{Error, Result};
+use crate::history::query::RunSelector;
 use crate::io::{configfs, history};
 
 /// Rule outcomes that `--status` accepts, matching the `outcome` field in a
@@ -65,18 +66,20 @@ fn describe_filter(filter: &[Label]) -> String {
 /// an explicit id is shown only when it matches — otherwise the history error,
 /// naming the filter.
 fn load_matching(dir: &Path, id: &str, filter: &[Label]) -> Result<history::Record> {
+    // Text that cannot be an id is the id of no run.
+    let selector: RunSelector = id.parse().map_err(|_| history::no_run(dir, id))?;
     if filter.is_empty() {
-        return history::load(dir, id);
+        return history::load(dir, &selector);
     }
     let described = describe_filter(filter);
-    if id == "latest" {
+    if selector == RunSelector::Latest {
         return history::all(dir)?
             .find(|r| r.labels().matches(filter))
             .ok_or_else(|| {
                 Error::History(format!("no run matching {described} in {}", dir.display()))
             });
     }
-    let record = history::load(dir, id)?;
+    let record = history::load(dir, &selector)?;
     if record.labels().matches(filter) {
         Ok(record)
     } else {
@@ -252,7 +255,11 @@ fn render_list_line(r: &history::Record) -> String {
         .get("summary")
         .map(counts_summary)
         .unwrap_or_default();
-    let mut line = format!("{}  {}  exit {exit}  {counts}", r.id, s("timestamp"));
+    let mut line = format!(
+        "{}  {}  exit {exit}  {counts}",
+        r.id.as_str(),
+        s("timestamp")
+    );
     let labels = r.labels();
     if !labels.is_empty() {
         line.push_str(&format!("  labels: {}", labels.render()));
@@ -262,7 +269,7 @@ fn render_list_line(r: &history::Record) -> String {
 
 /// Render one run's full results as human-readable text.
 fn render_run(record: &history::Record, value: &Value) -> String {
-    let id = &record.id;
+    let id = record.id.as_str();
     let s = |k: &str| value.get(k).and_then(Value::as_str).unwrap_or("");
     let exit = value.get("exit_code").and_then(Value::as_i64).unwrap_or(-1);
     let mut out = String::new();
@@ -460,7 +467,7 @@ mod tests {
 
     fn stored(value: Value) -> history::Record {
         history::Record {
-            id: "20260704T000000Z-00001".into(),
+            id: "20260704T000000Z-00001".to_string().try_into().unwrap(),
             path: PathBuf::from("20260704T000000Z-00001.json"),
             value,
         }

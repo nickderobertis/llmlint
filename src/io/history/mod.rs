@@ -20,8 +20,10 @@ use crate::domain::config::{Config, MaxRuns};
 use crate::domain::labels::Labels;
 use crate::domain::report::Report;
 use crate::errors::{io_err, Error, Result};
-use crate::history::documents::PatchRetention;
+use crate::history::documents::{CommandName, PatchRetention, RunId, Timestamp};
 use crate::history::identity::hex;
+use crate::history::query::RunSelector;
+use crate::io::configfs::SourceKey;
 
 use self::store::Store;
 
@@ -126,17 +128,18 @@ fn env_flag(name: &str) -> bool {
 /// random bits, e.g. `20260704T153000Z-0001a2b3-5f0c…`. The time in front makes
 /// ids sort chronologically as strings; the random end keeps two machines from
 /// giving one id to two runs.
-pub fn generate_id(now: SystemTime) -> Result<String> {
+pub fn generate_id(now: SystemTime) -> Result<RunId> {
     let (secs, nanos) = epoch_parts(now);
     let (y, mo, d, h, mi, s) = civil(secs);
     let mut random = [0u8; 12];
     SystemRandom::new()
         .fill(&mut random)
         .map_err(|_| Error::Io("the system gave no random bytes for a run id".to_string()))?;
-    Ok(format!(
+    RunId::try_from(format!(
         "{y:04}{mo:02}{d:02}T{h:02}{mi:02}{s:02}Z-{nanos:08x}-{}",
         hex(&random)
     ))
+    .map_err(Error::History)
 }
 
 /// A human/machine-readable RFC 3339 UTC timestamp for the record body, e.g.
@@ -195,12 +198,12 @@ pub const RECORD_SCHEMA_VERSION: u64 = 2;
 // would restate those fields, not clarify them.
 #[allow(clippy::too_many_arguments)]
 pub fn build_record(
-    id: &str,
-    timestamp: &str,
-    command: &str,
+    id: &RunId,
+    timestamp: &Timestamp,
+    command: &CommandName,
     cwd: &Path,
     exit_code: i32,
-    config_files: &[String],
+    config_files: &[SourceKey],
     labels: &Labels,
     report: &Report,
 ) -> Value {
@@ -231,7 +234,7 @@ pub fn build_record(
 /// A stored run record: its id, file path, and parsed JSON body.
 #[derive(Debug, Clone)]
 pub struct Record {
-    pub id: String,
+    pub id: RunId,
     pub path: PathBuf,
     pub value: Value,
 }
@@ -270,7 +273,7 @@ impl Record {
 /// reached. A file that is no record is passed over rather than failing the
 /// listing. An absent directory holds none.
 pub fn all(dir: &Path) -> Result<impl Iterator<Item = Record>> {
-    let mut files: Vec<(String, PathBuf)> = Store::open(dir)?.records()?.into_iter().collect();
+    let mut files: Vec<(RunId, PathBuf)> = Store::open(dir)?.records()?.into_iter().collect();
     files.reverse();
     Ok(files.into_iter().filter_map(|(id, path)| {
         let text = std::fs::read_to_string(&path).ok()?;
@@ -279,33 +282,38 @@ pub fn all(dir: &Path) -> Result<impl Iterator<Item = Record>> {
     }))
 }
 
-/// Load one record by id. `latest` resolves to the most recent run. An unknown id
-/// (or empty history for `latest`) is a clear [`Error::History`].
-pub fn load(dir: &Path, id: &str) -> Result<Record> {
-    if id == LATEST {
-        return all(dir)?
-            .next()
-            .ok_or_else(|| Error::History(format!("no runs recorded yet in {}", dir.display())));
-    }
-    let path = Store::open(dir)?.record_path(id).ok_or_else(|| {
-        Error::History(format!(
-            "no run with id {id:?} in {} (run `llmlint history` to list recorded runs)",
-            dir.display()
-        ))
-    })?;
+/// Load one record. An unknown id (or an empty history for `latest`) is a clear
+/// [`Error::History`].
+pub fn load(dir: &Path, id: &RunSelector) -> Result<Record> {
+    let id = match id {
+        RunSelector::Id(id) => id,
+        RunSelector::Latest => {
+            return all(dir)?.next().ok_or_else(|| {
+                Error::History(format!("no runs recorded yet in {}", dir.display()))
+            })
+        }
+    };
+    let path = Store::open(dir)?
+        .record_path(id)
+        .ok_or_else(|| no_run(dir, id.as_str()))?;
     let text = std::fs::read_to_string(&path)
         .map_err(|e| io_err(format!("reading history record {}", path.display()), e))?;
     let value = serde_json::from_str(&text)
-        .map_err(|e| Error::History(format!("run {id}: corrupt record: {e}")))?;
+        .map_err(|e| Error::History(format!("run {}: corrupt record: {e}", id.as_str())))?;
     Ok(Record {
-        id: id.to_string(),
+        id: id.clone(),
         path,
         value,
     })
 }
 
-/// What stands for the most recent run where an id is asked for.
-pub const LATEST: &str = "latest";
+/// That the history in `dir` has no run called `asked`.
+pub fn no_run(dir: &Path, asked: &str) -> Error {
+    Error::History(format!(
+        "no run with id {asked:?} in {} (run `llmlint history` to list recorded runs)",
+        dir.display()
+    ))
+}
 
 #[cfg(test)]
 mod tests {
@@ -320,13 +328,17 @@ mod tests {
         path
     }
 
+    fn held<T: TryFrom<String, Error = String>>(text: &str) -> T {
+        T::try_from(text.to_string()).unwrap()
+    }
+
     fn at(secs: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
     }
 
     #[test]
     fn timestamp_and_id_are_utc_and_sortable() {
-        let id = |now| generate_id(now).unwrap();
+        let id = |now| generate_id(now).unwrap().as_str().to_string();
         assert_eq!(format_timestamp(at(0)), "1970-01-01T00:00:00Z");
         assert!(id(at(0)).starts_with("19700101T000000Z-"));
         assert_eq!(format_timestamp(at(1_700_000_000)), "2023-11-14T22:13:20Z");
@@ -367,12 +379,12 @@ mod tests {
             vec![],
         );
         let mut rec = build_record(
-            "20260704T153000Z-1a2b3",
-            "2026-07-04T15:30:00Z",
-            "lint",
+            &held("20260704T153000Z-1a2b3"),
+            &held("2026-07-04T15:30:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             0,
-            &["llmlint.yml".to_string()],
+            &[SourceKey::local(Path::new("llmlint.yml"))],
             labels,
             &report,
         );
@@ -482,12 +494,12 @@ mod tests {
         let dir = tempdir().unwrap();
         let id = "20260704T153000Z-1a2b3";
         let mut rec = build_record(
-            id,
-            "2026-07-04T15:30:00Z",
-            "lint",
+            &held(id),
+            &held("2026-07-04T15:30:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             1,
-            &["llmlint.yml".to_string()],
+            &[SourceKey::local(Path::new("llmlint.yml"))],
             &Labels::default(),
             &split_report(),
         );
@@ -497,7 +509,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(path).unwrap(), GOLDEN_SPLIT);
 
         // Read back: the version, each diff part, and no part on the whole file.
-        let back = load(dir.path(), id).unwrap();
+        let back = load(dir.path(), &id.parse().unwrap()).unwrap();
         assert_eq!(back.schema_version(), Some(RECORD_SCHEMA_VERSION));
         assert_eq!(back.schema_version(), Some(2));
         let parts = back.value["plan"]["agents"][0]["judges"][0]["batches"][0]["parts"]
@@ -516,19 +528,19 @@ mod tests {
         let dir = tempdir().unwrap();
         let id = "20260704T153000Z-1a2b3";
         let mut rec = build_record(
-            id,
-            "2026-07-04T15:30:00Z",
-            "lint",
+            &held(id),
+            &held("2026-07-04T15:30:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             1,
-            &["llmlint.yml".to_string()],
+            &[SourceKey::local(Path::new("llmlint.yml"))],
             &Labels::default(),
             &content_split_report(),
         );
         rec["llmlint_version"] = json!("<version>");
         let path = older_llmlint_writes(dir.path(), id, &rec);
         assert_eq!(std::fs::read_to_string(path).unwrap(), GOLDEN_SPLIT_CONTENT);
-        let back = load(dir.path(), id).unwrap();
+        let back = load(dir.path(), &id.parse().unwrap()).unwrap();
         assert_eq!(back.schema_version(), Some(2));
         let parts = back.value["plan"]["agents"][0]["judges"][0]["batches"][0]["parts"]
             .as_array()
@@ -552,9 +564,9 @@ mod tests {
             part.content_part = None;
         }
         let rec = build_record(
-            "id",
-            "2026-07-04T15:30:00Z",
-            "lint",
+            &held("id"),
+            &held("2026-07-04T15:30:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             1,
             &[],
@@ -572,7 +584,7 @@ mod tests {
             ("20260102T000000Z-00002", GOLDEN_LABELLED),
         ] {
             std::fs::write(dir.path().join(format!("{id}.json")), golden).unwrap();
-            let record = load(dir.path(), id).unwrap();
+            let record = load(dir.path(), &id.parse().unwrap()).unwrap();
             assert_eq!(record.schema_version(), Some(1));
             assert_eq!(record.value["rules"][0]["name"], "r");
         }
@@ -581,7 +593,7 @@ mod tests {
         // A malformed version is not mistaken for version 1.
         for bad in [json!("2"), json!(-1), json!(2.5), Value::Null] {
             let record = Record {
-                id: "id".into(),
+                id: held("id"),
                 path: PathBuf::from("id.json"),
                 value: json!({ "schema_version": bad }),
             };
@@ -605,12 +617,12 @@ mod tests {
             vec![],
         );
         let rec = build_record(
-            "id1",
-            "2026-07-04T00:00:00Z",
-            "lint",
+            &held("id1"),
+            &held("2026-07-04T00:00:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             0,
-            &["llmlint.yml".to_string()],
+            &[SourceKey::local(Path::new("llmlint.yml"))],
             &Labels::default(),
             &report,
         );
@@ -630,9 +642,9 @@ mod tests {
         let labels =
             crate::domain::labels::resolve(None, &["turn=1".into(), "session=abc".into()]).unwrap();
         let rec = build_record(
-            "id2",
-            "2026-07-04T00:00:00Z",
-            "lint",
+            &held("id2"),
+            &held("2026-07-04T00:00:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             0,
             &[],
@@ -642,7 +654,7 @@ mod tests {
         let text = serde_json::to_string(&rec["labels"]).unwrap();
         assert_eq!(text, r#"{"session":"abc","turn":"1"}"#);
         let record = Record {
-            id: "id2".into(),
+            id: held("id2"),
             path: PathBuf::from("id2.json"),
             value: rec,
         };
@@ -684,10 +696,10 @@ mod tests {
     fn latest_of_empty_and_corrupt_records_error() {
         let dir = tempdir().unwrap();
         // `latest` with nothing recorded is a clear error, not a panic.
-        assert!(load(dir.path(), "latest").is_err());
+        assert!(load(dir.path(), &RunSelector::Latest).is_err());
         // A file that exists but isn't valid JSON errors when loaded by exact id.
         std::fs::write(dir.path().join("bad.json"), "{ not json").unwrap();
-        assert!(load(dir.path(), "bad").is_err());
+        assert!(load(dir.path(), &"bad".parse().unwrap()).is_err());
     }
 
     #[test]
@@ -707,6 +719,6 @@ mod tests {
         // remains.
         let listed: Vec<Record> = all(dir.path()).unwrap().collect();
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, "20260101T000000Z-00001");
+        assert_eq!(listed[0].id.as_str(), "20260101T000000Z-00001");
     }
 }

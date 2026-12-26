@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use ignore::WalkBuilder;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::domain::config::{Config, FileFilter, HistoryCfg, Provenance, ProvenanceBuilder, Rule};
 use crate::domain::version::{Version, VersionReq};
@@ -35,7 +35,7 @@ pub const CONFIG_NAMES: &[&str] = &[
 #[derive(Debug)]
 pub struct Loaded {
     pub config: Config,
-    pub sources: Vec<String>,
+    pub sources: Vec<SourceKey>,
     /// Per-item provenance: which source contributed each rule, agent, and
     /// top-level setting in `config`. Lets `llmlint config` show where an item
     /// is defined, so a rule can be traced to the file that must be edited.
@@ -317,6 +317,7 @@ pub fn load_config_lint(cwd: &Path) -> Result<Loaded> {
         },
         origin: plugins::Origin::Bundled,
     };
+    let key = SourceKey::remote(assets::CONFIG_LINT_URL, None);
     let document = Document {
         text: assets::CONFIG_LINT_PLUGIN.to_string(),
         read_from: PluginRef::Remote {
@@ -327,12 +328,12 @@ pub fn load_config_lint(cwd: &Path) -> Result<Loaded> {
     };
     Ok(Loaded {
         config,
-        sources: vec![assets::CONFIG_LINT_URL.to_string()],
+        sources: vec![key.clone()],
         provenance: prov.finish(),
         plugins: vec![resolution],
         scopes,
         local_files: Vec::new(),
-        documents: BTreeMap::from([(SourceKey(assets::CONFIG_LINT_URL.to_string()), document)]),
+        documents: BTreeMap::from([(key, document)]),
     })
 }
 
@@ -371,7 +372,7 @@ fn load_explicit(entries: &[PathBuf], cwd: &Path) -> Result<Loaded> {
     // rooted at `cwd`, so a plugin two entries share loads once.
     let mut visited: BTreeSet<SourceKey> = BTreeSet::new();
     let mut read = ReadOnce::default();
-    let mut sources: Vec<String> = Vec::new();
+    let mut sources: Vec<SourceKey> = Vec::new();
     let mut resolutions: Vec<PluginResolution> = Vec::new();
     let mut prov = ProvenanceBuilder::default();
     let mut acc: Option<Config> = None;
@@ -508,7 +509,7 @@ fn load_discovered(cwd: &Path, explicit_files: &[PathBuf]) -> Result<Loaded> {
     // rooted at each); a diamond or cycle *within* one chain still loads once.
     // What a file holds is read, fetched and recorded once across all units.
     let mut read = ReadOnce::default();
-    let mut sources: Vec<String> = Vec::new();
+    let mut sources: Vec<SourceKey> = Vec::new();
     let mut resolutions: Vec<PluginResolution> = Vec::new();
     // Provenance is recorded across units in the same nearest-`cwd`-first order, so
     // first-writer-wins for settings/agents matches the merge; subtree units record
@@ -696,13 +697,28 @@ struct Origins {
 
 /// The identity of one config file or plugin a load reads: a local file's
 /// absolute, lexically normalized path, or a remote plugin's `url[@pin]` key.
-/// Only `Node::key` builds one, so the visited set, the read cache, and every
-/// rule and agent declaration compare by that one normalization — the identity
-/// that decides whether two units reached the *same* declaration.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// Only [`SourceKey::local`] and [`SourceKey::remote`] build one, so the visited
+/// set, the read cache, and every rule and agent declaration compare by that one
+/// normalization — the identity that decides whether two units reached the *same*
+/// declaration.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
 pub struct SourceKey(String);
 
 impl SourceKey {
+    /// The file at `path`.
+    pub fn local(path: &Path) -> Self {
+        SourceKey(normalize(path).display().to_string())
+    }
+
+    /// The plugin at `url`, by the version it is pinned to.
+    pub fn remote(url: &str, pin: Option<&VersionReq>) -> Self {
+        SourceKey(match pin {
+            Some(pin) => format!("{url}@{pin}"),
+            None => url.to_string(),
+        })
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -796,13 +812,12 @@ fn fold_session_settings(session: &mut Config, unit: &Config) {
 
 enum Node {
     File(PathBuf),
-    /// A URL plugin: the bare URL, an optional version pin, and a stable dedup
-    /// key (`url` or `url@pin`). The text is fetched in [`Node::read`] — after
-    /// the visited check — so a diamond never refetches.
+    /// A URL plugin: the bare URL and an optional version pin. The text is
+    /// fetched in [`Node::read`] — after the visited check — so a diamond never
+    /// refetches.
     Remote {
         url: String,
         req: Option<VersionReq>,
-        key: String,
     },
 }
 
@@ -826,27 +841,21 @@ impl Node {
                 };
                 Ok(Node::File(abs))
             }
-            plugins::PluginRef::Remote { url, req } => {
-                let key = match &req {
-                    Some(r) => format!("{url}@{r}"),
-                    None => url.clone(),
-                };
-                Ok(Node::Remote { url, req, key })
-            }
+            plugins::PluginRef::Remote { url, req } => Ok(Node::Remote { url, req }),
         }
     }
 
     fn key(&self) -> SourceKey {
-        SourceKey(match self {
-            Node::File(p) => normalize(p).display().to_string(),
-            Node::Remote { key, .. } => key.clone(),
-        })
+        match self {
+            Node::File(path) => SourceKey::local(path),
+            Node::Remote { url, req } => SourceKey::remote(url, req.as_ref()),
+        }
     }
 
     fn read_from(&self) -> PluginRef {
         match self {
             Node::File(path) => PluginRef::Local(normalize(path)),
-            Node::Remote { url, req, .. } => PluginRef::Remote {
+            Node::Remote { url, req } => PluginRef::Remote {
                 url: url.clone(),
                 req: req.clone(),
             },
@@ -876,7 +885,7 @@ impl Node {
             }
             // Remote plugins can pull in further URL plugins, but not relative
             // file paths (there is no local base directory).
-            Node::Remote { url, req, .. } => {
+            Node::Remote { url, req } => {
                 let resolved = plugins::load_remote(url, req, opts)?;
                 Ok((resolved.text, None, Some(resolved.info)))
             }
@@ -898,7 +907,7 @@ fn load_node(
     visited: &mut BTreeSet<SourceKey>,
     // What every file the load has read holds; see [`ReadOnce`].
     read: &mut ReadOnce,
-    sources: &mut Vec<String>,
+    sources: &mut Vec<SourceKey>,
     // What each URL plugin resolved to, in load order (for diagnostics).
     resolutions: &mut Vec<PluginResolution>,
     prov: &mut ProvenanceBuilder,
@@ -929,7 +938,7 @@ fn load_node(
     let origin = key.as_str().to_string();
     let first_read = !read.files.contains_key(&key);
     if first_read {
-        sources.push(origin.clone());
+        sources.push(key.clone());
         let (text, base_dir, resolution) = node.read(opts)?;
         if let Some(r) = resolution {
             resolutions.push(r);
@@ -1077,7 +1086,10 @@ rules:
         let loaded = load_config_lint(dir.path()).unwrap();
         // The bundled plugin is the sole source and contributes its config-lint
         // rules, each scoped to `cwd`.
-        assert_eq!(loaded.sources, vec![assets::CONFIG_LINT_URL.to_string()]);
+        assert_eq!(
+            loaded.sources,
+            [SourceKey::remote(assets::CONFIG_LINT_URL, None)]
+        );
         assert!(loaded
             .config
             .rules
@@ -1379,7 +1391,7 @@ rules:
         assert!(names.contains(&"root_rule"));
         assert!(names.contains(&"team_rule"));
         assert!(names.contains(&"name_describes_what_the_rule_checks")); // from the bundled plugin
-        assert!(loaded.sources.iter().any(|s| s == &plugin));
+        assert!(loaded.sources.iter().any(|s| s.as_str() == plugin));
     }
 
     #[test]

@@ -19,7 +19,7 @@ use crate::history::documents::{
 };
 use crate::history::recording::{JudgedDiff, Position, Recording};
 use crate::history::History;
-use crate::io::configfs::RuleScope;
+use crate::io::configfs::{RuleScope, SourceKey};
 use crate::io::diff::Endpoints;
 use crate::io::files;
 use crate::io::history::Settings;
@@ -48,7 +48,7 @@ impl Subject {
             .map_err(|e| io_err(format!("resolving {}", cwd.display()), e))?;
         let mut checkouts = Checkouts::default();
         let position = checkouts.of(cwd).map(|(checkout, inside)| Position {
-            directory: FilePath::try_from(inside.trim_end_matches('/').to_string()).ok(),
+            directory: inside,
             commit: checkout.commit,
             held: checkout.held,
         });
@@ -97,7 +97,7 @@ pub(crate) fn skip_reason(reason: PlanSkip) -> SkipReason {
 /// What a run is called and labelled by.
 pub(crate) struct Identity<'a> {
     pub command: &'a CommandName,
-    pub config_files: &'a [String],
+    pub config_files: &'a [SourceKey],
     pub labels: &'a Labels,
 }
 
