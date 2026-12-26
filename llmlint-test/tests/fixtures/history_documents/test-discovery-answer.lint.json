@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "lint": {
+    "schema_version": 1,
+    "suite": "20260706T112005Z-b2c3d",
+    "case": "card fee held as a float",
+    "what": "conversation",
+    "run": null,
+    "diff": null,
+    "conversation": {
+      "schema_version": 1,
+      "run": "20260706T112008Z-7c8d9",
+      "index": 0,
+      "conversation": {
+        "rules": [
+          "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+          "github.example.com/acme/billing/llmlint.yml#money_is_exact"
+        ],
+        "harness": "claude-code",
+        "model": "example-model",
+        "session": "5d0c1a52-0000-4000-8000-000000000051",
+        "project": "/srv/example/build/tmp/snapshot-1",
+        "history_dir": "/srv/example/build/home/.local/state/oneharness/history",
+        "history_ids": ["019fd834-0000-7000-8000-000000000051"],
+        "state": "recorded"
+      },
+      "records": null,
+      "unavailable": "missing"
+    },
+    "unavailable": null,
+    "needs": null
+  }
+}

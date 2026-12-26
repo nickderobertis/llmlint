@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "discovery": [
+    {
+      "name": "build-server",
+      "state": "ok",
+      "reason": null,
+      "retry_after_seconds": null,
+      "missing_env": [],
+      "last_reached": "2026-07-06T12:00:00Z",
+      "more": false
+    },
+    {
+      "name": "laptop-archive",
+      "state": "unavailable",
+      "reason": "auth",
+      "retry_after_seconds": null,
+      "missing_env": ["LAPTOP_ARCHIVE_ACCOUNT"],
+      "last_reached": "2026-07-03T18:00:00Z",
+      "more": true
+    }
+  ],
+  "rows": [
+    {
+      "id": "20260706T112005Z-b2c3d",
+      "started": "2026-07-06T11:20:05Z",
+      "finished": "2026-07-06T11:21:02Z",
+      "repository": "github.example.com/acme/billing",
+      "directory": "/srv/example/build/billing",
+      "tool_version": "0.3.0",
+      "llmlint_version": "0.5.0",
+      "harness_labels": {"team": "payments"},
+      "case_count": 2,
+      "passed_count": 1,
+      "discovered_by": "build-server"
+    },
+    {
+      "id": "20260706T101500Z-a1b2c",
+      "started": "2026-07-06T10:15:00Z",
+      "finished": "2026-07-06T10:16:31Z",
+      "repository": "github.example.com/acme/storefront",
+      "directory": "/srv/example/storefront",
+      "tool_version": "0.3.0",
+      "llmlint_version": "0.5.0",
+      "harness_labels": {},
+      "case_count": 2,
+      "passed_count": 1,
+      "discovered_by": "local"
+    }
+  ],
+  "next_cursor": null,
+  "total": 2
+}

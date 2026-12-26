@@ -1,0 +1,311 @@
+{
+  "schema_version": 1,
+  "suites": [
+    {
+      "schema_version": 1,
+      "id": "20260706T112005Z-b2c3d",
+      "started": "2026-07-06T11:20:05Z",
+      "finished": "2026-07-06T11:21:02Z",
+      "repository": "github.example.com/acme/billing",
+      "directory": "/srv/example/build/billing",
+      "tool_version": "0.3.0",
+      "llmlint_version": "0.5.0",
+      "harness_labels": {"team": "payments"},
+      "case_count": 2,
+      "passed_count": 1,
+      "discovered_by": "build-server",
+      "cases": [
+        {
+          "name": "card fee held as a float",
+          "subject": "Add the card fee",
+          "commit": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+          "base": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+          "pull_request": 17,
+          "url": "https://github.example.com/acme/billing/commit/3807c68c900911c5d0e26c5796cfb79c443bdd52",
+          "status": "passed",
+          "reason": null,
+          "passed": true,
+          "seconds": 52.4,
+          "lint_run": "20260706T112008Z-7c8d9",
+          "conversations": [
+            {
+              "index": 0,
+              "rules": [
+                "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+                "github.example.com/acme/billing/llmlint.yml#money_is_exact"
+              ],
+              "state": "recorded"
+            },
+            {
+              "index": 1,
+              "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do"],
+              "state": "recorded"
+            }
+          ],
+          "expectations": [
+            {
+              "rule": {
+                "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+                "name": "money_is_exact",
+                "source": {
+                  "id": "github.example.com/acme/billing/llmlint.yml",
+                  "kind": "file",
+                  "repository": "github.example.com/acme/billing",
+                  "path": "llmlint.yml",
+                  "ref": "a055403b89810daf4db8bd3dbc50da654459c494",
+                  "version": null,
+                  "pin": null,
+                  "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml"
+                },
+                "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml#L5"
+              },
+              "kind": "result",
+              "expected": "fail",
+              "met": true,
+              "actual": "fail",
+              "rationale": "The card rate is a float, and the Decimal built from it keeps its error.",
+              "violations": [
+                {"file": "src/fees.py", "line": 4, "end_line": null, "message": "`0.029` is a float; write `Decimal(\"0.029\")`."}
+              ],
+              "reason": null,
+              "cited": []
+            },
+            {
+              "rule": {
+                "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+                "name": "money_is_exact",
+                "source": {
+                  "id": "github.example.com/acme/billing/llmlint.yml",
+                  "kind": "file",
+                  "repository": "github.example.com/acme/billing",
+                  "path": "llmlint.yml",
+                  "ref": "a055403b89810daf4db8bd3dbc50da654459c494",
+                  "version": null,
+                  "pin": null,
+                  "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml"
+                },
+                "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml#L5"
+              },
+              "kind": "at",
+              "expected": {
+                "path": "src/fees.py",
+                "start": {"line": 4, "column": 13},
+                "end": {"line": 4, "column": 17},
+                "side": "after",
+                "text": "0.029"
+              },
+              "met": true,
+              "actual": "fail",
+              "rationale": "The card rate is a float, and the Decimal built from it keeps its error.",
+              "violations": [
+                {"file": "src/fees.py", "line": 4, "end_line": null, "message": "`0.029` is a float; write `Decimal(\"0.029\")`."}
+              ],
+              "reason": null,
+              "cited": [
+                {
+                  "path": "src/fees.py",
+                  "start": {"line": 4, "column": null},
+                  "end": {"line": 4, "column": null},
+                  "side": "after",
+                  "text": "CARD_RATE = 0.029"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "refund taken as text",
+          "subject": "Take the refunded amount as text",
+          "commit": "a055403b89810daf4db8bd3dbc50da654459c494",
+          "base": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+          "pull_request": null,
+          "url": "https://github.example.com/acme/billing/commit/a055403b89810daf4db8bd3dbc50da654459c494",
+          "status": "errored",
+          "reason": "opening the snapshot failed: /srv/example/build/tmp: No space left on device",
+          "passed": false,
+          "seconds": 0.7,
+          "lint_run": null,
+          "conversations": [],
+          "expectations": [
+            {
+              "rule": {
+                "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+                "name": "money_is_exact",
+                "source": {
+                  "id": "github.example.com/acme/billing/llmlint.yml",
+                  "kind": "file",
+                  "repository": "github.example.com/acme/billing",
+                  "path": "llmlint.yml",
+                  "ref": "a055403b89810daf4db8bd3dbc50da654459c494",
+                  "version": null,
+                  "pin": null,
+                  "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml"
+                },
+                "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml#L5"
+              },
+              "kind": "result",
+              "expected": "pass",
+              "met": null,
+              "actual": null,
+              "rationale": null,
+              "violations": [],
+              "reason": null,
+              "cited": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "evaluations": [
+    {
+      "rule": {
+        "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+        "name": "money_is_exact",
+        "source": {
+          "id": "github.example.com/acme/billing/llmlint.yml",
+          "kind": "file",
+          "repository": "github.example.com/acme/billing",
+          "path": "llmlint.yml",
+          "ref": "a055403b89810daf4db8bd3dbc50da654459c494",
+          "version": null,
+          "pin": null,
+          "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml"
+        },
+        "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml#L5"
+      },
+      "suite": "20260706T112005Z-b2c3d",
+      "case": "card fee held as a float",
+      "timestamp": "2026-07-06T11:20:05Z",
+      "repository": "github.example.com/acme/billing",
+      "commit": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "url": "https://github.example.com/acme/billing/commit/3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "files": ["src/fees.py"],
+      "outcome": "fail",
+      "rationale": "The card rate is a float, and the Decimal built from it keeps its error.",
+      "violations": [
+        {"file": "src/fees.py", "line": 4, "end_line": null, "message": "`0.029` is a float; write `Decimal(\"0.029\")`."}
+      ],
+      "definition_digest": "9023214ad91096f3c9a978929ac4ed39c06cebdd53b84fae942c7c4f680b5802"
+    },
+    {
+      "rule": {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+        "name": "docs_match_behavior",
+        "source": {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.example.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v2.1.0",
+          "version": "2.1.0",
+          "pin": "2",
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+        },
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4"
+      },
+      "suite": "20260706T112005Z-b2c3d",
+      "case": "card fee held as a float",
+      "timestamp": "2026-07-06T11:20:05Z",
+      "repository": "github.example.com/acme/billing",
+      "commit": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "url": "https://github.example.com/acme/billing/commit/3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "files": ["src/fees.py"],
+      "outcome": "fail",
+      "rationale": "docs/fees.md says the flat fee is the only one, and the change adds a card fee.",
+      "violations": [
+        {"file": "docs/fees.md", "line": 6, "end_line": null, "message": "\"The only fee is $0.30\" is no longer true."}
+      ],
+      "definition_digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+    },
+    {
+      "rule": {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+        "name": "errors_say_what_to_do",
+        "source": {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.example.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v2.1.0",
+          "version": "2.1.0",
+          "pin": "2",
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+        },
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12"
+      },
+      "suite": "20260706T112005Z-b2c3d",
+      "case": "card fee held as a float",
+      "timestamp": "2026-07-06T11:20:05Z",
+      "repository": "github.example.com/acme/billing",
+      "commit": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "url": "https://github.example.com/acme/billing/commit/3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "files": ["src/fees.py"],
+      "outcome": "pass",
+      "rationale": "The change adds no error a person sees.",
+      "violations": [],
+      "definition_digest": "3fc18e08ce5cece7c00e90f0b53e54e8362a219a029774d3aac759c2ad50dd87"
+    }
+  ],
+  "wordings": [
+    {
+      "rule": {
+        "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+        "name": "money_is_exact",
+        "source": {
+          "id": "github.example.com/acme/billing/llmlint.yml",
+          "kind": "file",
+          "repository": "github.example.com/acme/billing",
+          "path": "llmlint.yml",
+          "ref": "a055403b89810daf4db8bd3dbc50da654459c494",
+          "version": null,
+          "pin": null,
+          "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml"
+        },
+        "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml#L5"
+      },
+      "digest": "9023214ad91096f3c9a978929ac4ed39c06cebdd53b84fae942c7c4f680b5802",
+      "description": "An amount of money is a Decimal built from text, never from a float."
+    },
+    {
+      "rule": {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+        "name": "docs_match_behavior",
+        "source": {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.example.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v2.1.0",
+          "version": "2.1.0",
+          "pin": "2",
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+        },
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4"
+      },
+      "digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e",
+      "description": "Every statement a README or a guide makes about behavior the change touches is still true after it: a limit, a default, an option or an output that changed is changed there too."
+    },
+    {
+      "rule": {
+        "id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+        "name": "errors_say_what_to_do",
+        "source": {
+          "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.example.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v2.1.0",
+          "version": "2.1.0",
+          "pin": "2",
+          "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+        },
+        "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L12"
+      },
+      "digest": "3fc18e08ce5cece7c00e90f0b53e54e8362a219a029774d3aac759c2ad50dd87",
+      "description": "An error a person can see says what went wrong and what they can do next. A bare code or a restated exception fails."
+    }
+  ],
+  "cursor": "2026-07-06T11:21:02Z",
+  "more": false
+}

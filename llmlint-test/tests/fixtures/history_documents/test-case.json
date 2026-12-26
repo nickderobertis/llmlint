@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "discovery": [
+    {
+      "name": "build-server",
+      "state": "ok",
+      "reason": null,
+      "retry_after_seconds": null,
+      "missing_env": [],
+      "last_reached": "2026-07-06T12:00:00Z",
+      "more": false
+    },
+    {
+      "name": "laptop-archive",
+      "state": "unavailable",
+      "reason": "auth",
+      "retry_after_seconds": null,
+      "missing_env": ["LAPTOP_ARCHIVE_ACCOUNT"],
+      "last_reached": "2026-07-03T18:00:00Z",
+      "more": true
+    }
+  ],
+  "name": "card fee held as a float",
+  "repository": "github.example.com/acme/billing",
+  "subject": "Add the card fee",
+  "commit": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+  "base": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+  "pull_request": 17,
+  "url": "https://github.example.com/acme/billing/commit/3807c68c900911c5d0e26c5796cfb79c443bdd52",
+  "rules": [
+    {
+      "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+      "name": "money_is_exact",
+      "source": {
+        "id": "github.example.com/acme/billing/llmlint.yml",
+        "kind": "file",
+        "repository": "github.example.com/acme/billing",
+        "path": "llmlint.yml",
+        "ref": "a055403b89810daf4db8bd3dbc50da654459c494",
+        "version": null,
+        "pin": null,
+        "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml"
+      },
+      "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml#L5"
+    }
+  ],
+  "status": "passed",
+  "passed": true,
+  "last_run": "2026-07-06T11:20:05Z",
+  "recent": [
+    {"suite": "20260706T112005Z-b2c3d", "timestamp": "2026-07-06T11:20:05Z", "status": "passed", "passed": true}
+  ],
+  "runs": [
+    {
+      "suite": "20260706T112005Z-b2c3d",
+      "timestamp": "2026-07-06T11:20:05Z",
+      "name": "card fee held as a float",
+      "subject": "Add the card fee",
+      "commit": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "base": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+      "pull_request": 17,
+      "url": "https://github.example.com/acme/billing/commit/3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "status": "passed",
+      "reason": null,
+      "passed": true,
+      "seconds": 52.4,
+      "lint_run": "20260706T112008Z-7c8d9",
+      "conversations": [
+        {
+          "index": 0,
+          "rules": [
+            "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+            "github.example.com/acme/billing/llmlint.yml#money_is_exact"
+          ],
+          "state": "recorded"
+        },
+        {
+          "index": 1,
+          "rules": ["github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do"],
+          "state": "recorded"
+        }
+      ],
+      "expectations": [
+        {
+          "rule": {
+            "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+            "name": "money_is_exact",
+            "source": {
+              "id": "github.example.com/acme/billing/llmlint.yml",
+              "kind": "file",
+              "repository": "github.example.com/acme/billing",
+              "path": "llmlint.yml",
+              "ref": "a055403b89810daf4db8bd3dbc50da654459c494",
+              "version": null,
+              "pin": null,
+              "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml"
+            },
+            "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml#L5"
+          },
+          "kind": "result",
+          "expected": "fail",
+          "met": true,
+          "actual": "fail",
+          "rationale": "The card rate is a float, and the Decimal built from it keeps its error.",
+          "violations": [
+            {"file": "src/fees.py", "line": 4, "end_line": null, "message": "`0.029` is a float; write `Decimal(\"0.029\")`."}
+          ],
+          "reason": null,
+          "cited": []
+        },
+        {
+          "rule": {
+            "id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+            "name": "money_is_exact",
+            "source": {
+              "id": "github.example.com/acme/billing/llmlint.yml",
+              "kind": "file",
+              "repository": "github.example.com/acme/billing",
+              "path": "llmlint.yml",
+              "ref": "a055403b89810daf4db8bd3dbc50da654459c494",
+              "version": null,
+              "pin": null,
+              "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml"
+            },
+            "url": "https://github.example.com/acme/billing/blob/a055403b89810daf4db8bd3dbc50da654459c494/llmlint.yml#L5"
+          },
+          "kind": "at",
+          "expected": {
+            "path": "src/fees.py",
+            "start": {"line": 4, "column": 13},
+            "end": {"line": 4, "column": 17},
+            "side": "after",
+            "text": "0.029"
+          },
+          "met": true,
+          "actual": "fail",
+          "rationale": "The card rate is a float, and the Decimal built from it keeps its error.",
+          "violations": [
+            {"file": "src/fees.py", "line": 4, "end_line": null, "message": "`0.029` is a float; write `Decimal(\"0.029\")`."}
+          ],
+          "reason": null,
+          "cited": [
+            {
+              "path": "src/fees.py",
+              "start": {"line": 4, "column": null},
+              "end": {"line": 4, "column": null},
+              "side": "after",
+              "text": "CARD_RATE = 0.029"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "next_cursor": null,
+  "total": 1
+}

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "directory": "/srv/example/home/.local/share/llmlint-test/history",
+  "bytes": 61440,
+  "suites": 1,
+  "lint_bytes": 49152,
+  "oldest": "2026-07-06T10:15:00Z",
+  "newest": "2026-07-06T10:15:00Z",
+  "repositories": [{"repository": "github.example.com/acme/storefront", "suites": 1, "bytes": 61440}],
+  "discovered": [
+    {"name": "build-server", "bytes": 16384},
+    {"name": "laptop-archive", "bytes": 0}
+  ]
+}

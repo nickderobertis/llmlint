@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "discovery": [
+    {
+      "name": "build-server",
+      "state": "ok",
+      "reason": null,
+      "retry_after_seconds": null,
+      "missing_env": [],
+      "last_reached": "2026-07-06T12:00:00Z",
+      "more": false
+    },
+    {
+      "name": "laptop-archive",
+      "state": "unavailable",
+      "reason": "auth",
+      "retry_after_seconds": null,
+      "missing_env": ["LAPTOP_ARCHIVE_ACCOUNT"],
+      "last_reached": "2026-07-03T18:00:00Z",
+      "more": true
+    }
+  ],
+  "rule": {
+    "id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+    "name": "docs_match_behavior",
+    "source": {
+      "id": "github.example.com/acme/shared-rules/rules/shared.yml",
+      "kind": "plugin",
+      "repository": "github.example.com/acme/shared-rules",
+      "path": "rules/shared.yml",
+      "ref": "v2.1.0",
+      "version": "2.1.0",
+      "pin": "2",
+      "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml"
+    },
+    "url": "https://github.example.com/acme/shared-rules/blob/v2.1.0/rules/shared.yml#L4"
+  },
+  "versions": [
+    {
+      "digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e",
+      "description": "Every statement a README or a guide makes about behavior the change touches is still true after it: a limit, a default, an option or an output that changed is changed there too.",
+      "first_seen": "2026-07-06T10:15:00Z",
+      "last_seen": "2026-07-06T11:20:05Z"
+    }
+  ],
+  "counts": {"pass": 1, "fail": 2, "not_relevant": 0, "skipped": 0, "ignored": 0, "errored": 0},
+  "evaluations": [
+    {
+      "suite": "20260706T112005Z-b2c3d",
+      "case": "card fee held as a float",
+      "timestamp": "2026-07-06T11:20:05Z",
+      "repository": "github.example.com/acme/billing",
+      "commit": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "url": "https://github.example.com/acme/billing/commit/3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "files": ["src/fees.py"],
+      "outcome": "fail",
+      "rationale": "docs/fees.md says the flat fee is the only one, and the change adds a card fee.",
+      "violations": [
+        {"file": "docs/fees.md", "line": 6, "end_line": null, "message": "\"The only fee is $0.30\" is no longer true."}
+      ],
+      "definition_digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+    },
+    {
+      "suite": "20260706T101500Z-a1b2c",
+      "case": "declined card message loses its advice",
+      "timestamp": "2026-07-06T10:15:00Z",
+      "repository": "github.example.com/acme/storefront",
+      "commit": "2111e7a07a5520f1585b51b31410392861839063",
+      "url": "https://github.example.com/acme/storefront/commit/2111e7a07a5520f1585b51b31410392861839063",
+      "files": ["src/checkout.ts"],
+      "outcome": "pass",
+      "rationale": "No document quotes the message the change replaces.",
+      "violations": [],
+      "definition_digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+    },
+    {
+      "suite": "20260706T101500Z-a1b2c",
+      "case": "cart limit left stale in the README",
+      "timestamp": "2026-07-06T10:15:00Z",
+      "repository": "github.example.com/acme/storefront",
+      "commit": "b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "url": "https://github.example.com/acme/storefront/commit/b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "files": ["src/cart.ts"],
+      "outcome": "fail",
+      "rationale": "The limit is 50 lines now, and README.md still tells a shopper it is 20.",
+      "violations": [
+        {"file": "src/cart.ts", "line": 3, "end_line": null, "message": "README.md still gives 20 as the limit."},
+        {"file": "README.md", "line": 14, "end_line": 15, "message": "\"A cart holds 20 lines\" is no longer true."}
+      ],
+      "definition_digest": "c11a39e6b6112cda9cd958d4c77ae47abebfb50eeeaf1d3695b2b9ea61810f8e"
+    }
+  ],
+  "next_cursor": null,
+  "total": 3
+}

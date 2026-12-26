@@ -178,7 +178,11 @@ fn held(value: &Value, found: &mut Vec<(&'static str, Value)>) {
 fn every_llmlint_document_an_example_holds_is_one_the_built_llmlint_describes() {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(package("tests/fixtures/history_documents")).unwrap() {
-        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let text = std::fs::read_to_string(path).unwrap();
         held(&serde_json::from_str(&text).unwrap(), &mut found);
     }
     for name in ["history-run", "history-diff", "history-conversation"] {

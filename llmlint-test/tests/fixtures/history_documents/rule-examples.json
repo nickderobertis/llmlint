@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "examples": [
+    {
+      "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+      "rule": "docs_match_behavior",
+      "verdict": "fail",
+      "case": "cart limit left stale in the README",
+      "subject": "Raise the cart limit to 50 lines",
+      "repository": "github.example.com/acme/storefront",
+      "commit": "b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "base": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+      "pull_request": 41,
+      "url": "https://github.example.com/acme/storefront/commit/b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "files": ["src/cart.ts"],
+      "patch": "diff --git a/src/cart.ts b/src/cart.ts\nindex 3c1f0a2..9d4e7b1 100644\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,10 +1,12 @@\n import type { Cart, Line } from \"./types\";\n \n-const MAX_LINES = 20;\n+const MAX_LINES = 50;\n \n export function add(cart: Cart, line: Line): Cart {\n   if (cart.lines.length >= MAX_LINES) {\n-    throw new Error(\"The cart is full.\");\n+    throw new Error(\n+      `The cart holds ${MAX_LINES} lines at most. Remove one to add another.`,\n+    );\n   }\n   return { ...cart, lines: [...cart.lines, line] };\n }\n",
+      "at": [
+        {
+          "path": "src/cart.ts",
+          "start": {"line": 3, "column": null},
+          "end": {"line": 3, "column": null},
+          "side": "after",
+          "text": "const MAX_LINES = 50;"
+        }
+      ],
+      "rationales": ["says the README still gives the old limit"]
+    },
+    {
+      "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+      "rule": "errors_say_what_to_do",
+      "verdict": "pass",
+      "case": "cart limit left stale in the README",
+      "subject": "Raise the cart limit to 50 lines",
+      "repository": "github.example.com/acme/storefront",
+      "commit": "b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "base": "6093eb78a5e8d4029b9022db5a16762e6ea5a42c",
+      "pull_request": 41,
+      "url": "https://github.example.com/acme/storefront/commit/b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "files": ["src/cart.ts"],
+      "patch": "diff --git a/src/cart.ts b/src/cart.ts\nindex 3c1f0a2..9d4e7b1 100644\n--- a/src/cart.ts\n+++ b/src/cart.ts\n@@ -1,10 +1,12 @@\n import type { Cart, Line } from \"./types\";\n \n-const MAX_LINES = 20;\n+const MAX_LINES = 50;\n \n export function add(cart: Cart, line: Line): Cart {\n   if (cart.lines.length >= MAX_LINES) {\n-    throw new Error(\"The cart is full.\");\n+    throw new Error(\n+      `The cart holds ${MAX_LINES} lines at most. Remove one to add another.`,\n+    );\n   }\n   return { ...cart, lines: [...cart.lines, line] };\n }\n",
+      "at": [],
+      "rationales": []
+    },
+    {
+      "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#errors_say_what_to_do",
+      "rule": "errors_say_what_to_do",
+      "verdict": "fail",
+      "case": "declined card message loses its advice",
+      "subject": "Report a declined card by its code",
+      "repository": "github.example.com/acme/storefront",
+      "commit": "2111e7a07a5520f1585b51b31410392861839063",
+      "base": "b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "pull_request": null,
+      "url": "https://github.example.com/acme/storefront/commit/2111e7a07a5520f1585b51b31410392861839063",
+      "files": ["src/checkout.ts"],
+      "patch": "diff --git a/src/checkout.ts b/src/checkout.ts\nindex 5b2c8d0..e17a4f6 100644\n--- a/src/checkout.ts\n+++ b/src/checkout.ts\n@@ -12,7 +12,7 @@ export function pay(order: Order, card: Card): Receipt {\n   checkStock(order);\n   const answer = charge(card, order.total);\n   if (answer.declined) {\n-    throw new Error(\"Your card was declined. Try another card.\");\n+    throw new Error(`E${answer.code}`);\n   }\n   return receipt(order, answer);\n }\n",
+      "at": [
+        {
+          "path": "src/checkout.ts",
+          "start": {"line": 15, "column": 5},
+          "end": {"line": 15, "column": 65},
+          "side": "before",
+          "text": "throw new Error(\"Your card was declined. Try another card.\");"
+        }
+      ],
+      "rationales": []
+    },
+    {
+      "rule_id": "github.example.com/acme/shared-rules/rules/shared.yml#docs_match_behavior",
+      "rule": "docs_match_behavior",
+      "verdict": "pass",
+      "case": "declined card message loses its advice",
+      "subject": "Report a declined card by its code",
+      "repository": "github.example.com/acme/storefront",
+      "commit": "2111e7a07a5520f1585b51b31410392861839063",
+      "base": "b4efdc1f817e47c55e4b85d047664d5d2b7139f0",
+      "pull_request": null,
+      "url": "https://github.example.com/acme/storefront/commit/2111e7a07a5520f1585b51b31410392861839063",
+      "files": ["src/checkout.ts"],
+      "patch": "diff --git a/src/checkout.ts b/src/checkout.ts\nindex 5b2c8d0..e17a4f6 100644\n--- a/src/checkout.ts\n+++ b/src/checkout.ts\n@@ -12,7 +12,7 @@ export function pay(order: Order, card: Card): Receipt {\n   checkStock(order);\n   const answer = charge(card, order.total);\n   if (answer.declined) {\n-    throw new Error(\"Your card was declined. Try another card.\");\n+    throw new Error(`E${answer.code}`);\n   }\n   return receipt(order, answer);\n }\n",
+      "at": [],
+      "rationales": []
+    },
+    {
+      "rule_id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+      "rule": "money_is_exact",
+      "verdict": "fail",
+      "case": "card fee held as a float",
+      "subject": "Add the card fee",
+      "repository": "github.example.com/acme/billing",
+      "commit": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "base": "86436258cac9c27c5f9f4911b13c1babc9ea9b7c",
+      "pull_request": 17,
+      "url": "https://github.example.com/acme/billing/commit/3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "files": ["src/fees.py"],
+      "patch": "diff --git a/src/fees.py b/src/fees.py\nindex 7f0c9e3..a24d6b8 100644\n--- a/src/fees.py\n+++ b/src/fees.py\n@@ -1,7 +1,12 @@\n from decimal import Decimal\n \n FLAT_FEE = Decimal(\"0.30\")\n+CARD_RATE = 0.029\n \n \n+def card_fee(amount: Decimal) -> Decimal:\n+    return amount * Decimal(CARD_RATE)\n+\n+\n def flat_fee() -> Decimal:\n     return FLAT_FEE\n",
+      "at": [
+        {
+          "path": "src/fees.py",
+          "start": {"line": 4, "column": 13},
+          "end": {"line": 4, "column": 17},
+          "side": "after",
+          "text": "0.029"
+        }
+      ],
+      "rationales": []
+    },
+    {
+      "rule_id": "github.example.com/acme/billing/llmlint.yml#money_is_exact",
+      "rule": "money_is_exact",
+      "verdict": "pass",
+      "case": "refund taken as text",
+      "subject": "Take the refunded amount as text",
+      "repository": "github.example.com/acme/billing",
+      "commit": "a055403b89810daf4db8bd3dbc50da654459c494",
+      "base": "3807c68c900911c5d0e26c5796cfb79c443bdd52",
+      "pull_request": null,
+      "url": "https://github.example.com/acme/billing/commit/a055403b89810daf4db8bd3dbc50da654459c494",
+      "files": ["src/refunds.py"],
+      "patch": "diff --git a/src/refunds.py b/src/refunds.py\nindex 1d8e2c4..c93b5f7 100644\n--- a/src/refunds.py\n+++ b/src/refunds.py\n@@ -3,5 +3,5 @@ from decimal import Decimal\n from fees import FLAT_FEE\n \n \n-def refund(paid: float) -> Decimal:\n+def refund(paid: str) -> Decimal:\n     return Decimal(paid) - FLAT_FEE\n",
+      "at": [],
+      "rationales": []
+    }
+  ]
+}
