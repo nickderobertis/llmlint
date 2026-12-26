@@ -60,6 +60,8 @@
         "command": "bun run tsdown --fail-on-warn",
         "cwd": "llmlint-ui/packages/ui"
       },
+      "dependsOn": ["^typecheck"],
+      "//": "It writes the SDKs' types into its own declarations, and reads them where their `typecheck` puts them.",
       "cache": true,
       "inputs": ["default", "^default"],
       "outputs": ["{projectRoot}/dist"]
