@@ -397,6 +397,67 @@ fn an_older_llmlints_runs_show_what_it_recorded_and_no_more() {
 }
 
 #[test]
+fn a_diff_is_told_to_a_person_whatever_became_of_its_text() {
+    let machine = Machine::new();
+    let shop = shop(&machine);
+    let old = "20260102T030405Z-1a2b3";
+    older_record(&machine.history(), old, "errors_say");
+    let whole_files = shop.lint(&[], verdicts());
+    let kept = shop.lint(&["--diff"], verdicts());
+    let without = shop.lint(&["--diff", "--no-history-diffs"], verdicts());
+    fs::write(shop.path.join("src/logo.png"), b"\x89PNG\r\n\x1a\n\0\0").unwrap();
+    shop.commit();
+    let binary = shop.lint(&["--diff", "--diff-base", "HEAD~1"], verdicts());
+
+    let told = |run: &str| machine.text(&["history", "diff", run]);
+    let changed = "..working tree\n  src/a.rs  +1 -0\n";
+    let text = told(&kept);
+    let patch = machine.ask(&["history", "diff", &kept])["patch"].clone();
+    assert!(text.starts_with(&format!("Run {kept}\n")), "{text}");
+    assert!(text.contains(changed), "{text}");
+    assert!(text.contains(patch.as_str().unwrap()), "{text}");
+    let text = told(&without);
+    assert!(text.contains(changed) && !text.contains(MARKER), "{text}");
+    assert!(
+        text.contains("Its text was not kept (history.diffs was off)."),
+        "{text}"
+    );
+    let text = told(&whole_files);
+    assert!(
+        text.contains("It judged whole files, not a change."),
+        "{text}"
+    );
+    let text = told(old);
+    assert!(
+        text.contains("An older llmlint recorded it, without what it judged."),
+        "{text}"
+    );
+
+    // A binary file has no lines to count.
+    let run = machine.ask(&["history", "run", &binary]);
+    let files = run["diff"]["files"].as_array().unwrap();
+    let logo = json!({"path": "src/logo.png", "added": null, "removed": null});
+    assert!(files.contains(&logo), "{files:#?}");
+    let text = told(&binary);
+    assert!(text.contains("  src/logo.png  binary\n"), "{text}");
+
+    for (name, _) in tree(&machine.history().join("store/patches")) {
+        fs::write(name, "not compressed").unwrap();
+    }
+    let text = told(&kept);
+    assert!(
+        text.contains(changed) && text.contains("Its text is unreadable."),
+        "{text}"
+    );
+    fs::remove_dir_all(machine.history().join("store/patches")).unwrap();
+    let text = told(&kept);
+    assert!(
+        text.contains(changed) && text.contains("Its text is missing."),
+        "{text}"
+    );
+}
+
+#[test]
 fn usage_is_what_is_on_disk_and_a_prune_removes_only_what_nothing_else_needs() {
     let machine = Machine::new();
     let (shop, billing) = (shop(&machine), one_rule(&machine, "billing", ""));
