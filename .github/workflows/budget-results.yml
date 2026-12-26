@@ -35,5 +35,5 @@ jobs:
         with:
           token: ${{ github.token }}
           collect-only: true
-          budget-files: .github/budgets.yaml,llmlint-test/budgets.yaml,pool-maintenance/budget/budgets.yaml
+          budget-files: .github/budgets.yaml,llmlint-test/budgets.yaml,llmlint-ui/packages/ui/budgets.yaml,pool-maintenance/budget/budgets.yaml
           saved-results-artifacts: budget-check-results-*

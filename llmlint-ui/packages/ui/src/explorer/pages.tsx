@@ -1,0 +1,167 @@
+import { type ReactNode, useMemo, useState } from "react";
+import {
+  useConversation,
+  useLlmlintRefresh,
+  useOverview,
+  usePrune,
+  useRuleHistory,
+  useRules,
+  useRun,
+  useUsage,
+} from "../data/provider.tsx";
+import { RuleHistory } from "../history/rule-history.tsx";
+import { RuleVersions } from "../history/versions.tsx";
+import { RuleFacts } from "../rules/card.tsx";
+import { pathIn } from "../runs/diff-view.tsx";
+import { OutcomeBar } from "../runs/outcome-bar.tsx";
+import { OutcomeList } from "../runs/outcome-list.tsx";
+import { RunView } from "../runs/run-view.tsx";
+import { formatBytes } from "../shared/format.ts";
+import { failedText } from "../shared/outcomes.tsx";
+import { Asked, RepositoryName, When } from "../shared/parts.tsx";
+import { StoragePanel } from "../shared/storage.tsx";
+import { OwnLink } from "../shared/ui.tsx";
+import type { RenderConversation, TestParts } from "./parts.ts";
+
+/** One rule: its text and source, its tests where a companion tool shows some, and its history. */
+export function RulePage({ rule, parts }: { rule: string; parts: TestParts | undefined }): ReactNode {
+  const [switched, setSwitched] = useState(false);
+  const known = useRules({ rule, limit: 1 });
+  // The rule's own definition comes with its history too, which has it where the list does not.
+  const history = useRuleHistory({ id: rule });
+  const definition = known.data?.rows[0]?.definition ?? history.data?.definition;
+  const versions = history.data?.versions ?? [];
+  if (!definition) return <Asked asked={history.error ? history : known.error ? known : history} what="the rule" />;
+  return (
+    <div className="llmlint-view llmlint-rule-page">
+      <section className="llmlint-card" aria-label="The rule">
+        <h2 className="llmlint-code-text llmlint-rule-name">{definition.name}</h2>
+        <p className="llmlint-rule-description">{definition.description}</p>
+        <RuleFacts rule={definition} />
+        {versions.length > 1 ? (
+          <details>
+            <summary>{versions.length} wordings</summary>
+            <RuleVersions versions={versions} />
+          </details>
+        ) : null}
+      </section>
+      {parts ? (
+        <>
+          <parts.RuleExtra rule={definition} />
+          <label className="llmlint-rule-switch">
+            <input type="checkbox" checked={switched} onChange={(event) => setSwitched(event.target.checked)} />{" "}
+            {parts.words.ruleSwitch}
+          </label>
+        </>
+      ) : null}
+      {parts && switched ? <parts.RuleHistory rule={definition.id} /> : <RuleHistory rule={definition.id} />}
+    </div>
+  );
+}
+
+/** One run in full. */
+export function RunPage({ run, parameters }: { run: string; parameters: URLSearchParams }): ReactNode {
+  const file = parameters.get("file");
+  const line = Number(parameters.get("line"));
+  const focus = useMemo(() => (file && line > 0 ? { path: file, line } : undefined), [file, line]);
+  const overview = useOverview({});
+  return <RunView id={run} focus={focus} discovery={overview.data?.discovery} />;
+}
+
+/** A judge's conversation beside the verdicts it explains, each line they name leading back to the diff. */
+export function ConversationPage({
+  run,
+  index,
+  rule,
+  render,
+}: {
+  run: string;
+  index: number;
+  rule: string | null;
+  render: RenderConversation;
+}): ReactNode {
+  const asked = useConversation({ run, index });
+  const about = useRun(run);
+  const { data } = about;
+  const judged = data?.conversations[index]?.rules ?? [];
+  const outcomes = data?.outcomes.filter((each) => judged.includes(each.rule_id)) ?? [];
+  const ordered = [
+    ...outcomes.filter((each) => each.rule_id === rule),
+    ...outcomes.filter((each) => each.rule_id !== rule),
+  ];
+  return (
+    <div className="llmlint-view llmlint-conversation-page">
+      <div>
+        <p>
+          <OwnLink to={{ view: "run", run }}>← The run</OwnLink>
+        </p>
+        {data ? (
+          <>
+            <p className="llmlint-run-heading">
+              <strong>
+                <RepositoryName repository={data.repository} />
+              </strong>
+              <When at={data.timestamp} />
+            </p>
+            <section className="llmlint-card" aria-label="Result">
+              <p className="llmlint-result">
+                <strong>{failedText(data.counts)}</strong>
+              </p>
+              <OutcomeBar counts={data.counts} />
+            </section>
+            <section className="llmlint-card" aria-label="Verdicts of this conversation">
+              <OutcomeList
+                run={run}
+                outcomes={ordered}
+                ruleSet={data.rule_set}
+                conversations={data.conversations}
+                hasPlace={({ path }) => data.diff?.files.some((each) => each.path === pathIn(data, path)) ?? false}
+                marked={rule === null ? undefined : { rules: [rule], label: "Opened from here" }}
+              />
+            </section>
+          </>
+        ) : (
+          <Asked asked={about} what="the run" />
+        )}
+      </div>
+      <section className="llmlint-card" aria-label="Conversation">
+        {asked.data ? (
+          render({ conversation: asked.data, source: data?.discovered_by })
+        ) : (
+          <Asked asked={asked} what="the conversation" />
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** The space llmlint's history takes and its removal, beside a companion tool's own. */
+export function StoragePage({ parts }: { parts: TestParts | undefined }): ReactNode {
+  const usage = useUsage();
+  const prune = usePrune();
+  const refresh = useLlmlintRefresh();
+  const { data } = usage;
+  return (
+    <div className="llmlint-view llmlint-storage-page">
+      <div>
+        {data ? (
+          <StoragePanel
+            tool="llmlint"
+            noun="run"
+            loses="Their results and diffs cannot be brought back. Conversations stay in oneharness."
+            facts={{ ...data, part: `${formatBytes(data.diff_bytes)} of it diffs` }}
+            remove={prune}
+            onRemoved={refresh}
+          />
+        ) : (
+          <Asked asked={usage} what="llmlint’s storage" />
+        )}
+      </div>
+      {parts ? (
+        <div>
+          <parts.Storage />
+        </div>
+      ) : null}
+    </div>
+  );
+}

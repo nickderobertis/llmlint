@@ -198,5 +198,12 @@ test("each typecheck declares the directory its tsconfig writes to", () => {
     expect(declared, directory).toEqual([resolve(REPO, directory, outDir)]);
     return [directory];
   });
-  expect(checked.sort()).toEqual(["llmlint-test/sdks/typescript", "sdks/typescript", "tools/typescript"]);
+  expect(checked.sort()).toEqual([
+    "llmlint-test/sdks/typescript",
+    "llmlint-ui/packages/ui",
+    "llmlint-ui/packages/ui-e2e",
+    "llmlint-ui/packages/ui-fixtures",
+    "sdks/typescript",
+    "tools/typescript",
+  ]);
 });

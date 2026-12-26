@@ -1,0 +1,105 @@
+// The packed consumers every journey here drives: @llmlint/ui as `bun pm pack` packs it, installed
+// into fresh projects of their own. `pages` has the optional peer and holds the browser pages
+// (consumer/*.html), built by Vite as a consumer's own build would; `bare` has React alone.
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PROJECT = fileURLToPath(new URL("..", import.meta.url));
+/** The package under test. */
+export const PACKAGE = join(PROJECT, "..", "ui");
+const WORK = join(PROJECT, ".consumer");
+/** The consumer with every peer, and its built pages. */
+export const PAGES = join(WORK, "pages");
+const DIST = join(PAGES, "dist");
+/** The consumer with React alone. */
+export const BARE = join(WORK, "bare");
+
+const bun = process.platform === "win32" ? "bun.exe" : "bun";
+
+/** What `command` prints, or its own words in an error where it fails. */
+export function run(command: string, args: readonly string[], cwd: string): string {
+  try {
+    return execFileSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) {
+    const { stderr = "", stdout = "" } = error as { stderr?: string; stdout?: string };
+    throw new Error(`${command} ${args.join(" ")} failed in ${cwd}:\n${stderr}${stdout}`);
+  }
+}
+
+const versionOf = (name: string) =>
+  (createRequire(join(PROJECT, "package.json"))(`${name}/package.json`) as { version: string }).version;
+
+function install(directory: string, tarball: string, others: readonly string[]): void {
+  mkdirSync(directory, { recursive: true });
+  const react = versionOf("react");
+  const dependencies = {
+    "@llmlint/ui": `file:${tarball}`,
+    react,
+    "react-dom": react,
+    ...Object.fromEntries(others.map((name) => [name, versionOf(name)])),
+  };
+  const manifest = { name: "llmlint-ui-consumer", private: true, type: "module", dependencies };
+  writeFileSync(join(directory, "package.json"), JSON.stringify(manifest, null, 2));
+  run(bun, ["install", "--silent"], directory);
+}
+
+/** Pack the built package, install it into fresh consumers and build their pages. */
+export async function buildConsumer(): Promise<void> {
+  if (!existsSync(join(PACKAGE, "dist", "explorer.mjs"))) {
+    throw new Error("packages/ui has no build: run `bash scripts/nx run ui:build`, then rerun");
+  }
+  rmSync(WORK, { recursive: true, force: true });
+  mkdirSync(WORK, { recursive: true });
+  run(bun, ["pm", "pack", "--destination", WORK, "--quiet"], PACKAGE);
+  const tarball = readdirSync(WORK).find((name) => name.endsWith(".tgz"));
+  if (!tarball) throw new Error(`bun pm pack wrote no tarball into ${WORK}`);
+  install(BARE, join(WORK, tarball), ["@types/react", "@types/react-dom"]);
+  install(PAGES, join(WORK, tarball), ["@oneharness/ui"]);
+  cpSync(join(PROJECT, "consumer"), PAGES, { recursive: true });
+  // Its stylesheet is Tailwind's own source and names folders of its own repository to scan, which
+  // Tailwind refuses where they are missing. What to scan here is the installed package.
+  const styles = readFileSync(join(PAGES, "node_modules/@oneharness/ui/dist/styles.css"), "utf8");
+  writeFileSync(
+    join(PAGES, "src", "oneharness.css"),
+    `${styles.replace(/ source\("[^"]*"\)/g, "")}
+@source "../node_modules/@oneharness/ui/dist";
+`,
+  );
+  const pages = readdirSync(PAGES).filter((name) => name.endsWith(".html"));
+  const { build } = await import("vite");
+  const { default: react } = await import("@vitejs/plugin-react");
+  const { default: tailwind } = await import("@tailwindcss/vite");
+  await build({
+    root: PAGES,
+    configFile: false,
+    logLevel: "error",
+    plugins: [react(), tailwind()],
+    build: {
+      outDir: DIST,
+      chunkSizeWarningLimit: 4_000,
+      rollupOptions: { input: Object.fromEntries(pages.map((page) => [page, join(PAGES, page)])) },
+    },
+  });
+}
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+};
+
+/** A built page or asset by its path. */
+export function consumerFile(path: string): { body: Buffer; type: string } | undefined {
+  if (path.includes("..")) return undefined;
+  try {
+    return { body: readFileSync(join(DIST, path)), type: TYPES[extname(path)] ?? "application/octet-stream" };
+  } catch {
+    return undefined;
+  }
+}

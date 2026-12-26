@@ -1,0 +1,4 @@
+# The built package, and what its journeys install, build and trace.
+packages/ui/dist
+packages/ui-e2e/.consumer
+packages/ui-e2e/test-results

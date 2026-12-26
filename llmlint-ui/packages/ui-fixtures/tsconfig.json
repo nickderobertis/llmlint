@@ -1,0 +1,9 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../../../dist/typescript/llmlint-ui-packages-ui-fixtures"
+  },
+  "include": ["src"],
+  "references": [{ "path": "../../../sdks/typescript" }, { "path": "../../../llmlint-test/sdks/typescript" }]
+}
