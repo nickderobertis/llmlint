@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useState } from "react";
 import type { Counts, Outcome, RuleVersion, Violation } from "../data/types.ts";
 import { counted, formatDay, NOT_RECORDED } from "../shared/format.ts";
-import { failedText, OutcomeCounts, OutcomeWord, totalOf } from "../shared/outcomes.tsx";
+import { failedText, OutcomeCounts, OutcomeHint, OutcomeWord, totalOf } from "../shared/outcomes.tsx";
 import { More, RepositoryName, When } from "../shared/parts.tsx";
 import type { LoadedPages } from "../shared/questions.ts";
 import { type Column, Table } from "../shared/table.tsx";
@@ -126,7 +126,9 @@ export function HistoryView({
       {notices}
       <div className={cx("llmlint-card", classNames?.summary)}>
         <p className="llmlint-result">
-          <strong>{failedText(counts)}</strong>{" "}
+          <span>
+            <strong>{failedText(counts)}</strong> <OutcomeHint />
+          </span>
           <span className="llmlint-quiet">{counted(totalOf(counts), "evaluation")}</span>
         </p>
         <OutcomeStrip evaluations={rows} total={total} className={classNames?.strip} />

@@ -135,7 +135,7 @@ function Shell({
     [hrefFor, renderConversation],
   );
   if (routed.length === 0) return <p className="llmlint-root">There is nothing to show here.</p>;
-  const title = (view: ExplorerView) => (view === "cases" ? (shown?.words.tab ?? "") : HEADINGS[view]);
+  const title = (view: ExplorerView) => (view === "cases" ? (shown?.words.tab ?? "llmlint") : HEADINGS[view]);
   return (
     <div className={cx("llmlint-root llmlint-explorer", className)}>
       <nav className={cx("llmlint-explorer-nav", classNames?.nav)} aria-label="llmlint">

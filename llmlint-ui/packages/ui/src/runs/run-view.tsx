@@ -10,7 +10,15 @@ import { SourceLink, sourceName, versionText } from "../rules/source.tsx";
 import { otherSources, sourceText } from "../shared/discovery.tsx";
 import { counted, listed } from "../shared/format.ts";
 import { useWidth } from "../shared/measure.ts";
-import { countOutcomes, failedText, OUTCOME_TEXT, OUTCOMES, OutcomeCounts, OutcomeWord } from "../shared/outcomes.tsx";
+import {
+  countOutcomes,
+  failedText,
+  OUTCOME_TEXT,
+  OUTCOMES,
+  OutcomeCounts,
+  OutcomeHint,
+  OutcomeWord,
+} from "../shared/outcomes.tsx";
 import { Asked, RepositoryName, When } from "../shared/parts.tsx";
 import { cx, OwnLink, type Styled } from "../shared/ui.tsx";
 import { Commit } from "./change.tsx";
@@ -128,7 +136,9 @@ function Run({
       ) : null}
       <section className={cx("llmlint-card", classNames?.result)} aria-label="Result">
         <p className="llmlint-result">
-          <strong>{failedText(run.counts)}</strong>
+          <span>
+            <strong>{failedText(run.counts)}</strong> <OutcomeHint />
+          </span>
           {run.rule_set ? (
             <button
               type="button"

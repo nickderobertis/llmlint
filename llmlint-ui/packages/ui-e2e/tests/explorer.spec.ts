@@ -124,27 +124,33 @@ test("with an llmlint-test that never answers, every page of llmlint's is whole 
   await expect(page.getByRole("table").getByRole("row")).toHaveCount(5);
 });
 
-test("a rule's cases stand in the room held for them, and nothing below moves", async ({ page, journey }) => {
-  let answer = false;
-  // The server says llmlint-test is there, and holds its cases until told.
-  journey.server.intercept = ({ path }) => (path.startsWith("/tests/cases") && !answer ? "never" : undefined);
-  await page.route("**/api/tests/cases**", async (route) => {
-    while (!answer) await new Promise((wait) => setTimeout(wait, 50));
-    await route.continue();
+for (const width of [1440, 390]) {
+  test(`a rule's cases stand in the room held for them at ${width} px, and nothing below moves`, async ({
+    page,
+    journey,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let answer = false;
+    // The server says llmlint-test is there, and holds its cases until told.
+    journey.server.intercept = ({ path }) => (path.startsWith("/tests/cases") && !answer ? "never" : undefined);
+    await page.route("**/api/tests/cases**", async (route) => {
+      while (!answer) await new Promise((wait) => setTimeout(wait, 50));
+      await route.continue();
+    });
+    await journey.explorer(rule);
+    const history = page.getByRole("table", { name: "History, newest first" });
+    await expect(history).toBeVisible();
+    await expect(page.getByText("Reading the test cases…")).toBeVisible();
+    const before = await history.boundingBox();
+    answer = true;
+    const cases = page.getByRole("region", { name: "Test cases" });
+    await expect(cases.getByRole("article")).toHaveCount(2);
+    await expect(cases.getByRole("article").first()).toContainText("Try another card");
+    await expect(cases.getByRole("button", { name: "Show the other 2 test cases" })).toBeVisible();
+    expect((await history.boundingBox())?.y).toBe(before?.y);
+    await expect(cases).not.toContainText("icon_only_button");
   });
-  await journey.explorer(rule);
-  const history = page.getByRole("table", { name: "History, newest first" });
-  await expect(history).toBeVisible();
-  await expect(page.getByText("Reading the test cases…")).toBeVisible();
-  const before = await history.boundingBox();
-  answer = true;
-  const cases = page.getByRole("region", { name: "Test cases" });
-  await expect(cases.getByRole("article")).toHaveCount(2);
-  await expect(cases.getByRole("article").first()).toContainText("Try another card");
-  await expect(cases.getByRole("button", { name: "Show the other 2 test cases" })).toBeVisible();
-  expect((await history.boundingBox())?.y).toBe(before?.y);
-  await expect(cases).not.toContainText("icon_only_button");
-});
+}
 
 test("a rule with no case says so in one line", async ({ page, journey }) => {
   await journey.explorer(`/rules/${encodeURIComponent(RULES.links.id)}`);

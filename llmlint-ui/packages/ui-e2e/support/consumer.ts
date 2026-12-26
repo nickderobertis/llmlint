@@ -27,10 +27,13 @@ const bun = process.platform === "win32" ? "bun.exe" : "bun";
 /** What `command` prints, or its own words in an error where it fails. */
 export function run(command: string, args: readonly string[], cwd: string): string {
   try {
-    return execFileSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return execFileSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 90_000 });
   } catch (error) {
-    const { stderr = "", stdout = "" } = error as { stderr?: string; stdout?: string };
-    throw new Error(`${command} ${args.join(" ")} failed in ${cwd}:\n${stderr}${stdout}`);
+    const { code, stderr = "", stdout = "" } = error as { code?: string; stderr?: string; stdout?: string };
+    const how = code === "ETIMEDOUT" ? "did not end within 90 s" : "failed";
+    throw new Error(
+      `${command} ${args.join(" ")} ${how} in ${cwd}; fix what it names, then rerun:\n${stderr}${stdout}`,
+    );
   }
 }
 
@@ -57,7 +60,9 @@ function install(directory: string, tarball: string, others: readonly string[]):
   };
   const manifest = { name: "llmlint-ui-consumer", private: true, type: "module", dependencies };
   writeFileSync(join(directory, "package.json"), JSON.stringify(manifest, null, 2));
-  run(bun, ["install", "--silent"], directory);
+  // The workspace's own install left these packages in bun's cache; asking the registry again has
+  // been seen to wait for ever on a connection that stalled.
+  run(bun, ["install", "--silent", "--prefer-offline"], directory);
 }
 
 /** Pack the built package, install it into fresh consumers and build their pages. */

@@ -86,6 +86,9 @@ test("an explanation opens by pointer, tap and keyboard, and closes on Escape", 
   await expect(words).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(words).toHaveCount(0);
+  await page.getByRole("button", { name: "What the outcomes mean" }).focus();
+  await expect(words).toContainText("Not relevant: The judge found that the rule does not apply to this change.");
+  await expect(words).toBeInViewport({ ratio: 1 });
 });
 
 test("a rule set's sources open by keyboard", async ({ page, journey }) => {

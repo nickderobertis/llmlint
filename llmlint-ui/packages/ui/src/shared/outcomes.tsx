@@ -2,6 +2,7 @@ import type { Counts, Outcome } from "@llmlint/sdk";
 import type { ReactNode } from "react";
 import { formatNumber } from "./format.ts";
 import { Glyph } from "./glyph.tsx";
+import { Hint } from "./hint.tsx";
 import { cx } from "./ui.tsx";
 
 /** Every outcome in the order a run is read: what needs a person first. */
@@ -17,8 +18,8 @@ export const OUTCOME_TEXT: Record<Outcome, string> = {
   pass: "Passed",
 };
 
-/** What each outcome means, for its tooltip. */
-export const OUTCOME_MEANING: Record<Outcome, string> = {
+/** What each outcome means. */
+const OUTCOME_MEANING: Record<Outcome, string> = {
   fail: "The judge found that the rule does not hold.",
   errored: "No judge gave an answer that could be read.",
   ignored: "The rule failed, and a comment in the code says to ignore it there.",
@@ -50,12 +51,26 @@ export function OutcomeCounts({
   return (
     <ul className={cx("llmlint-counts", className)} aria-label="Outcomes">
       {OUTCOMES.filter((outcome) => all || counts[outcome] > 0).map((outcome) => (
-        <li key={outcome} data-outcome={outcome} className="llmlint-outcome" title={OUTCOME_MEANING[outcome]}>
+        <li key={outcome} data-outcome={outcome} className="llmlint-outcome">
           <Glyph shape={outcome} />
           <b>{formatNumber(counts[outcome])}</b> {OUTCOME_TEXT[outcome]}
         </li>
       ))}
     </ul>
+  );
+}
+
+/** What the outcomes mean and which of them "failed" is out of, kept off the page until wanted. */
+export function OutcomeHint(): ReactNode {
+  return (
+    <Hint label="What the outcomes mean">
+      {OUTCOMES.map((outcome) => (
+        <span key={outcome} className="llmlint-hint-line">
+          <strong>{OUTCOME_TEXT[outcome]}</strong>: {OUTCOME_MEANING[outcome]}
+        </span>
+      ))}
+      <span className="llmlint-hint-line">“2 of 8 failed” counts those that passed or failed alone.</span>
+    </Hint>
   );
 }
 

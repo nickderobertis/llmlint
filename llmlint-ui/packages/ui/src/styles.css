@@ -1058,6 +1058,14 @@ del.llmlint-diff-word {
   white-space: normal;
 }
 
+.llmlint-hint-line {
+  display: block;
+}
+
+.llmlint-hint-line + .llmlint-hint-line {
+  margin-block-start: var(--llmlint-space-1);
+}
+
 /* Test cases */
 .llmlint-case-rule .llmlint-quiet {
   display: block;
