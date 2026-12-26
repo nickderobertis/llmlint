@@ -448,6 +448,8 @@ impl Store {
         let path = self.at("lock");
         unix_private_options()
             .create(true)
+            // Windows refuses to lock a file opened only to append.
+            .read(true)
             .append(true)
             .open(&path)
             .map_err(|e| io_err(format!("opening {}", path.display()), e))
@@ -1202,10 +1204,14 @@ fn tree_size(directory: &Path) -> Result<u64> {
 /// gives it what its directory passes on, which in the user's own data directory is
 /// the same; one placed in a shared directory is as open as that is.
 fn unix_private_options() -> OpenOptions {
-    let mut options = OpenOptions::new();
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
+    {
+        let mut options = OpenOptions::new();
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options
+    }
+    #[cfg(not(unix))]
+    OpenOptions::new()
 }
 
 /// Make sure `path` is a directory, on Unix one only this account can open.
