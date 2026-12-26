@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 import type { Counts, Outcome, RuleVersion, Violation } from "../data/types.ts";
 import { counted, formatDay, NOT_RECORDED } from "../shared/format.ts";
 import { failedText, OutcomeCounts, OutcomeHint, OutcomeWord, totalOf } from "../shared/outcomes.tsx";
@@ -47,6 +47,20 @@ export function changedRows(rows: readonly HistoryRow[]): ReadonlySet<string> {
   return changed;
 }
 
+/** The wording each row was judged by, whether it changed there, and the row whose wording is open. */
+function useWordings(rows: readonly HistoryRow[], versions: readonly RuleVersion[]) {
+  const [opened, setOpened] = useState<string>();
+  const changed = useMemo(() => changedRows(rows), [rows]);
+  const byDigest = useMemo(() => new Map(versions.map((version) => [version.digest, version])), [versions]);
+  return {
+    wordingOf: ({ definition_digest }: HistoryRow) =>
+      definition_digest === null ? undefined : byDigest.get(definition_digest),
+    isChanged: ({ key }: HistoryRow) => changed.has(key),
+    isOpen: ({ key }: HistoryRow) => opened === key,
+    toggle: ({ key }: HistoryRow) => setOpened(opened === key ? undefined : key),
+  };
+}
+
 /** How a rule has come out over time: its counts, a strip of the newest evaluations and the list behind it. */
 export function HistoryView({
   label,
@@ -70,10 +84,8 @@ export function HistoryView({
   controls?: ReactNode;
   notices?: ReactNode;
 }): ReactNode {
-  const changed = changedRows(rows);
-  const [opened, setOpened] = useState<string>();
+  const { wordingOf, isChanged, isOpen, toggle } = useWordings(rows, versions);
   const id = useId();
-  const wordings = new Map(versions.map((version) => [version.digest, version]));
   const columns: Column<HistoryRow>[] = [
     { key: "when", title: "When", cell: (row) => <When at={row.timestamp} /> },
     { key: "repository", title: "Repository", cell: (row) => <RepositoryName repository={row.repository} /> },
@@ -97,9 +109,9 @@ export function HistoryView({
       key: "wording",
       title: "Wording",
       cell: (row) => {
-        const wording = row.definition_digest ? wordings.get(row.definition_digest) : undefined;
+        const wording = wordingOf(row);
         if (!wording) return <span className="llmlint-quiet">{NOT_RECORDED}</span>;
-        const open = opened === row.key;
+        const open = isOpen(row);
         return (
           <>
             <button
@@ -108,12 +120,12 @@ export function HistoryView({
               aria-expanded={open}
               aria-controls={open ? `${id} ${row.key}` : undefined}
               aria-label={`Wording of ${formatDay(wording.first_seen)}`}
-              onClick={() => setOpened(open ? undefined : row.key)}
+              onClick={() => toggle(row)}
               suppressHydrationWarning
             >
               {formatDay(wording.first_seen)}
             </button>
-            {changed.has(row.key) ? <span className="llmlint-pill">Changed</span> : null}
+            {isChanged(row) ? <span className="llmlint-pill">Changed</span> : null}
           </>
         );
       },
@@ -145,7 +157,7 @@ export function HistoryView({
             rowClass={classNames?.row}
             busy={list?.loading}
             after={(row) => {
-              const wording = opened === row.key && row.definition_digest && wordings.get(row.definition_digest);
+              const wording = isOpen(row) ? wordingOf(row) : undefined;
               return wording ? (
                 <blockquote id={`${id} ${row.key}`} className="llmlint-wording">
                   {wording.description}

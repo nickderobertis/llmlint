@@ -20,14 +20,20 @@ export interface RuleCardProps extends Styled<RuleCardPart> {
   children?: ReactNode;
 }
 
-/** A rule as a person reads it: its name, what it asks, where it is defined, what it covers and
- * what other configs changed of it. */
-export function RuleCard({ rule, ...rest }: RuleCardProps): ReactNode {
+/** The definition of a rule given whole or by id: one the provider holds, else the source's answer. */
+function useDefinition(rule: RuleDefinition | string) {
   const held = useRuleSet();
   const id = typeof rule === "string" ? rule : undefined;
   const known = id === undefined ? undefined : held?.rules.find((each) => each.id === id);
   const asked = useRules(id === undefined || known ? undefined : { rule: id, limit: 1 });
   const definition = typeof rule === "string" ? (known ?? asked.data?.rows[0]?.definition) : rule;
+  return { id, definition, asked };
+}
+
+/** A rule as a person reads it: its name, what it asks, where it is defined, what it covers and
+ * what other configs changed of it. */
+export function RuleCard({ rule, ...rest }: RuleCardProps): ReactNode {
+  const { id, definition, asked } = useDefinition(rule);
   if (definition) return <Card rule={definition} {...rest} />;
   if (asked.data) return <p className="llmlint-quiet">No rule is recorded under {id}</p>;
   return <Asked asked={asked} what="the rule" />;
