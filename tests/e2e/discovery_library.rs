@@ -3,6 +3,8 @@
 
 // llmlint: ignore-file[e2e_not_mocked] the notes plugin is a real program behind the real contract; nothing of llmlint is stood in for
 
+use llmlint::discovery::{Discovered, DiscoveryPlugin, Invalid, PluginName, Sources};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::history_support::*;
@@ -141,4 +143,51 @@ fn another_program_discovers_documents_of_its_own() {
     assert_eq!(notes.run("index", "forget:elsewhere"), true);
     assert_eq!(notes.run("index", "show")["indexed"], json!([]));
     assert_eq!(tree(&history), before);
+}
+
+/// Documents nobody gives, for an index that is never opened.
+#[derive(Debug, Serialize, Deserialize)]
+struct Nothing {}
+
+impl Discovered for Nothing {
+    fn check(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+/// An entry built in Rust passes no reader that would refuse it.
+#[test]
+fn an_entry_built_in_code_is_held_to_what_a_written_one_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let index = folder.path().join("index");
+    let good = DiscoveryPlugin {
+        name: PluginName::try_from("elsewhere".to_string()).unwrap(),
+        command: vec!["/srv/example/program".to_string()],
+        env: Vec::new(),
+    };
+    let secret = "s3cret-value";
+    let but = |command: &[&str], env: &[String]| DiscoveryPlugin {
+        command: command.iter().map(|part| part.to_string()).collect(),
+        env: env.to_vec(),
+        ..good.clone()
+    };
+    for (plugins, said) in [
+        (vec![but(&[], &[])], "names no program"),
+        (vec![but(&["./program"], &[])], "absolute path"),
+        (vec![but(&["/srv/a", "b\0c"], &[])], "NUL character"),
+        (
+            vec![but(&["/srv/a"], &[format!("A_TOKEN={secret}")])],
+            "never a value",
+        ),
+        (vec![good.clone(), good.clone()], "two plugins are named"),
+    ] {
+        let refused = Sources::<Nothing>::open(&index, plugins).unwrap_err();
+        let refused = refused.to_string();
+        assert!(
+            refused.contains(said) && !refused.contains(secret),
+            "{refused}"
+        );
+        assert!(!index.exists());
+    }
+    assert!(Sources::<Nothing>::open(&index, vec![good]).is_ok());
 }

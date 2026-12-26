@@ -901,7 +901,8 @@ resolves the oneharness the test put on PATH.
   race share the answers. An index that cannot be written still answers and warns.
 - **Discovery as a library** (`discovery_library.rs`): a program linking only
   `llmlint::discovery` (`discovery_library/notes.rs`) gets the same refresh, cursor,
-  limits, kinds of failure and index for documents of its own, apart from llmlint's.
+  limits, kinds of failure and index for documents of its own, apart from llmlint's,
+  and an entry it builds in code is refused as a written one is.
 
 History beside released tools is `released/AGENTS.md`.
 

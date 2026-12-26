@@ -111,7 +111,7 @@ pub fn run(question: HistoryQuestion) -> Result<i32> {
         HistoryQuestion::Refresh(args) => {
             let history = open(
                 &AskArgs {
-                    // It is what this does.
+                    // Else every plugin is asked twice: here, and for the answer below.
                     refresh: false,
                     ..args.ask.clone()
                 },

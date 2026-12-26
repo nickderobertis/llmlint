@@ -458,6 +458,12 @@ fn a_plugin_that_fails_hides_nothing_and_is_named_with_the_kind_of_failure() {
     for (entry, reason, said) in [
         (gone, "not-started", "could not be started"),
         (failing("crash"), "crashed", "ended without answering"),
+        // It ends well and says nothing.
+        (
+            plugin("other-machine", &["--answer", ""]),
+            "crashed",
+            "ended without answering",
+        ),
         (failing("fail-after-answering"), "crashed", "ended without"),
         (failing("invalid"), "invalid-answer", "not the document"),
         (failing("cut-short"), "invalid-answer", "not the document"),
@@ -767,6 +773,45 @@ fn folder(machine: &Machine, name: &str, runs: &[Value]) -> PathBuf {
         fs::write(folder.join(file), run.to_string()).unwrap();
     }
     folder
+}
+
+/// A run its own machine kept no more than the outcomes of.
+#[test]
+fn a_run_of_outcomes_alone_is_in_every_answer_and_says_what_was_not_recorded() {
+    let machine = Machine::new();
+    let mut run = document("runs", &format!("{JUDGED}.json"));
+    run["recorded"] = json!("outcomes-only");
+    run["rule_set"] = Value::Null;
+    run["diff"] = Value::Null;
+    run["conversations"] = json!([]);
+    for outcome in run["outcomes"].as_array_mut().unwrap() {
+        outcome["conversations"] = json!([]);
+    }
+    let folder = folder(&machine, "documents", &[run.clone()]);
+    let started = machine.p.path().join("started");
+    let logging = ["--log", started.to_str().unwrap()];
+    register(&machine, &[over(&folder, "other-machine", &logging)]);
+    machine.ask(&["history", "refresh"]);
+
+    assert_eq!(machine.runs(&SINCE), [JUDGED]);
+    let whole = machine.ask(&["history", "run", JUDGED]);
+    assert_eq!(whole["recorded"], "outcomes-only");
+    assert_eq!(whole["rule_set"], Value::Null);
+    assert_eq!(whole["outcomes"], run["outcomes"]);
+    let of_rule = dated(&["history", "runs", "--rule", SHARED_RULE]);
+    assert_eq!(machine.ask(&of_rule)["rows"][0]["id"], JUDGED);
+    // Its outcomes name the rule, and nothing says what the rule was.
+    let refused = machine.refusal(&dated(&["history", "rule", SHARED_RULE]));
+    assert!(refused.contains("not its definition"), "{refused}");
+
+    // There is nothing to ask the plugin for.
+    let diff = machine.ask(&["history", "diff", JUDGED]);
+    assert_eq!(diff["unavailable"], "not-recorded");
+    assert_eq!(diff["diff"], Value::Null);
+    assert_eq!(diff["patch"], Value::Null);
+    let refused = machine.refusal(&["history", "conversation", JUDGED, "0"]);
+    assert!(refused.contains("has no conversations"), "{refused}");
+    assert_eq!(requests(&started).len(), 1);
 }
 
 #[test]
