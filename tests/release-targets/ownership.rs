@@ -541,7 +541,13 @@ fn each_kind_of_name_planted_is_found_where_it_stands() {
     planted(
         &|l| {
             let help = l.help.get_mut("llmlint history").unwrap();
-            help.push_str("\nCommands:\n  suites  List the suite runs\n");
+            let listed = "\nCommands:\n";
+            assert!(help.contains(listed), "{help}");
+            *help = help.replacen(
+                listed,
+                &format!("{listed}  suites  List the suite runs\n"),
+                1,
+            );
         },
         &["command `suites` in `llmlint history --help`"],
     );

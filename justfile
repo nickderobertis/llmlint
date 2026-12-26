@@ -76,7 +76,8 @@ setup-check:
 # two released oneharness builds (Python 3 is a prerequisite): the one
 # llmlint-test's judge reader is reconciled with (pinned in
 # llmlint-test/oneharness-version) and the report release `oneharness-report:test`
-# runs `llmlint fingerprint` against (`oneharness-cli-report-version`).
+# runs `llmlint fingerprint` against (`oneharness-cli-report-version`), with the
+# onevcs and the older llmlint `llmlint-e2e-released:test` also drives.
 bootstrap:
     rustup show active-toolchain
     rustup component add rustfmt clippy llvm-tools
@@ -88,6 +89,8 @@ bootstrap:
     bash pool-maintenance/install-pruner.sh
     bash tests/real-oneharness/install-oneharness.sh llmlint-test-oneharness-version >/dev/null
     bash tests/real-oneharness/install-oneharness.sh oneharness-cli-report-version >/dev/null
+    bash tests/real-oneharness/install-released.sh onevcs-cli-version >/dev/null
+    bash tests/real-oneharness/install-released.sh older-llmlint-cli-version >/dev/null
     bash .github/scripts/install-release-plz.sh >/dev/null || [ $? -eq 3 ]
 
 # Remove superseded cargo builds older than 2 days from every target dir, keeping
@@ -146,15 +149,16 @@ budgets *flags:
 # that release-plz.yml runs only on Linux (Windows has no pinned build, so
 # there they compile to no test at all), and ui-e2e's journeys, which drive a
 # browser whose pages are the same everywhere: the cross jobs install none of them.
+# history-scale's measurement feeds budgets, which only `check` reads.
 # Same tier flag as `check`.
 [positional-arguments]
 check-portable *flags:
     @tier="$(bash scripts/nx-tier.sh "$@")"; \
     export LLMLINT_COVERAGE=off LLMLINT_SHELL_TOOLS=off; \
     if [ "$tier" = all ]; then \
-      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools,release-plz,ui-e2e; \
+      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,ui-e2e; \
     else \
-      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools,release-plz,ui-e2e; \
+      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,ui-e2e; \
     fi
     @echo "check-portable: ok"
 # llmlint: ignore-end[diagnostics_error_or_absent]
@@ -303,6 +307,12 @@ oneharness-cli-version := "0.18.0"
 # installs it so the gate's `oneharness-report:test` runs `llmlint fingerprint` on
 # it too.
 oneharness-cli-report-version := "0.38.2"
+# The first onevcs whose `link` turns an answer's facts into addresses: llmlint's
+# `history::MIN_ONEVCS`, which `llmlint-e2e-released:test` holds this to.
+onevcs-cli-version := "0.80.0"
+# A released llmlint from before history moved out of the shared folder, which it
+# deletes down to 100 records. Never raise it past 0.4.25.
+older-llmlint-cli-version := "0.4.25"
 
 test-oneharness:
     @bash scripts/nx run real-oneharness:network

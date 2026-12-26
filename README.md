@@ -334,9 +334,10 @@ unset.
 | `diff_base` | `LLMLINT_DIFF_BASE` | `--diff-base` | any git revision/range |
 | `max_prompt_chars` | `LLMLINT_MAX_PROMPT_CHARS` | `--max-prompt-chars` | ≥ 1; default 1,000,000 (see [Batching](#batching)) |
 | `unknown_rule_ignores` | `LLMLINT_UNKNOWN_RULE_IGNORES` | `--unknown-rule-ignores` (`lint`) | `error` (default) or `warn` (see [Ignore directives](#ignore-directives)) |
-| `history.enabled` | `LLMLINT_HISTORY_ENABLED` | `--no-history` (force off) | bool; supersedes the legacy `LLMLINT_NO_HISTORY=1` off-switch |
-| `history.max_runs` | `LLMLINT_HISTORY_MAX_RUNS` | — | ≥ 1 |
-| `history.dir` | `LLMLINT_HISTORY_DIR` | — | path |
+| `history.enabled` | `LLMLINT_HISTORY_ENABLED` | `--history` / `--no-history` | bool; supersedes the legacy `LLMLINT_NO_HISTORY=1` off-switch |
+| `history.max_runs` | `LLMLINT_HISTORY_MAX_RUNS` | `--history-max-runs` | ≥ 1, or `none` (default) for every run |
+| `history.diffs` | `LLMLINT_HISTORY_DIFFS` | `--history-diffs` / `--no-history-diffs` | bool; whether a judged diff's text is kept |
+| `history.dir` | `LLMLINT_HISTORY_DIR` | `--history-dir` (`--dir` on `llmlint history`) | path |
 | — (run labels; no config key) | `LLMLINT_LABELS` | `--label KEY=VALUE` (repeatable) | comma-separated `KEY=VALUE` entries, each trimmed; `--label` overrides the same key (see [Labelling runs](#labelling-runs)) |
 
 The env layer applies **process-wide**, after the nearest-wins config merge — it
@@ -834,7 +835,7 @@ FAIL no_inline_sql
      src/db.rs:12: inline SQL
 
 2 rules: 1 passed, 1 failed, 0 skipped
-See full results with `llmlint history 20260704T153000Z-1a2b3`
+See full results with `llmlint history 20260704T153000Z-0001a2b3-5f0c2d9e71b84a6603cd19fe`
 ```
 
 Inspect what was logged with `llmlint history`:
@@ -851,26 +852,107 @@ llmlint history --format json         # a JSON array of run summaries
 llmlint history --label session=abc   # only runs carrying that label (see below)
 ```
 
-Records live in the platform per-user **data** directory by default
-(`~/.local/share/llmlint/history` on Linux, `~/Library/Application Support` /
-`%LOCALAPPDATA%\llmlint\data\history` on macOS/Windows; `$XDG_DATA_HOME` is
-honored). Only the newest **100** runs are kept; older records are pruned after
-each run. All three knobs are configurable:
+#### What is kept, and where
+
+Everything stays on your machine, in the platform's per-user **data** directory
+(`~/.local/share/llmlint/history` on Linux and macOS,
+`%LOCALAPPDATA%\llmlint\data\history` on Windows; `$XDG_DATA_HOME` is honored),
+in files only your account can read (on Windows, a directory you choose passes on
+its own permissions instead). llmlint sends none of it anywhere. For each
+run it keeps:
+
+- how every rule came out, with votes, rationales and violations;
+- the repository (from `origin`, with any credential removed), the directory and
+  the commit;
+- for a `--diff` run, the base, the head, the files and **the text of the diff
+  judged, which is your source code**;
+- every rule its configs declare, selected or not, with its text, file, line and
+  version;
+- which oneharness session judged which rules, when oneharness's own history is
+  on. The transcripts stay in oneharness's store: llmlint copies none, and never
+  turns that history on;
+- the labels in `LLMLINT_LABELS`, `--label` and `ONEHARNESS_HISTORY_LABELS`.
+
+**Every run is kept until you remove it.** A run takes up to about 100 KB, mostly
+its diff; rule texts and equal diffs are stored once.
 
 ```yaml
 history:
-  enabled: true          # false turns logging off entirely
-  max_runs: 100          # how many recent runs to keep
-  dir: .llmlint/history  # where records go (relative to nothing in particular; an absolute path is clearer)
+  enabled: true          # false records nothing
+  diffs: true            # false keeps which files changed, and not their text
+  max_runs: none         # or a number: each repository keeps its newest that many
+  dir: /path/to/history  # where; an absolute path is clearest
 ```
 
-Each field also follows the uniform [env override](#settings-precedence--environment-variables)
-chain: `LLMLINT_HISTORY_DIR` sets `dir`, `LLMLINT_HISTORY_ENABLED` sets `enabled`
-(superseding the legacy `LLMLINT_NO_HISTORY=1` off-switch), and
-`LLMLINT_HISTORY_MAX_RUNS` sets `max_runs`; `--no-history` force-disables logging
-for a single run. Like the other top-level settings, `history` is a cwd-and-up
-**session setting** (a subtree config never retunes it) and traces through `llmlint
-config --sources` / `llmlint where history.dir`.
+```console
+llmlint --no-history                          # record nothing of this run
+llmlint --no-history-diffs                    # keep no source text of this run
+llmlint history usage                         # how much space it takes, and whose runs
+llmlint history prune --before 2026-01-01     # say what that would remove
+llmlint history prune --before 2026-01-01 --yes
+llmlint history prune --keep 100 --repository github.com/acme/billing --yes
+llmlint history prune --run <id> --yes        # one run; already gone is no error
+```
+
+`--keep N` keeps the newest N of each repository. A run outside a hosted
+repository counts with the others from its directory. Each setting follows the
+uniform [flag, environment, config chain](#settings-precedence--environment-variables),
+and like the other top-level settings `history` is a cwd-and-up **session
+setting** (a subtree config never retunes it) that traces through `llmlint config
+--sources` / `llmlint where history.dir`. `lint-config` reads it from the same
+configs, their plugins aside.
+
+An llmlint older than this layout can share the directory. It neither lists nor
+deletes the runs kept here, and its own are copied in by the next run, shown as
+`outcomes-only`: what it never recorded is not guessed.
+
+**A directory is a whole history.** `lint --history-dir DIR` records into one of
+your choosing, `llmlint history <question> --dir DIR` asks it, and nothing in one
+shows in another. Where a newer llmlint has moved a history to a form this one
+cannot read, every command says which version can, and changes nothing.
+
+#### Asking about rules and runs
+
+```console
+llmlint rules --all                      # every rule in force here, with its file and line
+llmlint history overview                 # each repository: runs, rules, how many are failing
+llmlint history runs --outcome fail      # the runs in which something failed
+llmlint history run <id>                 # one run: its change, every rule, how each came out
+llmlint history diff <id>                # the change it judged, as it was judged
+llmlint history conversation <id> 0      # the transcript behind a verdict
+llmlint history rules --sort failed      # every rule, the most often failed first
+llmlint history rule my_rule             # when it was judged, on what, and how it came out
+```
+
+A rule is the file that declares it and its name, so repositories that use one
+[shared rule set](#plugins-shared-rule-sets) share its history, whether they read
+it from its address or from a checkout, and two repositories' own rules of one name
+stay apart. `history rule` takes a name where one rule has it, and otherwise lists
+the ids to choose from. Changing a rule's text or its `relevance` condition starts
+a new wording, and each evaluation names the one it was judged by.
+
+- **Counts and runs cover the last 90 days** unless `--since` or `--until` gives
+  dates (`2026-07-05` or `2026-07-05T14:22:10Z`, in UTC). Every rule and repository
+  ever recorded stays listed.
+- **"2 of 8 failed" counts passed and failed only.** Evaluations count all six
+  outcomes: passed, failed, not relevant, skipped, ignored, errored.
+- **Filters**, where they apply: `--repository`, `--source`, `--rule`, `--outcome`,
+  `--label` (the run's labels and the harness's), `--session`, `--search`. A list
+  gives 100 rows; `--limit` gives more, and `--cursor` continues from a page's
+  `next_cursor`.
+- **`--format json`** prints the question's document, whose schema `llmlint schema`
+  prints: `history overview` prints `history-overview`, `history runs`
+  `history-list`, and the others `history-` and their own name.
+- **Links** to rules, commits and comparisons come from
+  [onevcs](https://github.com/nickderobertis/onevcs) 0.80.0 or later, when it is on
+  `PATH`. Without it every `url` is `null`, the rest of the answer is whole, and the
+  text output says why.
+- **A conversation** is read with `oneharness history show`. One that cannot be
+  read is still an answer (exit 0) that says which: `not-recorded` (oneharness's
+  history was off), `missing` (its file is gone) or `unreadable`.
+
+`lint --format json` gives the recorded run's id as `history_id`. From Rust, the
+same questions are the methods of `llmlint::history::History`.
 
 #### Labelling runs
 
@@ -879,7 +961,7 @@ exactly that run again, even when other runs share the history directory:
 
 ```console
 $ llmlint --label session=abc --label turn=3
-See full results with `llmlint history 20260704T153000Z-1a2b3` (labels: session=abc, turn=3)
+See full results with `llmlint history 20260704T153000Z-0001a2b3-5f0c2d9e71b84a6603cd19fe` (labels: session=abc, turn=3)
 $ llmlint history --label session=abc              # that session's runs, newest first
 $ llmlint history latest --label session=abc --label turn=3
 ```
@@ -1317,6 +1399,8 @@ demoted below it). The JSON is declared once as `RulesDocument`
   (`oneharness.model`, `version`), `agents.<name>`, `rules.<name>`, or a rule
   field `rules.<name>.<field>`. See
   [Finding where something is defined](#finding-where-something-is-defined).
+- `llmlint rules --all` — print every rule the configs in force declare, with its
+  text, source and line, as the `rule-set` document or (`--format human`) text.
 - `llmlint rules (--files PATH... | --diff [BASE])` — print the rules that would
   judge those paths (which need not exist yet), each with its description and
   judging agent, and each of those agents once with its framing, as JSON or
@@ -1331,6 +1415,9 @@ demoted below it). The JSON is declared once as `RulesDocument`
   repeatable) drill into part of a run; `--path` prints just the record's file
   path; `--format json` emits the raw record (or a JSON array when listing);
   `--dir`/`--cwd`/`--limit` tune where and how much.
+- `llmlint history overview|runs|run|diff|conversation|rules|rule|usage|prune` —
+  [ask about rules and runs](#asking-about-rules-and-runs) across every repository
+  recorded, see how much space that takes, and remove runs.
 - `llmlint fingerprint` — print one stable digest of everything that decides a
   `lint` verdict: exactly one line on stdout, 64 lowercase hex characters (a
   SHA-256) and a newline, exit `0`. It is the cache key for a judged-lint result —
@@ -1400,9 +1487,9 @@ demoted below it). The JSON is declared once as `RulesDocument`
   confirmation timestamps contribute nothing — the same judge in two worktrees at
   different absolute paths prints the same digest. **Recording-only settings**,
   which record a run but cannot change its verdict, are left out as well:
-  llmlint's `history.enabled`, `history.max_runs` and `history.dir` (with
-  `LLMLINT_HISTORY_ENABLED`, `LLMLINT_HISTORY_MAX_RUNS`, `LLMLINT_HISTORY_DIR` and
-  `LLMLINT_NO_HISTORY`), and oneharness's `history`, `history_dir`,
+  llmlint's `history.enabled`, `history.max_runs`, `history.diffs` and `history.dir` (with
+  `LLMLINT_HISTORY_ENABLED`, `LLMLINT_HISTORY_MAX_RUNS`, `LLMLINT_HISTORY_DIFFS`,
+  `LLMLINT_HISTORY_DIR` and `LLMLINT_NO_HISTORY`), and oneharness's `history`, `history_dir`,
   `history_pointer_file` and `history_labels` — so an orchestrator's per-attempt
   run labels never turn a replay into a miss.
 
@@ -1419,7 +1506,8 @@ demoted below it). The JSON is declared once as `RulesDocument`
   documents rules, runs and rule history are written in (`rule-set`,
   `history-run`, `history-rule`, …; `llmlint schema --help` lists them), or with
   no `NAME` one schema whose `properties` map every document's name to its type.
-  No command writes these documents yet. Each is one JSON object with
+  `llmlint rules --all` and the `llmlint history` questions write them. Each is one
+  JSON object with
   `schema_version: 1`, where a fact that was never recorded is `null`. A reader
   should ignore members it does not know: a new optional member keeps the version,
   and any other change raises it. Reads no config and makes no model call.

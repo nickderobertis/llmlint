@@ -59,6 +59,14 @@ name = "llmlint-e2e"
 release = false
 
 [[package]]
+name = "llmlint-e2e-released"
+release = false
+
+[[package]]
+name = "llmlint-history-scale"
+release = false
+
+[[package]]
 name = "llmlint-release-targets"
 release = false
 

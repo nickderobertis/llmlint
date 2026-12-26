@@ -136,7 +136,7 @@ jobs:
         with:
           token: ${{ github.token }}
           collect-only: true
-          budget-files: .github/budgets.yaml,llmlint-test/budgets.yaml,llmlint-ui/packages/ui/budgets.yaml,pool-maintenance/budget/budgets.yaml,tests/e2e/budgets.yaml
+          budget-files: .github/budgets.yaml,llmlint-test/budgets.yaml,llmlint-ui/packages/ui/budgets.yaml,pool-maintenance/budget/budgets.yaml,tests/e2e/budgets.yaml,tests/history-scale/budgets.yaml
           saved-results-artifacts: budget-check-results-*
 
   # Routes every other job: whether the Mac lane is owed at all (macos-policy.mjs

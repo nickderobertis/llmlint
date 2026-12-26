@@ -40,7 +40,9 @@ pub struct RulesDocument {
 /// A rule's name, as the document spells it. A distinct type from
 /// [`AgentName`] so the two identifiers cannot be swapped; it serializes as
 /// the bare string.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(transparent)]
 pub struct RuleName(pub String);
 

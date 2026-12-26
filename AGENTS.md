@@ -72,6 +72,11 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
 - `llmlint-mock-oneharness` (`type:fixture`, `tests/mock-oneharness/`) — the
   oneharness wire double behind `--oneharness-bin`.
 - `llmlint-e2e` (`type:e2e`, `tests/e2e/`) — the binary journeys.
+- `llmlint-e2e-released` (`type:e2e`, `tests/e2e/released/`) — history beside an
+  older llmlint, oneharness and onevcs as released (`just bootstrap` installs
+  them); apart so that no offline journey's edit runs a real tool.
+- `history-scale` (`type:bench`, `tests/history-scale/`) — what history costs at a
+  real size, its two budgets, and the seeded generator of a large history.
 - `fingerprint-version` (`type:e2e`) — builds a second llmlint to prove its
   version is in `llmlint fingerprint`; its own workflow runs it.
 - `release-targets`, `release-packaging`, `real-oneharness` (`type:external`) —

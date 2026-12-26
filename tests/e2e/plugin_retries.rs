@@ -209,7 +209,13 @@ fn a_host_naming_a_date_is_asked_again_no_sooner() {
     let since = origin.exchanges.lock().unwrap()[1].arrived.elapsed();
     let asked_again = SystemTime::now() - since;
     let until = httpdate::parse_http_date(&until).unwrap();
-    assert!(asked_again >= until, "{asked_again:?} is before {until:?}");
+    // The date is the wall clock's and the wait another clock's, and the two can drift
+    // apart by milliseconds. Ignoring the date would be early by a second or more.
+    let drift = Duration::from_millis(250);
+    assert!(
+        asked_again + drift >= until,
+        "{asked_again:?} is before {until:?}"
+    );
 }
 
 #[test]

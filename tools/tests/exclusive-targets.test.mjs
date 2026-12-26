@@ -4,7 +4,8 @@
 // the same time vanishes files from the measurement's listings, skews its
 // before/after comparison and its timing, and can lose entries to the pruner.
 // llmlint-test's budgets time a wall-clock `llmlint-test check`, which a test
-// suite running beside it slows to twice its figure. Nx's `"parallelism": false`
+// suite running beside it slows to twice its figure, and history-scale's test times
+// llmlint's answers. Nx's `"parallelism": false`
 // keeps every other task off the runner meanwhile.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -28,4 +29,8 @@ test("the pool-maintenance budget's measurement runs alone, never beside a task 
 
 test("llmlint-test's wall-clock budget runs alone, never beside a test suite contending for the host", () => {
   expect(target("llmlint-test", "budgets").parallelism).toBe(false);
+});
+
+test("history-scale's wall-clock measurement runs alone, never beside a test suite contending for the host", () => {
+  expect(target("history-scale", "test").parallelism).toBe(false);
 });

@@ -1,0 +1,89 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "history-scale",
+  "//": "What llmlint's history costs at a real size: a seeded generator of a 10,000-run history, the measurement of 200 real runs and of each question, and the two budgets over them (budgets.yaml). Its one edge is llmlint, whose binary it runs; the mock harness that judges for it moves neither figure, so an edit to that fixture does not select this. Its own project, so that no other suite pays for its optimized build.",
+  "projectType": "application",
+  "tags": [
+    "type:bench"
+  ],
+  "implicitDependencies": [
+    "llmlint"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "!{projectRoot}/telemetry/**/*",
+      "sharedGlobals",
+      "rust",
+      "js"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt -p llmlint-history-scale -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt -p llmlint-history-scale"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo clippy -p llmlint-history-scale --all-targets --locked -- -D warnings"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo build --release --locked --target-dir target/history-scale -p llmlint -p llmlint-mock-oneharness -p llmlint-history-scale",
+        "env": {
+          "CARGO_PROFILE_RELEASE_LTO": "off",
+          "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"
+        }
+      },
+      "outputs": [
+        "{workspaceRoot}/target/history-scale/release/llmlint",
+        "{workspaceRoot}/target/history-scale/release/llmlint-mock-oneharness",
+        "{workspaceRoot}/target/history-scale/release/llmlint-history-scale"
+      ],
+      "//": "The optimized llmlint a person runs, the harness that judges for it and the measurement over both. A target directory of its own, so that no other build's artifacts are replaced; without the release profile's link-time optimization, which costs more time here than it saves the questions."
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "parallelism": false,
+      "dependsOn": [
+        "build"
+      ],
+      "options": {
+        "commands": [
+          "cargo nextest run -p llmlint-history-scale --locked",
+          "bun test ./tests/history-scale/budgets",
+          "target/history-scale/release/llmlint-history-scale measure target/history-scale/release/llmlint target/history-scale/release/llmlint-mock-oneharness tests/history-scale/telemetry/history.json"
+        ],
+        "parallel": false
+      },
+      "outputs": [
+        "{projectRoot}/telemetry/history.json"
+      ],
+      "//": "The generator's own tests, then the measurement, whose telemetry the budgets target reads. Runs alone (parallelism false): the questions are wall-clock time, which any target beside it would inflate. tools/tests/exclusive-targets.test.mjs holds the setting."
+    },
+    "budgets": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "test"
+      ],
+      "options": {
+        "command": "onebudgetspec check tests/history-scale/budgets.yaml --save-results budget-reports/history-scale.json"
+      },
+      "outputs": [
+        "{workspaceRoot}/budget-reports/history-scale.json"
+      ],
+      "//": "This project's budgets, read from the telemetry its test records. Cached with it, so its saved report is an output a cache hit restores for ci.yml's gate to upload."
+    }
+  }
+}

@@ -1,86 +1,88 @@
-//! Results logging: persist each `lint`/`lint-config` run's *full* results to
-//! disk so a caller can retrieve everything the terminal report omits.
+//! This machine's own history of `lint`/`lint-config` runs: its settings, its ids,
+//! and the record `llmlint history [ID]` lists and shows.
 //!
-//! The terminal report is deliberately terse (failing rules + a summary). When
-//! results logging is on (the default), every run is also written as one JSON
-//! record — the complete per-rule verdicts, votes, per-judge breakdown,
-//! violations, rationales, and run errors — under an auto-generated, time-sortable
-//! id. `llmlint history <id>` reads it back and drills into it. Only the newest
-//! `max_runs` records are kept; older ones are pruned after each run.
-//!
-//! This module owns the I/O (the clock, the filesystem, the environment). The
-//! record *shape* is assembled from the pure [`Report`](crate::domain::report)
-//! JSON plus run metadata, so it can never drift from what the report exposes.
+//! Every run is written as one JSON record — the per-rule verdicts, votes,
+//! per-judge breakdown, violations, rationales and run errors, assembled from the
+//! pure [`Report`](crate::domain::report) JSON so it can never drift from it — and,
+//! beside it, what the questions of [`crate::history`] need. [`store`] owns where
+//! both live, and [`local`] answers from them.
+
+pub mod local;
+pub mod store;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Map, Value};
 
-use crate::domain::config::Config;
+use crate::domain::config::{Config, MaxRuns};
 use crate::domain::labels::Labels;
 use crate::domain::report::Report;
 use crate::errors::{io_err, Error, Result};
+use crate::history::documents::{CommandName, PatchRetention, RunId, Timestamp};
+use crate::history::identity::hex;
+use crate::history::query::RunSelector;
+use crate::io::configfs::SourceKey;
 
-/// The resolved, effective results-logging settings for a run: whether to log,
-/// where, and how many records to keep. Built by [`resolve`] from the config and
-/// environment.
+use self::store::Store;
+
+/// The resolved, effective results-logging settings for a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// Whether to write a record for this run at all.
     pub enabled: bool,
-    /// Where records live. `None` when no directory could be determined (no
-    /// config `history.dir`, no `LLMLINT_HISTORY_DIR`, and no home/data dir) —
-    /// logging then no-ops even if `enabled`.
+    /// Where records live. `None` when no directory could be determined (none
+    /// set, and no home/data dir) — logging then no-ops even if `enabled`.
     pub dir: Option<PathBuf>,
-    /// How many of the most recent records to keep (older ones are pruned).
-    pub max_runs: usize,
+    /// How many of its most recent runs each repository keeps.
+    pub max_runs: MaxRuns,
+    /// Whether the text of a judged diff is kept.
+    pub diffs: PatchRetention,
 }
 
-/// Resolve the effective results-logging settings from the merged `config` and
-/// the environment. `force_off` (a `--no-history` flag) hard-disables logging.
-///
-/// Precedence — **enabled:** `force_off` wins, then the env layer. The canonical
-/// `LLMLINT_HISTORY_ENABLED` is already folded into `config.history.enabled` by
-/// [`crate::io::env::apply_overrides`] (so it reaches here through the config);
-/// the legacy `LLMLINT_NO_HISTORY=1` is honored as an off-switch **only when the
-/// canonical variable is unset**, so `LLMLINT_HISTORY_ENABLED` supersedes it.
-/// Otherwise the config `history.enabled` (default on) decides. **dir:**
-/// `LLMLINT_HISTORY_DIR` wins over a config `history.dir`, which wins over the
-/// platform default data dir.
-pub fn resolve(config: &Config, force_off: bool) -> Settings {
-    // The legacy off-switch defers to the canonical `LLMLINT_HISTORY_ENABLED`
-    // when that is set (whichever way), so the new scheme takes the same slot.
-    let legacy_off =
-        env_flag("LLMLINT_NO_HISTORY") && std::env::var_os("LLMLINT_HISTORY_ENABLED").is_none();
-    let enabled = resolve_enabled(force_off, legacy_off, config.history_enabled());
-    let env_dir = std::env::var_os("LLMLINT_HISTORY_DIR")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
-    let dir = resolve_dir(env_dir, config.history.dir.as_deref(), default_data_dir());
+/// Whether a run was itself told to record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordingRequest {
+    /// `--history` was given.
+    ByFlag,
+    None,
+}
+
+/// Resolve the effective results-logging settings from `config`, into which the
+/// `LLMLINT_*` variables and then the flags were folded, so the flag wins over
+/// the environment and the environment over the config. The legacy
+/// `LLMLINT_NO_HISTORY=1` is honored only when neither `LLMLINT_HISTORY_ENABLED`
+/// nor a `request` of the run's own says otherwise.
+pub fn resolve(config: &Config, request: RecordingRequest) -> Settings {
+    let legacy_off = request == RecordingRequest::None
+        && env_flag("LLMLINT_NO_HISTORY")
+        && std::env::var_os("LLMLINT_HISTORY_ENABLED").is_none();
     Settings {
-        enabled,
-        dir,
+        enabled: config.history_enabled() && !legacy_off,
+        dir: directory(config),
         max_runs: config.history_max_runs(),
+        diffs: config.history_diffs(),
     }
 }
 
-/// Pure enabled-precedence: an explicit off switch (the flag or the env var)
-/// wins, otherwise the config decides.
-fn resolve_enabled(force_off: bool, env_off: bool, config_enabled: bool) -> bool {
-    !force_off && !env_off && config_enabled
+/// Where records live: the `history.dir` in force, else the platform default.
+pub fn directory(config: &Config) -> Option<PathBuf> {
+    config
+        .history
+        .dir
+        .as_deref()
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(default_data_dir)
 }
 
-/// Pure dir-precedence: the env override, then the config value, then the
-/// platform default.
-fn resolve_dir(
-    env_dir: Option<PathBuf>,
-    config_dir: Option<&str>,
-    default: Option<PathBuf>,
-) -> Option<PathBuf> {
-    env_dir
-        .or_else(|| config_dir.map(PathBuf::from))
-        .or(default)
+/// [`directory`] for a command that reads no other setting, so that no other
+/// variable's mistake can keep past runs from being read.
+pub fn directory_over(config: &Config) -> Option<PathBuf> {
+    non_empty_var("LLMLINT_HISTORY_DIR")
+        .map(PathBuf::from)
+        .or_else(|| directory(config))
 }
 
 /// The platform per-user data directory for llmlint run history, or `None` when
@@ -122,17 +124,22 @@ fn env_flag(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// An auto-generated run id from the wall clock: a compact, lexicographically
-/// time-sortable UTC stamp plus a sub-second suffix for uniqueness, e.g.
-/// `20260704T153000Z-1a2b3`. Sortable by string means listing/pruning by
-/// filename is chronological.
-pub fn generate_id(now: SystemTime) -> String {
+/// A new run's id: a compact UTC stamp, the nanoseconds into that second, and 96
+/// random bits, e.g. `20260704T153000Z-0001a2b3-5f0c…`. The time in front makes
+/// ids sort chronologically as strings; the random end keeps two machines from
+/// giving one id to two runs.
+pub fn generate_id(now: SystemTime) -> Result<RunId> {
     let (secs, nanos) = epoch_parts(now);
     let (y, mo, d, h, mi, s) = civil(secs);
-    // Low 20 bits of the nanosecond fraction distinguish two runs in the same
-    // second without a random-number dependency.
-    let suffix = nanos & 0xF_FFFF;
-    format!("{y:04}{mo:02}{d:02}T{h:02}{mi:02}{s:02}Z-{suffix:05x}")
+    let mut random = [0u8; 12];
+    SystemRandom::new()
+        .fill(&mut random)
+        .map_err(|_| Error::Io("the system gave no random bytes for a run id".to_string()))?;
+    RunId::try_from(format!(
+        "{y:04}{mo:02}{d:02}T{h:02}{mi:02}{s:02}Z-{nanos:08x}-{}",
+        hex(&random)
+    ))
+    .map_err(Error::History)
 }
 
 /// A human/machine-readable RFC 3339 UTC timestamp for the record body, e.g.
@@ -191,12 +198,12 @@ pub const RECORD_SCHEMA_VERSION: u64 = 2;
 // would restate those fields, not clarify them.
 #[allow(clippy::too_many_arguments)]
 pub fn build_record(
-    id: &str,
-    timestamp: &str,
-    command: &str,
+    id: &RunId,
+    timestamp: &Timestamp,
+    command: &CommandName,
     cwd: &Path,
     exit_code: i32,
-    config_files: &[String],
+    config_files: &[SourceKey],
     labels: &Labels,
     report: &Report,
 ) -> Value {
@@ -224,41 +231,10 @@ pub fn build_record(
     Value::Object(obj)
 }
 
-/// Write `record` under `dir` as `<id>.json`, then prune the oldest records
-/// beyond `max_runs`. Returns the written path. Creates `dir` if needed.
-pub fn write_record(dir: &Path, id: &str, record: &Value, max_runs: usize) -> Result<PathBuf> {
-    std::fs::create_dir_all(dir)
-        .map_err(|e| io_err(format!("creating history dir {}", dir.display()), e))?;
-    let path = dir.join(format!("{id}.json"));
-    let mut body = serde_json::to_string_pretty(record).map_err(|e| Error::Io(e.to_string()))?;
-    body.push('\n');
-    std::fs::write(&path, body)
-        .map_err(|e| io_err(format!("writing history record {}", path.display()), e))?;
-    prune(dir, max_runs)?;
-    Ok(path)
-}
-
-/// Delete the oldest records so at most `max_runs` remain. Ids sort
-/// chronologically as strings, so "oldest" is the lexicographically smallest
-/// filename. Individual deletions are best-effort (a failure to remove one stale
-/// record must not fail the run).
-pub fn prune(dir: &Path, max_runs: usize) -> Result<()> {
-    let mut files = record_files(dir)?;
-    if files.len() <= max_runs {
-        return Ok(());
-    }
-    files.sort_by(|a, b| a.0.cmp(&b.0)); // oldest first
-    let remove = files.len() - max_runs;
-    for (_, path) in files.into_iter().take(remove) {
-        let _ = std::fs::remove_file(path);
-    }
-    Ok(())
-}
-
 /// A stored run record: its id, file path, and parsed JSON body.
 #[derive(Debug, Clone)]
 pub struct Record {
-    pub id: String,
+    pub id: RunId,
     pub path: PathBuf,
     pub value: Value,
 }
@@ -293,69 +269,50 @@ impl Record {
     }
 }
 
-/// Every stored record under `dir`, newest first (ids are time-sortable, so this
-/// is reverse filename order). Files that don't parse as JSON are skipped rather
-/// than failing the whole listing. An absent directory is an empty list.
-pub fn all(dir: &Path) -> Result<Vec<Record>> {
-    let mut files = record_files(dir)?;
-    files.sort_by(|a, b| b.0.cmp(&a.0)); // newest first
-    let mut out = Vec::with_capacity(files.len());
-    for (id, path) in files {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else {
-            continue;
-        };
-        out.push(Record { id, path, value });
-    }
-    Ok(out)
+/// Every record under `dir`, newest first (ids are time-sortable), read as it is
+/// reached. A file that is no record is passed over rather than failing the
+/// listing. An absent directory holds none.
+pub fn all(dir: &Path) -> Result<impl Iterator<Item = Record>> {
+    let mut files: Vec<(RunId, PathBuf)> = Store::open(dir)?.records()?.into_iter().collect();
+    files.reverse();
+    Ok(files.into_iter().filter_map(|(id, path)| {
+        let text = std::fs::read_to_string(&path).ok()?;
+        let value = serde_json::from_str(&text).ok()?;
+        Some(Record { id, path, value })
+    }))
 }
 
-/// Load one record by id. `latest` resolves to the most recent run. An unknown id
-/// (or empty history for `latest`) is a clear [`Error::History`].
-pub fn load(dir: &Path, id: &str) -> Result<Record> {
-    if id == "latest" {
-        return all(dir)?
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::History(format!("no runs recorded yet in {}", dir.display())));
-    }
-    let path = dir.join(format!("{id}.json"));
-    let text = std::fs::read_to_string(&path).map_err(|_| {
-        Error::History(format!(
-            "no run with id {id:?} in {} (run `llmlint history` to list recorded runs)",
-            dir.display()
-        ))
-    })?;
+/// Load one record. An unknown id (or an empty history for `latest`) is a clear
+/// [`Error::History`].
+pub fn load(dir: &Path, id: &RunSelector) -> Result<Record> {
+    let id = match id {
+        RunSelector::Id(id) => id,
+        RunSelector::Latest => {
+            return all(dir)?.next().ok_or_else(|| {
+                Error::History(format!("no runs recorded yet in {}", dir.display()))
+            })
+        }
+    };
+    let path = Store::open(dir)?
+        .record_path(id)
+        .ok_or_else(|| no_run(dir, id.as_str()))?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| io_err(format!("reading history record {}", path.display()), e))?;
     let value = serde_json::from_str(&text)
-        .map_err(|e| Error::History(format!("run {id}: corrupt record: {e}")))?;
+        .map_err(|e| Error::History(format!("run {}: corrupt record: {e}", id.as_str())))?;
     Ok(Record {
-        id: id.to_string(),
+        id: id.clone(),
         path,
         value,
     })
 }
 
-/// `(id, path)` for every `*.json` file directly under `dir`. A missing dir is an
-/// empty list (nothing has been recorded yet); other read errors surface.
-fn record_files(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(io_err(format!("reading history dir {}", dir.display()), e)),
-    };
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-            out.push((stem.to_string(), path));
-        }
-    }
-    Ok(out)
+/// That the history in `dir` has no run called `asked`.
+pub fn no_run(dir: &Path, asked: &str) -> Error {
+    Error::History(format!(
+        "no run with id {asked:?} in {} (run `llmlint history` to list recorded runs)",
+        dir.display()
+    ))
 }
 
 #[cfg(test)]
@@ -364,88 +321,32 @@ mod tests {
     use std::time::Duration;
     use tempfile::tempdir;
 
+    /// Leave `record` where an llmlint before [`store`] does.
+    fn older_llmlint_writes(dir: &Path, id: &str, record: &Value) -> PathBuf {
+        let path = dir.join(format!("{id}.json"));
+        std::fs::write(&path, serde_json::to_string_pretty(record).unwrap() + "\n").unwrap();
+        path
+    }
+
+    fn held<T: TryFrom<String, Error = String>>(text: &str) -> T {
+        T::try_from(text.to_string()).unwrap()
+    }
+
     fn at(secs: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
     }
 
     #[test]
     fn timestamp_and_id_are_utc_and_sortable() {
-        // Epoch 0 -> the Unix epoch itself.
+        let id = |now| generate_id(now).unwrap().as_str().to_string();
         assert_eq!(format_timestamp(at(0)), "1970-01-01T00:00:00Z");
-        assert!(generate_id(at(0)).starts_with("19700101T000000Z-"));
-        // A known later instant (2023-11-14T22:13:20Z).
+        assert!(id(at(0)).starts_with("19700101T000000Z-"));
         assert_eq!(format_timestamp(at(1_700_000_000)), "2023-11-14T22:13:20Z");
-        assert!(generate_id(at(1_700_000_000)).starts_with("20231114T221320Z-"));
-        // Ids sort chronologically as strings.
-        assert!(generate_id(at(0)) < generate_id(at(1_700_000_000)));
-    }
-
-    #[test]
-    fn id_suffix_reflects_subsecond_nanos() {
-        // Two ids in the same second differ by their nanosecond suffix. The
-        // offsets are 0.1ms/0.2ms apart, well above the coarsest `SystemTime`
-        // granularity (Windows FILETIME ticks at 100ns), so the difference
-        // survives the platform clock rounding a constructed instant.
-        let a = generate_id(SystemTime::UNIX_EPOCH + Duration::new(10, 100_000));
-        let b = generate_id(SystemTime::UNIX_EPOCH + Duration::new(10, 200_000));
-        assert_ne!(a, b);
-        assert!(a.starts_with("19700101T000010Z-"));
-    }
-
-    #[test]
-    fn resolve_precedence_is_pure_and_ordered() {
-        // enabled: an explicit off switch wins; otherwise the config decides.
-        assert!(!resolve_enabled(true, false, true)); // --no-history
-        assert!(!resolve_enabled(false, true, true)); // env off
-        assert!(!resolve_enabled(false, false, false)); // config off
-        assert!(resolve_enabled(false, false, true)); // default on
-
-        // dir: env > config > default.
-        assert_eq!(
-            resolve_dir(Some("/env".into()), Some("/cfg"), Some("/def".into())),
-            Some(PathBuf::from("/env"))
-        );
-        assert_eq!(
-            resolve_dir(None, Some("/cfg"), Some("/def".into())),
-            Some(PathBuf::from("/cfg"))
-        );
-        assert_eq!(
-            resolve_dir(None, None, Some("/def".into())),
-            Some(PathBuf::from("/def"))
-        );
-        assert_eq!(resolve_dir(None, None, None), None);
-    }
-
-    #[test]
-    fn write_read_and_prune_round_trip() {
-        let dir = tempdir().unwrap();
-        let rec = |id: &str| json!({"id": id, "exit_code": 0});
-        // Three records with time-sortable ids.
-        for id in ["20260101T000000Z-00001", "20260102T000000Z-00002"] {
-            write_record(dir.path(), id, &rec(id), 10).unwrap();
-        }
-        // Newest-first listing.
-        let listed = all(dir.path()).unwrap();
-        assert_eq!(listed[0].id, "20260102T000000Z-00002");
-        assert_eq!(listed[1].id, "20260101T000000Z-00001");
-        // `latest` resolves to the newest; an exact id loads its body.
-        assert_eq!(load(dir.path(), "latest").unwrap().id, listed[0].id);
-        assert_eq!(
-            load(dir.path(), "20260101T000000Z-00001").unwrap().value["id"],
-            "20260101T000000Z-00001"
-        );
-        // An unknown id is a clear error.
-        assert!(load(dir.path(), "nope").is_err());
-
-        // A third write with max_runs=2 prunes the oldest.
-        let id3 = "20260103T000000Z-00003";
-        write_record(dir.path(), id3, &rec(id3), 2).unwrap();
-        let ids: Vec<String> = all(dir.path()).unwrap().into_iter().map(|r| r.id).collect();
-        assert_eq!(
-            ids,
-            vec![id3.to_string(), "20260102T000000Z-00002".to_string()]
-        );
-        assert!(load(dir.path(), "20260101T000000Z-00001").is_err());
+        assert!(id(at(1_700_000_000)).starts_with("20231114T221320Z-"));
+        assert!(id(at(0)) < id(at(1_700_000_000)));
+        // Within one second too, by its nanoseconds.
+        let in_second = |nanos| id(SystemTime::UNIX_EPOCH + Duration::new(10, nanos));
+        assert!(in_second(100_000) < in_second(200_000));
     }
 
     /// The persisted record, pinned byte for byte (see
@@ -453,13 +354,14 @@ mod tests {
     /// shape every record had before run labels existed; the labelled one adds only
     /// the top-level `labels` object after `config_files`.
     const GOLDEN_UNLABELLED: &str =
-        include_str!("../../tests/fixtures/history_record/unlabelled.json");
-    const GOLDEN_LABELLED: &str = include_str!("../../tests/fixtures/history_record/labelled.json");
-    const GOLDEN_SPLIT: &str = include_str!("../../tests/fixtures/history_record/split.json");
+        include_str!("../../../tests/fixtures/history_record/unlabelled.json");
+    const GOLDEN_LABELLED: &str =
+        include_str!("../../../tests/fixtures/history_record/labelled.json");
+    const GOLDEN_SPLIT: &str = include_str!("../../../tests/fixtures/history_record/split.json");
     const GOLDEN_SPLIT_CONTENT: &str =
-        include_str!("../../tests/fixtures/history_record/split-content.json");
+        include_str!("../../../tests/fixtures/history_record/split-content.json");
 
-    /// Render a record exactly as [`write_record`] writes it, with the build's
+    /// Render a record exactly as it is written, with the build's
     /// own version swapped for a placeholder so a release bump doesn't churn the
     /// golden.
     fn persisted(labels: &Labels) -> String {
@@ -477,12 +379,12 @@ mod tests {
             vec![],
         );
         let mut rec = build_record(
-            "20260704T153000Z-1a2b3",
-            "2026-07-04T15:30:00Z",
-            "lint",
+            &held("20260704T153000Z-1a2b3"),
+            &held("2026-07-04T15:30:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             0,
-            &["llmlint.yml".to_string()],
+            &[SourceKey::local(Path::new("llmlint.yml"))],
             labels,
             &report,
         );
@@ -592,22 +494,22 @@ mod tests {
         let dir = tempdir().unwrap();
         let id = "20260704T153000Z-1a2b3";
         let mut rec = build_record(
-            id,
-            "2026-07-04T15:30:00Z",
-            "lint",
+            &held(id),
+            &held("2026-07-04T15:30:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             1,
-            &["llmlint.yml".to_string()],
+            &[SourceKey::local(Path::new("llmlint.yml"))],
             &Labels::default(),
             &split_report(),
         );
         rec["llmlint_version"] = json!("<version>");
-        let path = write_record(dir.path(), id, &rec, 10).unwrap();
+        let path = older_llmlint_writes(dir.path(), id, &rec);
         // Written byte for byte as the golden pins it.
         assert_eq!(std::fs::read_to_string(path).unwrap(), GOLDEN_SPLIT);
 
         // Read back: the version, each diff part, and no part on the whole file.
-        let back = load(dir.path(), id).unwrap();
+        let back = load(dir.path(), &id.parse().unwrap()).unwrap();
         assert_eq!(back.schema_version(), Some(RECORD_SCHEMA_VERSION));
         assert_eq!(back.schema_version(), Some(2));
         let parts = back.value["plan"]["agents"][0]["judges"][0]["batches"][0]["parts"]
@@ -626,19 +528,19 @@ mod tests {
         let dir = tempdir().unwrap();
         let id = "20260704T153000Z-1a2b3";
         let mut rec = build_record(
-            id,
-            "2026-07-04T15:30:00Z",
-            "lint",
+            &held(id),
+            &held("2026-07-04T15:30:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             1,
-            &["llmlint.yml".to_string()],
+            &[SourceKey::local(Path::new("llmlint.yml"))],
             &Labels::default(),
             &content_split_report(),
         );
         rec["llmlint_version"] = json!("<version>");
-        let path = write_record(dir.path(), id, &rec, 10).unwrap();
+        let path = older_llmlint_writes(dir.path(), id, &rec);
         assert_eq!(std::fs::read_to_string(path).unwrap(), GOLDEN_SPLIT_CONTENT);
-        let back = load(dir.path(), id).unwrap();
+        let back = load(dir.path(), &id.parse().unwrap()).unwrap();
         assert_eq!(back.schema_version(), Some(2));
         let parts = back.value["plan"]["agents"][0]["judges"][0]["batches"][0]["parts"]
             .as_array()
@@ -662,9 +564,9 @@ mod tests {
             part.content_part = None;
         }
         let rec = build_record(
-            "id",
-            "2026-07-04T15:30:00Z",
-            "lint",
+            &held("id"),
+            &held("2026-07-04T15:30:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             1,
             &[],
@@ -682,16 +584,16 @@ mod tests {
             ("20260102T000000Z-00002", GOLDEN_LABELLED),
         ] {
             std::fs::write(dir.path().join(format!("{id}.json")), golden).unwrap();
-            let record = load(dir.path(), id).unwrap();
+            let record = load(dir.path(), &id.parse().unwrap()).unwrap();
             assert_eq!(record.schema_version(), Some(1));
             assert_eq!(record.value["rules"][0]["name"], "r");
         }
-        assert_eq!(all(dir.path()).unwrap().len(), 2);
+        assert_eq!(all(dir.path()).unwrap().count(), 2);
 
         // A malformed version is not mistaken for version 1.
         for bad in [json!("2"), json!(-1), json!(2.5), Value::Null] {
             let record = Record {
-                id: "id".into(),
+                id: held("id"),
                 path: PathBuf::from("id.json"),
                 value: json!({ "schema_version": bad }),
             };
@@ -715,12 +617,12 @@ mod tests {
             vec![],
         );
         let rec = build_record(
-            "id1",
-            "2026-07-04T00:00:00Z",
-            "lint",
+            &held("id1"),
+            &held("2026-07-04T00:00:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             0,
-            &["llmlint.yml".to_string()],
+            &[SourceKey::local(Path::new("llmlint.yml"))],
             &Labels::default(),
             &report,
         );
@@ -740,9 +642,9 @@ mod tests {
         let labels =
             crate::domain::labels::resolve(None, &["turn=1".into(), "session=abc".into()]).unwrap();
         let rec = build_record(
-            "id2",
-            "2026-07-04T00:00:00Z",
-            "lint",
+            &held("id2"),
+            &held("2026-07-04T00:00:00Z"),
+            &held("lint"),
             Path::new("/proj"),
             0,
             &[],
@@ -752,7 +654,7 @@ mod tests {
         let text = serde_json::to_string(&rec["labels"]).unwrap();
         assert_eq!(text, r#"{"session":"abc","turn":"1"}"#);
         let record = Record {
-            id: "id2".into(),
+            id: held("id2"),
             path: PathBuf::from("id2.json"),
             value: rec,
         };
@@ -760,39 +662,32 @@ mod tests {
     }
 
     #[test]
-    fn resolve_reads_env_and_config() {
-        // Drive the env-composing `resolve` end to end, restoring globals after.
-        let prev_dir = std::env::var_os("LLMLINT_HISTORY_DIR");
-        let prev_off = std::env::var_os("LLMLINT_NO_HISTORY");
-        std::env::set_var("LLMLINT_HISTORY_DIR", "/tmp/llmlint-history-test");
+    fn resolve_reads_the_layered_config_and_the_older_off_switch() {
+        // The older switch is this process's own environment, restored after.
+        let before = std::env::var_os("LLMLINT_NO_HISTORY");
         std::env::remove_var("LLMLINT_NO_HISTORY");
+        let mut config = Config::default();
+        let settings = resolve(&config, RecordingRequest::None);
+        assert!(settings.enabled);
+        assert_eq!(settings.max_runs, MaxRuns::Unlimited);
+        assert_eq!(settings.diffs, PatchRetention::Kept);
 
-        let mut config = Config {
-            history: crate::domain::config::HistoryCfg {
-                max_runs: Some(3),
-                ..Default::default()
-            },
-            ..Default::default()
+        config.history = crate::domain::config::HistoryCfg {
+            enabled: None,
+            max_runs: Some("3".parse().unwrap()),
+            diffs: Some(PatchRetention::NotKept),
+            dir: Some("/srv/example/history".into()),
         };
-        let s = resolve(&config, false);
-        assert!(s.enabled); // default on
-        assert_eq!(s.dir, Some(PathBuf::from("/tmp/llmlint-history-test"))); // env wins
-        assert_eq!(s.max_runs, 3); // from config
-
-        // `force_off` hard-disables regardless of config.
-        config.history.enabled = Some(true);
-        assert!(!resolve(&config, true).enabled);
-
-        // The env off-switch also disables.
         std::env::set_var("LLMLINT_NO_HISTORY", "1");
-        assert!(!resolve(&config, false).enabled);
-
-        match prev_dir {
-            Some(v) => std::env::set_var("LLMLINT_HISTORY_DIR", v),
-            None => std::env::remove_var("LLMLINT_HISTORY_DIR"),
-        }
-        match prev_off {
-            Some(v) => std::env::set_var("LLMLINT_NO_HISTORY", v),
+        let settings = resolve(&config, RecordingRequest::None);
+        assert!(!settings.enabled);
+        assert_eq!(settings.dir, Some(PathBuf::from("/srv/example/history")));
+        assert_eq!(settings.max_runs, "3".parse().unwrap());
+        assert_eq!(settings.diffs, PatchRetention::NotKept);
+        // A `--history` flag is above it.
+        assert!(resolve(&config, RecordingRequest::ByFlag).enabled);
+        match before {
+            Some(value) => std::env::set_var("LLMLINT_NO_HISTORY", value),
             None => std::env::remove_var("LLMLINT_NO_HISTORY"),
         }
     }
@@ -801,17 +696,17 @@ mod tests {
     fn latest_of_empty_and_corrupt_records_error() {
         let dir = tempdir().unwrap();
         // `latest` with nothing recorded is a clear error, not a panic.
-        assert!(load(dir.path(), "latest").is_err());
+        assert!(load(dir.path(), &RunSelector::Latest).is_err());
         // A file that exists but isn't valid JSON errors when loaded by exact id.
         std::fs::write(dir.path().join("bad.json"), "{ not json").unwrap();
-        assert!(load(dir.path(), "bad").is_err());
+        assert!(load(dir.path(), &"bad".parse().unwrap()).is_err());
     }
 
     #[test]
     fn all_of_a_missing_dir_is_empty() {
         let dir = tempdir().unwrap();
         let missing = dir.path().join("nope");
-        assert!(all(&missing).unwrap().is_empty());
+        assert!(all(&missing).unwrap().next().is_none());
     }
 
     #[test]
@@ -819,17 +714,11 @@ mod tests {
         let dir = tempdir().unwrap();
         std::fs::write(dir.path().join("notes.txt"), "hi").unwrap();
         std::fs::write(dir.path().join("bad.json"), "{ not json").unwrap();
-        write_record(
-            dir.path(),
-            "20260101T000000Z-00001",
-            &json!({"id": "x"}),
-            10,
-        )
-        .unwrap();
+        older_llmlint_writes(dir.path(), "20260101T000000Z-00001", &json!({"id": "x"}));
         // The text file and the unparseable json are both skipped; the valid one
         // remains.
-        let listed = all(dir.path()).unwrap();
+        let listed: Vec<Record> = all(dir.path()).unwrap().collect();
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id, "20260101T000000Z-00001");
+        assert_eq!(listed[0].id.as_str(), "20260101T000000Z-00001");
     }
 }

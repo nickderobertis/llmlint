@@ -436,6 +436,8 @@ pub const VALUE_FLAGS: &[&str] = &[
     "--max-parallel",
     "--timeout",
     "--label",
+    "--history-dir",
+    "--history-max-runs",
 ];
 
 /// `llmlint lint` options that take no value and that `llmlint.args` may pass.
@@ -444,7 +446,10 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--no-rationales",
     "--verbose",
     "-v",
+    "--history",
     "--no-history",
+    "--history-diffs",
+    "--no-history-diffs",
     "--no-ignore-check",
 ];
 

@@ -1,0 +1,22 @@
+# What history costs at a real size: a seeded generator that writes a history of
+# many runs through llmlint's own recorder, and the measurement whose telemetry
+# this project's budgets (budgets.yaml) read. Test-only; never published.
+[package]
+name = "llmlint-history-scale"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "llmlint-history-scale"
+path = "src/main.rs"
+
+[dependencies]
+llmlint.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

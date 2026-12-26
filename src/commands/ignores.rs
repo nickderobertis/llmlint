@@ -211,6 +211,42 @@ pub fn resolve_files(
     files::drop_excluded(&scope.dir, cwd, &included, &scoped_denies, global_exclude)
 }
 
+/// The globs `rule` selects files by over all of `scopes`, as [`resolve_files`]
+/// applies them, for a person to read: `(include, exclude)`, those rooted in a
+/// directory below `cwd` written with it in front.
+pub fn file_globs(
+    cwd: &Path,
+    rule: &Rule,
+    scopes: &[RuleScope],
+    config: &Config,
+) -> (Vec<String>, Vec<String>) {
+    let mut include: Vec<String> = Vec::new();
+    let mut exclude: Vec<String> = Vec::new();
+    let add = |to: &mut Vec<String>, glob: String| {
+        if !glob.trim().is_empty() && !to.contains(&glob) {
+            to.push(glob);
+        }
+    };
+    for scope in scopes {
+        let below = scope.dir.strip_prefix(cwd).unwrap_or(Path::new(""));
+        let rooted = |glob: &String| match files::to_slash(below) {
+            root if root.is_empty() => glob.clone(),
+            root => format!("{root}/{glob}"),
+        };
+        let filter = effective_filter(rule, scope);
+        for glob in &filter.include {
+            add(&mut include, rooted(glob));
+        }
+        for glob in filter.exclude.iter().chain(&scope.files.exclude) {
+            add(&mut exclude, rooted(glob));
+        }
+    }
+    for glob in &config.files.exclude {
+        add(&mut exclude, glob.clone());
+    }
+    (include, exclude)
+}
+
 /// A rule's own filter with an empty `include` inherited from its config's: the
 /// rule's `exclude` alone (the config's `exclude` is applied beside it as the
 /// scoped denylist). A rule's include replaces its config's, never intersects it.
