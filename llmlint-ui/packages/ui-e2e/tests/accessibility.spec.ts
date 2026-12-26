@@ -1,20 +1,7 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { RULES, RUN } from "@llmlint/ui-fixtures";
+import { RUN } from "@llmlint/ui-fixtures";
 import { expect, overflowing, test } from "../support/journey.ts";
-
-const VIEWS = {
-  overview: "",
-  rules: "/rules",
-  "one rule": `/rules/${encodeURIComponent(RULES.errors.id)}`,
-  runs: "/runs",
-  "one run": `/runs/${RUN.six}`,
-  "one conversation": `/runs/${RUN.six}/conversations/0`,
-  "test cases": "/cases",
-  "one test case": "/cases/case/github.example.com%2Facme%2Fstorefront/icon_only_button",
-  "suite runs": "/cases/suites",
-  "one lint run": "/cases/suites/suite-newest/bare_failure_text",
-  storage: "/storage",
-};
+import { VIEWS } from "../support/views.ts";
 
 for (const [name, address] of Object.entries(VIEWS)) {
   for (const theme of ["light", "dark"]) {
@@ -36,7 +23,7 @@ for (const [name, address] of Object.entries(VIEWS)) {
     await journey.explorer(address);
     await expect(page.getByRole("main").getByRole("status")).toHaveCount(0);
     await page.waitForLoadState("networkidle");
-    if (name === "one conversation") {
+    if (name.endsWith("conversation")) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     } else expect(await overflowing(page, page.getByRole("main"))).toEqual([]);
   });

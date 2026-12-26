@@ -19,7 +19,7 @@ import {
   OutcomeHint,
   OutcomeWord,
 } from "../shared/outcomes.tsx";
-import { Asked, RepositoryName, When } from "../shared/parts.tsx";
+import { Answered, RepositoryName, When } from "../shared/parts.tsx";
 import { cx, OwnLink, type Styled } from "../shared/ui.tsx";
 import { Commit } from "./change.tsx";
 import { DiffView, pathIn } from "./diff-view.tsx";
@@ -61,12 +61,10 @@ export function RunView({ run, id, ...rest }: RunViewProps): ReactNode {
     throw new RangeError(`RunView's initialFailures must be a whole number of at least 1, not ${initialFailures}`);
   }
   const asked = useRun(run ? undefined : id);
-  const shown = run ?? asked.data;
   return (
-    <>
-      {!run && (!shown || asked.error) ? <Asked asked={asked} what="the run" /> : null}
-      {shown ? <Run run={shown} {...rest} /> : null}
-    </>
+    <Answered given={run} asked={asked} what="the run">
+      {(shown) => <Run run={shown} {...rest} />}
+    </Answered>
   );
 }
 
@@ -107,7 +105,7 @@ function useRunParts({
     },
     [run, files],
   );
-  return { root, beside, inline, asked, held, notable, shown, cut, showEvery, marks, hasPlace, place, setPlace };
+  return { root, beside, inline, asked, notable, shown, cut, showEvery, marks, hasPlace, place, setPlace };
 }
 
 function Run({
@@ -121,8 +119,9 @@ function Run({
   className,
   classNames,
 }: Omit<RunViewProps, "run" | "id"> & { run: HistoryRun }): ReactNode {
-  const { root, beside, inline, asked, held, notable, shown, cut, showEvery, marks, hasPlace, place, setPlace } =
-    useRunParts({ run, diff, initialFailures, fullRunHref, focus: given });
+  const { root, beside, inline, asked, notable, shown, cut, showEvery, marks, hasPlace, place, setPlace } = useRunParts(
+    { run, diff, initialFailures, fullRunHref, focus: given },
+  );
   const ruleSet = useRef<HTMLElement>(null);
   const sources = run.rule_set ? groupBySource(run.rule_set.rules, (rule) => rule).length : 0;
   return (
@@ -200,11 +199,9 @@ function Run({
         </section>
         {inline && (run.diff || diff) ? (
           <section className={cx("llmlint-card", classNames?.diff)} aria-label="Diff">
-            {held ? (
-              <DiffView diff={held} marks={marks} focus={place} source={run.discovered_by} />
-            ) : (
-              <Asked asked={asked} what="the diff" />
-            )}
+            <Answered given={diff} asked={asked} what="the diff">
+              {(held) => <DiffView diff={held} marks={marks} focus={place} source={run.discovered_by} />}
+            </Answered>
           </section>
         ) : null}
       </div>

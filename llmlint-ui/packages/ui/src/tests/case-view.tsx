@@ -162,13 +162,13 @@ function Newest({
         <CaseLinks suite={run.suite} name={run.name} run={run} />
       </section>
       <section className={cx("llmlint-card", classNames?.diff)} aria-label="Diff">
+        {ran ? <Asked asked={diff} what="the diff" /> : null}
         {patch ? (
           <PatchExcerpt patch={patch} marks={marks} covered={EVERY} />
         ) : (
           <>
             <PlaceTexts places={held.flatMap((each) => each.at)} />
             {diff.data ? <LintUnavailable answer={diff.data} what="diff" /> : null}
-            {ran && !diff.data ? <Asked asked={diff} what="the diff" /> : null}
             {ran ? null : <p className="llmlint-quiet">No run of this case reached llmlint, so no diff was recorded</p>}
           </>
         )}

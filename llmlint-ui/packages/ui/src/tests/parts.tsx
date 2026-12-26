@@ -2,7 +2,7 @@ import { type ReactNode, useCallback } from "react";
 import type { PartsAddress, RenderConversation, TestParts } from "../explorer/parts.ts";
 import { wholeNumber } from "../shared/check.ts";
 import { useWidth } from "../shared/measure.ts";
-import { Asked } from "../shared/parts.tsx";
+import { Answered, Asked } from "../shared/parts.tsx";
 import { type HrefFor, OwnLink, type RenderLink, useUiSettings } from "../shared/ui.tsx";
 import { CaseList } from "./case-list.tsx";
 import { CaseView } from "./case-view.tsx";
@@ -168,20 +168,24 @@ function SwitchLink({ to, on, children }: { to: string | undefined; on: boolean;
 /** Where a lint run stands: the case it is of, and the suite run that made it. */
 function CaseTrail({ suite, name }: { suite: string; name: string }): ReactNode {
   const hrefFor = useTestHref();
-  const { data } = useTestSuite(suite);
+  const asked = useTestSuite(suite);
+  const { data } = asked;
   return (
-    <p className="llmlint-trail">
-      <span>
-        Lint run of{" "}
-        <OwnLink
-          to={data && hrefFor({ view: "case", repository: data.repository, name })}
-          className="llmlint-code-text"
-        >
-          {name}
-        </OwnLink>
-      </span>
-      <OwnLink to={hrefFor({ view: "suite", suite })}>Its suite run</OwnLink>
-    </p>
+    <>
+      <p className="llmlint-trail">
+        <span>
+          Lint run of{" "}
+          <OwnLink
+            to={data && hrefFor({ view: "case", repository: data.repository, name })}
+            className="llmlint-code-text"
+          >
+            {name}
+          </OwnLink>
+        </span>
+        <OwnLink to={hrefFor({ view: "suite", suite })}>Its suite run</OwnLink>
+      </p>
+      {asked.error ? <Asked asked={asked} what="the suite run" /> : null}
+    </>
   );
 }
 
@@ -231,20 +235,21 @@ function CaseConversationView({
 }): ReactNode {
   const asked = useTestConversation({ suite, case: name, index });
   const hrefFor = useTestHref();
-  const { data } = asked;
-  const source = useTestSuite(data?.document?.unavailable === "unreachable" ? suite : undefined);
+  const source = useTestSuite(asked.data?.document?.unavailable === "unreachable" ? suite : undefined);
   return (
     <>
       <p className="llmlint-trail">
         <OwnLink to={hrefFor({ view: "lint-run", suite, case: name })}>← Lint run of {name}</OwnLink>
       </p>
-      {!data ? (
-        <Asked asked={asked} what="the conversation" />
-      ) : data.document ? (
-        render({ conversation: data.document, source: source.data?.discovered_by })
-      ) : (
-        <LintUnavailable answer={data} what="conversation" />
-      )}
+      <Answered asked={asked} what="the conversation">
+        {(answer) =>
+          answer.document ? (
+            render({ conversation: answer.document, source: source.data?.discovered_by })
+          ) : (
+            <LintUnavailable answer={answer} what="conversation" />
+          )
+        }
+      </Answered>
     </>
   );
 }

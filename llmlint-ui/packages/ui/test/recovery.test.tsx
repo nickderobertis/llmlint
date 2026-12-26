@@ -3,7 +3,8 @@ import { expect, setSystemTime, test } from "bun:test";
 import { createAnswers, type FixtureHistory, RULES, RUN, testExample, workshopHistory } from "@llmlint/ui-fixtures";
 import { createHttpSource, type HistoryList, LlmlintDataProvider } from "../src/data/index.ts";
 import { RuleHistory } from "../src/history/index.ts";
-import { RunList, RunView } from "../src/runs/index.ts";
+import { RuleCard } from "../src/rules/index.ts";
+import { DiffView, RunList, RunView } from "../src/runs/index.ts";
 import { checkOf, KEYWORDS, type Schema } from "../src/shared/check.ts";
 import type { Fetch } from "../src/shared/http.ts";
 import { createHttpTestSource } from "../src/tests/index.ts";
@@ -64,6 +65,41 @@ test("coming back asks again for every page shown, and a failure part of the way
   expect(rows(page)).toBe(4);
   expect(words(page.querySelector('[role="alert"]'))).toContain("connection lost");
 });
+
+for (const [what, view, asking, kept] of [
+  ["the rule", <RuleCard key="rule" rule={RULES.errors.id} />, "/rules?", RULES.errors.description],
+  ["the diff", <DiffView key="diff" run={RUN.six} />, "/diff?", "Payment failed"],
+  [
+    "the conversation",
+    <RunConversation key="told" run={RUN.six} index={0} />,
+    "/conversation?",
+    "Answer with the JSON",
+  ],
+] as const) {
+  test(`${what}, shown alone, stays where asking again loses it, which is said and can be asked again`, async () => {
+    const { fetch } = answering(history);
+    let lost = false;
+    const source = createHttpSource({
+      baseUrl: "/api",
+      fetch: async (input, init) => {
+        if (lost && input.includes(asking)) throw new Error("connection lost");
+        return fetch(input, init);
+      },
+    });
+    const page = await render(<LlmlintDataProvider source={source}>{view}</LlmlintDataProvider>);
+    expect(words(page)).toContain(kept);
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    lost = true;
+    wait(60_000);
+    await happen(() => window.dispatchEvent(new Event("focus")));
+    expect(words(page.querySelector('[role="alert"]'))).toContain(`Could not read ${what} again: `);
+    expect(words(page)).toContain(kept);
+    lost = false;
+    await press(page, "Try again");
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(words(page)).toContain(kept);
+  });
+}
 
 test("a list grown shorter shows what there is now", async () => {
   const shrinking = { ...history, runs: history.runs.slice(0, 5) };

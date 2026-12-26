@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useMemo } from "react";
 import type { HistoryDiff } from "../data/types.ts";
 import type { DiffFocus } from "../diff/file.tsx";
 import { RunView } from "../runs/run-view.tsx";
-import { Asked } from "../shared/parts.tsx";
+import { Answered } from "../shared/parts.tsx";
 import { type HrefFor, type Styled, UiSettingsProvider, useUiSettings } from "../shared/ui.tsx";
 import { LintUnavailable } from "./lint-unavailable.tsx";
 import { useTestDiff, useTestHref, useTestRun } from "./provider.tsx";
@@ -51,18 +51,27 @@ function useLintRun(suite: string, name: string) {
       unavailable: answered.unavailable === "unreachable" ? "unreachable" : "missing",
     };
   }, [answered, document]);
-  return { run, diff, document, shown, hrefFor };
+  return { run, diff: { ...diff, data: shown }, hrefFor };
 }
 
 /** The lint run behind one case of a suite run, shown as any run of llmlint's is. */
 export function CaseLintRun({ suite, name, focus, className }: CaseLintRunProps): ReactNode {
-  const { run, diff, document, shown, hrefFor } = useLintRun(suite, name);
-  if (!run.data) return <Asked asked={run} what="the lint run" />;
-  if (!document) return <LintUnavailable answer={run.data} what="lint run" />;
-  if (!shown) return <Asked asked={diff} what="the diff" />;
+  const { run, diff, hrefFor } = useLintRun(suite, name);
   return (
-    <UiSettingsProvider hrefFor={hrefFor}>
-      <RunView run={document} diff={shown} focus={focus} className={className} />
-    </UiSettingsProvider>
+    <Answered asked={run} what="the lint run">
+      {({ document, ...answer }) =>
+        document ? (
+          <Answered asked={diff} what="the diff">
+            {(shown) => (
+              <UiSettingsProvider hrefFor={hrefFor}>
+                <RunView run={document} diff={shown} focus={focus} className={className} />
+              </UiSettingsProvider>
+            )}
+          </Answered>
+        ) : (
+          <LintUnavailable answer={answer} what="lint run" />
+        )
+      }
+    </Answered>
   );
 }

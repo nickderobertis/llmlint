@@ -5,7 +5,7 @@ import type { HistoryConversation } from "../data/types.ts";
 import { nameInId } from "../runs/outcome-list.tsx";
 import { ANYTHING, checkOf, listOf, namedOf, orNull, schemaOf, TEXT_OR_NULL, typed } from "../shared/check.ts";
 import { counted, NOT_RECORDED } from "../shared/format.ts";
-import { Asked, ConversationNotRecorded } from "../shared/parts.tsx";
+import { Answered, ConversationNotRecorded } from "../shared/parts.tsx";
 import { cx, type Styled } from "../shared/ui.tsx";
 import { unavailableText } from "../shared/unavailable.ts";
 
@@ -22,10 +22,21 @@ export interface RunConversationProps extends Styled<"heading" | "transcript"> {
 }
 
 /** A judge's conversation: what it was asked, what it looked at and what it answered. */
-export function RunConversation({ conversation, run, index = 0, source, className, classNames }: RunConversationProps) {
+export function RunConversation({ conversation, run, index = 0, ...rest }: RunConversationProps) {
   const asked = useConversation(conversation || run === undefined ? undefined : { run, index });
-  const shown = conversation ?? asked.data;
-  if (!shown) return <Asked asked={asked} what="the conversation" />;
+  return (
+    <Answered given={conversation} asked={asked} what="the conversation">
+      {(shown) => <Conversation shown={shown} {...rest} />}
+    </Answered>
+  );
+}
+
+function Conversation({
+  shown,
+  source,
+  className,
+  classNames,
+}: Omit<RunConversationProps, "conversation" | "run" | "index"> & { shown: HistoryConversation }): ReactNode {
   const { harness, model, rules, state } = shown.conversation;
   return (
     <section className={cx("llmlint-view llmlint-conversation", className)} aria-label="Conversation">

@@ -6,7 +6,7 @@ import { changeText } from "../diff/file.tsx";
 import type { DiffMark } from "../diff/marks.ts";
 import { PatchView } from "../diff/patch.tsx";
 import { shortCommit } from "../shared/format.ts";
-import { Asked } from "../shared/parts.tsx";
+import { Answered } from "../shared/parts.tsx";
 import { cx, ExternalLink, type Styled } from "../shared/ui.tsx";
 import { unavailableText } from "../shared/unavailable.ts";
 
@@ -25,11 +25,24 @@ export interface DiffViewProps extends Styled<DiffPart> {
 }
 
 /** The change a run judged: readable at once, coloured after, its marked lines outlined and noted. */
-export function DiffView({ diff, run, marks, focus, source, className, classNames }: DiffViewProps): ReactNode {
+export function DiffView({ diff, run, ...rest }: DiffViewProps): ReactNode {
   const asked = useRunDiff(diff ? undefined : run);
-  const shown = diff ?? asked.data;
+  return (
+    <Answered given={diff} asked={asked} what="the diff">
+      {(shown) => <Diff shown={shown} {...rest} />}
+    </Answered>
+  );
+}
+
+function Diff({
+  shown,
+  marks,
+  focus,
+  source,
+  className,
+  classNames,
+}: Omit<DiffViewProps, "diff" | "run"> & { shown: HistoryDiff }): ReactNode {
   const located = useMemo(() => locate(shown, marks ?? []), [shown, marks]);
-  if (!shown) return <Asked asked={asked} what="the diff" />;
   const facts = shown.diff;
   return (
     <div className={cx("llmlint-view llmlint-diff-view", className)}>
@@ -82,6 +95,6 @@ export function pathIn(diff: Pick<HistoryDiff, "diff"> | undefined, path: string
   return ending.length === 1 && ending[0] !== undefined ? ending[0] : path;
 }
 
-function locate(diff: HistoryDiff | undefined, marks: readonly DiffMark[]): readonly DiffMark[] {
+function locate(diff: HistoryDiff, marks: readonly DiffMark[]): readonly DiffMark[] {
   return marks.map((mark) => ({ ...mark, path: pathIn(diff, mark.path) }));
 }

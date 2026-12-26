@@ -55,7 +55,14 @@ export function RuleCases({ rule, files, className, classNames }: RuleCasesProps
       </div>
     );
   }
-  if (cases.length === 0) return <p className="llmlint-quiet">No test case expects anything of this rule</p>;
+  if (cases.length === 0) {
+    return (
+      <>
+        <Asked asked={asked} what="the test cases" />
+        <p className="llmlint-quiet">No test case expects anything of this rule</p>
+      </>
+    );
+  }
   const card = (each: RuleCase) => (
     <RuleCaseCard
       key={`${each.row.repository} ${each.row.name}`}
@@ -67,6 +74,7 @@ export function RuleCases({ rule, files, className, classNames }: RuleCasesProps
   );
   return (
     <section className={cx("llmlint-view llmlint-cases", className)} aria-label="Test cases">
+      <Asked asked={asked} what="the test cases" />
       <div className="llmlint-case-room" data-grown={grown ? "" : undefined}>
         {led.map(card)}
       </div>
@@ -116,16 +124,13 @@ function RuleCaseCard({
         </span>
       </p>
       {history.error ? <Asked asked={{ ...history, data: undefined }} what="this case’s earlier runs" /> : null}
+      {ran ? <Asked asked={diff} what="the diff" /> : null}
       {patch ? (
         <PatchExcerpt patch={patch} marks={marks} covered={covered} onOpen={onGrow} />
       ) : (
         <>
           <PlaceTexts places={expected.at} />
-          {diff.data ? (
-            <LintUnavailable answer={diff.data} what="diff" />
-          ) : ran ? (
-            <Asked asked={diff} what="the diff" />
-          ) : null}
+          {diff.data ? <LintUnavailable answer={diff.data} what="diff" /> : null}
         </>
       )}
       {/* A place in the diff already carries the reason in its note. */}

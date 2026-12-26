@@ -13,6 +13,7 @@ import {
 } from "@llmlint/ui-fixtures";
 import type { Page } from "@playwright/test";
 import { copied, expect, type Journey, test } from "../support/journey.ts";
+import { VIEWS } from "../support/views.ts";
 
 const rows = (page: Page) => page.getByRole("row").filter({ has: page.getByRole("cell") });
 const lost = (what: string) => ({
@@ -98,6 +99,59 @@ test("Refresh reads every page shown again, keeps them where one is lost, and sh
   await expect(rows(page)).toHaveCount(3);
   await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
 });
+
+/** What a view may ask and say nothing of where it is lost again, since nothing it shows is then out of date. */
+const UNSAID: Record<string, readonly string[]> = {
+  // Whether llmlint-test is there: each view of its answers says itself when they are lost.
+  "every view": ["/tests"],
+  // How many sources there are, which the overview, where they are listed, says it could not read.
+  "one run": ["/overview"],
+};
+
+/** The words of the view, but for what it says of a lost answer. */
+const wordsKept = (page: Page) =>
+  page.getByRole("main").evaluate((main) => {
+    const copy = main.cloneNode(true);
+    if (!(copy instanceof Element)) return "";
+    for (const alert of copy.querySelectorAll('[role="alert"]')) alert.remove();
+    return copy.textContent;
+  });
+
+for (const [name, address] of Object.entries(VIEWS)) {
+  test(`${name} keeps what it shows where Refresh loses any answer behind it, says so, and reads it when asked`, async ({
+    page,
+    journey,
+  }) => {
+    await journey.explorer(address);
+    await expect(page.getByRole("main").getByRole("status")).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    const said = page.getByRole("alert");
+    await expect(said).toHaveCount(0);
+    const before = await wordsKept(page);
+    // Every question the view asked, so that one added to it later is held to this too.
+    const routes = new Set(journey.server.asked.map(({ path }) => path.split("?")[0] ?? ""));
+    for (const unsaid of [...(UNSAID["every view"] ?? []), ...(UNSAID[name] ?? [])]) routes.delete(unsaid);
+    expect(routes.size).toBeGreaterThan(0);
+    for (const route of routes) {
+      await test.step(route, async () => {
+        journey.server.intercept = ({ path }) =>
+          path.split("?")[0] === route ? lost("the history is being written") : undefined;
+        await page.getByRole("button", { name: "Refresh" }).click();
+        await expect(said.first(), route).toContainText(/Could not read .+ again: the history is being written/);
+        await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+        expect(await wordsKept(page), route).toBe(before);
+        journey.server.intercept = undefined;
+        // One press answers every message of the same question.
+        await expect(async () => {
+          const again = said.getByRole("button", { name: "Try again" });
+          if ((await again.count()) > 0) await again.first().click({ timeout: 1_000 });
+          await expect(said).toHaveCount(0, { timeout: 300 });
+        }).toPass({ timeout: 10_000 });
+        expect(await wordsKept(page), route).toBe(before);
+      });
+    }
+  });
+}
 
 test("a list read whole stops at a page that is lost, and goes on when asked", async ({ page, journey }) => {
   journey.server.intercept = ({ path }) => (path.includes("cursor") ? lost("the history is being written") : undefined);

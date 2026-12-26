@@ -3,7 +3,7 @@ import { useRuleSet, useRules } from "../data/provider.tsx";
 import type { RuleDefinition } from "../data/types.ts";
 import { counted, listed } from "../shared/format.ts";
 import { Hint } from "../shared/hint.tsx";
-import { Asked } from "../shared/parts.tsx";
+import { Answered } from "../shared/parts.tsx";
 import { cx, OwnLink, type Styled } from "../shared/ui.tsx";
 import { SourceLink, SourceName, sourceName } from "./source.tsx";
 
@@ -20,23 +20,31 @@ export interface RuleCardProps extends Styled<RuleCardPart> {
   children?: ReactNode;
 }
 
-/** The definition of a rule given whole or by id: one the provider holds, else the source's answer. */
+/** The definition of a rule given whole, or by the id of one the provider holds, and the question its source is asked for any other. */
 function useDefinition(rule: RuleDefinition | string) {
   const held = useRuleSet();
   const id = typeof rule === "string" ? rule : undefined;
   const known = id === undefined ? undefined : held?.rules.find((each) => each.id === id);
   const asked = useRules(id === undefined || known ? undefined : { rule: id, limit: 1 });
-  const definition = typeof rule === "string" ? (known ?? asked.data?.rows[0]?.definition) : rule;
-  return { id, definition, asked };
+  return { id, given: typeof rule === "string" ? known : rule, asked };
 }
 
 /** A rule as a person reads it: its name, what it asks, where it is defined, what it covers and
  * what other configs changed of it. */
 export function RuleCard({ rule, ...rest }: RuleCardProps): ReactNode {
-  const { id, definition, asked } = useDefinition(rule);
-  if (definition) return <Card rule={definition} {...rest} />;
-  if (asked.data) return <p className="llmlint-quiet">No rule is recorded under {id}</p>;
-  return <Asked asked={asked} what="the rule" />;
+  const { id, given, asked } = useDefinition(rule);
+  if (given) return <Card rule={given} {...rest} />;
+  return (
+    <Answered asked={asked} what="the rule">
+      {({ rows: [found] }) =>
+        found ? (
+          <Card rule={found.definition} {...rest} />
+        ) : (
+          <p className="llmlint-quiet">No rule is recorded under {id}</p>
+        )
+      }
+    </Answered>
+  );
 }
 
 function Card({

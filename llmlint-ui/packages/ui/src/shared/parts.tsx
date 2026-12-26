@@ -47,6 +47,30 @@ export function Asked({ asked, what }: { asked: Pick<Loaded<unknown>, "data" | "
   );
 }
 
+/**
+ * What `children` draw of an answer, with why it could not be read again above it where that failed:
+ * older data never stands as if it were new. A document `given` by the consumer stands in for the question.
+ */
+export function Answered<T>({
+  given,
+  asked,
+  what,
+  children,
+}: {
+  given?: T | undefined;
+  asked: Pick<Loaded<T>, "data" | "error" | "retry">;
+  what: string;
+  children: (answer: T) => ReactNode;
+}): ReactNode {
+  if (given !== undefined) return children(given);
+  return (
+    <>
+      <Asked asked={asked} what={what} />
+      {asked.data === undefined ? null : children(asked.data)}
+    </>
+  );
+}
+
 /** How much of a list is shown, and the way to the rest. */
 export function More({
   shown,
