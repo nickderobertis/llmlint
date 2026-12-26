@@ -1,5 +1,5 @@
 import { type Check, isRecord } from "./check.ts";
-import type { AskOptions, LinkState } from "./questions.ts";
+import { type AskOptions, LINK_STATES, type LinkState } from "./questions.ts";
 
 /** What a source asks a server with: `fetch`, or anything answering as it does. */
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -42,9 +42,11 @@ function encode(parameters: Parameters): string {
   return text && `?${text}`;
 }
 
+const isLinkState = (word: string): word is LinkState => Object.hasOwn(LINK_STATES, word);
+
 function linkState(response: Response): LinkState | undefined {
-  const state = response.headers.get("Llmlint-Links");
-  return state === "ready" || state === "pending" || state === "unavailable" ? state : undefined;
+  const state = response.headers.get("Llmlint-Links") ?? "";
+  return isLinkState(state) ? state : undefined;
 }
 
 const wait = (ms: number, signal: AbortSignal | undefined) =>

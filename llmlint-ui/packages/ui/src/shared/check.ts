@@ -16,6 +16,23 @@ export interface Schema {
   readonly "x-llmlint-schema"?: string;
 }
 
+/** Every keyword `checkOf` holds a value to: exactly those `Schema` has. */
+export const KEYWORDS: { readonly [Keyword in keyof Required<Schema>]: true } = {
+  $ref: true,
+  type: true,
+  const: true,
+  enum: true,
+  pattern: true,
+  minimum: true,
+  required: true,
+  properties: true,
+  patternProperties: true,
+  items: true,
+  anyOf: true,
+  oneOf: true,
+  "x-llmlint-schema": true,
+};
+
 export interface Schemas {
   readonly [name: string]: Schema;
 }

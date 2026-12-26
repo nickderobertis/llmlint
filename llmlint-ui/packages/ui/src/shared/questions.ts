@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "r
 
 /** Whether an answer's links have been made. */
 export type LinkState = "ready" | "pending" | "unavailable";
+export const LINK_STATES: { readonly [State in LinkState]: true } = { ready: true, pending: true, unavailable: true };
 
 /** What may accompany a question to a data source. */
 export interface AskOptions<T = never> {

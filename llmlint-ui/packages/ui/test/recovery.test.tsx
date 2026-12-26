@@ -4,6 +4,7 @@ import { createAnswers, type FixtureHistory, RULES, RUN, testExample, workshopHi
 import { createHttpSource, type HistoryList, LlmlintDataProvider } from "../src/data/index.ts";
 import { RuleHistory } from "../src/history/index.ts";
 import { RunList, RunView } from "../src/runs/index.ts";
+import { checkOf, KEYWORDS, type Schema } from "../src/shared/check.ts";
 import type { Fetch } from "../src/shared/http.ts";
 import { createHttpTestSource } from "../src/tests/index.ts";
 import { RunConversation } from "../src/transcript/index.ts";
@@ -263,4 +264,31 @@ test("an answer is refused for anything its schema does not allow, however deep,
   const [ran] = suite.cases;
   const odd = { ...suite, cases: [{ ...ran, expectations: [{ ...expectations[0], kind: "at", expected: "line 3" }] }] };
   expect(createHttpTestSource(sourceOf(odd)).suite(query)).rejects.toThrow("cases[0].expectations[0].expected");
+});
+
+/** For each keyword a check may be given: a schema of it, a value that fits and one that does not. */
+const HELD: { readonly [Keyword in keyof Required<Schema>]: readonly [Schema, unknown, unknown] } = {
+  $ref: [{ $ref: "#/$defs/Word" }, "a", 1],
+  type: [{ type: "string" }, "a", 1],
+  const: [{ const: "a" }, "a", "b"],
+  enum: [{ enum: ["a"] }, "a", "b"],
+  pattern: [{ pattern: "^a$" }, "a", "b"],
+  minimum: [{ minimum: 1 }, 1, 0],
+  required: [{ required: ["a"] }, { a: 1 }, {}],
+  properties: [{ properties: { a: { type: "string" } } }, { a: "a" }, { a: 1 }],
+  patternProperties: [{ patternProperties: { "^a": {} } }, { ab: 1 }, { b: 1 }],
+  items: [{ items: { type: "string" } }, ["a"], [1]],
+  anyOf: [{ anyOf: [{ type: "string" }, { type: "null" }] }, null, 1],
+  oneOf: [{ oneOf: [{ type: "string" }, { type: "null" }] }, null, 1],
+  "x-llmlint-schema": [{ "x-llmlint-schema": "word" }, "a", 1],
+};
+
+test("a check holds a value to every keyword the generated schemas may keep", () => {
+  expect(Object.keys(HELD).sort()).toEqual(Object.keys(KEYWORDS).sort());
+  const word: Schema = { type: "string" };
+  for (const [keyword, [schema, fits, not]] of Object.entries(HELD)) {
+    const check = checkOf(schema, { Word: word }, () => checkOf(word));
+    expect(check(fits, ""), keyword).toBeUndefined();
+    expect(check(not, ""), keyword).toBeString();
+  }
 });

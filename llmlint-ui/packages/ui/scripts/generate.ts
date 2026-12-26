@@ -4,7 +4,7 @@
 // written one is not what its bundle gives.
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isRecord } from "../src/shared/check.ts";
+import { isRecord, KEYWORDS } from "../src/shared/check.ts";
 
 const ROOT = new URL("../../../../", import.meta.url);
 const BUNDLES = [
@@ -20,12 +20,6 @@ const BUNDLES = [
   },
 ];
 
-/** The keywords src/shared/check.ts reads. */
-const READ = new Set(
-  "$ref type const enum pattern minimum required properties patternProperties items anyOf oneOf x-llmlint-schema".split(
-    " ",
-  ),
-);
 /** What says something to a person, or nothing a reader is held to. */
 const LEFT_OUT = new Set("$schema title description format default examples additionalProperties".split(" "));
 
@@ -36,7 +30,7 @@ function bare(schema: unknown): unknown {
   if (schema === true) return {};
   if (!isRecord(schema)) return schema;
   const kept = Object.entries(schema).filter(([keyword]) => !LEFT_OUT.has(keyword));
-  const unknown = kept.find(([keyword]) => !READ.has(keyword));
+  const unknown = kept.find(([keyword]) => !Object.hasOwn(KEYWORDS, keyword));
   if (unknown) throw new Error(`src/shared/check.ts reads no \`${unknown[0]}\`; teach it that keyword, then rerun`);
   return Object.fromEntries(
     kept.map(([keyword, value]) => [

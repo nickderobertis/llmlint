@@ -27,7 +27,7 @@ import type {
   Source,
   Violation,
 } from "@llmlint/sdk";
-import type { AskOptions } from "../shared/questions.ts";
+import type { AskOptions, LinkState } from "../shared/questions.ts";
 
 export type {
   Agent,
@@ -111,7 +111,7 @@ export interface PruneQuery {
 
 /** Whether links can be made, and what would make them where not. */
 export interface Links {
-  state: "ready" | "pending" | "unavailable";
+  state: LinkState;
   /** Why not. */
   reason: string | null;
   /** The onevcs version found. */
