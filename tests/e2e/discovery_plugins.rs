@@ -657,26 +657,41 @@ fn an_answer_stands_and_what_its_program_left_running_is_ended() {
     });
 }
 
-/// A person who stops waiting leaves nothing running either. Unix's alone: Windows
-/// ends a job with the process that made it.
+/// End llmlint, running as `child`, in each way a person or a system does here.
 #[cfg(unix)]
+const ENDINGS: &[fn(&mut Child)] = &[
+    |child| signal(child, "-INT"),
+    |child| signal(child, "-TERM"),
+];
+#[cfg(windows)]
+const ENDINGS: &[fn(&mut Child)] = &[|child| child.kill().unwrap()];
+
+#[cfg(unix)]
+fn signal(child: &Child, signal: &str) {
+    let sent = std::process::Command::new("kill")
+        .args([signal, &child.id().to_string()])
+        .status();
+    assert!(sent.unwrap().success());
+}
+
+/// A person who stops waiting leaves nothing running either.
 #[test]
 fn an_interrupted_refresh_ends_what_it_started() {
     let (machine, _) = machine_with_a_run();
     let started = machine.p.path().join("started");
     let options = ["--as", "hang", "--log", started.to_str().unwrap()];
     register(&machine, &[plugin("other-machine", &options)]);
-    for signal in ["-INT", "-TERM"] {
+    for end in ENDINGS {
         fs::write(&started, "").unwrap();
         let mut refresh = start(&machine, &["history", "refresh"]);
         wait_until("the plugin hangs", || hanging(&started).len() == 2);
         let pids = hanging(&started);
-        let sent = std::process::Command::new("kill")
-            .args([signal, &refresh.id().to_string()])
-            .status();
-        assert!(sent.unwrap().success());
+        assert!(pids.iter().all(|pid| runs(*pid)));
+        end(&mut refresh);
         let ended = refresh.wait().unwrap();
-        assert_eq!(ended.code(), None, "a signal ends it as ever: {ended:?}");
+        assert!(!ended.success(), "{ended:?}");
+        // On Unix a signal ends it as ever.
+        assert!(cfg!(windows) || ended.code().is_none(), "{ended:?}");
         wait_until("what it asked is ended", || {
             !pids.iter().any(|pid| runs(*pid))
         });
