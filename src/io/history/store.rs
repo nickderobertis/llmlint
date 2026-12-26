@@ -6,6 +6,7 @@
 //! ```text
 //! store/form.json          the layout's number, and the llmlint that can read it
 //! store/lock               held by whoever writes
+//! store/latest             the last moment a run was stamped with
 //! store/partial/           files being written, each moved into place whole
 //! store/runs/ID.json       the record `llmlint history ID` shows
 //! store/facts/ID.json.gz   everything else recorded about the run
@@ -24,6 +25,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
@@ -51,6 +53,10 @@ use crate::history::recording::{Position, Recording};
 pub const FORM: u64 = 1;
 
 const STORE: &str = "store";
+
+/// How far back a clock may step (a host correcting it does) and runs still be
+/// stamped in the order they were recorded.
+const CLOCK_STEP: Duration = Duration::from_secs(5);
 
 /// What `form.json` holds.
 #[derive(Debug, Serialize, Deserialize)]
@@ -297,8 +303,9 @@ impl Store {
     ) -> Result<RunId> {
         let _lock = self.prepare()?;
         self.bring_in_older()?;
-        let id = generate_id(recording.at)?;
-        let timestamp = format_timestamp(recording.at);
+        let at = self.stamp(recording.at)?;
+        let id = generate_id(at)?;
+        let timestamp = format_timestamp(at);
         let record = build_record(
             &id,
             &timestamp,
@@ -356,6 +363,32 @@ impl Store {
             })?;
         }
         Ok(facts.run.row.id)
+    }
+
+    /// The moment to give a run that ended at `at`: just after the last one stamped
+    /// where the clock stepped back since, so that a limit never takes the run just
+    /// recorded for an older one.
+    fn stamp(&self, at: SystemTime) -> Result<SystemTime> {
+        let path = self.at("latest");
+        let last = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .and_then(|nanos| SystemTime::UNIX_EPOCH.checked_add(Duration::from_nanos(nanos)));
+        let at = match last {
+            Some(last)
+                if last
+                    .duration_since(at)
+                    .is_ok_and(|ahead| ahead < CLOCK_STEP) =>
+            {
+                last + Duration::from_micros(1)
+            }
+            _ => at,
+        };
+        let since = at
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        self.write(&path, since.as_nanos().to_string().as_bytes())?;
+        Ok(at)
     }
 
     /// Make the store ready to write, and hold it against every other writer
@@ -476,21 +509,24 @@ impl Store {
     /// Run `id` whole, or `None` when there is none.
     pub fn run(&self, id: &RunId) -> Result<Option<HistoryRun>> {
         let id = id.as_str();
-        if let Some(facts) = self.facts(id) {
-            let mut run = facts.run;
-            if let Some(rule_set) = &mut run.rule_set {
-                for (text, name) in texts_of(rule_set).zip(&facts.texts) {
-                    let path = self.text_file(name);
-                    *text = fs::read_to_string(&path)
-                        .map_err(|e| io_err(format!("reading {}", path.display()), e))?;
-                }
-            }
+        if let Some(run) = self.facts(id).and_then(|facts| self.with_texts(facts)) {
             return Ok(Some(run));
         }
         Ok(self
             .record_path(id)
             .and_then(|path| fs::read(path).ok())
             .and_then(|bytes| older_run(id, &bytes)))
+    }
+
+    /// The run `facts` hold, its texts put back; `None` when one is gone, since a rule
+    /// is not itself without what it asks.
+    fn with_texts(&self, facts: Facts) -> Option<HistoryRun> {
+        let mut run = facts.run;
+        let empty = run.rule_set.iter_mut().flat_map(texts_of);
+        for (text, name) in empty.zip(&facts.texts) {
+            *text = fs::read_to_string(self.text_file(name)).ok()?;
+        }
+        Some(run)
     }
 
     fn facts(&self, id: &str) -> Option<Facts> {

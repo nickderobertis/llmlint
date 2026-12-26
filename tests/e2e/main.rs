@@ -11701,7 +11701,7 @@ fn pointer_id(line: &str) -> String {
 }
 
 /// Run a labelled (or, with no labels, unlabelled) passing lint and return its
-/// pointer line, once the next run is sure to be later.
+/// pointer line.
 fn labelled_run(p: &Project, verdicts: &Path, labels: &[&str]) -> String {
     let mut c = p.lint();
     for l in labels {
@@ -11710,9 +11710,7 @@ fn labelled_run(p: &Project, verdicts: &Path, labels: &[&str]) -> String {
     let out = c.env("LLMLINT_MOCK_VERDICTS", verdicts).output().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "stderr:\n{stderr}");
-    let pointer = pointer_line(&stderr);
-    history_support::wait_past(&pointer_id(&pointer));
-    pointer
+    pointer_line(&stderr)
 }
 
 /// `history <args> --format json`, asserting success and parsing stdout.

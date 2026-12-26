@@ -280,6 +280,10 @@ fn a_busy_rule_says_how_much_of_it_is_shown() {
     let narrow = show("6");
     assert!(narrow.contains("\n...FoF\n"), "{narrow}");
     assert!(narrow.contains("(latest 6 of 8 shown)"), "{narrow}");
+    // A width that is none is passed over.
+    for no_width in ["0", "wide", ""] {
+        assert!(show(no_width).contains("(all 8 shown)"), "{no_width:?}");
+    }
     let wide = show("80");
     assert!(wide.contains("\n.....FoF\n"), "{wide}");
     assert!(wide.contains("(all 8 shown)"), "{wide}");

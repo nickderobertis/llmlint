@@ -60,7 +60,7 @@ pub struct Loaded {
     /// reads without re-implementing discovery (llmlint-test does).
     pub local_files: Vec<LocalFile>,
     /// What each entry of `sources` held when it was read, by that entry.
-    pub documents: BTreeMap<String, Document>,
+    pub documents: BTreeMap<SourceKey, Document>,
 }
 
 /// One config file or plugin, as the load read it.
@@ -332,7 +332,7 @@ pub fn load_config_lint(cwd: &Path) -> Result<Loaded> {
         plugins: vec![resolution],
         scopes,
         local_files: Vec::new(),
-        documents: BTreeMap::from([(assets::CONFIG_LINT_URL.to_string(), document)]),
+        documents: BTreeMap::from([(SourceKey(assets::CONFIG_LINT_URL.to_string()), document)]),
     })
 }
 
@@ -700,10 +700,17 @@ struct Origins {
 /// rule and agent declaration compare by that one normalization — the identity
 /// that decides whether two units reached the *same* declaration.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct SourceKey(String);
+pub struct SourceKey(String);
 
 impl SourceKey {
-    fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Provenance names a source by the same text, which finds what was read of it.
+impl std::borrow::Borrow<str> for SourceKey {
+    fn borrow(&self) -> &str {
         &self.0
     }
 }
@@ -745,10 +752,10 @@ struct ReadFile {
 }
 
 impl ReadOnce {
-    fn documents(self) -> BTreeMap<String, Document> {
+    fn documents(self) -> BTreeMap<SourceKey, Document> {
         self.files
             .into_iter()
-            .map(|(SourceKey(key), file)| {
+            .map(|(key, file)| {
                 let document = Document {
                     text: file.text,
                     read_from: file.read_from,

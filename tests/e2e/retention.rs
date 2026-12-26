@@ -4,6 +4,7 @@
 // llmlint: ignore-file[e2e_not_mocked] the stand-in oneharness doubles the oneharness subprocess, the suite's one external boundary (AGENTS.md); every journey runs the real llmlint over real repositories and a real history directory
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use llmlint::history::documents::Outcome;
 use serde_json::json;
@@ -186,6 +187,20 @@ fn a_damaged_store_answers_with_what_is_left_of_it() {
         assert_eq!(left["outcomes"][0]["outcome"], "pass");
         assert_eq!(left["repository"], Value::Null);
     }
+
+    // A rule whose text is gone is not listed, and every other answer stands.
+    let mut texts = tree(&store.join("texts")).into_iter().map(|f| f.0);
+    let rule_text = texts
+        .find(|path| fs::read_to_string(path).unwrap().contains(RULE))
+        .unwrap();
+    let kept = fs::read_to_string(&rule_text).unwrap();
+    fs::remove_file(&rule_text).unwrap();
+    assert_eq!(machine.ask(&["history", "rules"])["total"], 0);
+    let left = machine.ask(&["history", "run", &runs[3]]);
+    assert_eq!(left["recorded"], "outcomes-only");
+    assert_eq!(machine.runs(&[]).len(), runs.len());
+    fs::write(&rule_text, kept).unwrap();
+    assert_eq!(machine.ask(&["history", "rules"])["total"], 1);
 
     // While what one run needs is unknown, a prune keeps every shared file.
     let shared = |store: &Path| [tree(&store.join("texts")), tree(&store.join("patches"))];
@@ -416,6 +431,47 @@ fn usage_is_what_is_on_disk_and_a_prune_removes_only_what_nothing_else_needs() {
     }
     let nothing = machine.refusal(&["history", "prune", "--yes"]);
     assert!(nothing.contains("--before"), "{nothing}");
+}
+
+#[test]
+fn a_clock_set_back_leaves_runs_in_the_order_they_were_recorded() {
+    let machine = Machine::new();
+    let ended = |age: Duration| Seed {
+        age,
+        repository: "github.com/acme/shop",
+        wording: RULE,
+        outcome: Outcome::Pass,
+        labels: &[],
+    };
+    // Each ends "earlier" than the one before it, as when a host corrects its clock.
+    let steps = [100, 400, 900, 2000].map(Duration::from_millis);
+    let mut runs = steps
+        .map(|age| seed(&machine.history(), &ended(age)))
+        .to_vec();
+    runs.reverse();
+    assert_eq!(machine.runs(&[]), runs);
+    // One that really ended long before is not moved.
+    let old = seed(&machine.history(), &ended(DAY));
+    assert_eq!(machine.runs(&[]).last(), Some(&old));
+}
+
+#[test]
+fn asking_where_nothing_is_recorded_makes_nothing() {
+    let machine = Machine::new();
+    // Beside a config that does not parse, too.
+    machine.p.write("llmlint.yml", "rules: [not, a, rule\n");
+    let pruned = machine.ask(&["history", "prune", "--keep", "0", "--yes"]);
+    assert_eq!((&pruned["runs"], &pruned["bytes"]), (&json!(0), &json!(0)));
+    assert_eq!(machine.ask(&["history", "usage"])["bytes"], 0);
+    assert!(machine.runs(&[]).is_empty());
+    assert!(!machine.history().exists());
+    let shop = shop(&machine);
+    let run = shop.lint(&["--config", "llmlint.yml"], verdicts());
+    assert_eq!(
+        machine.runs(&[]),
+        [run],
+        "asked from beside the broken config"
+    );
 }
 
 #[test]

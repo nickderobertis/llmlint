@@ -20,7 +20,7 @@ use crate::history::documents::{
 use crate::history::identity::{
     address_source, hosted_file, hosted_source, rule_id, wording_digest,
 };
-use crate::io::configfs::{self, Document, LocalFile, RuleScope};
+use crate::io::configfs::{self, Document, LocalFile, RuleScope, SourceKey};
 use crate::io::env;
 use crate::io::plugins::PluginRef;
 use crate::io::repository::Checkouts;
@@ -44,7 +44,7 @@ pub fn declared(cwd: &Path, configs: &[PathBuf]) -> Result<RuleSet> {
 #[derive(Debug, Clone)]
 pub struct Declarations {
     pub provenance: Provenance,
-    pub documents: BTreeMap<String, Document>,
+    pub documents: BTreeMap<SourceKey, Document>,
     pub local_files: Vec<LocalFile>,
 }
 
@@ -163,7 +163,7 @@ fn held<T: TryFrom<String, Error = String>>(text: &str) -> Result<T> {
 struct Files<'a> {
     declarations: &'a Declarations,
     checkouts: &'a mut Checkouts,
-    read: BTreeMap<String, DeclaringFile>,
+    read: BTreeMap<SourceKey, DeclaringFile>,
 }
 
 struct DeclaringFile {
@@ -174,15 +174,16 @@ struct DeclaringFile {
 impl Files<'_> {
     fn file(&mut self, key: &str) -> Result<&DeclaringFile> {
         if !self.read.contains_key(key) {
-            let document =
-                self.declarations.documents.get(key).ok_or_else(|| {
-                    Error::Io(format!("{key} was loaded and its text was not kept"))
-                })?;
+            let (source, document) = self
+                .declarations
+                .documents
+                .get_key_value(key)
+                .ok_or_else(|| Error::Io(format!("{key} was loaded and its text was not kept")))?;
             let file = DeclaringFile {
                 source: self.source(key, document)?,
                 lines: Lines::of(&document.text),
             };
-            self.read.insert(key.to_string(), file);
+            self.read.insert(source.clone(), file);
         }
         Ok(&self.read[key])
     }
