@@ -25,7 +25,7 @@ test("a run's bar, counts and lists agree with its document, failures first", as
     OUTCOMES.map(([word, outcome]) => `${document.counts[outcome]} ${word}`),
   );
   const total = document.outcomes.length;
-  // llmlint: ignore[e2e_uses_accessible_selectors] The bar is hidden from assistive technology, whose words are the counts beside it, so its parts have no role.
+  // The bar is hidden from assistive technology, whose words are the counts beside it, so its parts have no role.
   const bar = await result.locator("rect[data-outcome]").evaluateAll((parts) =>
     parts.map((part) => ({
       outcome: part.getAttribute("data-outcome"),

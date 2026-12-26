@@ -2,7 +2,7 @@
 // choosing an excerpt and matching a rule's globs.
 import { expect, test } from "bun:test";
 import { filePatch, PAYMENT_PATCH } from "@llmlint/ui-fixtures";
-import { colourFile, tooLarge } from "../src/diff/colour.ts";
+import { colourFile, languageEndings, tooLarge } from "../src/diff/colour.ts";
 import { copiedText } from "../src/diff/copy.ts";
 import { type DiffMark, excerpt, globMatcher } from "../src/diff/marks.ts";
 import { type FileDiff, parsePatch } from "../src/diff/parse.ts";
@@ -138,4 +138,15 @@ test("a copy of a diff keeps its own text and drops what is shown beside it", ()
   expect(copiedText(holder.content)).toBe("@@ -1 +1 @@\n+new\n kept\n-old");
   holder.innerHTML = 'part of <i data-llmlint-aside="">12</i>a line';
   expect(copiedText(holder.content)).toBe("part of a line");
+});
+
+test("every language's grammar loads and colours a file of each of its endings", async () => {
+  const { signal } = new AbortController();
+  const endings = languageEndings();
+  expect(endings.length).toBeGreaterThan(50);
+  const [file] = parsePatch(filePatch("a", { before: 1, after: 1, lines: ['+x = "a" # 1 // 2 /* 3 */ <b>4</b>'] }));
+  if (!file) throw new Error("the patch is of one file");
+  for (const ending of endings) {
+    expect(await colourFile({ ...file, path: `src/a.${ending}` }, signal), ending).toBeDefined();
+  }
 });

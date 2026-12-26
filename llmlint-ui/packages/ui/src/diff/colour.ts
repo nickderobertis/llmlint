@@ -55,6 +55,9 @@ const LANGUAGES: readonly { grammars: Record<string, Grammar>; files: string }[]
 
 const BY_ENDING = new Map(LANGUAGES.flatMap((language) => language.files.split(" ").map((end) => [end, language])));
 
+/** Every ending of a file whose language is known. */
+export const languageEndings = () => [...BY_ENDING.keys()];
+
 /** A file longer than this, or a line, would hold the page up, so it stays plain. */
 const LONGEST_FILE = 150_000;
 const LONGEST_LINE = 2_000;

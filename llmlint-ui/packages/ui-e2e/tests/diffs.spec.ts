@@ -94,7 +94,7 @@ test("only the words that differ are marked, by more than colour, and told to a 
   await expect(file.getByText("Line 21, added. Added words: holds, fifty lines.")).toBeAttached();
   // The violation's own line holds changed words and language colours too, and its outline shows over both.
   const line = lineOf(file, "The cart holds").locator("..");
-  // llmlint: ignore[e2e_uses_accessible_selectors] The outline is a drawn mark with no role; what it says to a screen reader is the note asserted below.
+  // The outline is a drawn mark with no role; what it says to a screen reader is the note asserted below.
   const outline = line.locator('[data-tone="fail"]');
   await expect(outline).toBeVisible();
   await expect(outline).toHaveCSS("border-left-style", "solid");

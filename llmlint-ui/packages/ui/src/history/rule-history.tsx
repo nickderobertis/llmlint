@@ -101,9 +101,7 @@ function AskedHistory({ rule, ...styled }: { rule: string } & Styled<HistoryPart
           controls={
             <>
               <RepositoryChoice
-                repositories={
-                  known.data?.rows[0]?.repositories ?? data.evaluations.map((evaluation) => evaluation.repository)
-                }
+                repositories={known.data?.rows[0]?.repositories ?? []}
                 value={repository}
                 onChange={setRepository}
               />

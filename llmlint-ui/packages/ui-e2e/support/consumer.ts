@@ -2,7 +2,7 @@
 // into fresh projects of their own, outside this repository, whose own node_modules would otherwise
 // answer for a package the consumer lacks. `pages` has the optional peer and holds the browser pages
 // (consumer/*.html), built by Vite as a consumer's own build would; `bare` has React alone.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -32,6 +32,15 @@ export function run(command: string, args: readonly string[], cwd: string): stri
     const { stderr = "", stdout = "" } = error as { stderr?: string; stdout?: string };
     throw new Error(`${command} ${args.join(" ")} failed in ${cwd}:\n${stderr}${stdout}`);
   }
+}
+
+/** The same, with this process free to answer it meanwhile. */
+export function runAside(command: string, args: readonly string[], cwd: string): Promise<string> {
+  return new Promise((done, failed) => {
+    execFile(command, args, { cwd, encoding: "utf8", maxBuffer: 64 << 20 }, (error, stdout, stderr) =>
+      error ? failed(new Error(`${command} ${args.join(" ")} failed in ${cwd}:\n${stderr}`)) : done(stdout),
+    );
+  });
 }
 
 const versionOf = (name: string) =>

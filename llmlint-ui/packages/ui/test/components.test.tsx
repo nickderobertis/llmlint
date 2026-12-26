@@ -6,10 +6,12 @@ import {
   bigPatch,
   example,
   OLD_ERRORS,
+  PAYMENT_PATCH,
   RULES,
   RUN,
   source,
   testExample,
+  withSources,
   workshopHistory,
 } from "@llmlint/ui-fixtures";
 import type { ReactNode } from "react";
@@ -39,7 +41,7 @@ import {
   type TestCase,
 } from "../src/tests/index.ts";
 import { RunConversation } from "../src/transcript/index.ts";
-import { happen, press, render, settle, words } from "./render.tsx";
+import { choose, happen, press, render, settle, type, words } from "./render.tsx";
 import { answering } from "./server.ts";
 
 const MARKUP = '<img src="x" onerror="globalThis.ran = true"><b>bold</b>';
@@ -470,4 +472,115 @@ test("an excerpt folds a long place, and says how a moved or binary file changed
   await press(page, "Whole diff");
   expect(words(page)).toContain("a.png +0 −0Binary file");
   expect(words(page)).toContain("old.ts → new.ts +0 −0Moved, with no line changed");
+});
+
+test("lists narrow on their own over a source, with no page keeping what they are narrowed to", async () => {
+  const { fetch, asked } = answering({ ...withSources(history), runs: history.runs.slice(0, 5) });
+  const page = await render(
+    <LlmlintDataProvider source={createHttpSource({ baseUrl: "/api", fetch })}>
+      <LlmlintTestDataProvider source={createHttpTestSource({ baseUrl: "/api", fetch })}>
+        <div id="rules">
+          <RuleList />
+        </div>
+        <div id="history">
+          <RuleHistory rule={RULES.secrets.id} />
+        </div>
+        <div id="cases">
+          <CaseList />
+        </div>
+        <div id="suites">
+          <SuiteList />
+        </div>
+      </LlmlintTestDataProvider>
+    </LlmlintDataProvider>,
+  );
+  const part = (id: string) => page.querySelector(`#${id}`) as HTMLElement;
+  await type(part("rules"), "Search rules", "secrets");
+  expect(part("rules").querySelectorAll("tbody tr")).toHaveLength(1);
+  await choose(part("rules"), "Dates", "365");
+  await choose(part("rules"), "Source", "local");
+  await choose(part("history"), "Source", "build-server");
+  await type(part("cases"), "Search test cases", "nothing like it");
+  expect(words(part("cases"))).toContain("No test case matches “nothing like it”");
+  await choose(part("cases"), "Source", "test-archive");
+  await choose(part("suites"), "Source", "test-archive");
+  const paths = asked.map(({ path }) => path);
+  expect(paths).toContain("/rules?search=secrets&discovered_by=local&since=2025-07-06T15%3A00%3A00Z");
+  expect(paths).toContain(`/rule?id=${encodeURIComponent(RULES.secrets.id)}&discovered_by=build-server`);
+  expect(paths).toContain("/tests/cases?search=nothing+like+it&discovered_by=test-archive");
+  expect(paths).toContain("/tests/suites?discovered_by=test-archive");
+});
+
+test("a run on its own leads from its result to its rules, and from a violation to its line", async () => {
+  const diff = { schema_version: 1 as const, run: six.id, diff: six.diff, patch: PAYMENT_PATCH, unavailable: null };
+  const marked = { rules: [RULES.errors.id], label: "Judged here" };
+  const page = await render(<RunView run={six} diff={diff} initialFailures={1} marked={marked} />);
+  await press(page, "Rule set: 8 rules from 2 sources");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Rule set");
+  await press(page, "src/checkout/payment.tsx:87");
+  expect(document.activeElement?.textContent).toContain("<RetryIcon />");
+  await press(page, "Show the other 1 failed, 1 errored and 1 ignored");
+  expect(words(page.querySelector('[aria-label="Failures"]'))).toContain("errors_name_next_actionJudged here");
+  const wide = await render(
+    <LlmlintDataProvider source={createStaticSource({ ruleSet: BRAND_RULES })}>
+      <RunView run={six} diff={diff} fullRunHref="/full" />
+    </LlmlintDataProvider>,
+  );
+  const [place] = wide.querySelectorAll('[aria-label="Where"] a');
+  expect(place?.getAttribute("href")).toBe("/full");
+});
+
+test("an explanation opens while a pointer is over it, and stays once pressed", async () => {
+  const conversation = example("history-conversation");
+  const unkept = { ...conversation, records: null, unavailable: "not-recorded" as const };
+  const page = await render(
+    <RunConversation
+      conversation={{ ...unkept, conversation: { ...conversation.conversation, state: "not-recorded" } }}
+    />,
+  );
+  const button = page.querySelector("button") as HTMLButtonElement;
+  const open = () => page.querySelector('[role="tooltip"]') !== null;
+  // React hears a pointer entering and leaving as it moves over and out.
+  const move = (kind: "over" | "out") =>
+    happen(() => button.dispatchEvent(new MouseEvent(`mouse${kind}`, { bubbles: true, relatedTarget: document.body })));
+  await move("over");
+  expect(open()).toBe(true);
+  await move("out");
+  expect(open()).toBe(false);
+  const pressed = () =>
+    happen(() => {
+      button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      button.focus();
+      button.click();
+    });
+  await pressed();
+  await move("out");
+  expect(open()).toBe(true);
+  await pressed();
+  expect(open()).toBe(false);
+  await happen(() => {
+    button.blur();
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    button.click();
+  });
+  expect(open()).toBe(true);
+  await happen(() => button.focus());
+  await happen(() => button.blur());
+  expect(open()).toBe(false);
+});
+
+test("a diff is coloured where nothing can say what is near, and shows where a file ends with no newline", async () => {
+  const { IntersectionObserver } = globalThis;
+  Reflect.deleteProperty(globalThis, "IntersectionObserver");
+  try {
+    const patch = "--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n\\ No newline at end of file\n";
+    const page = await render(
+      <DiffView diff={{ schema_version: 1, run: "x", diff: null, patch, unavailable: null }} />,
+    );
+    await settle(100);
+    expect([...page.querySelectorAll(".llmlint-code-keyword")].map(words)).toEqual(["const", "const"]);
+    expect(words(page)).toContain("No newline at end of file");
+  } finally {
+    globalThis.IntersectionObserver = IntersectionObserver;
+  }
 });

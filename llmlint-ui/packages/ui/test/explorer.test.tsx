@@ -188,3 +188,38 @@ test("a lint run whose diff or itself is out of reach names the source that hold
   await follow(other, "Its suite run");
   expect(words(other)).toContain("From archive");
 });
+
+test("a product may keep the address its own way, and draw every link itself", async () => {
+  const { fetch } = answering(quick(workshopHistory()));
+  let at = "/runs";
+  let changed: () => void = () => undefined;
+  const page = await render(
+    <LlmlintExplorer
+      source={createHttpSource({ baseUrl: "/api", fetch })}
+      address={{
+        read: () => at,
+        subscribe: (on) => {
+          changed = on;
+          return () => undefined;
+        },
+        href: (path) => `/tools/llmlint${path}`,
+      }}
+      renderLink={({ href, children }) => (
+        <a href={href} data-own="">
+          {children}
+        </a>
+      )}
+    />,
+  );
+  const links = [...page.querySelectorAll("a")];
+  expect(links.every((link) => link.dataset.own === "")).toBe(true);
+  const run = links.find((link) => link.getAttribute("href")?.startsWith("/tools/llmlint/runs/"));
+  await happen(() => {
+    at = run?.getAttribute("href")?.replace("/tools/llmlint", "") ?? "";
+    changed();
+  });
+  expect(words(page)).toContain("2 of 4 failed");
+  // Without a way to draw a conversation, none is offered.
+  expect(words(page)).not.toContain("Conversation 1");
+  expect([...page.querySelectorAll("a")].some((link) => link.href.includes("conversations"))).toBe(false);
+});

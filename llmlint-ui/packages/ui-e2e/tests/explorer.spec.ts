@@ -71,7 +71,7 @@ for (const [name, query, change] of [
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         await expect(page.getByRole("main").getByRole("status")).toHaveCount(0);
         await expect(tabs(page)).toHaveText(["Overview", "Rules", "Runs", "Storage"]);
-        // llmlint: ignore[e2e_uses_accessible_selectors] no word anywhere in the page is what is asserted, so the page is read whole
+        // No word anywhere in the page is what is asserted, so the page is read whole
         expect(await page.locator("body").innerText()).not.toMatch(/\btest case|\btest run|\bsuite|llmlint-test/i);
         await expect(page.getByRole("region", { name: "Test cases" })).toHaveCount(0);
         expect((await addresses(page)).filter((href) => href.startsWith("#/cases"))).toEqual([]);

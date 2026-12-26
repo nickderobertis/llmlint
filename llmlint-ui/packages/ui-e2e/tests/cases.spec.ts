@@ -9,10 +9,9 @@ const rowsOf = (page: Page, name: string): Locator =>
     .getByRole("row")
     .filter({ has: page.getByRole("cell") });
 
-// llmlint: ignore-block[e2e_uses_accessible_selectors] an outline is a drawn mark hidden from assistive technology, which is told of the place by the note under it; only its class names it
+// An outline is a drawn mark hidden from assistive technology, which is told of the place by the note under it; only its class names it
 const outlineOn = (line: Locator) => line.locator("..").locator(".llmlint-diff-outline");
 const rangesOn = (line: Locator) => line.locator(".llmlint-diff-range");
-// llmlint: ignore-end[e2e_uses_accessible_selectors]
 
 test("the cases not as expected come first, and one opens to everything its document has", async ({
   page,

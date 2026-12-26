@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { sourceText } from "./discovery.tsx";
 import { counted, formatBytes, formatDay, formatNumber, repositoryName } from "./format.ts";
 import { Choice, RepositoryName } from "./parts.tsx";
@@ -47,7 +47,7 @@ export function StoragePanel({
   loses: string;
   facts: StorageFacts;
   /** Removes runs, or counts them; absent where nothing can be removed. */
-  remove?: ((query: RemovalQuery) => Promise<{ runs: number; bytes: number }>) | undefined;
+  remove?: Remove | undefined;
   onRemoved: () => void;
 }): ReactNode {
   const [asking, setAsking] = useState(false);
@@ -148,6 +148,65 @@ type Age = (typeof AGES)[number]["value"];
 
 const beforeOf = (age: Age) => `${new Date(Date.now() - Number(age) * DAY).toISOString().slice(0, 19)}Z`;
 
+/** Which runs a person chose to remove. */
+interface RemovalChoice {
+  age: Age;
+  /** Fixed when the age is chosen, so what is removed is exactly what was counted. */
+  before: string;
+  repository: string;
+}
+
+type Remove = (query: RemovalQuery) => Promise<{ runs: number; bytes: number }>;
+
+const wordsOf = (failed: unknown) => (failed instanceof Error ? failed.message : String(failed));
+
+/** Counts what a choice would remove whenever it changes, and removes exactly that when told to. */
+function useRemoval(remove: Remove, onRemoved: () => void) {
+  const [choice, setChoice] = useState<RemovalChoice>(() => ({ age: "30", before: beforeOf("30"), repository: "" }));
+  const [found, setFound] = useState<{ choice: RemovalChoice; runs: number; bytes: number }>();
+  const [error, setError] = useState<string>();
+  const [removing, setRemoving] = useState(false);
+  const asking = useRef(remove);
+  asking.current = remove;
+  const ask = useCallback(
+    (apply: boolean) => {
+      const { before, repository } = choice;
+      return asking.current({ before, ...(repository ? { repository } : {}), apply });
+    },
+    [choice],
+  );
+  useEffect(() => {
+    let current = true;
+    setError(undefined);
+    ask(false).then(
+      ({ runs, bytes }) => current && setFound({ choice, runs, bytes }),
+      (failed: unknown) => current && setError(wordsOf(failed)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [ask, choice]);
+  const apply = async () => {
+    setRemoving(true);
+    try {
+      await ask(true);
+      onRemoved();
+    } catch (failed) {
+      setError(wordsOf(failed));
+      setRemoving(false);
+    }
+  };
+  return {
+    choice,
+    choose: (part: Partial<Pick<RemovalChoice, "age" | "repository">>) =>
+      setChoice({ ...choice, ...part, before: part.age ? beforeOf(part.age) : choice.before }),
+    counts: found?.choice === choice ? found : undefined,
+    error,
+    removing,
+    apply,
+  };
+}
+
 /** Says what a removal would take, and removes it only when told to. */
 function RemovalDialog({
   tool,
@@ -162,50 +221,16 @@ function RemovalDialog({
   noun: string;
   loses: string;
   facts: StorageFacts;
-  remove: (query: RemovalQuery) => Promise<{ runs: number; bytes: number }>;
+  remove: Remove;
   onClose: (removed: boolean) => void;
   className?: string | undefined;
 }): ReactNode {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
-  // One object, so what is removed is exactly what was counted.
-  const [choice, setChoice] = useState(() => ({ age: "30" as Age, before: beforeOf("30"), repository: "" }));
-  const [found, setFound] = useState<{ choice: typeof choice; runs: number; bytes: number }>();
-  const [error, setError] = useState<string>();
-  const [removing, setRemoving] = useState(false);
-  const asking = useRef(remove);
-  asking.current = remove;
-  const queryOf = (of: typeof choice, apply: boolean): RemovalQuery => ({
-    before: of.before,
-    ...(of.repository ? { repository: of.repository } : {}),
-    apply,
-  });
+  const { choice, choose, counts, error, removing, apply } = useRemoval(remove, () => onClose(true));
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new choice is counted anew
-  useEffect(() => {
-    let current = true;
-    setError(undefined);
-    asking.current(queryOf(choice, false)).then(
-      ({ runs, bytes }) => current && setFound({ choice, runs, bytes }),
-      (failed: unknown) => current && setError(failed instanceof Error ? failed.message : String(failed)),
-    );
-    return () => {
-      current = false;
-    };
-  }, [choice]);
-  const counts = found?.choice === choice ? found : undefined;
-  const apply = async () => {
-    setRemoving(true);
-    try {
-      await remove(queryOf(choice, true));
-      onClose(true);
-    } catch (failed) {
-      setError(failed instanceof Error ? failed.message : String(failed));
-      setRemoving(false);
-    }
-  };
   const repositories = facts.repositories.flatMap(({ repository }) => (repository === null ? [] : [repository]));
   return (
     <dialog
@@ -222,13 +247,7 @@ function RemovalDialog({
       </h2>
       <div className="llmlint-controls">
         {tool}’s {noun}s older than{" "}
-        <Choice
-          label="Older than"
-          value={choice.age}
-          options={AGES}
-          onChange={(age) => setChoice({ ...choice, age, before: beforeOf(age) })}
-        />{" "}
-        in{" "}
+        <Choice label="Older than" value={choice.age} options={AGES} onChange={(age) => choose({ age })} /> in{" "}
         <Choice
           label="In"
           value={choice.repository}
@@ -236,7 +255,7 @@ function RemovalDialog({
             { value: "", text: "every repository" },
             ...repositories.map((repository) => ({ value: repository, text: repositoryName(repository) })),
           ]}
-          onChange={(repository) => setChoice({ ...choice, repository })}
+          onChange={(repository) => choose({ repository })}
         />
       </div>
       <p role="status">

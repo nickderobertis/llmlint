@@ -23,7 +23,7 @@ for (const [name, address] of Object.entries(VIEWS)) {
       await expect(page.getByRole("main").getByRole("status")).toHaveCount(0);
       await page.waitForLoadState("networkidle");
       // The transcript is @oneharness/ui's own to hold to this.
-      // llmlint: ignore[e2e_uses_accessible_selectors] axe takes the part to leave out as a CSS selector alone
+      // Axe takes the part to leave out as a CSS selector alone
       const { violations } = await new AxeBuilder({ page }).exclude(".llmlint-conversation").analyze();
       expect(
         violations.map(({ id, nodes }) => `${id}: ${nodes.map((node) => node.html.slice(0, 160)).join("\n")}`),
