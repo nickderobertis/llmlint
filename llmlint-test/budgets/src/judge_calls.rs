@@ -81,9 +81,13 @@ fn read(path: &str) -> Result<Vec<Case>, String> {
             ));
         }
     }
-    // A suite that asked its judge nothing measured nothing.
-    if telemetry.cases.iter().all(|case| case.calls.is_empty()) {
-        return Err("it holds no judge call".to_string());
+    // Only a verdict alone is decided with no judge, so a call is missing.
+    if let Some(case) = telemetry
+        .cases
+        .iter()
+        .find(|case| case.kind != Kind::Verdict && case.calls.is_empty())
+    {
+        return Err(format!("it holds no judge call for case {:?}", case.case));
     }
     Ok(telemetry.cases)
 }

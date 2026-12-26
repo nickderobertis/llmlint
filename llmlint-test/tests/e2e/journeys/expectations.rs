@@ -524,6 +524,15 @@ fn a_failed_rule_is_held_to_the_lines_llmlint_named() {
         ])
     );
 
+    // A citation with no line or no file is none, and an end of 0 is no end.
+    let case = fails_at(
+        r#"[{"file": "src/pay.tsx", "line": 0}, {"file": " ", "line": 4}, {"file": "src/pay.tsx", "line": 3, "end_line": 0}]"#,
+    );
+    assert_eq!(
+        case["expectations"][0]["cited"],
+        json!([{"file": "src/pay.tsx", "range": "3"}])
+    );
+
     // Naming no line at all meets none, and says so.
     let case = fails_at(r#"[{"message": "somewhere"}, {"file": "src/pay.tsx"}]"#);
     assert!(outcomes(&case).iter().all(|o| *o == "unmet"), "{case:#}");

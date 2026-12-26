@@ -306,6 +306,24 @@ fn a_suite_gives_exactly_one_example_for_each_verdict_it_expects() {
     let (code, document) = s.json(&["examples", "b*", "--rule", "local_rule"]);
     assert_eq!(code, 0, "{document:#}");
     assert_eq!(named(&document), [row("local_rule", "fail", "both")]);
+    let (_, document) = s.json(&["examples", "both", "--rule", "retired_rule"]);
+    assert_eq!(named(&document), [row("retired_rule", "pass", "both")]);
+    let two = [
+        "examples",
+        "both",
+        "--rule",
+        "retired_rule",
+        "--rule",
+        "shared_rule",
+    ];
+    let (_, document) = s.json(&two);
+    assert_eq!(
+        named(&document),
+        [
+            row("shared_rule", "pass", "both"),
+            row("retired_rule", "pass", "both"),
+        ]
+    );
     let (_, document) = s.json(&["examples", "fails", "--rule", "local_rule"]);
     assert_eq!(named(&document), [], "a rule with no example is no error");
     for (args, says) in [
@@ -491,6 +509,75 @@ fn a_place_is_found_in_a_renamed_file_and_one_with_windows_line_endings() {
     assert_eq!(outcomes, ["met", "met", "met", "unmet"], "{report:#}");
 }
 
+#[test]
+fn a_config_llmlint_cannot_load_fails_the_command_in_llmlints_words() {
+    let Store { s, wide, .. } = store();
+    s.cases(&case_yaml(
+        &s,
+        "reopened",
+        &wide,
+        "    expect:\n      - { rule: local_rule, result: pass }\n",
+    ));
+    s.write("llmlint.yml", &CONFIG.replace("shared.yml", "moved.yml"));
+    let out = s.cmd(&["examples"]).output().unwrap();
+    assert_eq!(code_of(&out), 2, "{out:?}");
+    let err = stderr(&out);
+    assert!(
+        err.contains("llmlint rules --all --format json failed in"),
+        "{err}"
+    );
+    assert!(err.contains("moved.yml"), "{err}");
+}
+
+/// What a commit may lack or hold oddly: a subject, a host with known pages, a
+/// final newline, and text that is UTF-8.
+#[test]
+fn an_odd_commit_is_an_example_all_the_same() {
+    let s = Sandbox::new();
+    s.git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://git.example.com/acme/shop.git",
+    ]);
+    let latin = |text: &[u8]| std::fs::write(s.root().join("latin.txt"), text).unwrap();
+    s.write("llmlint.yml", CONFIG)
+        .write("rules/shared.yml", PLUGIN)
+        .write("open.txt", "one\ntwo");
+    latin(b"caf\xe9\n");
+    s.commit("chore: start");
+    s.write("open.txt", "one\n2\nthree");
+    latin(b"th\xe9 vert\n");
+    s.git(&["add", "-A"]);
+    s.git(&["commit", "-q", "--allow-empty-message", "-m", ""]);
+    let commit = s.sha("HEAD");
+    s.cases(&case_yaml(
+        &s,
+        "odd",
+        &commit,
+        "    expect:\n      - { rule: local_rule, result: fail }\n      \
+         - { rule: local_rule, at: { file: open.txt, range: 2, side: before } }\n      \
+         - { rule: local_rule, at: { file: open.txt, range: 2-3 } }\n      \
+         - { rule: local_rule, at: { file: latin.txt, range: \"1:3-6\" } }\n",
+    ));
+    let (code, document) = s.json(&["examples"]);
+    assert_eq!(code, 0, "{document:#}");
+    let example = &examples(&document)[0];
+    assert_eq!(example["subject"], Value::Null);
+    assert_eq!(example["repository"], "git.example.com/acme/shop");
+    assert_eq!(example["url"], Value::Null, "a host with no known pages");
+    let texts: Vec<&Value> = (0..3).map(|n| &example["at"][n]["text"]).collect();
+    assert_eq!(texts, ["two", "2\nthree", "\u{fffd} ve"]);
+    let patch = example["patch"].as_str().unwrap();
+    assert!(patch.contains("+th\u{fffd} vert\n"), "{patch}");
+    let out = s.cmd(&["examples"]).output().unwrap();
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        printed.contains(&format!("  commit no subject ({commit})\n")),
+        "{printed}"
+    );
+}
+
 /// A name the diff escapes is read back as the file's own.
 #[cfg(unix)]
 #[test]
@@ -532,6 +619,10 @@ fn an_llmlint_without_the_rules_ids_is_refused_naming_what_it_lacks() {
         "    expect:\n      - { rule: local_rule, result: pass }\n",
     ));
     for (lacks, says) in [
+        (
+            "rules",
+            "is too old for llmlint-test: it lacks `rules --all`",
+        ),
         (
             "rules-all",
             "is too old for llmlint-test: it lacks `rules --all`",

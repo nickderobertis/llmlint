@@ -91,6 +91,7 @@ fn an_llmlint_lacking_what_llmlint_test_reads_is_refused_naming_it() {
     for (lacks, says) in [
         ("warnings-malformed", "invalid type: string"),
         ("rules-malformed", "invalid type: string"),
+        ("violations-malformed", "invalid type: string"),
         (
             "rules-duplicate",
             "it gives rule \"r\" more than one result",

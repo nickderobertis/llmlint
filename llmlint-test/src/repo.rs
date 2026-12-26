@@ -252,9 +252,12 @@ impl Repo {
 
     /// A commit's own change, as a diff against its first parent.
     pub fn commit_patch(&self, commit: &Commit) -> Result<Patch> {
-        history::patch(&self.root, commit.parents.first(), &commit.id)
-            .map(|bytes| Patch::read(&bytes))
-            .map_err(self.lift())
+        let bytes =
+            history::patch(&self.root, commit.parents.first(), &commit.id).map_err(self.lift())?;
+        Patch::read(&bytes).map_err(|reason| Error::Repository {
+            repo: self.root.clone(),
+            reason,
+        })
     }
 
     /// Read each of `commits`' changes against its first parent into the

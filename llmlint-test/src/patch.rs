@@ -106,8 +106,8 @@ impl Lines {
 }
 
 impl Patch {
-    /// Read the diff `bytes`.
-    pub fn read(bytes: &[u8]) -> Patch {
+    /// Read the diff `bytes`, or say what is no part of one.
+    pub fn read(bytes: &[u8]) -> Result<Patch, String> {
         static HUNK: LazyLock<regex::Regex> = LazyLock::new(|| {
             regex::Regex::new(r"^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@")
                 .expect("the pattern is a constant")
@@ -121,47 +121,52 @@ impl Patch {
                 continue;
             }
             let Some(file) = files.last_mut() else {
-                continue;
+                if line.is_empty() {
+                    continue;
+                }
+                return Err(format!("the diff opens with {line:?}, which names no file"));
             };
             if let Some(name) = line.strip_prefix("--- ") {
                 file.before.name = file_name(name, "a/");
             } else if let Some(name) = line.strip_prefix("+++ ") {
                 file.after.name = file_name(name, "b/");
-            } else if let Some(hunk) = HUNK.captures(line) {
-                let number = |group: usize, absent: u64| {
+            } else if line.starts_with("@@ ") {
+                let malformed = || format!("the diff's hunk {line:?} is malformed");
+                let hunk = HUNK.captures(line).ok_or_else(malformed)?;
+                // A count left out is 1.
+                let number = |group: usize| -> Result<u64, String> {
                     hunk.get(group)
-                        .map_or(Some(absent), |n| n.as_str().parse().ok())
-                        .unwrap_or(absent)
+                        .map_or(Ok(1), |n| n.as_str().parse().map_err(|_| malformed()))
                 };
-                let (mut before, mut after) = (number(1, 0), number(3, 0));
-                let end = (before + number(2, 1), after + number(4, 1));
+                let end = |start: u64, count: u64| start.checked_add(count).ok_or_else(malformed);
+                let (mut before, mut after) = (number(1)?, number(3)?);
+                let (before_end, after_end) = (end(before, number(2)?)?, end(after, number(4)?)?);
                 let mut trailing = 0;
                 // By the header's counts: a removed `-- x` reads as a file header.
-                while (before, after) != end {
-                    let Some(line) = lines.next() else { break };
-                    let Some(mark) = line.chars().next() else {
-                        break;
+                while before < before_end || after < after_end {
+                    let line = lines.next().ok_or_else(malformed)?;
+                    let (mark, content) = line.split_at_checked(1).ok_or_else(malformed)?;
+                    let kind = match mark {
+                        " " => LineKind::Context,
+                        "+" | "-" => LineKind::Changed,
+                        // `\ No newline at end of file` is no line of either side.
+                        "\\" => continue,
+                        _ => return Err(malformed()),
                     };
-                    let shown = |kind| Line {
-                        text: line[1..]
-                            .strip_suffix('\r')
-                            .unwrap_or(&line[1..])
-                            .to_string(),
+                    let shown = Line {
+                        text: content.strip_suffix('\r').unwrap_or(content).to_string(),
                         kind,
                     };
-                    let kind = match mark {
-                        ' ' => LineKind::Context,
-                        '+' | '-' => LineKind::Changed,
-                        // `\ No newline at end of file` is no line of either side.
-                        _ => continue,
-                    };
-                    if mark != '+' {
-                        file.before.shown.insert(before, shown(kind));
+                    if mark != "+" {
+                        file.before.shown.insert(before, shown.clone());
                         before += 1;
                     }
-                    if mark != '-' {
-                        file.after.shown.insert(after, shown(kind));
+                    if mark != "-" {
+                        file.after.shown.insert(after, shown);
                         after += 1;
+                    }
+                    if before > before_end || after > after_end {
+                        return Err(malformed());
                     }
                     trailing = if kind == LineKind::Context {
                         trailing + 1
@@ -176,7 +181,7 @@ impl Patch {
                 }
             }
         }
-        Patch { text, files }
+        Ok(Patch { text, files })
     }
 
     /// Find the place `at` names, or say why the change does not hold it: every
@@ -310,4 +315,30 @@ fn unescaped(quoted: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// onevcs gives no such diff, so no journey can: a diff it cut short or
+    /// changed the form of is an error, never a change with fewer lines.
+    #[test]
+    fn a_diff_that_does_not_hold_what_its_headers_say_is_refused() {
+        let file = "diff --git a/a b/a\n--- a/a\n+++ b/a\n";
+        let whole = format!("{file}@@ -1 +1,2 @@\n one\n+two\n");
+        assert!(Patch::read(whole.as_bytes()).is_ok());
+        assert!(Patch::read(b"").is_ok(), "an empty commit");
+        for bad in [
+            "@@ -1 +1 @@\n-a\n+b\n".to_string(),
+            format!("{file}@@ -1 +1,2 @@\n one"),
+            format!("{file}@@ -1 +1,2 @@\n one\n"),
+            format!("{file}@@ -1 +1,2 @@\n one\nxtwo\n"),
+            format!("{file}@@ -1,0 +1,2 @@\n one\n+two\n"),
+            format!("{file}@@ -one +1 @@\n+a\n"),
+            format!("{file}@@ -99999999999999999999999 +1 @@\n+a\n"),
+        ] {
+            assert!(Patch::read(bad.as_bytes()).is_err(), "{bad:?}");
+        }
+    }
 }

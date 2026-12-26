@@ -80,7 +80,10 @@ fn telemetry_that_is_not_the_whole_workload_is_no_measurement() {
         ),
         (twice, "it holds case \"verdict-1\" twice"),
         (later, "schema_version is 2; only 1 is read"),
-        (telemetry([0; 4]), "it holds no judge call"),
+        (
+            telemetry([0, 1, 0, 1]),
+            "it holds no judge call for case \"places-1\"",
+        ),
         (json!({"cases": []}), "missing field `schema_version`"),
     ] {
         std::fs::write(&path, written.to_string()).unwrap();

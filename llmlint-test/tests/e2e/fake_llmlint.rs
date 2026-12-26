@@ -22,10 +22,13 @@
 //!   a relative path.
 //! - `rules-bad-name`: the lint report's first rule has a name no llmlint
 //!   config could declare.
+//! - `violations-malformed`: the lint report's first rule's `violations` is a
+//!   string, not a list.
 //! - `lint-exit-3`: `lint` prints its report but exits 3, as a run cut short
 //!   after writing it would.
 //! - `config-garbage`: `config --sources` prints no JSON and exits 0.
 //! - `rules-all`: `rules --all` is an unknown option.
+//! - `rules`: `rules` is an unknown command.
 //! - `rules-all-malformed`: `rules --all`'s `rules` is a string, not a list.
 //! - `rules-all-duplicate`: it gives its first rule twice.
 //! - `config-rules-duplicate`: `config --sources` declares its first rule
@@ -68,6 +71,8 @@ const MODES: &[&str] = &[
     "config-garbage",
     "config-rules-duplicate",
     "record-lint-args",
+    "rules",
+    "violations-malformed",
     "rules-all",
     "rules-all-malformed",
     "rules-all-duplicate",
@@ -95,6 +100,9 @@ fn main() -> ExitCode {
         }
         ("fingerprint-fails", "fingerprint") => {
             return fail(2, "llmlint: unreadable harness config")
+        }
+        ("rules", "rules") => {
+            return fail(2, "error: unrecognized subcommand 'rules'");
         }
         ("rules-all", "rules") => {
             return fail(2, "error: unexpected argument '--all' found");
@@ -200,6 +208,16 @@ fn main() -> ExitCode {
                 return false;
             };
             rule.insert("name".into(), Value::String("not a rule".into()));
+            map["rules"][0] = Value::Object(rule);
+            true
+        });
+    }
+    if lacks == "violations-malformed" && first == "lint" {
+        stdout = edit(&stdout, &|map| {
+            let Some(Value::Object(mut rule)) = first_of(map, "rules") else {
+                return false;
+            };
+            rule.insert("violations".into(), Value::String("not a list".into()));
             map["rules"][0] = Value::Object(rule);
             true
         });
