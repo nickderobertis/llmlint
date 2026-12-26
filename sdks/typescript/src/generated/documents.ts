@@ -49,6 +49,11 @@ export type Timestamp = string;
  */
 export type CommandName = string;
 /**
+ * A commit's full id, as git writes it: 40 (SHA-1) or 64 (SHA-256)
+ * lowercase hexadecimal digits.
+ */
+export type CommitId = string;
+/**
  * How much of a run was recorded.
  */
 export type Recorded = "full" | "outcomes-only";
@@ -437,11 +442,11 @@ export interface DiffFacts {
   /**
    * The commit the change is taken from.
    */
-  base: string | null;
+  base: CommitId | null;
   /**
    * The commit judged; `null` when the working tree was.
    */
-  head: string | null;
+  head: CommitId | null;
   base_url: string | null;
   head_url: string | null;
   /**

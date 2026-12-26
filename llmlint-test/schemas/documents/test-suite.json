@@ -115,13 +115,15 @@
           "description": "The commit's subject line."
         },
         "commit": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
         },
         "base": {
           "type": [
             "string",
             "null"
           ],
+          "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$",
           "description": "The commit's parent; `null` for a root commit."
         },
         "pull_request": {

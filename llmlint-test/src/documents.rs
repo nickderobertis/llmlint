@@ -28,7 +28,7 @@ use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{json, Map, Value};
 
 use crate::cases::Verdict;
-use crate::names::{CaseName, ExpectationText, PullRequest, RuleName};
+use crate::names::{CaseName, CommitId, ExpectationText, PullRequest, RuleName};
 
 /// The version every document is at.
 pub const SCHEMA_VERSION: u64 = 1;
@@ -490,10 +490,10 @@ pub struct CaseRun {
     /// The commit's subject line.
     #[serde(deserialize_with = "written")]
     pub subject: Option<String>,
-    pub commit: String,
+    pub commit: CommitId,
     /// The commit's parent; `null` for a root commit.
     #[serde(deserialize_with = "written")]
-    pub base: Option<String>,
+    pub base: Option<CommitId>,
     /// The pull request whose history holds the commit, where the case names one.
     #[serde(deserialize_with = "written")]
     pub pull_request: Option<PullRequest>,
@@ -564,10 +564,10 @@ pub struct Example {
     /// The repository, as `host/owner/name`.
     #[serde(deserialize_with = "written")]
     pub repository: Option<String>,
-    pub commit: String,
+    pub commit: CommitId,
     /// The commit's parent; `null` for a root commit.
     #[serde(deserialize_with = "written")]
-    pub base: Option<String>,
+    pub base: Option<CommitId>,
     /// The pull request whose history holds the commit, where the case names one.
     #[serde(deserialize_with = "written")]
     pub pull_request: Option<PullRequest>,
@@ -637,10 +637,10 @@ pub struct CaseRow {
     /// The commit's subject line.
     #[serde(deserialize_with = "written")]
     pub subject: Option<String>,
-    pub commit: String,
+    pub commit: CommitId,
     /// The commit's parent; `null` for a root commit.
     #[serde(deserialize_with = "written")]
-    pub base: Option<String>,
+    pub base: Option<CommitId>,
     /// The pull request whose history holds the commit, where the case names one.
     #[serde(deserialize_with = "written")]
     pub pull_request: Option<PullRequest>,
@@ -709,7 +709,7 @@ pub struct TestEvaluation {
     /// The repository, as `host/owner/name`.
     #[serde(deserialize_with = "written")]
     pub repository: Option<String>,
-    pub commit: String,
+    pub commit: CommitId,
     /// Where a person can read the commit.
     #[serde(deserialize_with = "written")]
     pub url: Option<String>,
@@ -1158,6 +1158,32 @@ mod tests {
             "2026-07-04",
         ] {
             assert!(!is_one(moment), "{moment}");
+        }
+    }
+
+    /// A commit is named by its full id wherever a document holds one: a branch or
+    /// a shortened id would name another commit later.
+    #[test]
+    fn a_commit_is_its_full_id() {
+        for (stem, at) in [
+            ("rule-examples", "/examples/0/commit"),
+            ("rule-examples", "/examples/0/base"),
+            ("test-suite", "/cases/0/commit"),
+            ("test-suite", "/cases/0/base"),
+            ("test-cases", "/rows/0/commit"),
+            ("test-cases", "/rows/0/base"),
+            ("test-evaluations", "/evaluations/0/commit"),
+        ] {
+            let (_, name, document) = examples().into_iter().find(|e| e.0 == stem).unwrap();
+            for no_id in ["main", "3807c68", ""] {
+                let mut altered = document.clone();
+                *altered.pointer_mut(at).unwrap() = json!(no_id);
+                assert!(name.round_trip(&altered).is_err(), "{stem}: {at} {no_id:?}");
+                assert!(
+                    !jsonschema::is_valid(&schema(name), &altered),
+                    "{stem}: the schema takes {at} {no_id:?}"
+                );
+            }
         }
     }
 

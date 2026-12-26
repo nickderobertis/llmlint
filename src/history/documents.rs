@@ -165,6 +165,13 @@ patterned!(
     r"^[0-9a-f]{64}$"
 );
 
+patterned!(
+    /// A commit's full id, as git writes it: 40 (SHA-1) or 64 (SHA-256)
+    /// lowercase hexadecimal digits.
+    CommitId,
+    r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+);
+
 /// How a rule came out of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -407,10 +414,10 @@ pub struct DiffFile {
 pub struct DiffFacts {
     /// The commit the change is taken from.
     #[serde(deserialize_with = "written")]
-    pub base: Option<String>,
+    pub base: Option<CommitId>,
     /// The commit judged; `null` when the working tree was.
     #[serde(deserialize_with = "written")]
-    pub head: Option<String>,
+    pub head: Option<CommitId>,
     #[serde(deserialize_with = "written")]
     pub base_url: Option<String>,
     #[serde(deserialize_with = "written")]
@@ -1097,6 +1104,27 @@ mod tests {
             "2026-07-04",
         ] {
             assert!(!is_one(moment), "{moment}");
+        }
+    }
+
+    /// A change is named by full commit ids: a branch or a shortened id would name
+    /// another commit later.
+    #[test]
+    fn a_change_is_between_full_commit_ids() {
+        let (_, name, document) = examples()
+            .into_iter()
+            .find(|e| e.0 == "history-run.errored")
+            .unwrap();
+        for at in ["/diff/base", "/diff/head"] {
+            for no_id in ["main", "86436258", ""] {
+                let mut altered = document.clone();
+                *altered.pointer_mut(at).unwrap() = json!(no_id);
+                assert!(name.round_trip(&altered).is_err(), "{at} {no_id:?}");
+                assert!(
+                    !jsonschema::is_valid(&schema(name), &altered),
+                    "the schema takes {at} {no_id:?}"
+                );
+            }
         }
     }
 

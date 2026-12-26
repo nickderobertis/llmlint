@@ -807,16 +807,24 @@
       "type": "object",
       "properties": {
         "base": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The commit the change is taken from."
         },
         "head": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitId"
+            },
+            {
+              "type": "null"
+            }
           ],
           "description": "The commit judged; `null` when the working tree was."
         },
@@ -860,6 +868,11 @@
         "patch"
       ],
       "description": "The change a run judged."
+    },
+    "CommitId": {
+      "description": "A commit's full id, as git writes it: 40 (SHA-1) or 64 (SHA-256)\nlowercase hexadecimal digits.",
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
     },
     "DiffFile": {
       "type": "object",
