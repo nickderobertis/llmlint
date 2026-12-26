@@ -247,6 +247,8 @@ function RemovalDialog({
         event.preventDefault();
         if (!removing) onClose(false);
       }}
+      // A browser closes it itself at a second Escape, which onCancel cannot prevent.
+      onClose={() => (removing ? dialog.current?.showModal() : onClose(false))}
     >
       <h2 id={heading}>
         {counts ? `Remove ${formatNumber(counts.runs)} of ${tool}’s ${noun}s?` : `Remove ${tool}’s old ${noun}s?`}
