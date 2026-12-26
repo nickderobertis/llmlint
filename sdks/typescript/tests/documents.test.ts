@@ -1,7 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { exampleTypeErrors, exampleTypeErrorsIn } from "@llmlint/typescript-tools";
+
+// Each test runs the TypeScript compiler, which takes over Bun's 5 s default on a macOS runner.
+setDefaultTimeout(60_000);
 
 const TYPES = resolve(import.meta.dir, "../src/generated/documents.ts");
 const EXAMPLES = resolve(import.meta.dir, "../../../tests/fixtures/history_documents");

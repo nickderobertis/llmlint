@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileTypes, exampleTypeErrors, exampleTypeErrorsIn, generate } from "../src/index.ts";
+
+// Each test runs the TypeScript compiler, which takes over Bun's 5 s default on a macOS runner.
+setDefaultTimeout(60_000);
 
 const BUNDLE = {
   title: "Documents",
