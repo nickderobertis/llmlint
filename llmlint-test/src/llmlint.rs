@@ -1,21 +1,26 @@
 //! The llmlint under test, driven as a user drives it: its `--version`, its
 //! `config --sources` and `fingerprint --format json` in the user's checkout
-//! (what today's resolution reads), and `lint --diff` in each snapshot.
+//! (what today's resolution reads), its `rules --all` there (the rules'
+//! ids), and `lint --diff` in each snapshot.
 //!
 //! What this reads is detected by what the binary supports, never by its
 //! version number, so a workspace-built llmlint passes before its release.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::at::Range;
+use crate::documents::{FilePath, RepositoryId, RuleId, SchemaVersion};
 use crate::error::{Error, Program, Result};
 use crate::names::{FileName, LlmlintVersion, NonBlank, RepoFile, RuleName};
 use crate::process;
+use crate::report::Cited;
 
 /// A path llmlint reports absolute: one it reports relative is a malformed
 /// report, never resolved against llmlint-test's own directory.
@@ -170,6 +175,57 @@ pub struct RuleResult {
     /// takes one from a judge that gave one. A blank one is none.
     #[serde(default, deserialize_with = "blank_as_none")]
     pub rationale: Option<NonBlank>,
+    /// Where it was violated.
+    #[serde(default)]
+    violations: Vec<Violation>,
+}
+
+/// One violation, whose place a judge may leave out or misname.
+#[derive(Debug, Clone, Deserialize)]
+struct Violation {
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    line: Option<u64>,
+    #[serde(default)]
+    end_line: Option<u64>,
+}
+
+impl Violation {
+    /// The lines it names; `None` without both a file and a line. An end
+    /// before its line is no end.
+    fn cited(&self) -> Option<Cited> {
+        let first = NonZeroU64::new(self.line?)?;
+        let last = self.end_line.and_then(NonZeroU64::new).unwrap_or(first);
+        Some(Cited {
+            file: FilePath::try_from(self.file.clone()?).ok()?,
+            range: Range::lines(first, last).or_else(|| Range::lines(first, first))?,
+        })
+    }
+}
+
+/// Every rule in force in a checkout, as `rules --all` gives them.
+#[derive(Debug, Clone)]
+pub struct Declared {
+    /// The checkout's hosted repository.
+    pub repository: Option<RepositoryId>,
+    /// Each rule's id.
+    pub ids: BTreeMap<RuleName, RuleId>,
+}
+
+/// The parts of the `rule-set` document llmlint-test reads.
+#[derive(Debug, Deserialize)]
+struct RuleSet {
+    #[serde(rename = "schema_version")]
+    _version: SchemaVersion,
+    repository: Option<RepositoryId>,
+    rules: Vec<RuleSetEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RuleSetEntry {
+    id: RuleId,
+    name: RuleName,
 }
 
 /// One entry of the report's `warnings` array.
@@ -268,6 +324,14 @@ impl RuleResult {
     /// Whether the rule was judged: it passed or failed.
     pub fn judged(&self) -> bool {
         matches!(self.outcome, LintOutcome::Pass | LintOutcome::Fail)
+    }
+
+    /// Every place its violations name.
+    pub fn cited(&self) -> Vec<Cited> {
+        self.violations
+            .iter()
+            .filter_map(Violation::cited)
+            .collect()
     }
 }
 
@@ -400,6 +464,40 @@ impl Llmlint {
             config_names: config.config_names,
             oneharness_config: config.config.oneharness.config,
             oneharness_files: files,
+        })
+    }
+
+    /// Every rule in force in the user's checkout `root`, with its id. It asks
+    /// no model and starts no harness.
+    pub fn declared(&self, root: &Path) -> Result<Declared> {
+        let args = ["rules", "--all", "--format", "json"];
+        let failed = |reason: String| Error::Llmlint {
+            command: command_line(&args),
+            cwd: root.to_path_buf(),
+            reason,
+        };
+        let document = match self.json(&args, root)? {
+            Ok(document) => document,
+            // clap's refusals of a command or option this llmlint does not have.
+            Err(reason)
+                if reason.contains("unexpected argument '--all'")
+                    || reason.contains("unrecognized subcommand 'rules'") =>
+            {
+                return Err(self.too_old("`rules --all`"))
+            }
+            Err(reason) => return Err(failed(reason)),
+        };
+        let set: RuleSet = serde_json::from_value(document)
+            .map_err(|e| failed(format!("its output is malformed: {e}")))?;
+        let mut ids = BTreeMap::new();
+        for RuleSetEntry { id, name } in set.rules {
+            if ids.insert(name.clone(), id).is_some() {
+                return Err(failed(format!("it declares rule {name:?} twice")));
+            }
+        }
+        Ok(Declared {
+            repository: set.repository,
+            ids,
         })
     }
 

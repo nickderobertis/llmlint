@@ -5,7 +5,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::at::Range;
 use crate::cases::Ask;
+use crate::documents::{FilePath, Place};
 use crate::llmlint::LintOutcome;
 use crate::names::{CaseName, CommitId, LlmlintVersion, NoticeKey, RuleName, WarningKey};
 use crate::place::{Note, Placement};
@@ -80,9 +82,30 @@ pub struct ExpectationReport {
     /// What llmlint said about the rule (its outcome).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actual: Option<LintOutcome>,
-    /// Why it did not hold, or the judge's reason for a rationale expectation.
+    /// Why it did not hold, or the reason of the judge that decided it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The place an `at` names, with the text that stands there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    /// Every place llmlint named for the rule, for `at` alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cited: Vec<Cited>,
+}
+
+/// A place llmlint named, as it named it: it may be in no file of the change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Cited {
+    /// The file.
+    pub file: FilePath,
+    /// The lines.
+    pub range: Range,
+}
+
+impl std::fmt::Display for Cited {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.file.as_str(), self.range)
+    }
 }
 
 /// Seconds each phase of a case took. A phase that did not run is 0.
@@ -283,6 +306,8 @@ impl SuiteReport {
                 let mark = match expectation.outcome {
                     Outcome::Met => "ok",
                     Outcome::Unmet => "FAILED",
+                    // `check` decides nothing, and shows what a range covers.
+                    Outcome::Unchecked if expectation.place.is_some() => "expects",
                     Outcome::Unchecked => continue,
                 };
                 out.push_str(&format!(
@@ -293,6 +318,9 @@ impl SuiteReport {
                     out.push_str(&format!(" (llmlint: {})", actual.as_str()));
                 }
                 out.push('\n');
+                if let Some(place) = &expectation.place {
+                    out.push_str(&quoted(&place.text));
+                }
                 if let Some(reason) = &expectation.reason {
                     out.push_str(&format!("      {reason}\n"));
                 }
@@ -329,4 +357,11 @@ impl SuiteReport {
         ));
         out
     }
+}
+
+/// The text at a place, a line of it on each line, under what it belongs to.
+pub(crate) fn quoted(text: &str) -> String {
+    text.split('\n')
+        .map(|line| format!("      | {line}\n"))
+        .collect()
 }

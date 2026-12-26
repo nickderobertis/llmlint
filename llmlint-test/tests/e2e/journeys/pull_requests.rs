@@ -287,6 +287,39 @@ fn a_squashed_away_commit_is_registered_checked_and_judged_by_its_pull_request()
     }
 }
 
+#[test]
+fn an_example_of_a_pull_requests_case_fetches_its_history() {
+    let host = Squashed::new();
+    let s = &host.s;
+    let expect = format!(
+        "    pull_request: {NUMBER}\n    expect:\n      - {{ rule: api_rule, result: fail }}\n"
+    );
+    let clone = host.clone("reads", &[]);
+    host.write_case(&clone, &expect);
+    let (code, document) = s.json_in(&clone, &["examples"]);
+    assert_eq!(code, 0, "{document:#}");
+    let example = &document["examples"][0];
+    assert_eq!(example["pull_request"], 7);
+    assert_eq!(example["commit"], host.objected.as_str());
+    let patch = example["patch"].as_str().unwrap();
+    assert!(
+        patch.contains("+fn handle() { log(\"failed\"); }"),
+        "{patch}"
+    );
+
+    // A host that cannot be reached leaves the case out, saying so.
+    let clone = host.clone("cut-off", &[]);
+    host.write_case(&clone, &expect);
+    unreachable(s, &clone);
+    let out = s.cmd_in(&clone, &["examples"]).output().unwrap();
+    assert_eq!(code_of(&out), 1, "{out:?}");
+    assert!(
+        stderr(&out)
+            .contains("left out case \"objected\": the history of pull request #7 is unavailable"),
+        "{out:?}"
+    );
+}
+
 fn code_of(out: &std::process::Output) -> i32 {
     out.status.code().unwrap_or(-1)
 }

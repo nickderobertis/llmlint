@@ -12,19 +12,21 @@ use std::time::Instant;
 use onevcs::history::{Commit, Snapshot};
 
 use crate::carry::{self, CarrySet};
-use crate::cases::{self, Ask, Case, Loaded};
+use crate::cases::{self, Ask, Case, Loaded, Verdict};
 use crate::error::Program;
 use crate::error::{Error, Result};
 use crate::judge;
 use crate::llmlint::{LintOutcome, LintReport, Llmlint, ReportWarning, RuleResult, Today};
 use crate::locate::{self, Located};
 use crate::names::{
-    self, CaseName, CommitId, ExpectationId, Glob, NonBlank, PullRequest, WarningKey,
+    self, CaseName, CommitId, ExpectationId, Glob, NonBlank, PullRequest, RuleName, WarningKey,
 };
+use crate::patch::Spot;
 use crate::place::{self, Plan, ResolvedInstructions};
 use crate::repo::Repo;
 use crate::report::{
-    CaseReport, Ending, ExpectationReport, Mode, Outcome, ShownPath, SuiteReport, Timings, Warning,
+    CaseReport, Cited, Ending, ExpectationReport, Mode, Outcome, ShownPath, SuiteReport, Timings,
+    Warning,
 };
 use crate::settings::{self, Settings, DEFAULT_FILE};
 use crate::validate::{self, Asker, PullRequests, Refusal, RefusalKind};
@@ -98,7 +100,7 @@ impl Context {
 
 /// The cases `filters` select (each a case name or a glob over names); every
 /// filter must select one.
-fn select(loaded: Vec<Loaded>, filters: &[String]) -> Result<Vec<Loaded>> {
+pub(crate) fn select(loaded: Vec<Loaded>, filters: &[String]) -> Result<Vec<Loaded>> {
     if filters.is_empty() {
         return Ok(loaded);
     }
@@ -136,8 +138,7 @@ struct Shared<'a> {
     repo: Repo,
     pull_requests: PullRequests,
     llmlint: Llmlint,
-    /// The judge's oneharness, located when a selected case asks for a
-    /// rationale.
+    /// The judge's oneharness, located when a selected case may need the judge.
     oneharness: Option<Located>,
     today: Today,
     carry: CarrySet,
@@ -199,7 +200,7 @@ pub fn run_suite(
 
 /// `work` over every item, at most `workers` at a time, the results in the
 /// items' order.
-fn in_parallel<T: Sync, R: Send>(
+pub(crate) fn in_parallel<T: Sync, R: Send>(
     workers: usize,
     items: &[T],
     work: impl Fn(&T) -> R + Sync,
@@ -223,7 +224,8 @@ fn in_parallel<T: Sync, R: Send>(
 }
 
 /// Find and probe llmlint, and find the oneharness the judge runs when a
-/// selected case asks for a rationale: each the binary its setting names,
+/// selected case may need it (for a rationale, or a place a passing rule is
+/// about): each the binary its setting names,
 /// else the first on PATH, else the one beside llmlint-test. A missing one
 /// stops the command, naming it and how to install it. llmlint runs
 /// oneharness itself, so a oneharness found only beside llmlint-test is put
@@ -238,17 +240,17 @@ fn locate_programs(
         Program::Oneharness,
         ctx.settings.judge.oneharness_bin.as_ref(),
     );
-    let asks_rationale = loaded.iter().any(|l| {
+    let may_judge = loaded.iter().any(|l| {
         l.case
             .expect
             .iter()
-            .any(|e| matches!(e.ask, Ask::Rationale(_)))
+            .any(|e| matches!(e.ask, Ask::Rationale(_) | Ask::At(_)))
     });
     let path = match oneharness.as_ref().ok().and_then(Located::beside_dir) {
         Some(dir) => Some(locate::path_with(std::env::var_os("PATH").as_deref(), dir)?),
         None => None,
     };
-    let oneharness = if asks_rationale {
+    let oneharness = if may_judge {
         Some(oneharness?)
     } else {
         oneharness.ok()
@@ -313,8 +315,8 @@ fn case_instructions(settings: &Settings, case: &Case) -> Result<ResolvedInstruc
 }
 
 /// The refusals decided from today's configs before any model turn: an
-/// expectation naming an undeclared rule, or asking a rationale of a rule
-/// whose rationales are off.
+/// expectation naming an undeclared rule, or one only a rationale can decide
+/// on a rule whose rationales are off.
 fn expectation_refusal(shared: &Shared, case: &Case) -> Option<Refusal> {
     let run_setting = shared
         .ctx
@@ -326,16 +328,65 @@ fn expectation_refusal(shared: &Shared, case: &Case) -> Option<Refusal> {
         let Some(own) = shared.today.rules.get(&*expectation.rule) else {
             return Some(validate::unknown_rule(&case.name, &expectation.rule));
         };
-        if matches!(expectation.ask, Ask::Rationale(_)) && !own.unwrap_or(run_setting) {
+        let needs = match expectation.ask {
+            Ask::Rationale(_) => validate::NeedsRationale::Rationale,
+            Ask::At(_) if expects_pass(case, &expectation.rule) => {
+                validate::NeedsRationale::PassingPlace
+            }
+            _ => continue,
+        };
+        if !own.unwrap_or(run_setting) {
             let by = if *own == Some(false) {
                 validate::RationalesOffBy::Rule
             } else {
                 validate::RationalesOffBy::Run
             };
-            return Some(validate::rationales_off(&case.name, &expectation.rule, by));
+            return Some(validate::rationales_off(
+                &case.name,
+                &expectation.rule,
+                needs,
+                by,
+            ));
         }
     }
     None
+}
+
+fn expects_pass(case: &Case, rule: &RuleName) -> bool {
+    case.expect
+        .iter()
+        .any(|e| e.rule == *rule && e.ask == Ask::Result(Verdict::Pass))
+}
+
+/// Find the place of every `at` in the commit's change, by its expectation's
+/// index, giving each its report. One the change does not hold refuses the case.
+fn find_places(
+    repo: &Repo,
+    case: &Case,
+    commit: &Commit,
+    report: &mut CaseReport,
+) -> Result<BTreeMap<usize, Spot>> {
+    let mut spots = BTreeMap::new();
+    if !case.expect.iter().any(|e| matches!(e.ask, Ask::At(_))) {
+        return Ok(spots);
+    }
+    let patch = repo.commit_patch(commit)?;
+    for (index, expectation) in case.expect.iter().enumerate() {
+        let Ask::At(at) = &expectation.ask else {
+            continue;
+        };
+        let spot = patch.find(at).map_err(|why| {
+            Error::Refused(validate::place_not_in_change(
+                &case.name,
+                &expectation.rule,
+                at,
+                &why,
+            ))
+        })?;
+        report.expectations[index].place = Some(spot.place.clone());
+        spots.insert(index, spot);
+    }
+    Ok(spots)
 }
 
 /// A case before anything is run: validated and laid out, or ended by what
@@ -349,6 +400,8 @@ struct Prepared {
 /// What running a case needs.
 struct Work {
     commit: Commit,
+    /// Where each `at` points, by its expectation's index.
+    spots: BTreeMap<usize, Spot>,
     rules: ResolvedInstructions,
     plan: Plan,
 }
@@ -378,6 +431,8 @@ fn prepare(shared: &Shared, loaded: &Loaded) -> Prepared {
                 outcome: Outcome::Unchecked,
                 actual: None,
                 reason: None,
+                place: None,
+                cited: Vec::new(),
             })
             .collect(),
         timings: Timings::default(),
@@ -389,12 +444,15 @@ fn prepare(shared: &Shared, loaded: &Loaded) -> Prepared {
         validate::check_case(&shared.repo, &shared.pull_requests, case).map(|checked| {
             checked.and_then(|commit| expectation_refusal(shared, case).map_or(Ok(commit), Err))
         });
+    let validated = validated
+        .and_then(|checked| checked.map_err(Error::Refused))
+        .and_then(|commit| {
+            let spots = find_places(&shared.repo, case, &commit, &mut report)?;
+            Ok((commit, spots))
+        });
     report.timings.validate = started.elapsed().as_secs_f64();
-    let laid_out = match validated {
-        Ok(Ok(commit)) => lay_out(shared, case, commit, &mut report),
-        Ok(Err(refusal)) => Err(Error::Refused(refusal)),
-        Err(error) => Err(error),
-    };
+    let laid_out =
+        validated.and_then(|(commit, spots)| lay_out(shared, case, commit, spots, &mut report));
     let work = match laid_out {
         Ok(work) => Some(work),
         Err(error) => {
@@ -407,7 +465,13 @@ fn prepare(shared: &Shared, loaded: &Loaded) -> Prepared {
 }
 
 /// Where each carried file goes in the case's judged tree.
-fn lay_out(shared: &Shared, case: &Case, commit: Commit, report: &mut CaseReport) -> Result<Work> {
+fn lay_out(
+    shared: &Shared,
+    case: &Case,
+    commit: Commit,
+    spots: BTreeMap<usize, Spot>,
+    report: &mut CaseReport,
+) -> Result<Work> {
     let rules = case_instructions(&shared.ctx.settings, case)?;
     let plan = place::plan(&shared.repo, &commit, &shared.carry, &rules).map_err(|e| match e {
         Error::Refused(refusal) => Error::Refused(Refusal {
@@ -423,6 +487,7 @@ fn lay_out(shared: &Shared, case: &Case, commit: Commit, report: &mut CaseReport
     report.notices = plan.notices.clone();
     Ok(Work {
         commit,
+        spots,
         rules,
         plan,
     })
@@ -469,11 +534,7 @@ fn acknowledged(shared: &Shared, case: &Case) -> BTreeSet<WarningKey> {
 /// Run a laid-out case in a snapshot of its own, closed however the steps in it
 /// end.
 fn run_case(shared: &Shared, case: &Case, work: &Work, report: &mut CaseReport) -> Result<()> {
-    let Work {
-        commit,
-        rules,
-        plan,
-    } = work;
+    let Work { commit, plan, .. } = work;
     let accepted = acknowledged(shared, case);
     let mut warnings: Vec<(WarningKey, String)> = plan
         .warnings
@@ -486,7 +547,7 @@ fn run_case(shared: &Shared, case: &Case, work: &Work, report: &mut CaseReport) 
     let mut snapshot =
         Snapshot::open(root, commit.parents.first()).map_err(|e| Error::repository(root, e))?;
     report.timings.open = opened.elapsed().as_secs_f64();
-    let outcome = in_snapshot(shared, case, commit, plan, rules, &mut snapshot, report);
+    let outcome = in_snapshot(shared, case, work, &mut snapshot, report);
     let closing = Instant::now();
     let path = snapshot.path().to_path_buf();
     let closed = snapshot.close().map_err(|e| Error::repository(&path, e));
@@ -510,13 +571,11 @@ fn run_case(shared: &Shared, case: &Case, work: &Work, report: &mut CaseReport) 
 fn in_snapshot(
     shared: &Shared,
     case: &Case,
-    commit: &Commit,
-    plan: &Plan,
-    rules: &ResolvedInstructions,
+    work: &Work,
     snapshot: &mut Snapshot,
     report: &mut CaseReport,
 ) -> Result<Vec<(WarningKey, String)>> {
-    let applied = place::apply(snapshot, commit, plan, rules)?;
+    let applied = place::apply(snapshot, &work.commit, &work.plan, &work.rules)?;
     report.timings.place = applied.place_secs;
     report.timings.apply = applied.apply_secs;
     if shared.mode == Mode::Check {
@@ -558,16 +617,17 @@ fn in_snapshot(
         return Ok(warnings);
     }
     let judged = Instant::now();
-    decide(shared, case, &lint, snapshot.path(), report)?;
+    decide(shared, case, &work.spots, &lint, snapshot.path(), report)?;
     report.timings.judge = judged.elapsed().as_secs_f64();
     Ok(warnings)
 }
 
-/// Decide every expectation from the lint report, the rationale ones in one
-/// judge call.
+/// Decide every expectation from the lint report, those only a rationale can
+/// decide in one judge call.
 fn decide(
     shared: &Shared,
     case: &Case,
+    spots: &BTreeMap<usize, Spot>,
     lint: &LintReport,
     tree: &Path,
     report: &mut CaseReport,
@@ -626,15 +686,46 @@ fn decide(
                     });
                 }
             }
-            Ask::Rationale(text) => {
-                match result.filter(|_| judged).and_then(|r| r.rationale.clone()) {
-                    Some(rationale) => items.push((
+            Ask::At(at) if result.is_some_and(|r| r.outcome == LintOutcome::Fail) => {
+                entry.cited = result.map(|r| r.cited()).unwrap_or_default();
+                let met = spots.get(&index).is_some_and(|spot| {
+                    entry
+                        .cited
+                        .iter()
+                        .any(|cited| spot.holds(cited.file.as_str(), cited.range))
+                });
+                if met {
+                    entry.outcome = Outcome::Met;
+                } else {
+                    entry.outcome = Outcome::Unmet;
+                    let named: Vec<String> = entry.cited.iter().map(Cited::to_string).collect();
+                    entry.reason = Some(format!(
+                        "expected rule {:?} to fail at {at}, but llmlint named {}",
+                        expectation.rule,
+                        if named.is_empty() {
+                            "no line".to_string()
+                        } else {
+                            format!("only {}", named.join(", "))
+                        }
+                    ));
+                }
+            }
+            Ask::Rationale(_) | Ask::At(_) => {
+                let rationale = result.filter(|_| judged).and_then(|r| r.rationale.clone());
+                let question = match &expectation.ask {
+                    Ask::Rationale(text) => Some(judge::Question::Says(text.clone())),
+                    _ => spots
+                        .get(&index)
+                        .map(|spot| judge::Question::About(spot.place.clone())),
+                };
+                match rationale.zip(question) {
+                    Some((rationale, question)) => items.push((
                         index,
                         judge::Item {
                             id: ExpectationId::at(index),
                             rule: expectation.rule.clone(),
                             rationale,
-                            expectation: text.clone(),
+                            question,
                         },
                     )),
                     None => {
@@ -658,7 +749,7 @@ fn decide(
         let bin = shared
             .oneharness
             .as_ref()
-            .expect("a case asking for a rationale located oneharness");
+            .expect("a case that may need the judge located oneharness");
         match judge::decide(&shared.ctx.settings.judge, &bin.program, tree, &asked)? {
             Ok(answers) => {
                 for (index, item) in &items {

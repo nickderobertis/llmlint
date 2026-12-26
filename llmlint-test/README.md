@@ -18,7 +18,7 @@ commit's own change is applied and llmlint judges that diff.
 llmlint-test is released on its own, versioned and tagged `llmlint-test-v*`
 apart from llmlint. It runs two programs: **llmlint** (`llmlint-test` needs
 llmlint 0.4.15 or newer), and **oneharness**, which llmlint judges through and
-llmlint-test's own judge uses for `rationale` expectations. Pick one route:
+llmlint-test's own judge uses for `rationale` and `at` expectations. Pick one route:
 
 - **pip** (a complete install): `pip install llmlint-test-cli` installs
   `llmlint-test` with `llmlint-cli`, which brings `oneharness-cli`, so it can
@@ -78,10 +78,13 @@ llmlint-test register 3f0c2a9d2e1b --pull-request 12
 #    and per-phase timings.
 llmlint-test check
 
-# 4. Run every case (llmlint, and the judge for rationale expectations).
+# 4. Run every case (llmlint, and the judge for what only a rationale can decide).
 llmlint-test run
 llmlint-test run 'auth-*' --deny-warnings --format json
 llmlint-test run --all-rules   # judge every rule, not only the expected ones
+
+# 5. Show a rule by its cases: passing and failing examples, with no model turn.
+llmlint-test examples --rule errors_have_context
 ```
 
 Commands:
@@ -91,6 +94,7 @@ Commands:
 | `register <commit>` | Add a case for a commit (`--pull-request`, `--name`, `--file`). |
 | `check [CASES]...`  | Validate and prepare cases; no model turn.                |
 | `run [CASES]...`    | Run cases; exits 1 on a failed expectation or refused case (`--all-rules`). |
+| `examples [CASES]...` | Give each verdict the cases expect as an [example](#examples) of its rule (`--rule`, repeatable); no model turn. |
 | `schema [NAME]`     | Print the JSON Schema of the settings (`config`), a case file (`case`), or a [document](#documents); with no name, of every document in one. |
 
 Every command also takes these options:
@@ -106,8 +110,9 @@ nothing is an error.
 Exit codes:
 
 - **0**: every case passed (or was ready, for `check`).
-- **1**: a case failed, was refused or errored. With `--deny-warnings`, an
-  unacknowledged warning also gives 1, and so does a commit `register` refused.
+- **1**: a case failed, was refused or errored, or `examples` left one out. With
+  `--deny-warnings`, an unacknowledged warning also gives 1, and so does a
+  commit `register` refused.
 - **2**: a usage, settings or case-file error, or an llmlint too old.
 
 ## Case files
@@ -128,6 +133,7 @@ cases:
       - { rule: errors_have_context, result: fail }  # judged, and failed
       - { rule: docs_are_short, relevant: false }    # not judged at all
       - { rule: errors_have_context, rationale: "names the bare log call in handler.rs" }
+      - { rule: errors_have_context, at: { file: src/handler.rs, range: "48:14-27" } }
 ```
 
 An expectation gives exactly one of these keys:
@@ -143,7 +149,41 @@ An expectation gives exactly one of these keys:
     any model turn, naming the setting: `llmlint.args: [--rationales]`, or the
     rule's own `rationale:`, which wins.
 
+- **`at: { file, range }`**: the place in the commit's change the verdict must
+  be about. See [Places](#places).
+
 `llmlint-test schema case` prints the full schema.
+
+### Places
+
+A verdict can be right by accident: the rule fails, but over another line. `at`
+holds it to a place. `range` is one of:
+
+- a line, `48`;
+- lines, `45-48`;
+- characters, `"48:14-27"` within one line or `"48:14-49:6"` across lines.
+
+Lines and characters count from 1, and both ends are included. An accented
+letter written as one code point counts as one character; an emoji made of
+several counts as several. Add `side: before` to name removed lines, by their
+numbers (and the file's name) before the change.
+
+What meets it depends on what llmlint said of the rule:
+
+- **It failed**: llmlint names a line inside the place. Naming other places too
+  is allowed. When it names only others, the expectation fails and says where
+  llmlint pointed. llmlint names lines and not characters, so characters say
+  which words are meant and match by their lines.
+- **It passed**: llmlint names no line, so the judge that decides `rationale`
+  decides, in the same one call, whether llmlint's rationale is about what
+  stands there. A case that expects the rule to pass therefore needs rationales
+  on, as `rationale` does.
+- **It was not judged**: the expectation fails.
+
+The commit is fixed, so a range never moves. `check` and `run` print the text at
+each one, so you can see what it covers. Every line of a range must be one the
+commit's diff shows, and at least one must be changed; anything else is refused
+before any model turn.
 
 ### Commits only a pull request holds
 
@@ -185,7 +225,8 @@ and what to do:
 | `merge-commit` | A merge. Register the commit that brought the change in instead. |
 | `base-mismatch` | The commit's parents are not the stored `base`. Names both. |
 | `unknown-rule` | An expectation names a rule today's configs do not declare. |
-| `rationales-off` | A rationale expectation on a rule with rationales off. |
+| `rationales-off` | A `rationale` expectation, or an `at` on a rule the case expects to pass, on a rule with rationales off. |
+| `place-not-in-change` | An `at` names a file or lines outside the commit's own change, or runs past the end of a line or of the file. Says which. |
 
 `register` refuses the same commits.
 
@@ -260,7 +301,7 @@ the diff, its base, config discovery or the report format are refused by name.
 ## Which rules are judged
 
 By default each case judges only the rules its `expect:` entries name, every
-kind counted (`result`, `relevant`, `rationale`), so no model call goes to a
+kind counted (`result`, `relevant`, `rationale`, `at`), so no model call goes to a
 rule nobody reads. A rule expected `relevant: false` is still selected, so the
 case sees whether llmlint judged it. For the case above, llmlint runs as:
 
@@ -320,14 +361,32 @@ out of the repository. What is inside an ignored directory is never searched.
 
 `llmlint-test schema config` prints the schema.
 
+## Examples
+
+The cases that test a rule are also the best explanation of it. `llmlint-test
+examples` gives one example for each `result: pass` or `result: fail` the
+selected cases expect:
+
+- the commit's own change as a diff, with a link to the commit where its host
+  has a page for it;
+- the rule's id, as `llmlint rules --all` gives it in your checkout;
+- every place (`at`) and `rationale` the same case expects of that rule.
+
+`--format json` prints them as the `rule-examples` [document](#documents), for
+any product to show. No model is asked. A pull request's history is fetched as
+for `check`. A case whose commit cannot be had, or whose place is not in its
+change, is left out and named on standard error, and the exit code is 1.
+
+It needs an llmlint with `rules --all`.
+
 ## Documents
 
 Suite runs, cases, what they say of each rule, and the examples they make have
 one declared JSON shape each. `llmlint-test schema NAME` prints a document's JSON
 Schema (2020-12), `rule-examples`, `test-suite` and `test-case` among them;
 `llmlint-test schema --help` lists them all. With no name it prints one schema
-whose `properties` map every document's name to its type. No command writes these
-documents yet.
+whose `properties` map every document's name to its type. `llmlint-test examples
+--format json` writes `rule-examples`; no command writes the others yet.
 
 Each is one JSON object with `schema_version: 1`, where a fact that was never
 recorded is `null`. A reader should ignore members it does not know: a new
@@ -354,5 +413,6 @@ fn main() -> Result<(), llmlint_test::Error> {
 }
 ```
 
-`llmlint_test::register`, `check` and `schema` mirror the other commands.
+`llmlint_test::register`, `check`, `examples` and `schema` mirror the other
+commands.
 `Request::execute` runs any of them.

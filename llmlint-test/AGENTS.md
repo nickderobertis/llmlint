@@ -73,6 +73,9 @@ false` entry in `release-plz.toml` here.
   by oneharness's model-free `--mock-harness`, for a structured answer and an
   error response. Bump the pin to move the contract; a missing install fails
   the test, naming `just bootstrap`.
+- **A commit's change is read once, in `patch.rs`**, from onevcs's diff: a place
+  is held to the lines it shows, so an example always points into its own patch.
+  A column counts code points, as `@llmlint/ui` marks them.
 - **llmlint's surface is read, not restated**: config file names come from
   `config --sources`'s `config_names`; `settings.rs`'s `VALUE_FLAGS` and
   `REFUSED_FLAGS` are held to the built llmlint's `lint --help` by a journey,
@@ -84,18 +87,24 @@ Real git repositories built with the git CLI, the built `llmlint-test` driving
 the built llmlint and the mock harness. The mock's `LLMLINT_MOCK_TREELOG`
 records the tree each judge call could read (placement), `PROMPTLOG` the diff
 llmlint judged, `RUNLOG` every judge call (llmlint's rules vs. llmlint-test's
-own `e1..` rationale judge). SDK/CLI parity is not a suite of its own: `Sandbox::json`/`json_in` run every journey's
-`register`, `check` and `run` through the typed SDK request first, put back
+own `e1..` judge). SDK/CLI parity is not a suite of its own: `Sandbox::json`/`json_in` run every journey's
+`register`, `check`, `run` and `examples` through the typed SDK request first, put back
 what it left in the sandbox (refs included), then run the binary and assert the same exit
 code, JSON (timings aside) and repository changes. Use them, not `cmd`, for
-any of those three commands with a JSON result. The coverage target builds llmlint-test in
+any of those four commands with a JSON result. The coverage target builds llmlint-test in
 its own target dir and finds llmlint and the mock in `target/debug` through
 `LLMLINT_E2E_BIN_DIR`.
 
-## Budget (`budgets.yaml`)
+## Budgets (`budgets.yaml`)
 
 `llmlint-test-check-seconds` times `check` over `budgets/check-suite/` (ten
 of llmlint's own commits, registered with `llmlint-test register`) through
 `budgets/measure-check.sh` and the `llmlint-test-budgets` measurer. It needs
 the full history: a shallow clone fails it, naming the refused cases. Add a
 case only at a commit on `main` (squash merges keep them).
+
+`llmlint-test-judge-calls-per-case` is read from `tests/e2e/telemetry/`, which
+only the `test` target has the workload journey in `expectations.rs` record
+(`JUDGE_CALLS_TELEMETRY`), so a coverage run beside it writes nothing. Everything
+a rationale must decide for a case goes in its one judge call: a new kind of
+expectation joins it.
