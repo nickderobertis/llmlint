@@ -1,4 +1,21 @@
-// What a test can tell the plugin to be: see AGENTS.md beside this file.
+// What a test can tell the plugin to be, each given in the entry's `command`:
+//
+//   --as MODE       unreachable, hang (with a process of its own), hang-after-first
+//                   (once it has a cursor), leave-behind (answers, and leaves a process
+//                   running), crash, fail-after-answering, invalid, cut-short, endless
+//                   (over the size limit), unknown-version, stuck (more, and no cursor
+//                   to get it by), of-another (another run's text), or an error kind.
+//                   Each also writes SPILLED to standard error, and an error kind
+//                   beside its kind.
+//   --answer TEXT   that, exactly, whatever is asked
+//   --at-once N     runs in one answer, the rest left as `more`
+//   --path FILE     name that file in every path, directory and store, with `file:` and
+//                   `javascript:` addresses
+//   --session ID    name that session in every conversation, beside --path
+//   --grown         members nobody declared, in every object
+//   --echo TEXT     nothing: an argument to find in the log as it was written
+//   --log FILE      a line for each start with its request, arguments, environment and
+//                   directory, and one for the processes it hangs in or leaves
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { dirname } from "node:path";
