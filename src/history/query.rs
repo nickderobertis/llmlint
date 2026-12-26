@@ -46,6 +46,27 @@ impl Moment {
             Moment::Instant(at) => at.clone(),
         }
     }
+
+    /// Whether `timestamp` is in it or earlier, a day's last second counting whole.
+    fn reaches(&self, timestamp: &Timestamp) -> bool {
+        match self {
+            Moment::Day(_) => date(timestamp) <= date(self.start()),
+            Moment::Instant(at) => timestamp <= at,
+        }
+    }
+
+    /// The text it is read from.
+    fn as_str(&self) -> &str {
+        match self {
+            Moment::Day(at) => date(at),
+            Moment::Instant(at) => at.as_str(),
+        }
+    }
+}
+
+/// The day a moment is in, `2026-07-05`.
+fn date(at: &Timestamp) -> &str {
+    at.as_str().split('T').next().unwrap_or_default()
 }
 
 impl FromStr for Moment {
@@ -260,17 +281,20 @@ pub struct PruneQuery {
     pub mode: super::documents::PruneMode,
 }
 
-/// The first and last second an answer covers, either open.
+/// From when and until when an answer covers, either open.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Window {
     pub since: Option<Timestamp>,
-    pub until: Option<Timestamp>,
+    pub until: Option<Moment>,
 }
 
 impl Window {
     pub fn covers(&self, timestamp: &Timestamp) -> bool {
         self.since.as_ref().is_none_or(|since| timestamp >= since)
-            && self.until.as_ref().is_none_or(|until| timestamp <= until)
+            && self
+                .until
+                .as_ref()
+                .is_none_or(|until| until.reaches(timestamp))
     }
 }
 
@@ -295,7 +319,7 @@ impl Cursor {
     pub fn encode(&self) -> Result<PageCursor> {
         let text = [
             self.window.since.as_ref().map_or("", Timestamp::as_str),
-            self.window.until.as_ref().map_or("", Timestamp::as_str),
+            self.window.until.as_ref().map_or("", Moment::as_str),
             &self.last.rank.to_string(),
             &self.last.moment,
             &self.last.id,
@@ -317,13 +341,11 @@ impl Cursor {
         };
         let open = |text: &str| match text {
             "" => Ok(None),
-            at => Timestamp::try_from(at.to_string())
-                .map(Some)
-                .map_err(|_| refused()),
+            at => at.parse::<Moment>().map(Some).map_err(|_| refused()),
         };
         Ok(Cursor {
             window: Window {
-                since: open(since)?,
+                since: open(since)?.map(|at| at.start().clone()),
                 until: open(until)?,
             },
             last: SortKey {
@@ -346,6 +368,17 @@ mod tests {
         assert_eq!(day.end().as_str(), "2026-07-05T23:59:59Z");
         let instant: Moment = "2026-07-05T14:22:10Z".parse().unwrap();
         assert_eq!(instant.start(), &instant.end());
+        let covers = |until: &str, at: &str| {
+            let window = Window {
+                since: None,
+                until: Some(until.parse().unwrap()),
+            };
+            window.covers(&at.to_string().try_into().unwrap())
+        };
+        assert!(covers("2026-07-05", "2026-07-05T23:59:59.9Z"));
+        assert!(!covers("2026-07-05", "2026-07-06T00:00:00Z"));
+        assert!(covers("2026-07-05T14:22:10.5Z", "2026-07-05T14:22:10Z"));
+        assert!(!covers("2026-07-05T14:22:10Z", "2026-07-05T14:22:10.5Z"));
         for text in ["", "yesterday", "2026-02-30", "2026-07-05T14:22:10+01:00"] {
             assert!(text.parse::<Moment>().is_err(), "{text}");
         }

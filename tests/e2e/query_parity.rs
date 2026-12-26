@@ -211,6 +211,72 @@ fn a_cursor_followed_gives_every_evaluation_once() {
     assert!(refused.contains("made-up"), "{refused}");
 }
 
+/// A moment is compared by time, however finely it is given: a run at `10Z` is
+/// before `10.5Z` and at `10.0Z`.
+#[test]
+fn a_moment_bounds_an_answer_to_the_fraction_of_a_second() {
+    let machine = Machine::new();
+    let known = known(&machine.history());
+    let every: Vec<&Known> = known.iter().collect();
+    let history = sdk(&machine);
+    let nth = 40;
+    let rows = machine.ask(&["history", "runs", "--since", "2000-01-01"]);
+    assert_eq!(rows["rows"][nth]["id"], known[nth].run.as_str());
+    let at = rows["rows"][nth]["timestamp"].as_str().unwrap();
+    let second = at.trim_end_matches('Z');
+    let (same, after) = (format!("{second}.0Z"), format!("{second}.5Z"));
+
+    for (flag, moment, expected) in [
+        ("--until", at, &every[nth..]),
+        ("--until", &same, &every[nth..]),
+        ("--until", &after, &every[nth..]),
+        ("--since", at, &every[..=nth]),
+        ("--since", &same, &every[..=nth]),
+        ("--since", &after, &every[..nth]),
+    ] {
+        // Pages smaller than the answer, so that the cursor carries the moment too.
+        let asked = follow(|cursor| {
+            let mut args = vec!["history", "rule", RULE_ID, flag, moment, "--limit", "30"];
+            args.extend(cursor.iter().flat_map(|c| ["--cursor", *c]));
+            machine.ask(&args)
+        });
+        check(&asked, expected);
+        let bound = Some(moment.parse().unwrap());
+        let filters = match flag {
+            "--since" => Filters {
+                since: bound,
+                ..Filters::default()
+            },
+            _ => Filters {
+                until: bound,
+                ..Filters::default()
+            },
+        };
+        let answered = follow(|cursor| {
+            let query = RuleQuery {
+                rule: RULE_ID.parse().unwrap(),
+                filters: filters.clone(),
+                sort: EvaluationSort::Newest,
+                page: Page {
+                    cursor: cursor.map(|c| c.to_string().try_into().unwrap()),
+                    limit: Some(30.try_into().unwrap()),
+                },
+            };
+            json!(history.rule(&query).unwrap().document)
+        });
+        assert_eq!(answered, asked, "{flag} {moment}");
+    }
+
+    // A prune removes what is before its moment, and what is at it stays.
+    for (moment, older) in [(at, nth + 1), (&same, nth + 1), (&after, nth)] {
+        let would = machine.ask(&["history", "prune", "--before", moment]);
+        assert_eq!(would["runs"], every.len() - older, "{moment}");
+    }
+
+    let refused = machine.refusal(&["history", "runs", "--until", &format!("{second}.Z")]);
+    assert!(refused.contains("is no date"), "{refused}");
+}
+
 /// The history one of everything is asked of: the known runs, and a real one whose
 /// conversation is recorded. Returns that run's id and session.
 fn asked_of(machine: &Machine) -> (String, String) {

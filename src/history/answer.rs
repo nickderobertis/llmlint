@@ -13,8 +13,8 @@ use super::documents::{
 };
 use super::origin::{count, Declared, Home, Origin, Summary};
 use super::query::{
-    Cursor, EvaluationSort, Filters, Moment, Page, RuleQuery, RuleSelector, RuleSort, RulesQuery,
-    RunSort, RunsQuery, SortKey, Window,
+    Cursor, EvaluationSort, Filters, Page, RuleQuery, RuleSelector, RuleSort, RulesQuery, RunSort,
+    RunsQuery, SortKey, Window,
 };
 use crate::errors::{Error, Result};
 
@@ -35,7 +35,7 @@ fn window(
     let window = if dated(filters) {
         Window {
             since: filters.since.as_ref().map(|at| at.start().clone()),
-            until: filters.until.as_ref().map(Moment::end),
+            until: filters.until.clone(),
         }
     } else {
         Window {
@@ -80,7 +80,7 @@ fn page<T>(
 fn place(rank: i64, summary: &Summary, newest_first: bool) -> SortKey {
     SortKey {
         rank,
-        moment: directed(summary.row.timestamp.as_str(), newest_first),
+        moment: directed(summary.row.timestamp.sortable(), newest_first),
         id: directed(summary.row.id.as_str(), newest_first),
     }
 }
@@ -459,7 +459,7 @@ pub(crate) fn rules(
         }) {
             continue;
         }
-        let newest = directed(known.last_evaluated.map_or("", Timestamp::as_str), true);
+        let newest = directed(known.last_evaluated.map_or("", Timestamp::sortable), true);
         let place = match query.sort {
             RuleSort::Newest => SortKey {
                 rank: 0,
