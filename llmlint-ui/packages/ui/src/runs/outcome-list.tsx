@@ -38,7 +38,7 @@ export interface OutcomeListProps extends Styled<OutcomeListPart> {
 /** A rule's name out of its id, for a run that recorded no more of it. */
 export const nameInId = (id: string) => id.slice(id.lastIndexOf("#") + 1);
 
-const SKIPPED: Record<string, string> = {
+const SKIPPED: Record<NonNullable<RuleOutcome["skip_reason"]>, string> = {
   "no-files": "The change holds no file it covers.",
   "all-files-ignored": "Every file it covers is ignored.",
   "never-relevant": "Its config says never to judge it.",

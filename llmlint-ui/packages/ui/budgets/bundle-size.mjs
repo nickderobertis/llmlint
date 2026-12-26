@@ -22,13 +22,15 @@ const LEFT_OUT = ["react", "react/jsx-runtime", "react-dom", "@oneharness/ui"];
 
 /** Every entry point and stylesheet the package exports, read from its manifest so that a new one is measured too. */
 function exported() {
-  const { exports } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const exports = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))?.exports;
+  if (typeof exports !== "object" || exports === null) throw Error("package.json has no map of `exports`");
   const files = Object.entries(exports)
     .filter(([name]) => name !== "./package.json")
-    .map(([name, target]) => ({
-      name: name.slice(2),
-      file: join(root, typeof target === "string" ? target : target.import),
-    }));
+    .map(([name, target]) => {
+      const file = typeof target === "string" ? target : target?.import;
+      if (typeof file !== "string") throw Error(`package.json exports ${name} with no file to import`);
+      return { name: name.slice(2), file: join(root, file) };
+    });
   const missing = files.find(({ file }) => !existsSync(file));
   if (missing) throw Error(`${missing.file} is not built; run \`bash scripts/nx run ui:build\`, then rerun`);
   return files;

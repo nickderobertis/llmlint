@@ -2,15 +2,9 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BRAND_EXAMPLES, BRAND_RULES, example } from "@llmlint/ui-fixtures";
 import { expect, test } from "@playwright/test";
-import { BARE, PACKAGE, PAGES, run } from "../support/consumer.ts";
+import { BARE, entryPoints, PACKAGE, PAGES, run } from "../support/consumer.ts";
 
-const { exports }: { exports: Record<string, unknown> } = JSON.parse(
-  readFileSync(join(PACKAGE, "package.json"), "utf8"),
-);
-/** Every entry point package.json exports as a module. */
-const ENTRIES = Object.keys(exports).flatMap((path) =>
-  typeof exports[path] === "string" ? [] : [path.replace("./", "")],
-);
+const ENTRIES = entryPoints();
 /** Words no part of the package but `/tests` may hold: they are llmlint-test's own. */
 const TESTS_OWN =
   /llmlint-test|test-sdk|\bTestSuite|\bTestCase|\bSuiteRow|\bCaseRun|\bRuleExamples|suite run|test case|\/tests\//i;

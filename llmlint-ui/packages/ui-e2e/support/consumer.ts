@@ -71,12 +71,25 @@ function installed(name: string, from: string): string {
   return realpathSync(found);
 }
 
-/** The names a package's manifest lists under `field`. */
-function named(directory: string, field: "dependencies" | "peerDependencies"): string[] {
-  const manifest: unknown = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
-  const names = typeof manifest === "object" && manifest !== null ? Object.entries(manifest) : [];
-  return Object.keys(names.find(([name]) => name === field)?.[1] ?? {});
+const isMap = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** What a package's manifest maps under `field`, which is nothing where it has no such field. */
+function mapIn(directory: string, field: "dependencies" | "peerDependencies" | "exports"): Record<string, unknown> {
+  const path = join(directory, "package.json");
+  const manifest: unknown = JSON.parse(readFileSync(path, "utf8"));
+  const map = isMap(manifest) ? (manifest[field] ?? {}) : undefined;
+  if (!isMap(map)) throw new Error(`${path} holds no map under \`${field}\``);
+  return map;
 }
+
+const named = (directory: string, field: "dependencies" | "peerDependencies") => Object.keys(mapIn(directory, field));
+
+/** Every entry point the package's manifest exports as a module. */
+export const entryPoints = (): string[] =>
+  Object.entries(mapIn(PACKAGE, "exports")).flatMap(([path, target]) =>
+    isMap(target) ? [path.replace("./", "")] : [],
+  );
 
 /**
  * A project holding the packed package, what its manifest depends on, and `others`: exactly what an

@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "tsdown";
+import { isRecord } from "./src/shared/check.ts";
 
-const { exports }: { exports: Record<string, unknown> } = JSON.parse(
-  readFileSync(new URL("package.json", import.meta.url), "utf8"),
-);
+const manifest: unknown = JSON.parse(readFileSync(new URL("package.json", import.meta.url), "utf8"));
+if (!isRecord(manifest) || !isRecord(manifest.exports)) throw new Error("package.json has no map of `exports`");
 /** The entry points package.json exports: those that name a module, not a file as it is. */
-const entries = Object.keys(exports).flatMap((path) =>
-  typeof exports[path] === "string" ? [] : [path.replace("./", "")],
+const entries = Object.entries(manifest.exports).flatMap(([path, target]) =>
+  isRecord(target) ? [path.replace("./", "")] : [],
 );
 
 export default defineConfig({

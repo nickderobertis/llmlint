@@ -27,7 +27,7 @@ import {
 import { LlmlintExplorer } from "../src/explorer/index.ts";
 import { OutcomeStrip, RuleHistory, RuleVersions } from "../src/history/index.ts";
 import { RuleCard, RuleList, RuleSetView } from "../src/rules/index.ts";
-import { DiffView, RunList, RunView } from "../src/runs/index.ts";
+import { DiffView, OutcomeList, RunList, RunView } from "../src/runs/index.ts";
 import {
   CaseList,
   CaseView,
@@ -471,6 +471,26 @@ test("an excerpt folds a long place, and says how a moved or binary file changed
   await press(page, "Whole diff");
   expect(words(page)).toContain("a.png +0 −0Binary file");
   expect(words(page)).toContain("old.ts → new.ts +0 −0Moved, with no line changed");
+});
+
+test("a rule that was skipped says which of its reasons it was", async () => {
+  const [given] = six.outcomes;
+  if (!given) throw new Error("the run holds outcomes");
+  const skipped = (["no-files", "all-files-ignored", "never-relevant"] as const).map((skip_reason) => ({
+    ...given,
+    rule_id: skip_reason,
+    outcome: "skipped" as const,
+    rationale: null,
+    votes: null,
+    violations: [],
+    skip_reason,
+  }));
+  const page = await render(<OutcomeList run={six.id} outcomes={skipped} />);
+  const said = [...page.querySelectorAll("li")].map(words);
+  expect(said).toHaveLength(3);
+  expect(said[0]).toContain("The change holds no file it covers.");
+  expect(said[1]).toContain("Every file it covers is ignored.");
+  expect(said[2]).toContain("Its config says never to judge it.");
 });
 
 test("a suite run of last year gives its year, and one over within its second how short it was", async () => {
