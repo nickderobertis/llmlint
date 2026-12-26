@@ -162,6 +162,14 @@ patterned!(
     r"^[0-9a-f]{64}$"
 );
 
+patterned!(
+    /// llmlint-test's own word for how a case ended (`passed`, `errored`): shown,
+    /// never interpreted. A later llmlint-test may use others, which is no change
+    /// to this document's shape.
+    CaseStatus,
+    r"^[a-z]+(?:-[a-z]+)*$"
+);
+
 /// How a rule came out of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -501,7 +509,7 @@ pub struct CaseRun {
     #[serde(deserialize_with = "written")]
     pub url: Option<String>,
     /// llmlint-test's own word for how it ended: shown, never interpreted.
-    pub status: String,
+    pub status: CaseStatus,
     /// Why it ended without the result its status implies, as the report says
     /// it; `null` when there is nothing to say.
     #[serde(deserialize_with = "written")]
@@ -623,7 +631,7 @@ pub struct RecentCase {
     pub suite: String,
     pub timestamp: Timestamp,
     /// llmlint-test's own word for how it ended: shown, never interpreted.
-    pub status: String,
+    pub status: CaseStatus,
     pub passed: bool,
 }
 
@@ -651,7 +659,7 @@ pub struct CaseRow {
     pub rules: Vec<RuleRef>,
     /// How its latest run ended, in llmlint-test's own word: shown, never
     /// interpreted.
-    pub status: String,
+    pub status: CaseStatus,
     /// Whether its latest run answered as expected.
     pub passed: bool,
     /// When its latest run was.
@@ -1182,6 +1190,37 @@ mod tests {
                 assert!(
                     !jsonschema::is_valid(&schema(name), &altered),
                     "{stem}: the schema takes {at} {no_id:?}"
+                );
+            }
+        }
+    }
+
+    /// A status is one word: one a later llmlint-test adds is read, text is not.
+    #[test]
+    fn a_status_is_a_word_of_any_version() {
+        for (stem, at) in [
+            ("test-suite", "/cases/0/status"),
+            ("test-cases", "/rows/0/status"),
+            ("test-cases", "/rows/0/recent/0/status"),
+        ] {
+            let (_, name, document) = examples().into_iter().find(|e| e.0 == stem).unwrap();
+            for (status, is_one) in [
+                ("passed", true),
+                ("timed-out", true),
+                ("", false),
+                ("It passed.", false),
+            ] {
+                let mut altered = document.clone();
+                *altered.pointer_mut(at).unwrap() = json!(status);
+                assert_eq!(
+                    name.round_trip(&altered).is_ok(),
+                    is_one,
+                    "{stem}: {at} {status:?}"
+                );
+                assert_eq!(
+                    jsonschema::is_valid(&schema(name), &altered),
+                    is_one,
+                    "{stem}: the schema on {at} {status:?}"
                 );
             }
         }

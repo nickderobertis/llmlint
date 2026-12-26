@@ -674,7 +674,7 @@
           "description": "Where a person can read the commit."
         },
         "status": {
-          "type": "string",
+          "$ref": "#/$defs/CaseStatus",
           "description": "llmlint-test's own word for how it ended: shown, never interpreted."
         },
         "reason": {
@@ -728,6 +728,11 @@
         "expectations"
       ],
       "description": "One case, as one suite run ran it."
+    },
+    "CaseStatus": {
+      "description": "llmlint-test's own word for how a case ended (`passed`, `errored`): shown,\nnever interpreted. A later llmlint-test may use others, which is no change\nto this document's shape.",
+      "type": "string",
+      "pattern": "^[a-z]+(?:-[a-z]+)*$"
     },
     "CaseConversation": {
       "type": "object",
@@ -1202,7 +1207,7 @@
           "description": "The rules it expects something of."
         },
         "status": {
-          "type": "string",
+          "$ref": "#/$defs/CaseStatus",
           "description": "How its latest run ended, in llmlint-test's own word: shown, never\ninterpreted."
         },
         "passed": {
@@ -1248,7 +1253,7 @@
           "$ref": "#/$defs/Timestamp"
         },
         "status": {
-          "type": "string",
+          "$ref": "#/$defs/CaseStatus",
           "description": "llmlint-test's own word for how it ended: shown, never interpreted."
         },
         "passed": {
@@ -1330,7 +1335,7 @@
           "description": "The rules it expects something of."
         },
         "status": {
-          "type": "string",
+          "$ref": "#/$defs/CaseStatus",
           "description": "How its latest run ended, in llmlint-test's own word: shown, never\ninterpreted."
         },
         "passed": {
@@ -1439,7 +1444,7 @@
           "description": "Where a person can read the commit."
         },
         "status": {
-          "type": "string",
+          "$ref": "#/$defs/CaseStatus",
           "description": "llmlint-test's own word for how it ended: shown, never interpreted."
         },
         "reason": {

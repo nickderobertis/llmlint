@@ -231,7 +231,7 @@
           "description": "The rules it expects something of."
         },
         "status": {
-          "type": "string",
+          "$ref": "#/$defs/CaseStatus",
           "description": "How its latest run ended, in llmlint-test's own word: shown, never\ninterpreted."
         },
         "passed": {
@@ -396,6 +396,11 @@
       ],
       "description": "What kind of file declares a rule."
     },
+    "CaseStatus": {
+      "description": "llmlint-test's own word for how a case ended (`passed`, `errored`): shown,\nnever interpreted. A later llmlint-test may use others, which is no change\nto this document's shape.",
+      "type": "string",
+      "pattern": "^[a-z]+(?:-[a-z]+)*$"
+    },
     "RecentCase": {
       "type": "object",
       "properties": {
@@ -407,7 +412,7 @@
           "$ref": "#/$defs/Timestamp"
         },
         "status": {
-          "type": "string",
+          "$ref": "#/$defs/CaseStatus",
           "description": "llmlint-test's own word for how it ended: shown, never interpreted."
         },
         "passed": {

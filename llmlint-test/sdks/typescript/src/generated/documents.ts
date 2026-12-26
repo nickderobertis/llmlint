@@ -37,6 +37,12 @@ export type DiscoveryReason =
  */
 export type Timestamp = string;
 /**
+ * llmlint-test's own word for how a case ended (`passed`, `errored`): shown,
+ * never interpreted. A later llmlint-test may use others, which is no change
+ * to this document's shape.
+ */
+export type CaseStatus = string;
+/**
  * Whether the harness kept a conversation.
  */
 export type ConversationState = "recorded" | "not-recorded";
@@ -495,7 +501,7 @@ export interface CaseRun {
   /**
    * llmlint-test's own word for how it ended: shown, never interpreted.
    */
-  status: string;
+  status: CaseStatus;
   /**
    * Why it ended without the result its status implies, as the report says
    * it; `null` when there is nothing to say.
@@ -654,7 +660,7 @@ export interface CaseRow {
    * How its latest run ended, in llmlint-test's own word: shown, never
    * interpreted.
    */
-  status: string;
+  status: CaseStatus;
   /**
    * Whether its latest run answered as expected.
    */
@@ -680,7 +686,7 @@ export interface RecentCase {
   /**
    * llmlint-test's own word for how it ended: shown, never interpreted.
    */
-  status: string;
+  status: CaseStatus;
   passed: boolean;
 }
 /**
@@ -719,7 +725,7 @@ export interface TestCase {
    * How its latest run ended, in llmlint-test's own word: shown, never
    * interpreted.
    */
-  status: string;
+  status: CaseStatus;
   /**
    * Whether its latest run answered as expected.
    */
@@ -772,7 +778,7 @@ export interface CaseRunInSuite {
   /**
    * llmlint-test's own word for how it ended: shown, never interpreted.
    */
-  status: string;
+  status: CaseStatus;
   /**
    * Why it ended without the result its status implies, as the report says
    * it; `null` when there is nothing to say.
