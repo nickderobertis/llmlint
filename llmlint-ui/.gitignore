@@ -1,0 +1,3 @@
+# The built package, and its journeys’ traces.
+packages/ui/dist
+packages/ui-e2e/test-results

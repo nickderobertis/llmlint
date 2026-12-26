@@ -1,0 +1,71 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "ui-e2e",
+  "//": "The browser and package journeys over @llmlint/ui as it is packed and installed. A project of its own, so an edit to a journey rebuilds nothing. `test` drives the Chromium `just ui-browser` installs, which ci.yml's gate runs where this project is selected, and is left out of check-portable: what a page shows does not depend on the platform.",
+  "projectType": "application",
+  "tags": ["type:e2e"],
+  "implicitDependencies": ["ui", "ui-fixtures"],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "!{projectRoot}/test-results/**/*",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/biome.json",
+      "sharedGlobals",
+      "js"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome format llmlint-ui/packages/ui-e2e"
+      },
+      "configurations": {
+        "write": {
+          "command": "biome format --write llmlint-ui/packages/ui-e2e"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome check --error-on-warnings llmlint-ui/packages/ui-e2e"
+      },
+      "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --build llmlint-ui/packages/ui-e2e"
+      },
+      "dependsOn": [
+        "^typecheck",
+        {
+          "projects": ["ui"],
+          "target": "build"
+        }
+      ],
+      "//": "The journeys import the package as a consumer does, so its types are those its build writes.",
+      "cache": true,
+      "inputs": ["default", "^default"],
+      "outputs": ["{workspaceRoot}/dist/typescript/llmlint-ui-packages-ui-e2e"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "playwright test",
+        "cwd": "llmlint-ui/packages/ui-e2e"
+      },
+      "dependsOn": [
+        {
+          "projects": ["ui"],
+          "target": "build"
+        }
+      ],
+      "cache": true,
+      "inputs": ["default", "^default"]
+    }
+  }
+}

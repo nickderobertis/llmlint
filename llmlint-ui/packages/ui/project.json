@@ -1,0 +1,94 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "ui",
+  "//": "@llmlint/ui: React components over llmlint's documents and, apart from them in ./tests, llmlint-test's. It reads both SDKs' types, which its build writes into its own declarations, and neither crate. Private until the app's task publishes it.",
+  "projectType": "library",
+  "tags": ["type:ui"],
+  "implicitDependencies": ["sdk-typescript", "llmlint-test-sdk-typescript", "ui-fixtures"],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "!{projectRoot}/dist/**/*",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/biome.json",
+      "sharedGlobals",
+      "js"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome format llmlint-ui/packages/ui"
+      },
+      "configurations": {
+        "write": {
+          "command": "biome format --write llmlint-ui/packages/ui"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "biome check --error-on-warnings llmlint-ui/packages/ui",
+          "bun llmlint-ui/packages/ui/scripts/generate.ts --check"
+        ],
+        "parallel": false
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/tests/fixtures/document_schemas/bundle.json",
+        "{workspaceRoot}/llmlint-test/schemas/documents/bundle.json"
+      ]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --build llmlint-ui/packages/ui"
+      },
+      "dependsOn": ["^typecheck"],
+      "cache": true,
+      "inputs": ["default", "^default"],
+      "outputs": ["{workspaceRoot}/dist/typescript/llmlint-ui-packages-ui"]
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bun run tsdown --fail-on-warn",
+        "cwd": "llmlint-ui/packages/ui"
+      },
+      "dependsOn": ["^typecheck"],
+      "//": "It writes the SDKs' types into its own declarations, and reads them where their `typecheck` puts them.",
+      "cache": true,
+      "inputs": ["default", "^default"],
+      "outputs": ["{projectRoot}/dist"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bun test --coverage",
+        "cwd": "llmlint-ui/packages/ui"
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/tests/e2e/file_globs.json",
+        "{workspaceRoot}/tests/fixtures/document_schemas/bundle.json",
+        "{workspaceRoot}/llmlint-test/schemas/documents/bundle.json"
+      ]
+    },
+    "budgets": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "onebudgetspec check llmlint-ui/packages/ui/budgets.yaml --save-results budget-reports/ui.json"
+      },
+      "dependsOn": ["build"],
+      "outputs": ["{workspaceRoot}/budget-reports/ui.json"],
+      "//": "The package's budgets, over its own build. No test makes the bundle they measure, so the command makes it. The saved report is what ci.yml's gate uploads."
+    }
+  }
+}

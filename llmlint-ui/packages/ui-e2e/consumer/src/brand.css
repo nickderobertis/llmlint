@@ -1,0 +1,31 @@
+body {
+  margin: 0;
+  background: #f5ede0;
+  color: #1f382f;
+  font:
+    18px / 1.5 Georgia,
+    serif;
+}
+
+main {
+  padding: 2rem;
+}
+
+.guide {
+  display: grid;
+  gap: 2rem;
+}
+
+.card {
+  background: #fffaf0;
+  border-block-start: 8px solid #b4532a;
+  padding: 1rem;
+}
+
+.slide {
+  font-style: italic;
+}
+
+a {
+  color: #8a3d1c;
+}

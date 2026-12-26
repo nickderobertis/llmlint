@@ -6,6 +6,9 @@
     "sdks/typescript",
     "llmlint-test/sdks/typescript",
     "tools/typescript",
+    "llmlint-ui/packages/ui",
+    "llmlint-ui/packages/ui-fixtures",
+    "llmlint-ui/packages/ui-e2e",
     "tests/history-scale"
   ],
   "devDependencies": {

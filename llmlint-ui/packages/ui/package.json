@@ -1,0 +1,80 @@
+{
+  "name": "@llmlint/ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "React components for llmlint's rules, runs and rule history, and for the test cases of its rules",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nickderobertis/llmlint.git",
+    "directory": "llmlint-ui/packages/ui"
+  },
+  "type": "module",
+  "sideEffects": [
+    "./dist/styles.css"
+  ],
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    "./data": {
+      "types": "./dist/data.d.mts",
+      "import": "./dist/data.mjs"
+    },
+    "./rules": {
+      "types": "./dist/rules.d.mts",
+      "import": "./dist/rules.mjs"
+    },
+    "./runs": {
+      "types": "./dist/runs.d.mts",
+      "import": "./dist/runs.mjs"
+    },
+    "./history": {
+      "types": "./dist/history.d.mts",
+      "import": "./dist/history.mjs"
+    },
+    "./tests": {
+      "types": "./dist/tests.d.mts",
+      "import": "./dist/tests.mjs"
+    },
+    "./transcript": {
+      "types": "./dist/transcript.d.mts",
+      "import": "./dist/transcript.mjs"
+    },
+    "./explorer": {
+      "types": "./dist/explorer.d.mts",
+      "import": "./dist/explorer.mjs"
+    },
+    "./styles.css": "./dist/styles.css",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "diff": "10.0.1",
+    "highlight.js": "11.13.0",
+    "lowlight": "3.3.0"
+  },
+  "peerDependencies": {
+    "@oneharness/ui": ">=0.19.0 <1",
+    "react": ">=18.3.0 <20",
+    "react-dom": ">=18.3.0 <20"
+  },
+  "peerDependenciesMeta": {
+    "@oneharness/ui": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "21.0.4",
+    "@llmlint/sdk": "workspace:*",
+    "@llmlint/test-sdk": "workspace:*",
+    "@llmlint/ui-fixtures": "workspace:*",
+    "@onebudgetspec/sdk": "0.3.0",
+    "@oneharness/ui": "0.19.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsdown": "0.23.11"
+  }
+}

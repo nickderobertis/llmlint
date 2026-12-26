@@ -1,0 +1,15 @@
+{
+  "name": "@llmlint/ui-fixtures",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Made-up histories and a server answering for them, which @llmlint/ui's tests and journeys read.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "@llmlint/sdk": "workspace:*",
+    "@llmlint/test-sdk": "workspace:*"
+  }
+}

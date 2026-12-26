@@ -1,0 +1,9 @@
+body {
+  margin: 0;
+  background: var(--llmlint-color-page);
+}
+
+.column {
+  margin: 0 auto;
+  padding: 0;
+}

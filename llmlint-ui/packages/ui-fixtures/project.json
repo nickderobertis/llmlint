@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "ui-fixtures",
+  "//": "Made-up histories and a server answering the llmlint-ui routes for them, which @llmlint/ui's tests and browser journeys read. It holds no test of its own: a wrong answer fails theirs. Both tools' example documents are inputs, with no edge to either crate.",
+  "projectType": "library",
+  "tags": ["type:fixture"],
+  "implicitDependencies": ["sdk-typescript", "llmlint-test-sdk-typescript"],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/tests/fixtures/history_documents/**/*",
+      "{workspaceRoot}/llmlint-test/tests/fixtures/history_documents/**/*",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/biome.json",
+      "sharedGlobals",
+      "js"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome format llmlint-ui/packages/ui-fixtures"
+      },
+      "configurations": {
+        "write": {
+          "command": "biome format --write llmlint-ui/packages/ui-fixtures"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome check --error-on-warnings llmlint-ui/packages/ui-fixtures"
+      },
+      "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --build llmlint-ui/packages/ui-fixtures"
+      },
+      "dependsOn": ["^typecheck"],
+      "cache": true,
+      "inputs": ["default", "^default"],
+      "outputs": ["{workspaceRoot}/dist/typescript/llmlint-ui-packages-ui-fixtures"]
+    }
+  }
+}

@@ -76,6 +76,9 @@ jobs:
         run: just bootstrap
       - name: Install actionlint
         run: just actionlint-tools
+      - name: Install the browser of the component library's journeys
+        if: contains(fromJSON(needs.policy.outputs.projects), 'ui-e2e')
+        run: just ui-browser
       # The Nx cache is local to this runner and starts cold, so every target
       # here runs from a clean build: a cached result never stands in for CI.
       - name: Gate (fmt + shfmt, clippy + shellcheck + boundaries, workflow lint, build, tests + Rust and shell coverage, docs)
@@ -133,7 +136,7 @@ jobs:
         with:
           token: ${{ github.token }}
           collect-only: true
-          budget-files: .github/budgets.yaml,llmlint-test/budgets.yaml,pool-maintenance/budget/budgets.yaml,tests/history-scale/budgets.yaml
+          budget-files: .github/budgets.yaml,llmlint-test/budgets.yaml,llmlint-ui/packages/ui/budgets.yaml,pool-maintenance/budget/budgets.yaml,tests/history-scale/budgets.yaml
           saved-results-artifacts: budget-check-results-*
 
   # Routes every other job: whether the Mac lane is owed at all (macos-policy.mjs

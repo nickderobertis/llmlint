@@ -1,0 +1,12 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../../../dist/typescript/llmlint-ui-packages-ui-e2e",
+    "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node", "react", "react-dom", "vite/client"]
+  },
+  "include": ["tests", "support", "consumer/src", "playwright.config.ts"],
+  "references": [{ "path": "../ui-fixtures" }]
+}

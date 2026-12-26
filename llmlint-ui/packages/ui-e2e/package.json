@@ -1,0 +1,25 @@
+{
+  "name": "@llmlint/ui-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Browser and package journeys over the packed @llmlint/ui.",
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@llmlint/sdk": "workspace:*",
+    "@llmlint/test-sdk": "workspace:*",
+    "@llmlint/ui": "workspace:*",
+    "@llmlint/ui-fixtures": "workspace:*",
+    "@oneharness/ui": "0.19.0",
+    "@playwright/test": "1.66.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "24.10.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.4.4"
+  }
+}

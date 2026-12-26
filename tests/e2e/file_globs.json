@@ -1,0 +1,14 @@
+[
+  { "glob": "**/*.md", "covers": ["README.md", "docs/a.md"], "leaves": ["README.mdx"] },
+  { "glob": "src/**", "covers": ["src/a/b.ts", "src/a.ts"], "leaves": ["lib/a.ts", "a/src/b.ts"] },
+  { "glob": "**/*", "covers": ["a", "a/b.ts"], "leaves": [] },
+  { "glob": "*.ts", "covers": ["a.ts", "a/b.ts"], "leaves": ["a.tsx"] },
+  { "glob": "src/*.ts", "covers": ["src/a.ts", "src/a/b.ts"], "leaves": ["a.ts"] },
+  { "glob": "**/*.{ts,tsx}", "covers": ["a/b.tsx", "b.ts"], "leaves": ["a/b.js"] },
+  { "glob": "**/tests/**", "covers": ["tests/a.rs", "a/tests/b/c.rs"], "leaves": ["a/test/b.rs"] },
+  { "glob": "a?c.rs", "covers": ["abc.rs"], "leaves": ["ac.rs", "abbc.rs"] },
+  { "glob": "v[0-9].txt", "covers": ["v7.txt"], "leaves": ["vx.txt"] },
+  { "glob": "[!a]*.txt", "covers": ["b.txt"], "leaves": ["a.txt"] },
+  { "glob": "Makefile", "covers": ["Makefile"], "leaves": ["a/Makefile"] },
+  { "glob": "a+b (1).md", "covers": ["a+b (1).md"], "leaves": ["aab (1).md"] }
+]
