@@ -282,8 +282,9 @@ impl<D: Discovered> Sources<D> {
         Ok(answers)
     }
 
-    /// What plugin `from` answers `request`, which is sent as it is but for its
-    /// `schema_version`. Nothing of the answer is indexed.
+    // llmlint: ignore-block[invalid_states_unrepresentable] this signature is a contract shared with the programs being written against it, which build their request as a `Value`; one that is no object is refused as the first thing done with it
+    /// What plugin `from` answers `request`, an object, which is sent as it is but for
+    /// its `schema_version`. Nothing of the answer is indexed.
     pub fn read<T: DeserializeOwned>(
         &self,
         from: &PluginName,
@@ -294,11 +295,16 @@ impl<D: Discovered> Sources<D> {
             .iter()
             .find(|plugin| plugin.name == *from)
             .ok_or(DiscoveryReason::NotStarted)?;
-        let mut request = request.clone();
-        request["schema_version"] = json!(SCHEMA_VERSION);
-        let answer = self.ask(plugin, &request, self.limits.request)?;
+        // Nothing else is a request, so there is nothing to start a program for.
+        let mut request = request
+            .as_object()
+            .cloned()
+            .ok_or(DiscoveryReason::NotStarted)?;
+        request.insert("schema_version".to_string(), json!(SCHEMA_VERSION));
+        let answer = self.ask(plugin, &request.into(), self.limits.request)?;
         serde_json::from_value(answer).map_err(|_| DiscoveryReason::InvalidAnswer.into())
     }
+    // llmlint: ignore-end[invalid_states_unrepresentable]
 
     /// The disk each plugin's part of the index takes.
     pub fn bytes(&self) -> Vec<(PluginName, u64)> {
@@ -362,7 +368,8 @@ fn now() -> Timestamp {
 }
 
 /// Where a plugin's program is started: the user's home, never the directory the
-/// caller happens to stand in, which may be a repository somebody else wrote.
+/// caller happens to stand in, which may be a repository somebody else wrote. With no
+/// home there is nowhere to start one.
 pub(crate) fn starting_directory() -> Option<PathBuf> {
     std::env::home_dir().filter(|home| home.is_dir())
 }

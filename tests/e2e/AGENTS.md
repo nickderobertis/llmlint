@@ -895,7 +895,9 @@ resolves the oneharness the test put on PATH.
   directory; a repository's or rule set's entry is refused by file and line, as is a
   malformed one, without repeating a value. The program sees its arguments as written
   and only the variables it names. Both sides keep to the printed schemas, and the
-  README's example is run from the README.
+  README's example is run from the README. A later run or rule set replaces an
+  earlier one, an answer that contradicts itself is refused whole, and refreshes that
+  race share the answers. An index that cannot be written still answers and warns.
 - **Discovery as a library** (`discovery_library.rs`): a program linking only
   `llmlint::discovery` (`discovery_library/notes.rs`) gets the same refresh, cursor,
   limits, kinds of failure and index for documents of its own, apart from llmlint's.

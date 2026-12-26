@@ -2,7 +2,8 @@
 //! nothing of llmlint's but its public `discovery` module.
 //!
 //! `notes <index> <plugin entry as JSON>... <verb>`, where the verb is `refresh`,
-//! `show`, `read:<name>`, `read-as-list:<name>` or `forget:<name>`; it prints JSON.
+//! `show`, `read:<name>`, `read-as-list:<name>`, `read-no-object:<name>` or
+//! `forget:<name>`; it prints JSON.
 
 use std::error::Error;
 use std::path::Path;
@@ -59,7 +60,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "refresh" => json!(sources.refresh(Some(&name))),
                 "read" => answer(sources.read::<Value>(&name, &request)),
                 "read-as-list" => answer(sources.read::<Vec<Note>>(&name, &request)),
-                _ => json!(sources.forget(&name).is_ok()),
+                "read-no-object" => answer(sources.read::<Value>(&name, &json!(["one"]))),
+                "forget" => json!(sources.forget(&name).is_ok()),
+                _ => return Err(format!("no verb {verb:?}").into()),
             }
         }
         None => return Err(format!("no verb {verb:?}").into()),

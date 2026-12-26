@@ -121,6 +121,10 @@ fn another_program_discovers_documents_of_its_own() {
     assert_eq!(read["answer"]["whole"], "all of one");
     let read = notes.run("index", "read-as-list:elsewhere");
     assert_eq!(read, json!({"unread": "invalid-answer"}));
+    let asked = notes.cursors().len();
+    let read = notes.run("index", "read-no-object:elsewhere");
+    assert_eq!(read, json!({"unread": "not-started"}));
+    assert_eq!(notes.cursors().len(), asked);
     let read = notes.run("index", "read:nobody");
     assert_eq!(read, json!({"unread": "not-started"}));
 

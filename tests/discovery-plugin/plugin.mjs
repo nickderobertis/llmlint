@@ -40,8 +40,11 @@ function readPart({ run, what, index }) {
 }
 
 function answer(request, atOnce = RUNS_AT_ONCE) {
-  if (request.schema_version !== VERSION) return { error: { kind: "config", retry_after_seconds: null } };
-  return request.request === "discover" ? discover(request, atOnce) : readPart(request);
+  if (request.schema_version === VERSION) {
+    if (request.request === "discover") return discover(request, atOnce);
+    if (request.request === "read" && ["diff", "conversation"].includes(request.what)) return readPart(request);
+  }
+  return { error: { kind: "config", retry_after_seconds: null } };
 }
 
 let request = "";

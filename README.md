@@ -1029,6 +1029,9 @@ discovery-request` and `llmlint schema discovery-answer` print what they hold.
   next time, and reads nothing into it. A program that gives none is asked for
   everything each time. Say `more` when there is more to ask for at once, so that a
   slow store can be read in parts: each part is kept as it arrives.
+- **A run is whole.** Each outcome is of a rule its `rule_set` holds, once, and names
+  conversations by their place in the run's own; an answer in which one does not is
+  refused.
 - **Limits.** A request has 30 seconds, and a refresh asks again while there is
   `more`, for 2 minutes in all; what is left is fetched by the next one. After its
   time the program, and everything it started, is ended. An answer over 64 MB is

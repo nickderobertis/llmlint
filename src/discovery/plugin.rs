@@ -91,6 +91,7 @@ impl JsonSchema for PluginName {
     }
 }
 
+// llmlint: ignore-block[invalid_states_unrepresentable] these three public fields are a contract shared with the programs being written against it; `Sources::open` refuses an entry no reader checked, before anything is started
 /// One registered discovery plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -104,6 +105,7 @@ pub struct DiscoveryPlugin {
     #[schemars(default, with = "Vec<VariableName>")]
     pub env: Vec<String>,
 }
+// llmlint: ignore-end[invalid_states_unrepresentable]
 
 // By hand, since a derived reader's errors repeat the text they refuse.
 impl<'de> Deserialize<'de> for DiscoveryPlugin {

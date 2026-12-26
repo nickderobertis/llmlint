@@ -20,7 +20,25 @@ const DRAIN: Duration = Duration::from_secs(5);
 
 /// The caller's variables every program sees: where programs and the user's own
 /// files are, and the locale.
-const SHARED: &[&str] = &["PATH", "HOME", "LANG", "LANGUAGE"];
+const SHARED: &[&str] = &[
+    "PATH",
+    "HOME",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_ADDRESS",
+    "LC_COLLATE",
+    "LC_CTYPE",
+    "LC_IDENTIFICATION",
+    "LC_MEASUREMENT",
+    "LC_MESSAGES",
+    "LC_MONETARY",
+    "LC_NAME",
+    "LC_NUMERIC",
+    "LC_PAPER",
+    "LC_TELEPHONE",
+    "LC_TIME",
+];
 
 /// What Windows programs cannot start or find their files without.
 #[cfg(windows)]
@@ -45,7 +63,7 @@ fn shared(name: &str) -> bool {
         true => known.eq_ignore_ascii_case(name),
         false => **known == *name,
     };
-    SHARED.iter().chain(SYSTEM).any(is) || name.starts_with("LC_")
+    SHARED.iter().chain(SYSTEM).any(is)
 }
 
 /// The environment `plugin` is started with, or the variables it lacks.
@@ -83,18 +101,17 @@ pub(crate) fn ask(
         .command
         .split_first()
         .ok_or(DiscoveryReason::NotStarted)?;
+    let directory = starting_directory().ok_or(DiscoveryReason::NotStarted)?;
     let mut command = Command::new(program);
     command
         .args(arguments)
         .env_clear()
         .envs(environment)
+        .current_dir(directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         // It may hold a credential, so nobody is shown it.
         .stderr(Stdio::null());
-    if let Some(directory) = starting_directory() {
-        command.current_dir(directory);
-    }
     let mut tree = Tree::start(&mut command).map_err(|_| DiscoveryReason::NotStarted)?;
     let (stdin, stdout) = tree.pipes();
 

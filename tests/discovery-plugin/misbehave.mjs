@@ -102,6 +102,13 @@ export async function misbehave(options, request, answer) {
     given = { schema_version: 1, error: { kind: as, retry_after_seconds: seconds, message: SPILLED } };
   }
   if (as === "unknown-version") given.schema_version = 7;
+  // There is more, and no cursor to get it by.
+  if (as === "stuck") given = { ...given, cursor: null, more: true };
+  // The text of a run nobody asked about.
+  if (as === "of-another") {
+    const part = given.diff ? "diff" : "conversation";
+    if (given[part]) given = { ...given, [part]: { ...given[part], run: "another" } };
+  }
   if (as === "invalid") given = { ...given, runs: [{ id: SPILLED }] };
 
   const text = JSON.stringify(given);

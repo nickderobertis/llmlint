@@ -13,7 +13,8 @@ Options, each given in the entry's `command`:
 
 - `--as MODE`: `unreachable`, `hang` (with a process of its own), `hang-after-first`
   (once it has a cursor), `crash`, `fail-after-answering`, `invalid`, `cut-short`,
-  `endless` (over the size limit), `unknown-version`, or an error kind (`config`,
+  `endless` (over the size limit), `unknown-version`, `stuck` (more, and no
+  cursor to get it by), `of-another` (another run's text), or an error kind (`config`,
   `auth`, `rate-limited`, `unavailable`). Each also writes a marked credential to
   standard error, and beside an error's kind, for a test to look for.
 - `--at-once N`: runs in one answer, the rest left as `more`.

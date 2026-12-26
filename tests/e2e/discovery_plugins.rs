@@ -9,8 +9,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use llmlint::discovery::{DiscoveryPlugin, Limits};
-use llmlint::history::documents::{DiscoveredBy, Outcome};
-use llmlint::history::links::NoLinks;
+use llmlint::history::documents::{DiscoveredBy, Outcome, Url};
+use llmlint::history::links::{LinkRequest, LinkResolver, LinksUnavailable, NoLinks};
 use llmlint::history::query::{Filters, PruneQuery, PruneRuns, RuleQuery, RulesQuery, RunsQuery};
 use llmlint::history::History;
 use serde_json::json;
@@ -1193,7 +1193,11 @@ fn a_program_gets_its_arguments_as_written_and_only_the_variables_it_names() {
     let secret = "a-value-nobody-may-see";
     let ask = |token: Option<&str>, args: &[&str]| -> String {
         let mut command = machine.llmlint(machine.p.path());
-        command.env("SOMEBODY_ELSES_TOKEN", "not-for-it");
+        command
+            .env("SOMEBODY_ELSES_TOKEN", "not-for-it")
+            // No part of a locale, however it is named.
+            .env("LC_OWN", "not-for-it")
+            .env("LC_ALL", "C");
         if let Some(token) = token {
             command.env("ARCHIVE_TOKEN", token);
         }
@@ -1228,13 +1232,21 @@ fn a_program_gets_its_arguments_as_written_and_only_the_variables_it_names() {
     assert_eq!(arguments.last().unwrap(), written);
     let environment = first["environment"].as_object().unwrap();
     assert_eq!(environment["ARCHIVE_TOKEN"], secret);
+    assert_eq!(environment["LC_ALL"], "C");
     assert_eq!(environment["HOME"], machine.home().display().to_string());
     let seen: BTreeSet<&str> = environment.keys().map(String::as_str).collect();
-    let known = ["ARCHIVE_TOKEN", "PATH", "HOME", "LANG", "LANGUAGE"];
+    let known = [
+        "ARCHIVE_TOKEN",
+        "PATH",
+        "HOME",
+        "LANG",
+        "LANGUAGE",
+        "LC_ALL",
+    ];
     for name in seen {
         let system = cfg!(windows) || (cfg!(target_os = "macos") && name.starts_with("__CF_"));
         assert!(
-            known.contains(&name) || name.starts_with("LC_") || system,
+            known.contains(&name) || (name.starts_with("LC_") && name != "LC_OWN") || system,
             "it sees {name}"
         );
         assert_ne!(name, "SOMEBODY_ELSES_TOKEN");
@@ -1459,6 +1471,287 @@ fn times_aside(document: &Value) -> Value {
     document
 }
 
+/// What `llmlint history <args> --format json` prints, and what it says beside that.
+#[cfg(unix)]
+fn ask_aloud(machine: &Machine, args: &[&str]) -> (Value, String) {
+    let mut command = machine.llmlint(machine.p.path());
+    let out = command.arg("history").args(args).args(["--format", "json"]);
+    let out = out.output().unwrap();
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    (
+        serde_json::from_slice(&out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn a_plugins_later_word_on_a_run_or_a_repositorys_rules_replaces_its_earlier() {
+    let machine = Machine::new();
+    let mut run = document("runs", &format!("{JUDGED}.json"));
+    let folder = folder(&machine, "documents", &[run.clone()]);
+    let rules = |file: &str| {
+        let set = document("rule-sets", "archive.json");
+        let set = set.to_string().replace("dates_carry_a_zone", file);
+        fs::write(folder.join("rule-sets/archive.json"), set).unwrap();
+    };
+    rules("first_rule");
+    register(&machine, &[over(&folder, "other-machine", &[])]);
+    machine.ask(&["history", "refresh"]);
+    let archived = |machine: &Machine| -> Vec<String> {
+        let rules = machine.ask(&[
+            "history",
+            "rules",
+            "--repository",
+            "github.com/acme/archive",
+        ]);
+        listed(&rules).into_iter().map(String::from).collect()
+    };
+    assert_eq!(
+        archived(&machine),
+        ["github.com/acme/archive/llmlint.yml#first_rule"]
+    );
+
+    rules("second_rule");
+    run["labels"] = json!({"branch": "corrected"});
+    // Its file sorts after the cursor, which is how this plugin finds what is new.
+    fs::write(folder.join("runs/corrected.json"), run.to_string()).unwrap();
+    machine.ask(&["history", "refresh"]);
+    assert_eq!(
+        archived(&machine),
+        ["github.com/acme/archive/llmlint.yml#second_rule"]
+    );
+    let runs = machine.ask(&dated(QUESTIONS[1]));
+    assert_eq!(runs["total"], 1);
+    assert_eq!(runs["rows"][0]["labels"]["branch"], "corrected");
+}
+
+#[test]
+fn an_answer_that_contradicts_itself_is_refused_whole() {
+    let conversation = format!("{JUDGED}.0.json");
+    for alter in [
+        |run: &mut Value| run["outcomes"][0]["conversations"] = json!([4]),
+        |run: &mut Value| run["outcomes"][0]["rule_id"] = json!(UNJUDGED_RULE),
+        |run: &mut Value| {
+            let again = run["outcomes"][0].clone();
+            run["outcomes"].as_array_mut().unwrap().push(again);
+        },
+    ] {
+        let machine = Machine::new();
+        let mut run = document("runs", &format!("{JUDGED}.json"));
+        alter(&mut run);
+        let folder = folder(&machine, "documents", &[run]);
+        register(&machine, &[over(&folder, "other-machine", &[])]);
+        let refresh = machine.ask(&["history", "refresh"]);
+        let other = state(&refresh, "other-machine");
+        assert_eq!(other["reason"], "invalid-answer");
+        assert_eq!(other["last_reached"], Value::Null);
+        assert_eq!(machine.runs(&SINCE), Vec::<String>::new());
+    }
+
+    // The text behind a run is held to the run asked about, and to its own form.
+    let machine = Machine::new();
+    let run = document("runs", &format!("{JUDGED}.json"));
+    let folder = folder(&machine, "documents", &[run]);
+    register(&machine, &[over(&folder, "other-machine", &[])]);
+    machine.ask(&["history", "refresh"]);
+    let answers = |options: &[&str]| -> Value {
+        register(&machine, &[over(&folder, "other-machine", options)]);
+        let answer = machine.ask(&["history", "conversation", JUDGED, "0"]);
+        assert_eq!(answer["records"], Value::Null);
+        answer["unavailable"].clone()
+    };
+    let mut given = document("conversations", &conversation);
+    let whole = given["records"].clone();
+    for (records, unavailable, expected) in [
+        (Value::Null, json!("missing"), "missing"),
+        (json!([]), Value::Null, "unreadable"),
+        (json!(["no record"]), Value::Null, "unreadable"),
+        (whole.clone(), json!("missing"), "unreadable"),
+        (Value::Null, Value::Null, "unreadable"),
+    ] {
+        given["records"] = records;
+        given["unavailable"] = unavailable;
+        let file = folder.join("conversations").join(&conversation);
+        fs::write(file, given.to_string()).unwrap();
+        assert_eq!(answers(&[]), expected, "{given}");
+    }
+    given["records"] = whole;
+    given["unavailable"] = Value::Null;
+    let file = folder.join("conversations").join(&conversation);
+    fs::write(file, given.to_string()).unwrap();
+    let diff = document("diffs", &format!("{JUDGED}.json"));
+    fs::write(
+        folder.join(format!("diffs/{JUDGED}.json")),
+        diff.to_string(),
+    )
+    .unwrap();
+    assert_eq!(answers(&["--as", "of-another"]), "unreadable");
+    let diff = machine.ask(&["history", "diff", JUDGED]);
+    assert_eq!(diff["unavailable"], "unreadable");
+    assert_eq!(diff["patch"], Value::Null);
+}
+
+/// Addresses are built from facts; only where none can be does a plugin's own stay.
+#[test]
+fn an_address_a_plugin_gives_stands_only_where_none_can_be_built() {
+    /// Knows the pages of commits alone.
+    struct Commits;
+    impl LinkResolver for Commits {
+        fn resolve(&self, requests: &[LinkRequest]) -> Result<Vec<Option<Url>>, LinksUnavailable> {
+            let page = |request: &LinkRequest| match request {
+                LinkRequest::Commit { commit, .. } => {
+                    let page = format!("https://built.example.com/{}", commit.as_str());
+                    Some(Url::try_from(page).unwrap())
+                }
+                _ => None,
+            };
+            Ok(requests.iter().map(page).collect())
+        }
+    }
+    let machine = Machine::new();
+    let mut run = document("runs", &format!("{JUDGED}.json"));
+    let given = "https://given.example.com/page";
+    run["diff"]["head_url"] = json!(given);
+    run["diff"]["compare_url"] = json!(given);
+    run["rule_set"]["rules"][0]["url"] = json!(given);
+    let folder = folder(&machine, "documents", &[run]);
+    let entries = [over(&folder, "other-machine", &[])];
+    let ask = |history: History| {
+        let run = history
+            .refreshed(None)
+            .unwrap()
+            .run(&JUDGED.parse().unwrap());
+        json!(run.unwrap().document)
+    };
+    let built = ask(library(&machine, &entries).with_links(Commits));
+    let head = format!("https://built.example.com/{}", "d".repeat(40));
+    assert_eq!(built["diff"]["head_url"], head);
+    assert_eq!(built["diff"]["compare_url"], given);
+    assert_eq!(built["rule_set"]["rules"][0]["url"], given);
+    let none = ask(library(&machine, &entries).with_links(NoLinks));
+    assert_eq!(none["diff"]["head_url"], given);
+}
+
+#[test]
+fn an_index_is_whole_whatever_happens_to_it() {
+    let (machine, _) = machine_with_a_run();
+    let started = machine.p.path().join("started");
+    let paged = ["--at-once", "1", "--log", started.to_str().unwrap()];
+    register(&machine, &[plugin("other-machine", &paged)]);
+
+    // Refreshes that race for it take each answer once between them.
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| machine.ask(&["history", "refresh"]));
+        }
+    });
+    assert_eq!(machine.runs(&SINCE).len(), 4);
+    machine.ask(&["history", "refresh"]);
+    let last = requests(&started).pop().unwrap();
+    assert_eq!(last["cursor"], format!("{SCRATCH}.json"));
+    assert_eq!(machine.runs(&SINCE).len(), 4);
+
+    // One whose standing is lost reads as never asked, and the next refresh mends it.
+    let index = index_of(&machine, "other-machine");
+    fs::write(index.join("standing.json"), "{torn").unwrap();
+    let runs = machine.ask(&dated(QUESTIONS[1]));
+    assert_eq!(state(&runs, "other-machine")["reason"], "not-yet-reached");
+    assert_eq!(runs["total"], 1);
+    machine.ask(&["history", "refresh"]);
+    assert_eq!(machine.runs(&SINCE).len(), 4);
+
+    // More, and no cursor to get it by, is asked for once and said.
+    fs::write(&started, "").unwrap();
+    let stuck = ["--as", "stuck", "--log", started.to_str().unwrap()];
+    register(&machine, &[plugin("stuck", &stuck)]);
+    for refreshes in 1..=2 {
+        let refresh = machine.ask(&["history", "refresh"]);
+        let stuck = state(&refresh, "stuck");
+        assert_eq!(
+            (&stuck["state"], &stuck["more"]),
+            (&json!("ok"), &json!(true))
+        );
+        let asked = requests(&started);
+        assert_eq!(asked.len(), refreshes);
+        assert_eq!(asked[refreshes - 1]["cursor"], Value::Null);
+        assert_eq!(machine.runs(&SINCE).len(), 4);
+        // The same answer again takes no more room.
+        assert_eq!(tree(&index_of(&machine, "stuck").join("answers")).len(), 1);
+    }
+}
+
+/// What this account may not write, it still answers from. Unix's alone, whose modes
+/// say who may write a directory.
+#[cfg(unix)]
+#[test]
+fn an_index_nobody_may_write_still_answers_and_says_what_was_not_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let (machine, _) = machine_with_a_run();
+    register(
+        &machine,
+        &[plugin(
+            "other-machine",
+            &["--at-once", "1", "--as", "stuck"],
+        )],
+    );
+    machine.ask(&["history", "refresh"]);
+    let before = answers(&machine);
+    let index = index_of(&machine, "other-machine");
+    let allow = |mode: u32| {
+        fs::set_permissions(&index, fs::Permissions::from_mode(mode)).unwrap();
+        fs::set_permissions(index.join("answers"), fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    allow(0o500);
+    register(&machine, &[plugin("other-machine", &["--as", "auth"])]);
+    // A writer opens the lock first, which is there already.
+    let lock = index.join("lock");
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o400)).unwrap();
+    let (refresh, said) = ask_aloud(&machine, &["refresh"]);
+    assert!(
+        said.contains("other-machine") && said.contains("could not be kept"),
+        "{said}"
+    );
+    assert_eq!(refresh["discovery"], before[0]["discovery"]);
+    assert_eq!(answers(&machine), before);
+
+    // One that cannot be removed is out of the answers, and tried again.
+    fs::remove_file(machine.home().join(".llmlint.yml")).unwrap();
+    let (runs, said) = ask_aloud(&machine, &["runs"]);
+    assert_eq!(names(&runs), ["local"]);
+    assert!(said.contains("still kept"), "{said}");
+    assert!(index.exists());
+    allow(0o700);
+    let (_, said) = ask_aloud(&machine, &["runs"]);
+    assert_eq!(said, "");
+    assert!(!index.exists());
+}
+
+/// With no home there is no directory of the user's to start a program in, and the
+/// caller's own may be anybody's.
+#[test]
+fn without_a_home_no_program_is_started() {
+    let (machine, _) = machine_with_a_run();
+    let started = machine.p.path().join("started");
+    let entry = plugin("other-machine", &["--log", started.to_str().unwrap()]);
+    let nowhere = machine.p.path().join("nowhere");
+    let mut command = machine.llmlint(machine.p.path());
+    command.env("HOME", &nowhere).env("USERPROFILE", &nowhere);
+    let entry = entry.to_string();
+    let args = [
+        "history",
+        "refresh",
+        "--format",
+        "json",
+        "--discovery",
+        &entry,
+    ];
+    let out = command.args(args).output().unwrap();
+    let refresh: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(state(&refresh, "other-machine")["reason"], "not-started");
+    assert!(!started.exists());
+}
+
 /// The README's worked example, done as it says.
 #[test]
 fn the_readmes_example_is_the_committed_plugin_and_works_as_written() {
@@ -1519,9 +1812,8 @@ fn text_for_a_person_carries_no_control_character_of_a_plugins() {
     assert!(text.contains("It[2Jfails."), "{text:?}");
 }
 
-/// `latest` is the newest of all, whoever has it.
 #[test]
-fn a_filter_the_library_takes_is_the_one_the_command_line_takes() {
+fn the_latest_run_and_a_search_reach_what_only_a_plugin_has() {
     let machine = Machine::new();
     register(&machine, &[plugin("other-machine", &[])]);
     machine.ask(&["history", "refresh"]);

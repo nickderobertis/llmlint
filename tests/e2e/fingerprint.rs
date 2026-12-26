@@ -478,6 +478,10 @@ fn recording_only_settings_leave_the_digest_alone() {
         ("LLMLINT_HISTORY_MAX_RUNS", "3"),
         ("LLMLINT_HISTORY_DIFFS", "false"),
         ("LLMLINT_NO_HISTORY", "1"),
+        (
+            "LLMLINT_HISTORY_DISCOVERY",
+            r#"[{"name": "elsewhere", "command": ["/srv/example/program"]}]"#,
+        ),
     ] {
         assert_eq!(
             digest(fingerprint(&p).env(var, value)),

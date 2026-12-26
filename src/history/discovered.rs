@@ -2,6 +2,7 @@
 //! machine's own. Everything in it is data: a path, a session or a directory it
 //! names is on another machine and is shown, never opened. Pure.
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
@@ -37,7 +38,22 @@ impl Discovered for Found {
     fn check(&self) -> Result<(), Invalid> {
         for run in &self.runs {
             let held = run.conversations.len();
+            let declared: Option<HashSet<&RuleId>> = run
+                .rule_set
+                .as_ref()
+                .map(|set| set.rules.iter().map(|rule| &rule.id).collect());
+            let mut told: HashSet<&RuleId> = HashSet::new();
             for outcome in &run.outcomes {
+                let known = declared
+                    .as_ref()
+                    .is_none_or(|rules| rules.contains(&outcome.rule_id));
+                if !known || !told.insert(&outcome.rule_id) {
+                    return Err(Invalid(format!(
+                        "run {} has an outcome of {} it cannot have",
+                        run.row.id.as_str(),
+                        outcome.rule_id.as_str()
+                    )));
+                }
                 if let Some(index) = outcome.conversations.iter().find(|i| **i as usize >= held) {
                     return Err(Invalid(format!(
                         "run {} has no conversation {index}",
