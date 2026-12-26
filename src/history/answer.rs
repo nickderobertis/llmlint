@@ -12,8 +12,8 @@ use super::documents::{
 };
 use super::origin::{count, read, Declared, Home, Origin, Summary};
 use super::query::{
-    name_of, source_of, Cursor, EvaluationSort, Filters, Page, Place, RuleQuery, RuleRef, RuleSort,
-    RulesQuery, RunSort, RunsQuery, Window,
+    name_of, source_of, Cursor, EvaluationSort, Filters, Page, RuleQuery, RuleSelector, RuleSort,
+    RulesQuery, RunSort, RunsQuery, SortKey, Window,
 };
 use crate::errors::{Error, Result};
 
@@ -22,7 +22,11 @@ const RECENT: usize = 20;
 
 /// The dates an answer covers: a cursor's, else those asked for, else from
 /// `default_since` on.
-fn window(filters: &Filters, page: &Page, default_since: &str) -> Result<(Window, Option<Place>)> {
+fn window(
+    filters: &Filters,
+    page: &Page,
+    default_since: &str,
+) -> Result<(Window, Option<SortKey>)> {
     if let Some(cursor) = &page.cursor {
         let cursor = Cursor::decode(cursor)?;
         return Ok((cursor.window, Some(cursor.last)));
@@ -47,10 +51,10 @@ fn dated(filters: &Filters) -> bool {
 
 /// One page of `rows`, in the order of their places, and the cursor of the next.
 fn page<T>(
-    mut rows: Vec<(Place, T)>,
+    mut rows: Vec<(SortKey, T)>,
     page: &Page,
     window: &Window,
-    after: Option<Place>,
+    after: Option<SortKey>,
 ) -> Result<(Vec<T>, Option<PageCursor>, u64)> {
     let total = rows.len() as u64;
     rows.sort_by(|a, b| a.0.cmp(&b.0));
@@ -72,8 +76,8 @@ fn page<T>(
 }
 
 /// A place in an order by time, newest first or oldest first.
-fn place(rank: i64, summary: &Summary, newest_first: bool) -> Place {
-    Place {
+fn place(rank: i64, summary: &Summary, newest_first: bool) -> SortKey {
+    SortKey {
         rank,
         moment: directed(&summary.timestamp, newest_first),
         id: directed(&summary.id, newest_first),
@@ -424,7 +428,7 @@ pub(crate) fn rules(origin: &dyn Origin, query: &RulesQuery, since: &str) -> Res
 
     let mut whole = Whole::new(origin);
     let search = filters.search.as_ref().map(|text| text.to_lowercase());
-    let mut rows: Vec<(Place, (usize, RuleDefinition))> = Vec::new();
+    let mut rows: Vec<(SortKey, (usize, RuleDefinition))> = Vec::new();
     for (rule, id) in rules.ids.iter().enumerate() {
         let known = &fared[rule];
         // A rule only an older llmlint recorded has a name and no definition.
@@ -445,23 +449,23 @@ pub(crate) fn rules(origin: &dyn Origin, query: &RulesQuery, since: &str) -> Res
         }
         let newest = directed(known.last_evaluated.unwrap_or(""), true);
         let place = match query.sort {
-            RuleSort::Newest => Place {
+            RuleSort::Newest => SortKey {
                 rank: 0,
                 // Rules one run evaluated stay in its config's order.
                 moment: format!("{newest}{at:06}"),
                 id: id.clone(),
             },
-            RuleSort::Name => Place {
+            RuleSort::Name => SortKey {
                 rank: 0,
                 moment: name_of(id).to_string(),
                 id: id.clone(),
             },
-            RuleSort::Failed => Place {
+            RuleSort::Failed => SortKey {
                 rank: -(known.counts.fail as i64),
                 moment: newest,
                 id: id.clone(),
             },
-            RuleSort::Evaluated => Place {
+            RuleSort::Evaluated => SortKey {
                 rank: -known.total,
                 moment: newest,
                 id: id.clone(),
@@ -513,7 +517,10 @@ pub(crate) fn rules(origin: &dyn Origin, query: &RulesQuery, since: &str) -> Res
 
 /// Each source of the listed rules, as the most recent run to use it had it, the
 /// most recently used first.
-fn source_counts(rows: &[(Place, (usize, RuleDefinition))], fared: &[Fared]) -> Vec<SourceCounts> {
+fn source_counts(
+    rows: &[(SortKey, (usize, RuleDefinition))],
+    fared: &[Fared],
+) -> Vec<SourceCounts> {
     let mut sources: BTreeMap<&str, (&Summary, usize, SourceCounts)> = BTreeMap::new();
     for (_, (rule, definition)) in rows {
         let known = &fared[*rule];
@@ -554,7 +561,7 @@ fn source_counts(rows: &[(Place, (usize, RuleDefinition))], fared: &[Fared]) -> 
 }
 
 /// The id of the one rule `asked` names.
-fn resolve_rule<'a>(all: &'a [Summary], asked: &RuleRef) -> Result<&'a str> {
+fn resolve_rule<'a>(all: &'a [Summary], asked: &RuleSelector) -> Result<&'a str> {
     let mut found: BTreeSet<&str> = BTreeSet::new();
     let mut undefined = false;
     let mut seen: HashSet<*const Declared> = HashSet::new();
@@ -614,7 +621,7 @@ pub(crate) fn rule(
     let mut latest: Option<&Summary> = None;
     let mut counts = Counts::default();
     let mut outcomes = Vec::new();
-    let mut rows: Vec<(Place, &Summary)> = Vec::new();
+    let mut rows: Vec<(SortKey, &Summary)> = Vec::new();
     for run in &all {
         let Some(at) = at(run) else { continue };
         if let Some(digest) = run.declared.rules[at].1.as_deref() {

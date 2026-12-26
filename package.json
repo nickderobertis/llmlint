@@ -5,7 +5,8 @@
     ".github",
     "sdks/typescript",
     "llmlint-test/sdks/typescript",
-    "tools/typescript"
+    "tools/typescript",
+    "tests/history-scale"
   ],
   "devDependencies": {
     "@biomejs/biome": "2.5.10",

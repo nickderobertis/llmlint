@@ -61,11 +61,11 @@ impl FromStr for Moment {
 
 /// A rule, by its id or by its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RuleRef(String);
+pub struct RuleSelector(String);
 
-impl RuleRef {
+impl RuleSelector {
     pub fn new(text: impl Into<String>) -> Self {
-        RuleRef(text.into())
+        RuleSelector(text.into())
     }
 
     /// The text it was given as.
@@ -100,7 +100,7 @@ pub struct Filters {
     pub repositories: Vec<RepositoryId>,
     /// Rules declared by one of these files.
     pub sources: Vec<SourceId>,
-    pub rules: Vec<RuleRef>,
+    pub rules: Vec<RuleSelector>,
     pub outcomes: Vec<Outcome>,
     /// Labels of the run, or of the harness's own history of it.
     pub labels: Vec<Label>,
@@ -184,7 +184,7 @@ pub struct RulesQuery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleQuery {
     /// The rule, by name only where one rule has that name.
-    pub rule: RuleRef,
+    pub rule: RuleSelector,
     pub filters: Filters,
     pub sort: EvaluationSort,
     pub page: Page,
@@ -227,7 +227,7 @@ impl Window {
 /// Where a row stands in its list's order, ascending: a rank, a moment and an id,
 /// which together are unlike any other row's.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Place {
+pub(crate) struct SortKey {
     pub rank: i64,
     pub moment: String,
     pub id: String,
@@ -238,7 +238,7 @@ pub(crate) struct Place {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Cursor {
     pub window: Window,
-    pub last: Place,
+    pub last: SortKey,
 }
 
 impl Cursor {
@@ -276,7 +276,7 @@ impl Cursor {
                 since: open(since)?,
                 until: open(until)?,
             },
-            last: Place {
+            last: SortKey {
                 rank: rank.parse().map_err(|_| refused())?,
                 moment: moment.to_string(),
                 id: id.to_string(),
@@ -308,7 +308,7 @@ mod tests {
                 since: Some("2026-07-05T00:00:00Z".into()),
                 until: None,
             },
-            last: Place {
+            last: SortKey {
                 rank: -3,
                 moment: "2026-07-05T14:22:10Z".into(),
                 id: "a~b".into(),
@@ -324,9 +324,9 @@ mod tests {
     #[test]
     fn a_rule_is_found_by_its_id_or_its_name() {
         let id = "github.example.com/acme/shared-rules/a.yml#one";
-        assert!(RuleRef::new("one").is(id));
-        assert!(RuleRef::new(id).is(id));
-        assert!(!RuleRef::new("#one").is(id));
-        assert!(!RuleRef::new("two").is(id));
+        assert!(RuleSelector::new("one").is(id));
+        assert!(RuleSelector::new(id).is(id));
+        assert!(!RuleSelector::new("#one").is(id));
+        assert!(!RuleSelector::new("two").is(id));
     }
 }

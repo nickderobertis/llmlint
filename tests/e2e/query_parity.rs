@@ -7,8 +7,8 @@ use std::path::Path;
 
 use llmlint::history::documents::{schema, DocumentName, Outcome, PruneMode, SessionId};
 use llmlint::history::query::{
-    EvaluationSort, Filters, Page, PruneQuery, PruneRuns, RuleQuery, RuleRef, RuleSort, RulesQuery,
-    RunSort, RunsQuery,
+    EvaluationSort, Filters, Page, PruneQuery, PruneRuns, RuleQuery, RuleSelector, RuleSort,
+    RulesQuery, RunSort, RunsQuery,
 };
 use llmlint::history::History;
 use llmlint::io::transcripts::Oneharness;
@@ -147,7 +147,7 @@ fn a_cursor_followed_gives_every_evaluation_once() {
     let library = |filters: Filters, limit: Option<usize>| {
         follow(|cursor| {
             let query = RuleQuery {
-                rule: RuleRef::new(RULE_ID),
+                rule: RuleSelector::new(RULE_ID),
                 filters: filters.clone(),
                 sort: EvaluationSort::Newest,
                 page: Page {
@@ -280,7 +280,7 @@ fn every_question_and_filter_has_one_answer() {
         (
             vec!["--rule", "money_is_exact"],
             Filters {
-                rules: vec![RuleRef::new("money_is_exact")],
+                rules: vec![RuleSelector::new("money_is_exact")],
                 ..since()
             },
         ),
@@ -373,7 +373,7 @@ fn every_question_and_filter_has_one_answer() {
         }
         if filters.sources.is_empty() && filters.rules.is_empty() {
             let query = RuleQuery {
-                rule: RuleRef::new("errors_say"),
+                rule: RuleSelector::new("errors_say"),
                 filters: filters.clone(),
                 sort: EvaluationSort::Newest,
                 page: Page::default(),

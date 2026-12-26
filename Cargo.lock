@@ -887,6 +887,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "llmlint-history-scale"
+version = "0.0.0"
+dependencies = [
+ "llmlint",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "llmlint-live"
 version = "0.0.0"
 dependencies = [

@@ -13,7 +13,7 @@ import { portableTier } from '../ci-route.mjs';
 const repo = fileURLToPath(root);
 
 test('the route reads check-portable\'s targets and exclusions from the recipe', () => {
-  assert.deepEqual(portableTier(repo), { targets: ['format', 'lint', 'test'], excluded: ['coverage-driver', 'shell-tools', 'release-plz'] });
+  assert.deepEqual(portableTier(repo), { targets: ['format', 'lint', 'test'], excluded: ['coverage-driver', 'shell-tools', 'release-plz', 'history-scale'] });
 });
 
 test('a check-portable recipe whose sweep and affected lines disagree is refused', () => {

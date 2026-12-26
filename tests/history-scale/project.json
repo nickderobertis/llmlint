@@ -1,0 +1,82 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "history-scale",
+  "//": "What llmlint's history costs at a real size: a seeded generator of a 10,000-run history, the measurement of 200 real runs and of each question, and the two budgets over them (budgets.yaml). Its one edge is llmlint, whose binary it runs; the mock harness that judges for it moves neither figure, so an edit to that fixture does not select this. Its own project, so that no other suite pays for its optimized build.",
+  "projectType": "application",
+  "tags": [
+    "type:bench"
+  ],
+  "implicitDependencies": [
+    "llmlint"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "!{projectRoot}/telemetry/**/*",
+      "sharedGlobals",
+      "rust",
+      "js"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo fmt -p llmlint-history-scale -- --check",
+          "bash tools/shell/shell.sh format tests/history-scale/*.sh"
+        ],
+        "parallel": false
+      },
+      "configurations": {
+        "write": {
+          "commands": [
+            "cargo fmt -p llmlint-history-scale",
+            "bash tools/shell/shell.sh format --write tests/history-scale/*.sh"
+          ],
+          "parallel": false
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo clippy -p llmlint-history-scale --all-targets --locked -- -D warnings",
+          "bash tools/shell/shell.sh lint tests/history-scale/*.sh"
+        ],
+        "parallel": false
+      },
+      "inputs": [
+        "default",
+        "^default",
+        "shellTools"
+      ]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "parallelism": false,
+      "options": {
+        "command": "cargo nextest run -p llmlint-history-scale --locked && bun test ./tests/history-scale/budgets && bash tests/history-scale/measure.sh"
+      },
+      "outputs": [
+        "{projectRoot}/telemetry/history.json"
+      ],
+      "//": "The generator's own tests, then the measurement, whose telemetry the budgets target reads. Runs alone (parallelism false): the questions are wall-clock time, which any target beside it would inflate. tools/tests/exclusive-targets.test.mjs holds the setting."
+    },
+    "budgets": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "test"
+      ],
+      "options": {
+        "command": "onebudgetspec check tests/history-scale/budgets.yaml --save-results budget-reports/history-scale.json"
+      },
+      "outputs": [
+        "{workspaceRoot}/budget-reports/history-scale.json"
+      ],
+      "//": "This project's budgets, read from the telemetry its test records. Cached with it, so its saved report is an output a cache hit restores for ci.yml's gate to upload."
+    }
+  }
+}

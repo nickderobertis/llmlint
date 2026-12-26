@@ -11,7 +11,7 @@ use crate::domain::labels;
 use crate::errors::{Error, Result};
 use crate::history::documents::PruneMode;
 use crate::history::query::{
-    Filters, Page, PruneQuery, PruneRuns, RuleQuery, RuleRef, RulesQuery, RunsQuery,
+    Filters, Page, PruneQuery, PruneRuns, RuleQuery, RuleSelector, RulesQuery, RunsQuery,
 };
 use crate::history::History;
 use crate::io::terminal;
@@ -71,7 +71,7 @@ pub fn run(question: HistoryQuestion) -> Result<i32> {
                 ..EvaluationFilterArgs::default()
             };
             let query = RuleQuery {
-                rule: RuleRef::new(args.rule),
+                rule: RuleSelector::new(args.rule),
                 filters: filters(args.runs, evaluations)?,
                 sort: args.sort,
                 page: page(args.page),
@@ -127,7 +127,11 @@ fn filters(runs: RunFilterArgs, evaluations: EvaluationFilterArgs) -> Result<Fil
     Ok(Filters {
         repositories: runs.repository,
         sources: evaluations.source,
-        rules: evaluations.rule.into_iter().map(RuleRef::new).collect(),
+        rules: evaluations
+            .rule
+            .into_iter()
+            .map(RuleSelector::new)
+            .collect(),
         outcomes: evaluations.outcome,
         labels: labels::parse_flags(&runs.label)?,
         session: runs.session,

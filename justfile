@@ -148,15 +148,16 @@ budgets *flags:
 # tool installer, and release-plz's journeys, which drive the pinned release-plz
 # that release-plz.yml runs only on Linux (Windows has no pinned build, so
 # there they compile to no test at all): the cross jobs install none of them.
+# history-scale's measurement feeds budgets, which only `check` reads.
 # Same tier flag as `check`.
 [positional-arguments]
 check-portable *flags:
     @tier="$(bash scripts/nx-tier.sh "$@")"; \
     export LLMLINT_COVERAGE=off LLMLINT_SHELL_TOOLS=off; \
     if [ "$tier" = all ]; then \
-      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools,release-plz; \
+      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale; \
     else \
-      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools,release-plz; \
+      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale; \
     fi
     @echo "check-portable: ok"
 # llmlint: ignore-end[diagnostics_error_or_absent]

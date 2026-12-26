@@ -104,6 +104,7 @@ const BUDGET_RESULTS = {
   '.github/budgets.yaml': { budgets: ['llmlint-macos-jobs-per-run', 'llmlint-macos-runs-per-change'], command: 'check', target: 'ci-workflows:budgets', report: 'budget-reports/ci-workflows.json', job: 'ci.yml/gate' },
   'llmlint-test/budgets.yaml': { budgets: ['llmlint-test-check-seconds'], command: 'check', target: 'llmlint-test:budgets', report: 'budget-reports/llmlint-test.json', job: 'ci.yml/gate' },
   'pool-maintenance/budget/budgets.yaml': { budgets: ['llmlint-pool-maintenance-seconds'], command: 'check', target: 'pool-maintenance-budget:budgets-host', report: 'budget-reports/pool-maintenance-budget.json', job: 'ci.yml/gate' },
+  'tests/history-scale/budgets.yaml': { budgets: ['llmlint-history-kb-per-run', 'llmlint-history-query-seconds'], command: 'check', target: 'history-scale:budgets', report: 'budget-reports/history-scale.json', job: 'ci.yml/gate' },
 };
 // The collect-only jobs: on pull requests, and alone on pushes to main.
 const COLLECTORS = { pull_request: 'ci.yml/budget-results', push: 'budget-results.yml/budget-results' };
