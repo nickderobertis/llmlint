@@ -25,7 +25,7 @@ export interface SuiteViewProps extends Styled<SuiteViewPart> {
 
 /** How long a suite run took, its cases with those not as expected first, and how many of each kind there are. */
 function summaryOf(shown: TestSuite) {
-  const took = shown.finished && (Date.parse(shown.finished) - Date.parse(shown.started)) / 1000;
+  const took = shown.finished === null ? null : (Date.parse(shown.finished) - Date.parse(shown.started)) / 1000;
   const cases = [...shown.cases.filter((each) => !each.passed), ...shown.cases.filter((each) => each.passed)];
   const unjudged = shown.cases.filter((each) => !each.passed && each.lint_run === null).length;
   const counts: { shape: Shape; text: string; count: number }[] = [
@@ -51,7 +51,7 @@ export function SuiteView({ suite, id, discovery, className, classNames }: Suite
           <RepositoryName repository={shown.repository} />
         </strong>
         <When at={shown.started} />
-        <span className="llmlint-quiet">{took ? formatSeconds(took) : "Never finished"}</span>
+        <span className="llmlint-quiet">{took === null ? "Never finished" : formatSeconds(took)}</span>
         <span className="llmlint-quiet">
           llmlint-test {shown.tool_version}, llmlint {shown.llmlint_version ?? NOT_RECORDED.toLowerCase()}
         </span>

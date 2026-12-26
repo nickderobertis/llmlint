@@ -41,7 +41,7 @@ import {
   type TestCase,
 } from "../src/tests/index.ts";
 import { RunConversation } from "../src/transcript/index.ts";
-import { choose, happen, press, render, settle, type, words } from "./render.tsx";
+import { choose, cleanup, happen, press, render, settle, type, words } from "./render.tsx";
 import { answering } from "./server.ts";
 
 const MARKUP = '<img src="x" onerror="globalThis.ran = true"><b>bold</b>';
@@ -471,6 +471,44 @@ test("an excerpt folds a long place, and says how a moved or binary file changed
   await press(page, "Whole diff");
   expect(words(page)).toContain("a.png +0 −0Binary file");
   expect(words(page)).toContain("old.ts → new.ts +0 −0Moved, with no line changed");
+});
+
+test("a suite run of last year gives its year, and one over within its second how short it was", async () => {
+  const suite = testExample("test-suite");
+  const long = await render(
+    <SuiteView suite={{ ...suite, started: "2025-11-03T09:00:00Z", finished: "2025-11-03T09:02:14Z" }} />,
+  );
+  expect(words(long)).toMatch(/Nov 3, 2025 \d\d:\d\d/);
+  expect(words(long)).toContain("2 min 14 s");
+  const short = await render(<SuiteView suite={{ ...suite, finished: suite.started }} />);
+  expect(words(short)).toContain("under 1 s");
+  expect(words(short)).not.toContain("Never finished");
+});
+
+test("storage is told in the largest unit that fits, terabytes at most", async () => {
+  const { fetch } = answering(history);
+  const usage = example("history-usage");
+  for (const [bytes, text] of [
+    [999, "999 bytes"],
+    [1_000, "1.0 KB"],
+    [5_600_000, "5.6 MB"],
+    [2_500_000_000, "2.5 GB"],
+    [3_200_000_000_000, "3.2 TB"],
+    [4_000_000_000_000_000, "4000.0 TB"],
+  ] as const) {
+    window.location.hash = "/storage";
+    const page = await render(
+      <LlmlintExplorer
+        source={createHttpSource({
+          baseUrl: "/api",
+          fetch: async (input, init) =>
+            input.endsWith("/usage") ? new Response(JSON.stringify({ ...usage, bytes })) : fetch(input, init),
+        })}
+      />,
+    );
+    expect(words(page.querySelector('[aria-label="llmlint storage"]'))).toContain(`${text} in `);
+    await cleanup();
+  }
 });
 
 test("an excerpt one line over its fold shows that line rather than a button for it", async () => {
