@@ -14,11 +14,19 @@
 //! # Ok::<(), llmlint::errors::Error>(())
 //! ```
 //!
+//! It covers this machine's own history and what every registered discovery plugin
+//! gave when last refreshed: those of the environment or the user-level config, or
+//! the list given to [`History::with_discovery`]. A question starts none of them
+//! unless its text is asked for; [`History::refresh`] does.
+//!
 //! Every question reads through the internal `origin::Origin` seam, which knows
-//! nothing of files; `crate::io::history` is its one implementation.
+//! nothing of files: `crate::io::history` implements it for this machine, and
+//! `everywhere` for all of it together.
 
 mod answer;
+mod discovered;
 pub mod documents;
+mod everywhere;
 pub mod identity;
 pub mod links;
 pub(crate) mod origin;
@@ -31,21 +39,25 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
+use self::discovered::Found;
 use self::documents::{
-    HistoryConversation, HistoryDiff, HistoryList, HistoryOverview, HistoryPrune, HistoryRule,
-    HistoryRules, HistoryRun, HistoryUsage, Outcome, PatchRetention, RuleSet, RunId, SchemaVersion,
-    Timestamp, Unavailable,
+    DiscoveredBy, DiscoveredUsage, Discovery, HistoryConversation, HistoryDiff, HistoryList,
+    HistoryOverview, HistoryPrune, HistoryRefresh, HistoryRule, HistoryRules, HistoryRun,
+    HistoryUsage, Outcome, PatchRetention, RuleSet, RunId, SchemaVersion, Timestamp, Unavailable,
 };
+use self::everywhere::Everywhere;
 use self::links::{link, DiffOf, LinkResolver, Linked, LinksUnavailable};
 use self::origin::Origin;
 use self::query::{
-    Filters, PruneQuery, RuleQuery, RulesQuery, RunSelector, RunsQuery, DEFAULT_DAYS,
+    Filters, PruneQuery, PruneRuns, RuleQuery, RulesQuery, RunSelector, RunsQuery, DEFAULT_DAYS,
 };
 use self::recording::Recording;
 use self::transcript::ConversationReader;
+use crate::discovery::{DiscoveryPlugin, Limits, PluginName, Sources};
 use crate::domain::config::MaxRuns;
 use crate::errors::{Error, Result};
 use crate::io::history::local::Local;
+use crate::io::history::registered::{self, ByUserLevelConfig};
 use crate::io::history::store::Store;
 use crate::io::history::{directory, format_timestamp};
 use crate::io::onevcs::Onevcs;
@@ -62,9 +74,13 @@ pub struct Answer<T> {
     pub links_unavailable: Option<LinksUnavailable>,
 }
 
-/// One directory's history, and the questions it answers.
+/// One directory's history and what discovery plugins add to it, and the questions
+/// they answer together.
 pub struct History {
     local: Local,
+    /// The plugins the caller gave, above every other layer.
+    discovery: Option<Vec<DiscoveryPlugin>>,
+    limits: Limits,
     links: Box<dyn LinkResolver>,
 }
 
@@ -77,6 +93,8 @@ impl History {
                 store: Store::open(&directory.into())?,
                 reader: Box::new(Oneharness::new(None)),
             },
+            discovery: None,
+            limits: Limits::default(),
             links: Box::new(Onevcs::default()),
         })
     }
@@ -86,10 +104,7 @@ impl History {
     /// conversations are read with the oneharness those settings name. A `named`
     /// directory stands above every layer.
     pub fn discover(cwd: &Path, named: Option<PathBuf>) -> Result<History> {
-        // Past runs stay readable where no config, or a broken one, is.
-        let mut config = configfs::load(&[], cwd)
-            .map(|loaded| loaded.config)
-            .unwrap_or_default();
+        let mut config = configfs::load_for_history(cwd)?;
         env::apply_overrides(&mut config)?;
         let directory = named.or_else(|| directory(&config)).ok_or_else(|| {
             Error::History(
@@ -114,13 +129,96 @@ impl History {
         self
     }
 
+    /// Answer over this machine's own history and `plugins`, in place of those the
+    /// environment or the user-level config registers; none for this machine alone.
+    /// What is indexed of a plugin left out stays.
+    pub fn with_discovery(mut self, plugins: Vec<DiscoveryPlugin>) -> History {
+        self.discovery = Some(plugins);
+        self
+    }
+
+    /// Wait no longer than `limits` for a discovery plugin.
+    pub fn with_discovery_limits(mut self, limits: Limits) -> History {
+        self.limits = limits;
+        self
+    }
+
     /// The directory it is kept in.
     pub fn directory(&self) -> &Path {
         self.local.store.directory()
     }
 
-    fn origin(&self) -> &dyn Origin {
-        &self.local
+    /// The plugins in force, and the index of what they gave.
+    fn sources(&self) -> Result<Sources<Found>> {
+        // Beside the store and no part of it: a plugin's runs are not this
+        // machine's, whose size and limit count what the store holds.
+        let index = self.directory().join("discovery");
+        let open = |plugins| Ok(Sources::open(&index, plugins)?.with_limits(self.limits));
+        if let Some(plugins) = &self.discovery {
+            return open(plugins.clone());
+        }
+        let found = registered::registered()?;
+        let sources = open(found.plugins)?;
+        if found.by_user_level_config == ByUserLevelConfig::Yes {
+            registered::forget_taken_out(&index, &sources);
+        }
+        Ok(sources)
+    }
+
+    /// Where this machine's history and each discovery plugin stood when last
+    /// asked, in the order they are registered.
+    pub fn discovery(&self) -> Result<Vec<Discovery>> {
+        let mut discovery = self.local.discovery();
+        discovery.extend(self.sources()?.states());
+        Ok(discovery)
+    }
+
+    /// The `schema_version` a discovery plugin last answered with, where that is
+    /// why it is unavailable.
+    pub fn answered_version(&self, plugin: &PluginName) -> Result<Option<u64>> {
+        Ok(self.sources()?.answered_version(plugin))
+    }
+
+    /// Ask every discovery plugin, or `only` one, for what is new since it was last
+    /// asked. Takes as long as the slowest does, two minutes at most, so a caller
+    /// with a person waiting runs it behind its answers.
+    pub fn refresh(&self, only: Option<&DiscoveredBy>) -> Result<HistoryRefresh> {
+        let sources = self.sources()?;
+        let mut discovery = Vec::new();
+        if only.is_none_or(|only| *only == DiscoveredBy::Local) {
+            discovery = self.local.discovery();
+        }
+        match only {
+            None => discovery.extend(sources.refresh(None)),
+            Some(DiscoveredBy::Local) => {}
+            Some(DiscoveredBy::Plugin(_)) => {
+                discovery.extend(sources.refresh(Some(registered_name(&sources, only)?)));
+            }
+        }
+        Ok(HistoryRefresh {
+            schema_version: SchemaVersion,
+            discovery,
+        })
+    }
+
+    /// The refresh option of every question: [`Self::refresh`], then this history to
+    /// ask, as in `history.refreshed(None)?.runs(&query)`.
+    pub fn refreshed(&self, only: Option<&DiscoveredBy>) -> Result<&History> {
+        self.refresh(only)?;
+        Ok(self)
+    }
+
+    /// Give `ask` all of it, or the part that came through `only`.
+    fn over<T>(
+        &self,
+        only: Option<&DiscoveredBy>,
+        ask: impl FnOnce(&dyn Origin) -> Result<T>,
+    ) -> Result<T> {
+        let sources = self.sources()?;
+        if let Some(DiscoveredBy::Plugin(_)) = only {
+            registered_name(&sources, only)?;
+        }
+        ask(&Everywhere::of(&self.local, &sources, only.cloned())?)
     }
 
     fn linked<T: Linked>(&self, mut document: T) -> Answer<T> {
@@ -139,12 +237,16 @@ impl History {
 
     /// Every repository recorded, and what its runs add up to.
     pub fn overview(&self, filters: &Filters) -> Result<HistoryOverview> {
-        answer::overview(self.origin(), filters, &default_since())
+        self.over(filters.discovered_by.as_ref(), |origin| {
+            answer::overview(origin, filters, &default_since())
+        })
     }
 
     /// A page of runs.
     pub fn runs(&self, query: &RunsQuery) -> Result<Answer<HistoryList>> {
-        let list = answer::runs(self.origin(), query, &default_since())?;
+        let list = self.over(query.filters.discovered_by.as_ref(), |origin| {
+            answer::runs(origin, query, &default_since())
+        })?;
         Ok(self.linked(list))
     }
 
@@ -156,8 +258,13 @@ impl History {
 
     /// The change one run judged, with its text.
     pub fn diff(&self, id: &RunSelector) -> Result<Answer<HistoryDiff>> {
-        let mut document = self.on(id, |origin, id| origin.diff(id))?;
-        let run = self.on(&document.run.clone().into(), |origin, id| origin.run(id))?;
+        let (mut document, run) = self.on(id, |origin, id| {
+            // The run first, so that nothing is asked for one that is not there.
+            let Some(run) = origin.run(id)? else {
+                return Ok(None);
+            };
+            Ok(origin.diff(id)?.map(|diff| (diff, run)))
+        })?;
         let links_unavailable = link(
             &mut DiffOf(run.row.repository.as_ref(), &mut document),
             self.links.as_ref(),
@@ -201,7 +308,9 @@ impl History {
 
     /// A page of rules, with how each has fared.
     pub fn rules(&self, query: &RulesQuery) -> Result<Answer<HistoryRules>> {
-        let rules = answer::rules(self.origin(), query, &default_since())?;
+        let rules = self.over(query.filters.discovered_by.as_ref(), |origin| {
+            answer::rules(origin, query, &default_since())
+        })?;
         Ok(self.linked(rules))
     }
 
@@ -216,19 +325,36 @@ impl History {
         &self,
         query: &RuleQuery,
     ) -> Result<(Answer<HistoryRule>, Vec<Outcome>)> {
-        let (rule, outcomes) = answer::rule(self.origin(), query, &default_since())?;
+        let (rule, outcomes) = self.over(query.filters.discovered_by.as_ref(), |origin| {
+            answer::rule(origin, query, &default_since())
+        })?;
         Ok((self.linked(rule), outcomes))
     }
 
-    /// The disk the history takes.
+    /// The disk this machine's history takes, and apart from it what is indexed of
+    /// each discovery plugin.
     pub fn usage(&self) -> Result<HistoryUsage> {
-        self.origin().usage()
+        let discovered = self.sources()?.bytes().into_iter();
+        Ok(HistoryUsage {
+            discovered: discovered
+                .map(|(name, bytes)| DiscoveredUsage {
+                    name: name.into(),
+                    bytes,
+                })
+                .collect(),
+            ..self.local.usage()?
+        })
     }
 
-    /// Remove runs, or count what that would remove.
+    /// Remove runs of this machine, or count what that would remove. Naming one that
+    /// came through a discovery plugin is refused: llmlint only reads those.
     pub fn prune(&self, query: &PruneQuery) -> Result<HistoryPrune> {
-        self.origin()
-            .prune(&query.runs, query.repository.as_ref(), query.mode)
+        let prune =
+            |origin: &dyn Origin| origin.prune(&query.runs, query.repository.as_ref(), query.mode);
+        match &query.runs {
+            PruneRuns::Named(_) => self.over(None, prune),
+            _ => prune(&self.local),
+        }
     }
 
     /// Keep one run, and remove the oldest of its repository beyond `limit`.
@@ -248,12 +374,13 @@ impl History {
         id: &RunSelector,
         ask: impl Fn(&dyn Origin, &RunId) -> Result<Option<T>>,
     ) -> Result<T> {
-        let origin = self.origin();
-        let run = match id {
-            RunSelector::Id(id) => Some(id.clone()),
-            RunSelector::Latest => origin.summaries()?.into_iter().next().map(|run| run.row.id),
-        };
-        let answer = run.map(|run| ask(origin, &run)).transpose()?.flatten();
+        let answer = self.over(None, |origin| {
+            let run = match id {
+                RunSelector::Id(id) => Some(id.clone()),
+                RunSelector::Latest => origin.summaries()?.into_iter().next().map(|run| run.row.id),
+            };
+            Ok(run.map(|run| ask(origin, &run)).transpose()?.flatten())
+        })?;
         answer.ok_or_else(|| {
             Error::History(format!(
                 "no run with id \"{id}\" in {} (list runs with `llmlint history runs`)",
@@ -261,6 +388,27 @@ impl History {
             ))
         })
     }
+}
+
+/// The plugin `asked` names, which must be registered.
+fn registered_name<'a>(
+    sources: &'a Sources<Found>,
+    asked: Option<&DiscoveredBy>,
+) -> Result<&'a PluginName> {
+    let asked = asked.cloned().map(String::from).unwrap_or_default();
+    let mut names = sources.plugins().iter().map(|plugin| &plugin.name);
+    names
+        .clone()
+        .find(|name| name.as_str() == asked)
+        .ok_or_else(|| {
+            let known: Vec<&str> = std::iter::once("local")
+                .chain(names.by_ref().map(PluginName::as_str))
+                .collect();
+            Error::History(format!(
+                "no discovery plugin is registered as {asked:?}; history is discovered by: {}",
+                known.join(", ")
+            ))
+        })
 }
 
 /// What [`History::rule_set`] answers, for a caller with no history to open.

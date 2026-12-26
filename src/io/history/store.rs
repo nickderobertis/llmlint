@@ -21,21 +21,19 @@
 //! [`FORM`] goes up.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
-use flate2::Compression;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{build_record, format_timestamp, generate_id};
 use crate::domain::config::MaxRuns;
+use crate::domain::digest::sha256;
 use crate::domain::labels::Labels;
 use crate::errors::{io_err, Error, Result};
 use crate::history::documents::{
@@ -44,10 +42,12 @@ use crate::history::documents::{
     RuleOutcome, RuleSet, RunId, RunRow, SchemaVersion, SessionId, Timestamp, ToolVersion,
     Unavailable, Violation, Votes,
 };
-use crate::history::identity::sha256;
 use crate::history::origin::{count, Declared, Home, Summary};
 use crate::history::query::PruneRuns;
 use crate::history::recording::{Position, Recording};
+use crate::io::private_files::{
+    close, files_in, pack, tree_size, unix_private_directory, unix_private_options, unpack,
+};
 
 /// The number of the layout this llmlint reads and writes.
 pub const FORM: u64 = 1;
@@ -1105,46 +1105,17 @@ fn line_of(
     texts: &[Digest],
     sizes: (u64, u64),
 ) -> (Line, RuleList) {
-    let came_out: HashMap<&RuleId, Outcome> = run
-        .outcomes
-        .iter()
-        .map(|o| (&o.rule_id, o.outcome))
-        .collect();
-    let rules = match &run.rule_set {
-        Some(set) => set
-            .rules
-            .iter()
-            .map(|r| (r.id.clone(), Some(r.digest.clone())))
-            .collect(),
-        None => run
-            .outcomes
-            .iter()
-            .map(|o| (o.rule_id.clone(), None))
-            .collect(),
-    };
+    let summary = Summary::of(run);
     let list = RuleList {
-        rules,
+        rules: summary.declared.rules.clone(),
         texts: texts.iter().cloned().collect(),
     };
     let line = Line {
-        row: run.row.clone(),
+        row: summary.row,
         rules: list.name(),
-        outcomes: Outcomes(
-            list.rules
-                .iter()
-                .map(|(id, _)| came_out.get(id).copied())
-                .collect(),
-        ),
-        sessions: run
-            .conversations
-            .iter()
-            .filter_map(|c| c.session.clone())
-            .collect(),
-        records: run
-            .conversations
-            .iter()
-            .flat_map(|c| c.history_ids.clone())
-            .collect(),
+        outcomes: Outcomes(summary.outcomes),
+        sessions: summary.sessions,
+        records: summary.records,
         patch,
         sizes,
     };
@@ -1175,22 +1146,6 @@ fn ends_whole(path: &Path) -> bool {
     }
 }
 
-fn pack(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder
-        .write_all(bytes)
-        .and_then(|()| encoder.finish())
-        .map_err(|e| io_err("compressing a run", e))
-}
-
-fn unpack(path: &Path) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    GzDecoder::new(fs::read(path).ok()?.as_slice())
-        .read_to_end(&mut bytes)
-        .ok()?;
-    Some(bytes)
-}
-
 /// What `bytes` say where they are the text `name` is the digest of, since what is
 /// shared may have been changed or cut short after it was stored.
 fn named(name: &Digest, bytes: Vec<u8>) -> Option<String> {
@@ -1201,82 +1156,4 @@ fn named(name: &Digest, bytes: Vec<u8>) -> Option<String> {
 
 fn unpack_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&unpack(path)?).ok()
-}
-
-/// The name and size of each file directly in `directory`, none when it is absent.
-fn files_in(directory: &Path) -> Result<Vec<(String, u64)>> {
-    let failed = |e| io_err(format!("reading history dir {}", directory.display()), e);
-    let entries = match fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(failed(e)),
-    };
-    let mut files = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(failed)?;
-        // One removed since it was listed is simply no longer there.
-        let Ok(found) = entry.metadata() else {
-            continue;
-        };
-        if let (true, Ok(name)) = (found.is_file(), entry.file_name().into_string()) {
-            files.push((name, found.len()));
-        }
-    }
-    Ok(files)
-}
-
-fn tree_size(directory: &Path) -> Result<u64> {
-    let mut total = files_in(directory)?.iter().map(|(_, size)| size).sum();
-    if let Ok(entries) = fs::read_dir(directory) {
-        for entry in entries.flatten() {
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                total += tree_size(&entry.path())?;
-            }
-        }
-    }
-    Ok(total)
-}
-
-/// How a file of the history is opened: on Unix, for this account alone. Windows
-/// gives it what its directory passes on, which in the user's own data directory is
-/// the same; one placed in a shared directory is as open as that is.
-fn unix_private_options() -> OpenOptions {
-    #[cfg(unix)]
-    {
-        let mut options = OpenOptions::new();
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options
-    }
-    #[cfg(not(unix))]
-    OpenOptions::new()
-}
-
-/// Make sure `path` is a directory, on Unix one only this account can open.
-fn unix_private_directory(path: &Path) -> Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder
-        .create(path)
-        .map_err(|e| io_err(format!("creating history dir {}", path.display()), e))?;
-    close(path);
-    Ok(())
-}
-
-/// Take every other account's access to `path` away. Best-effort: another
-/// account's file cannot be changed, and is not this run's to refuse over.
-fn close(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(found) = fs::metadata(path) {
-            let mode = found.permissions().mode();
-            if mode & 0o077 != 0 {
-                let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o700));
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = path;
 }

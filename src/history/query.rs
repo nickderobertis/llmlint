@@ -7,7 +7,7 @@ use std::str::FromStr;
 use clap::ValueEnum;
 
 use super::documents::{
-    Outcome, PageCursor, RepositoryId, RuleId, RunId, SessionId, SourceId, Timestamp,
+    DiscoveredBy, Outcome, PageCursor, RepositoryId, RuleId, RunId, SessionId, SourceId, Timestamp,
 };
 use crate::domain::config::is_valid_rule_name;
 use crate::domain::labels::Label;
@@ -182,6 +182,9 @@ pub struct Filters {
     /// With neither this nor `until`, the last [`DEFAULT_DAYS`] days.
     pub since: Option<Moment>,
     pub until: Option<Moment>,
+    /// Only what came through this: this machine's own history, or one discovery
+    /// plugin.
+    pub discovered_by: Option<DiscoveredBy>,
 }
 
 /// Which page to give.

@@ -56,6 +56,13 @@ ring.workspace = true
 flate2.workspace = true
 console.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+signal-hook.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
 [dev-dependencies]
 # Enable indicatif's `in_memory` feature in test builds only: it provides
 # `InMemoryTerm` (a `vt100`-backed terminal emulator) so the progress renderer is
@@ -172,6 +179,13 @@ flate2 = "1"
 # The width of the terminal, for the one line of outcomes `llmlint history rule`
 # prints. Already in the tree as indicatif's backend.
 console = { version = "0.16", default-features = false }
+# End a discovery plugin's program with everything it started: a process group on
+# Unix, a job on Windows. Both are already in the tree (tempfile, console).
+rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# Ends those programs when a signal ends llmlint, which no longer reaches them once
+# they have a group of their own.
+signal-hook = "0.4"
 # Holds the example documents to the schemas `llmlint schema` prints. Test-only.
 jsonschema = { version = "0.56", default-features = false }
 assert_cmd = "2"

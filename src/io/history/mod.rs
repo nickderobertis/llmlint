@@ -8,6 +8,7 @@
 //! both live, and [`local`] answers from them.
 
 pub mod local;
+pub(crate) mod registered;
 pub mod store;
 
 use std::path::{Path, PathBuf};
@@ -17,11 +18,11 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Map, Value};
 
 use crate::domain::config::{Config, MaxRuns};
+use crate::domain::digest::hex;
 use crate::domain::labels::Labels;
 use crate::domain::report::Report;
 use crate::errors::{io_err, Error, Result};
 use crate::history::documents::{CommandName, PatchRetention, RunId, Timestamp};
-use crate::history::identity::hex;
 use crate::history::query::RunSelector;
 use crate::io::configfs::SourceKey;
 
@@ -673,6 +674,7 @@ mod tests {
         assert_eq!(settings.diffs, PatchRetention::Kept);
 
         config.history = crate::domain::config::HistoryCfg {
+            discovery: None,
             enabled: None,
             max_runs: Some("3".parse().unwrap()),
             diffs: Some(PatchRetention::NotKept),

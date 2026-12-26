@@ -245,6 +245,16 @@
             "string",
             "null"
           ]
+        },
+        "discovery": {
+          "description": "Programs that supply history from somewhere other than this machine's own\nfiles. Read only from the user-level config, the one in the home directory:\nhistory covers every repository, and a repository or a shared rule set must\nnot name a program to run. `LLMLINT_HISTORY_DISCOVERY` (a JSON list of the\nsame entries) and `--discovery` each replace the whole list; `[]` leaves this\nmachine's own history alone.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/DiscoveryPlugin"
+          }
         }
       },
       "additionalProperties": false
@@ -261,6 +271,61 @@
           "const": "none"
         }
       ]
+    },
+    "DiscoveryPlugin": {
+      "description": "One registered discovery plugin.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/PluginName"
+        },
+        "command": {
+          "description": "The program and its arguments, run with no shell. The program is a name on\n`PATH` or an absolute path.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "env": {
+          "description": "The names of the environment variables it may see, never their values.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariableName"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "command"
+      ]
+    },
+    "PluginName": {
+      "description": "The name a discovery plugin is registered under: lower-case letters, digits and dashes, unlike any other's, and nothing its ids would be misread by (`local`, `http`, `https`, `file`, one letter).",
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$",
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              "file",
+              "http",
+              "https",
+              "local"
+            ]
+          },
+          {
+            "pattern": "^[a-z]$"
+          }
+        ]
+      }
+    },
+    "VariableName": {
+      "description": "An environment variable's name.",
+      "type": "string",
+      "pattern": "^[^=\\s\\x00]+$"
     },
     "Agent": {
       "description": "A group of rules sharing reviewer context and harness/model/batch config.",

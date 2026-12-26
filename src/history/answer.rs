@@ -8,10 +8,10 @@ use std::sync::Arc;
 use super::documents::{
     Counts, Digest, Evaluation, HistoryList, HistoryOverview, HistoryRule, HistoryRules,
     HistoryRun, Outcome, PageCursor, RecentEvaluation, RepositoryId, RepositoryOverview,
-    RuleDefinition, RuleId, RuleOutcome, RuleRow, RuleVersion, RunId, RunRow, SchemaVersion,
-    SourceCounts, Timestamp, Totals,
+    RuleDefinition, RuleId, RuleOutcome, RuleRow, RuleSet, RuleVersion, RunId, RunRow,
+    SchemaVersion, SourceCounts, Timestamp, Totals,
 };
-use super::origin::{count, Declared, Home, Origin, Summary};
+use super::origin::{count, Declaration, Declared, Home, Origin, Summary};
 use super::query::{
     Cursor, EvaluationSort, Filters, Page, RuleQuery, RuleSelector, RuleSort, RulesQuery, RunSort,
     RunsQuery, SortKey, Window,
@@ -138,6 +138,27 @@ impl<'a> RunFilter<'a> {
     }
 }
 
+impl RunFilter<'_> {
+    /// Whether a rule set no run is needed for is asked for: it has no labels, no
+    /// session and no outcome.
+    fn takes_set(&self, set: &RuleSet) -> bool {
+        let f = self.filters;
+        (f.repositories.is_empty()
+            || set
+                .repository
+                .as_ref()
+                .is_some_and(|r| f.repositories.contains(r)))
+            && f.labels.is_empty()
+            && f.session.is_none()
+            && f.outcomes.is_empty()
+            && self.search.as_ref().is_none_or(|text| {
+                let has = |value: &str| value.to_lowercase().contains(text);
+                set.repository.as_ref().is_some_and(|r| has(r.as_str()))
+                    || set.rules.iter().any(|rule| has(rule.id.name()))
+            })
+    }
+}
+
 /// The labels of a run, and of the harness's own history of it.
 fn labels_of(row: &RunRow) -> impl Iterator<Item = (&str, &str)> {
     row.labels
@@ -168,22 +189,25 @@ fn evaluated_name_holds(run: &Summary, text: &str) -> bool {
         .any(|((id, _), outcome)| outcome.is_some() && id.name().to_lowercase().contains(text))
 }
 
-/// Every rule the runs declare, numbered once however many runs share it, and
-/// which of them `filters` takes.
+/// Every rule the runs and the rule sets declare, numbered once however many share
+/// it, and which of them `filters` takes.
 struct Rules {
     ids: Vec<RuleId>,
     numbers: HashMap<RuleId, usize>,
     taken: Vec<bool>,
     lists: HashMap<*const Declared, Vec<usize>>,
+    /// The rules of each rule set, in its order.
+    sets: Vec<Vec<usize>>,
 }
 
 impl Rules {
-    fn of(runs: &[Summary], filters: &Filters) -> Self {
+    fn of(runs: &[Summary], declarations: &[Declaration], filters: &Filters) -> Self {
         let mut rules = Rules {
             ids: Vec::new(),
             numbers: HashMap::new(),
             taken: Vec::new(),
             lists: HashMap::new(),
+            sets: Vec::new(),
         };
         for run in runs {
             let key = Arc::as_ptr(&run.declared);
@@ -197,6 +221,11 @@ impl Rules {
                 .map(|(id, _)| rules.number(id, filters))
                 .collect();
             rules.lists.insert(key, list);
+        }
+        for Declaration { set, .. } in declarations {
+            let list = set.rules.iter().map(|r| rules.number(&r.id, filters));
+            let list = list.collect();
+            rules.sets.push(list);
         }
         rules
     }
@@ -251,7 +280,7 @@ pub(crate) fn runs(
 ) -> Result<HistoryList> {
     let (window, after) = window(&query.filters, &query.page, since)?;
     let all = origin.summaries()?;
-    let rules = Rules::of(&all, &query.filters);
+    let rules = Rules::of(&all, &[], &query.filters);
     let filter = RunFilter::new(&query.filters, true);
     let rows = all
         .iter()
@@ -314,7 +343,8 @@ pub(crate) fn overview(
 ) -> Result<HistoryOverview> {
     let (window, _) = window(filters, &Page::default(), since)?;
     let all = origin.summaries()?;
-    let rules = Rules::of(&all, filters);
+    let declarations = origin.declarations()?;
+    let rules = Rules::of(&all, &declarations, filters);
     let filter = RunFilter::new(filters, true);
     let mut order: Vec<&Summary> = Vec::new();
     let mut tallies: HashMap<Home, Tally> = HashMap::new();
@@ -332,6 +362,18 @@ pub(crate) fn overview(
             totals.add(rules.evaluations(run, filters));
         }
     }
+    // A repository known only by its rules has no run to show.
+    let mut unjudged: Vec<&RepositoryId> = Vec::new();
+    for (Declaration { set, .. }, list) in declarations.iter().zip(&rules.sets) {
+        let Some(repository) = &set.repository else {
+            continue;
+        };
+        let known = unjudged.contains(&repository)
+            || tallies.contains_key(&Home::Repository(repository.clone()));
+        if !known && filter.takes_set(set) && list.iter().any(|rule| rules.taken[*rule]) {
+            unjudged.push(repository);
+        }
+    }
     let repositories = order
         .into_iter()
         .map(|latest| {
@@ -343,6 +385,12 @@ pub(crate) fn overview(
                 last_run: Some(row.timestamp.clone()),
             }
         })
+        .chain(unjudged.into_iter().map(|repository| RepositoryOverview {
+            repository: Some(repository.clone()),
+            directory: None,
+            totals: Tally::default().totals(),
+            last_run: None,
+        }))
         .collect();
     Ok(HistoryOverview {
         schema_version: SchemaVersion,
@@ -383,11 +431,35 @@ impl<'a> Whole<'a> {
     }
 }
 
+/// Where a rule is as it was last seen, and its place there.
+#[derive(Clone, Copy)]
+enum Seen<'a> {
+    /// The newest run declaring it whose rules were recorded.
+    Run(&'a Summary, usize),
+    /// A rule set, no run having declared it.
+    Set(&'a RuleSet, usize),
+}
+
+impl Seen<'_> {
+    fn place(&self) -> usize {
+        match self {
+            Seen::Run(_, at) | Seen::Set(_, at) => *at,
+        }
+    }
+
+    /// When, which a rule set does not say.
+    fn moment(&self) -> Option<(&Timestamp, &RunId)> {
+        match self {
+            Seen::Run(run, _) => Some(moment(run)),
+            Seen::Set(..) => None,
+        }
+    }
+}
+
 /// What the runs say of one rule, as each is added newest first.
 #[derive(Default)]
 struct Fared<'a> {
-    /// The newest run declaring it whose rules were recorded, and its place there.
-    seen: Option<(&'a Summary, usize)>,
+    seen: Option<Seen<'a>>,
     repositories: BTreeSet<&'a RepositoryId>,
     counts: Counts,
     total: i64,
@@ -405,14 +477,15 @@ pub(crate) fn rules(
     let filters = &query.filters;
     let (window, after) = window(filters, &query.page, since)?;
     let all = origin.summaries()?;
-    let rules = Rules::of(&all, filters);
+    let declarations = origin.declarations()?;
+    let rules = Rules::of(&all, &declarations, filters);
     let filter = RunFilter::new(filters, false);
     let mut fared: Vec<Fared> = Vec::new();
     fared.resize_with(rules.ids.len(), Fared::default);
     for run in all.iter().filter(|run| filter.takes(run)) {
         for (at, rule) in rules.list(run).iter().enumerate() {
             if fared[*rule].seen.is_none() && run.declared.rules[at].1.is_some() {
-                fared[*rule].seen = Some((run, at));
+                fared[*rule].seen = Some(Seen::Run(run, at));
             }
         }
         let counted = window.covers(&run.row.timestamp);
@@ -438,19 +511,32 @@ pub(crate) fn rules(
         }
     }
 
+    for (Declaration { set, .. }, list) in declarations.iter().zip(&rules.sets) {
+        if !filter.takes_set(set) {
+            continue;
+        }
+        for (at, rule) in list.iter().enumerate() {
+            fared[*rule].seen.get_or_insert(Seen::Set(set, at));
+        }
+    }
+
     let mut whole = Whole::new(origin);
     let search = filters.search.as_ref().map(|text| text.to_lowercase());
     let mut rows: Vec<(SortKey, (usize, RuleDefinition))> = Vec::new();
     for (rule, id) in rules.ids.iter().enumerate() {
         let known = &fared[rule];
         // A rule only an older llmlint recorded has a name and no definition.
-        let Some((run, at)) = known.seen.filter(|_| rules.taken[rule]) else {
+        let Some(seen) = known.seen.filter(|_| rules.taken[rule]) else {
             continue;
         };
         if !filters.outcomes.is_empty() && known.total == 0 {
             continue;
         }
-        let Some(definition) = whole.definition(&run.row.id, id)? else {
+        let definition = match seen {
+            Seen::Run(run, _) => whole.definition(&run.row.id, id)?,
+            Seen::Set(set, at) => Some(set.rules[at].clone()),
+        };
+        let Some(definition) = definition else {
             continue;
         };
         if search.as_ref().is_some_and(|text| {
@@ -464,7 +550,7 @@ pub(crate) fn rules(
             RuleSort::Newest => SortKey {
                 rank: 0,
                 // Rules one run evaluated stay in its config's order.
-                moment: format!("{newest}{at:06}"),
+                moment: format!("{newest}{:06}", seen.place()),
                 id: id.as_str().to_string(),
             },
             RuleSort::Name => SortKey {
@@ -526,32 +612,35 @@ fn moment(run: &Summary) -> (&Timestamp, &RunId) {
     (&run.row.timestamp, &run.row.id)
 }
 
+fn owned((at, id): (&Timestamp, &RunId)) -> (Timestamp, RunId) {
+    (at.clone(), id.clone())
+}
+
 /// Each source of the listed rules, as the most recent run to use it had it, the
 /// most recently used first.
 fn source_counts(
     rows: &[(SortKey, (usize, RuleDefinition))],
     fared: &[Fared],
 ) -> Vec<SourceCounts> {
-    let mut sources: BTreeMap<&str, (&Summary, usize, SourceCounts)> = BTreeMap::new();
+    let mut sources: BTreeMap<&str, (Seen, SourceCounts)> = BTreeMap::new();
     for (_, (rule, definition)) in rows {
         let known = &fared[*rule];
-        let (run, at) = known.seen.expect("a listed rule was seen in a run");
-        let (latest, first, counted) =
-            sources
-                .entry(definition.source.id.as_str())
-                .or_insert_with(|| {
-                    let counted = SourceCounts {
-                        source: definition.source.clone(),
-                        rules: 0,
-                        counts: Counts::default(),
-                    };
-                    (run, at, counted)
-                });
-        if moment(run) > moment(latest) {
-            (*latest, *first) = (run, at);
+        let seen = known.seen.expect("a listed rule was seen somewhere");
+        let (latest, counted) = sources
+            .entry(definition.source.id.as_str())
+            .or_insert_with(|| {
+                let counted = SourceCounts {
+                    source: definition.source.clone(),
+                    rules: 0,
+                    counts: Counts::default(),
+                };
+                (seen, counted)
+            });
+        if seen.moment() > latest.moment() {
+            *latest = seen;
             counted.source = definition.source.clone();
-        } else if run.row.id == latest.row.id {
-            *first = at.min(*first);
+        } else if seen.moment() == latest.moment() && seen.place() < latest.place() {
+            *latest = seen;
         }
         counted.rules += u64::from(known.total > 0);
         let (sum, more) = (&mut counted.counts, &known.counts);
@@ -563,12 +652,17 @@ fn source_counts(
         sum.errored += more.errored;
     }
     let mut sources: Vec<_> = sources.into_values().collect();
-    sources.sort_by(|a, b| moment(b.0).cmp(&moment(a.0)).then(a.1.cmp(&b.1)));
-    sources.into_iter().map(|(_, _, counted)| counted).collect()
+    let order = |seen: &Seen| (Reverse(seen.moment().map(owned)), seen.place());
+    sources.sort_by_cached_key(|(seen, _)| order(seen));
+    sources.into_iter().map(|(_, counted)| counted).collect()
 }
 
 /// The id of the one rule `asked` names.
-fn resolve_rule<'a>(all: &'a [Summary], asked: &RuleSelector) -> Result<&'a RuleId> {
+fn resolve_rule<'a>(
+    all: &'a [Summary],
+    declarations: &'a [Declaration],
+    asked: &RuleSelector,
+) -> Result<&'a RuleId> {
     let mut found: BTreeSet<&RuleId> = BTreeSet::new();
     let mut undefined = false;
     let mut seen: HashSet<*const Declared> = HashSet::new();
@@ -589,6 +683,8 @@ fn resolve_rule<'a>(all: &'a [Summary], asked: &RuleSelector) -> Result<&'a Rule
             }
         }
     }
+    let declared = declarations.iter().flat_map(|d| &d.set.rules);
+    found.extend(declared.map(|r| &r.id).filter(|id| asked.selects(id)));
     let found: Vec<&RuleId> = found.into_iter().collect();
     match found.as_slice() {
         [one] => Ok(one),
@@ -620,7 +716,8 @@ pub(crate) fn rule(
     let filters = &query.filters;
     let (window, after) = window(filters, &query.page, since)?;
     let all = origin.summaries()?;
-    let id = resolve_rule(&all, &query.rule)?;
+    let declarations = origin.declarations()?;
+    let id = resolve_rule(&all, &declarations, &query.rule)?;
     let mut positions: HashMap<*const Declared, Option<usize>> = HashMap::new();
     let mut at = |run: &Summary| {
         *positions
@@ -672,13 +769,19 @@ pub(crate) fn rule(
         rows.push((place(0, run, query.sort == EvaluationSort::Newest), run));
     }
 
-    let latest = latest.expect("a rule found by its definition is in a run that recorded it");
     let gone = || {
         Error::History(format!(
             "the runs that defined {id:?} were removed while they were read; ask again"
         ))
     };
-    let definition = whole.definition(&latest.row.id, id)?.ok_or_else(gone)?;
+    let definition = match latest {
+        Some(latest) => whole.definition(&latest.row.id, id)?,
+        None => {
+            let declared = declarations.iter().flat_map(|d| &d.set.rules);
+            declared.into_iter().find(|rule| rule.id == *id).cloned()
+        }
+    };
+    let definition = definition.ok_or_else(gone)?;
     // Newest first is by when each began: two wordings can be in use at once.
     wordings.sort_by_key(|(_, _, first)| Reverse(moment(first)));
     let versions = wordings

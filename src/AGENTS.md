@@ -108,6 +108,9 @@ environment's chosen oneharness is never shadowed.
   may serve only rules under its own directory (`load_discovered` exits 2
   otherwise), so a nested folder cannot retune how an outside rule is judged.
   With explicit `FILES`, only subtrees holding a passed file load.
+- **`history.discovery` is read from the config in the home directory and no other**,
+  wherever a command runs (`configfs::user_level_discovery`), and `load_node` refuses
+  it anywhere else.
 - **Each discovered config walks its own include chain.** The visited set is per
   config, so a plugin several subtrees include folds into each, and its rules are
   one declaration rooted at every one (`Loaded::scopes` holds a list; resolve
@@ -150,10 +153,27 @@ environment's chosen oneharness is never shadowed.
   the report is printed, which names it (`history_id`).
 - **Every question reads history through one seam**, `history::origin::Origin`,
   which knows nothing of files: `history::answer` builds each document over it, and
-  `io::history::local` is its one implementation. Another place history can come
-  from is another `Origin`. A question is a method of `history::History`, and the
-  command line only parses flags for it and prints, so the two cannot answer
-  differently; a filter or question added to one is added to both.
+  `io::history::local` is this machine's. Another place history can come from is
+  another `Origin`; `history::everywhere` joins them. A question is a method of
+  `history::History`, and the command line only parses flags for it and prints, so
+  the two cannot answer differently; a filter or question added to one is added to
+  both.
+- **`discovery` names nothing of llmlint's history**: another tool links it for its
+  own documents, so what is about runs and rules stays in `src/history/`
+  (`discovered`, `everywhere`), and which plugins are registered in
+  `io::history::registered`. Its envelope types are re-exported by
+  `history::documents`, whose schemas they are part of.
+- **A discovery plugin's program starts only in `io::discovery::program`**, from a
+  refresh or for the text of one diff or conversation. It gets a cleared environment
+  and the user's home as its directory, never the caller's, which may be somebody
+  else's repository. What it says is data: `history::discovered` renames what only its
+  own machine has (`local:` files, older run ids) before anything else sees it, and
+  drops addresses no browser should be sent to. No error over an entry repeats more
+  than its name, since a value can stand where a variable's name goes; that is why
+  entries are read by hand and a config holding any is reported without its lines.
+- **An index of a plugin is deleted only for the user-level config**: a list by flag,
+  environment or library is for one call. `registered.json` holds what that config last
+  named.
 - **The store's layout is private to `io::history::store`**, whose head describes
   it. An older llmlint shares the directory and deletes the `*.json` directly in
   it, so nothing of ours goes there. A run exists once its record does; the index

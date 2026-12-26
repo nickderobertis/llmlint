@@ -8,7 +8,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::domain::labels::{self, Label};
 use crate::history::documents::{
-    DocumentName, Outcome, PageCursor, PruneMode, RepositoryId, RunId, SessionId, SourceId,
+    DiscoveredBy, DocumentName, Outcome, PageCursor, PruneMode, RepositoryId, RunId, SessionId,
+    SourceId,
 };
 use crate::history::query::{EvaluationSort, Moment, RuleSelector, RuleSort, RunSelector, RunSort};
 use crate::io::diff::DiffBackend;
@@ -139,7 +140,8 @@ pub enum Command {
     /// confirmation times contribute nothing, so the same judge in two worktrees
     /// prints the same digest. Recording-only settings, which cannot change a
     /// verdict, are left out too: llmlint's `history.enabled`,
-    /// `history.max_runs`, `history.diffs` and `history.dir` (and `LLMLINT_HISTORY_*`,
+    /// `history.max_runs`, `history.diffs`, `history.dir` and `history.discovery` (and
+    /// `LLMLINT_HISTORY_*`,
     /// `LLMLINT_NO_HISTORY`), and oneharness's `history`, `history_dir`,
     /// `history_pointer_file` and `history_labels`.
     ///
@@ -1077,6 +1079,37 @@ pub struct HistoryArgs {
     /// Default: cwd.
     #[arg(long = "cwd", value_name = "DIR")]
     pub cwd: Option<PathBuf>,
+
+    /// Accepted as every history question takes it. These are the records of this
+    /// machine's own runs, so no discovery plugin adds to them.
+    #[command(flatten)]
+    pub discovery: DiscoveryArgs,
+}
+
+/// Which discovery plugins a history command answers over.
+#[derive(Args, Debug, Default, Clone)]
+pub struct DiscoveryArgs {
+    /// Answer over this discovery plugin beside this machine's own history, in
+    /// place of those `LLMLINT_HISTORY_DISCOVERY` or the user-level config
+    /// registers: one JSON entry, `{"name": …, "command": […], "env": […]}`;
+    /// repeatable.
+    #[arg(long = "discovery", value_name = "JSON")]
+    pub discovery: Vec<String>,
+
+    /// Answer over this machine's own history alone.
+    #[arg(long = "no-discovery", conflicts_with = "discovery")]
+    pub no_discovery: bool,
+}
+
+impl DiscoveryArgs {
+    /// The plugins these flags give, or `None` where they leave it to the layers
+    /// below.
+    pub fn given(&self) -> crate::errors::Result<Option<Vec<crate::discovery::DiscoveryPlugin>>> {
+        if self.discovery.is_empty() && !self.no_discovery {
+            return Ok(None);
+        }
+        crate::io::history::registered::from_flags(&self.discovery).map(Some)
+    }
 }
 
 /// A question about the runs recorded.
@@ -1102,6 +1135,9 @@ pub enum HistoryQuestion {
     /// Remove runs, and the texts and diffs no other run needs. Says what it would
     /// remove, and removes nothing, until given `--yes`.
     Prune(PruneArgs),
+    /// Ask every discovery plugin for what is new since it was last asked, all side
+    /// by side, and say where each stands.
+    Refresh(RefreshArgs),
 }
 
 /// What every history question takes.
@@ -1121,6 +1157,32 @@ pub struct AskArgs {
     /// Default: cwd.
     #[arg(long = "cwd", value_name = "DIR")]
     pub cwd: Option<PathBuf>,
+
+    /// Ask the discovery plugins for what is new before answering, as `history
+    /// refresh` does. Without it an answer is given at once, from what they gave
+    /// when last asked.
+    #[arg(long = "refresh")]
+    pub refresh: bool,
+
+    #[command(flatten)]
+    pub discovery: DiscoveryArgs,
+}
+
+/// Which source of history to keep to.
+#[derive(Args, Debug, Default, Clone)]
+pub struct DiscoveredByArgs {
+    /// Only what came through this: `local`, this machine's own history, or the
+    /// name of a discovery plugin.
+    #[arg(long = "discovered-by", value_name = "NAME", value_parser = held::<DiscoveredBy>)]
+    pub discovered_by: Option<DiscoveredBy>,
+}
+
+#[derive(Args, Debug)]
+pub struct RefreshArgs {
+    #[command(flatten)]
+    pub only: DiscoveredByArgs,
+    #[command(flatten)]
+    pub ask: AskArgs,
 }
 
 /// Read a flag's value as `T` holds it.
@@ -1166,6 +1228,9 @@ pub struct RunFilterArgs {
     /// Up to and including this day or UTC moment.
     #[arg(long = "until", value_name = "DATE", value_parser = str::parse::<Moment>)]
     pub until: Option<Moment>,
+
+    #[command(flatten)]
+    pub only: DiscoveredByArgs,
 }
 
 /// Which evaluations count.

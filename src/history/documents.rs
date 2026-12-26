@@ -16,187 +16,21 @@
 //! Nothing here knows of rule tests: llmlint-test declares its own documents.
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 
 use schemars::generate::SchemaSettings;
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
-use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use serde::{de, Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
+pub use crate::discovery::{
+    Continuation, Discovery, DiscoveryCursor, DiscoveryError, DiscoveryErrorKind, DiscoveryName,
+    DiscoveryReason, DiscoveryState, VariableName,
+};
 use crate::domain::config::Relevance;
 use crate::domain::rule_listing::{AgentName, RuleName};
-
-/// The version every document is at.
-pub const SCHEMA_VERSION: u64 = 1;
-
-/// A document's `schema_version`: always [`SCHEMA_VERSION`], so a document of
-/// another version is refused where it is read.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SchemaVersion;
-
-impl Serialize for SchemaVersion {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u64(SCHEMA_VERSION)
-    }
-}
-
-impl<'de> Deserialize<'de> for SchemaVersion {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match u64::deserialize(deserializer)? {
-            SCHEMA_VERSION => Ok(SchemaVersion),
-            other => Err(de::Error::custom(format!(
-                "schema_version is {other}; only {SCHEMA_VERSION} is read here"
-            ))),
-        }
-    }
-}
-
-impl JsonSchema for SchemaVersion {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "SchemaVersion".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({"type": "integer", "const": SCHEMA_VERSION})
-    }
-}
-
-/// Read a key that must be written, `null` included: serde reads a missing
-/// `Option` as `None` unless the field names its own reader.
-fn written<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    Option::deserialize(deserializer)
-}
-
-/// A string held to one pattern, which is both its check and its JSON Schema.
-/// Patterns keep to what `fancy-regex` and ECMA-262 read alike.
-/// Its values compare as text; the `unordered` form leaves that to the type.
-macro_rules! patterned {
-    ($(#[doc = $doc:literal])+ $name:ident, $pattern:expr) => {
-        patterned!(
-            unordered: #[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
-            $(#[doc = $doc])+ $name, $pattern
-        );
-    };
-    (
-        unordered: $(#[derive($($derived:ident),+)])?
-        $(#[doc = $doc:literal])+ $name:ident, $pattern:expr
-    ) => {
-        $(#[doc = $doc])+
-        $(#[derive($($derived),+)])?
-        #[derive(Debug, Clone, Serialize, Deserialize)]
-        #[serde(try_from = "String", into = "String")]
-        pub struct $name(String);
-
-        impl $name {
-            /// The text.
-            pub fn as_str(&self) -> &str {
-                &self.0
-            }
-        }
-
-        impl TryFrom<String> for $name {
-            type Error = String;
-
-            fn try_from(text: String) -> Result<Self, String> {
-                static PATTERN: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
-                    fancy_regex::Regex::new($pattern).expect("the pattern is a constant")
-                });
-                if PATTERN.is_match(&text).unwrap_or(false) {
-                    Ok($name(text))
-                } else {
-                    Err(format!(
-                        "{text:?} is no {}: it must match {}",
-                        stringify!($name),
-                        $pattern
-                    ))
-                }
-            }
-        }
-
-        impl From<$name> for String {
-            fn from(value: $name) -> String {
-                value.0
-            }
-        }
-
-        impl JsonSchema for $name {
-            fn schema_name() -> Cow<'static, str> {
-                stringify!($name).into()
-            }
-
-            fn json_schema(_: &mut SchemaGenerator) -> Schema {
-                json_schema!({
-                    "description": concat!($($doc, "\n"),+).trim().replace("\n ", "\n"),
-                    "type": "string",
-                    "pattern": $pattern
-                })
-            }
-        }
-    };
-}
-
-/// A fact with two sides, each named here and written as the JSON boolean the
-/// documents give it.
-macro_rules! flag {
-    (
-        $(#[doc = $doc:literal])+ $name:ident,
-        true: $(#[doc = $yes_doc:literal])+ $yes:ident,
-        false: $(#[doc = $no_doc:literal])+ $no:ident
-    ) => {
-        $(#[doc = $doc])+
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-        #[serde(from = "bool", into = "bool")]
-        pub enum $name {
-            $(#[doc = $yes_doc])+
-            $yes,
-            $(#[doc = $no_doc])+
-            $no,
-        }
-
-        impl From<bool> for $name {
-            fn from(flag: bool) -> Self {
-                if flag { $name::$yes } else { $name::$no }
-            }
-        }
-
-        impl From<$name> for bool {
-            fn from(flag: $name) -> bool {
-                matches!(flag, $name::$yes)
-            }
-        }
-
-        impl JsonSchema for $name {
-            fn inline_schema() -> bool {
-                true
-            }
-
-            fn schema_name() -> Cow<'static, str> {
-                stringify!($name).into()
-            }
-
-            fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-                bool::json_schema(generator)
-            }
-        }
-    };
-}
-
-flag!(
-    /// Whether a discovery plugin has more to give.
-    Continuation,
-    true: /// There is more to fetch.
-    More,
-    false: /// Everything there was has been fetched.
-    Complete
-);
+use crate::domain::shapes::{flag, patterned, written};
+pub use crate::domain::shapes::{SchemaVersion, Timestamp, SCHEMA_VERSION};
 
 flag!(
     /// Whether a prune was carried out.
@@ -235,57 +69,6 @@ flag!(
 );
 
 patterned!(
-    unordered:
-    /// A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).
-    Timestamp,
-    concat!(
-        // A day its month has, 29 February only in a leap year.
-        r"^(?:[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])",
-        r"|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))",
-        r"|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)",
-        r"T(?:[01][0-9]|2[0-3]):[0-5][0-9]:(?:[0-5][0-9]|60)(?:\.[0-9]+)?Z$"
-    )
-);
-
-impl Timestamp {
-    /// The moment as a text that sorts by time, one moment having one: `10Z` is
-    /// `10.0Z` and comes before `10.5Z`, which the timestamps' own texts deny.
-    pub(crate) fn sortable(&self) -> &str {
-        let text = self.0.trim_end_matches('Z');
-        match text.contains('.') {
-            true => text.trim_end_matches('0').trim_end_matches('.'),
-            false => text,
-        }
-    }
-}
-
-impl PartialEq for Timestamp {
-    fn eq(&self, other: &Self) -> bool {
-        self.sortable() == other.sortable()
-    }
-}
-
-impl Eq for Timestamp {}
-
-impl PartialOrd for Timestamp {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Timestamp {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.sortable().cmp(other.sortable())
-    }
-}
-
-impl std::hash::Hash for Timestamp {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.sortable().hash(state);
-    }
-}
-
-patterned!(
     /// A rule's id: the id of the source that declares it, `#`, and its name.
     /// One definition is one rule in every repository that uses it. Nothing
     /// stands before the `#` where the source was never recorded.
@@ -318,12 +101,13 @@ patterned!(
     /// The id of a file that declares rules: `host/owner/name/path` where the file
     /// lives in a hosted repository, whether it was read from a checkout or from a
     /// plugin address naming that repository; else the plugin address without its
-    /// pin; else `local:` and the absolute path.
+    /// pin; else `local:` and the absolute path. A file on the machine a discovery
+    /// plugin reads has the name that plugin is registered under in place of `local`.
     SourceId,
     concat!(
         r"^(?:[^/:\s]+(?::[0-9]+)?(?:/[^/\r\n]+){3,}",
         r"|(?:https?|file)://[^\r\n]+",
-        r"|local:(?:/|[A-Za-z]:[/\\]|\\\\)[^\r\n]*)$"
+        r"|[a-z0-9-]+:(?:/|[A-Za-z]:[/\\]|\\\\)[^\r\n]*)$"
     )
 );
 
@@ -338,12 +122,6 @@ patterned!(
     /// The id of one llmlint run.
     RunId,
     r"^\S+$"
-);
-
-patterned!(
-    /// The name a discovery plugin is registered under.
-    DiscoveryName,
-    r"^[^\r\n]+$"
 );
 
 patterned!(
@@ -404,21 +182,8 @@ patterned!(
 );
 
 patterned!(
-    /// An environment variable's name.
-    VariableName,
-    r"^[^=\s\x00]+$"
-);
-
-patterned!(
     /// Where a page starts: given back as it came, and read by nothing else.
     PageCursor,
-    r"\S"
-);
-
-patterned!(
-    /// How far a discovery plugin has been read: its own word, given back as it
-    /// came.
-    DiscoveryCursor,
     r"\S"
 );
 
@@ -448,7 +213,7 @@ pub enum SkipReason {
 
 /// Where a row came from: `local`, this machine's own history, or the name of the
 /// discovery plugin it came through.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum DiscoveredBy {
     /// This machine's own history.
@@ -691,63 +456,6 @@ pub struct RuleSet {
     pub agents: Vec<Agent>,
     /// The rules, in config order.
     pub rules: Vec<RuleDefinition>,
-}
-
-/// Whether a discovery plugin answered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum DiscoveryState {
-    Ok,
-    Unavailable,
-}
-
-/// Why a discovery plugin is unavailable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum DiscoveryReason {
-    /// It has not been asked yet.
-    NotYetReached,
-    /// Its program could not be started.
-    NotStarted,
-    /// It ended without answering.
-    Crashed,
-    /// It did not answer in time.
-    TimedOut,
-    /// Its answer was not the document it was asked for.
-    InvalidAnswer,
-    /// It speaks a `schema_version` that is not read here.
-    UnsupportedVersion,
-    /// It answered that its configuration is wrong.
-    Config,
-    /// It answered that it was refused access.
-    Auth,
-    /// It answered that it must wait.
-    RateLimited,
-    /// It answered that what it reads from is unavailable.
-    Unavailable,
-}
-
-/// One registered discovery plugin: a program supplying history from somewhere
-/// other than this machine's files. It never holds the plugin's own error text
-/// or a variable's value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Discovery {
-    /// The name it is registered under.
-    pub name: DiscoveryName,
-    pub state: DiscoveryState,
-    /// Why it is unavailable; `null` when `ok`.
-    #[serde(deserialize_with = "written")]
-    pub reason: Option<DiscoveryReason>,
-    /// How long it asked to be left alone.
-    #[serde(deserialize_with = "written")]
-    pub retry_after_seconds: Option<u64>,
-    /// The names of the variables its entry asks for that are not set.
-    pub missing_env: Vec<VariableName>,
-    /// When it last answered; `null` if never.
-    #[serde(deserialize_with = "written")]
-    pub last_reached: Option<Timestamp>,
-    /// Whether the last refresh stopped with more to fetch.
-    pub more: Continuation,
 }
 
 /// One file of a judged diff.
@@ -1229,29 +937,6 @@ pub enum DiscoveryRequest {
     },
 }
 
-/// What kept a discovery plugin from answering.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum DiscoveryErrorKind {
-    /// Its configuration is wrong.
-    Config,
-    /// It was refused access.
-    Auth,
-    /// It must wait before asking again.
-    RateLimited,
-    /// What it reads from is unavailable.
-    Unavailable,
-}
-
-/// A discovery plugin's failure to answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct DiscoveryError {
-    pub kind: DiscoveryErrorKind,
-    /// How long to leave it alone.
-    #[serde(deserialize_with = "written")]
-    pub retry_after_seconds: Option<u64>,
-}
-
 /// What a discovery plugin found: its answer to `discover`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Discovered {
@@ -1548,12 +1233,14 @@ mod tests {
                 "file:///srv/example/shared.yml",
                 "local:/srv/example/my rules/llmlint.yml",
                 r"local:C:\example\llmlint.yml",
+                "build-server:/srv/example/llmlint.yml",
             ],
             &[
                 "",
                 "llmlint.yml",
                 "github.example.com/acme/shared-rules",
                 "local:llmlint.yml",
+                "build-server:llmlint.yml",
             ],
         );
         check::<RepositoryId>(

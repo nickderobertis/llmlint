@@ -220,7 +220,8 @@ export type Expectation =
  * The id of a file that declares rules: `host/owner/name/path` where the file
  * lives in a hosted repository, whether it was read from a checkout or from a
  * plugin address naming that repository; else the plugin address without its
- * pin; else `local:` and the absolute path.
+ * pin; else `local:` and the absolute path. A file on the machine a discovery
+ * plugin reads has the name that plugin is registered under in place of `local`.
  */
 export type SourceId = string;
 /**

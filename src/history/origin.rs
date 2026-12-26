@@ -1,17 +1,18 @@
 //! The one seam every question reads history through. It knows runs, and nothing
 //! of where they are kept: files, sessions and paths belong to what implements it.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
 
 use super::documents::{
-    Conversation, Counts, Digest, Directory, Discovery, HistoryDiff, HistoryPrune, HistoryRecordId,
-    HistoryRun, HistoryUsage, Outcome, PruneMode, RepositoryId, RuleId, RunId, RunRow, SessionId,
-    Unavailable,
+    Conversation, Counts, Digest, Directory, DiscoveredBy, Discovery, HistoryDiff, HistoryPrune,
+    HistoryRecordId, HistoryRun, HistoryUsage, Outcome, PruneMode, RepositoryId, RuleId, RuleSet,
+    RunId, RunRow, SessionId, Unavailable,
 };
 use super::query::PruneRuns;
-use crate::errors::Result;
+use crate::errors::{Error, Result};
 
 /// The rules a set of runs were judged by: each rule's id, with the digest of its
 /// wording where that was recorded. Runs under one rule set share one.
@@ -35,6 +36,53 @@ pub(crate) struct Summary {
     pub records: Vec<HistoryRecordId>,
 }
 
+impl Summary {
+    /// What `run` is, briefly.
+    pub fn of(run: &HistoryRun) -> Summary {
+        let came_out: HashMap<&RuleId, Outcome> = run
+            .outcomes
+            .iter()
+            .map(|o| (&o.rule_id, o.outcome))
+            .collect();
+        let rules: Vec<(RuleId, Option<Digest>)> = match &run.rule_set {
+            Some(set) => set
+                .rules
+                .iter()
+                .map(|r| (r.id.clone(), Some(r.digest.clone())))
+                .collect(),
+            None => run
+                .outcomes
+                .iter()
+                .map(|o| (o.rule_id.clone(), None))
+                .collect(),
+        };
+        let conversations = &run.conversations;
+        Summary {
+            row: run.row.clone(),
+            outcomes: rules
+                .iter()
+                .map(|(id, _)| came_out.get(id).copied())
+                .collect(),
+            declared: Arc::new(Declared { rules }),
+            sessions: conversations
+                .iter()
+                .filter_map(|c| c.session.clone())
+                .collect(),
+            records: conversations
+                .iter()
+                .flat_map(|c| c.history_ids.clone())
+                .collect(),
+        }
+    }
+}
+
+/// A rule set known without any run of it.
+#[derive(Debug, Clone)]
+pub(crate) struct Declaration {
+    pub discovered_by: DiscoveredBy,
+    pub set: RuleSet,
+}
+
 pub(crate) fn count(counts: &mut Counts, outcome: Outcome) {
     *match outcome {
         Outcome::Pass => &mut counts.pass,
@@ -49,6 +97,21 @@ pub(crate) fn count(counts: &mut Counts, outcome: Outcome) {
 /// A conversation of a run, and its records or why there are none.
 pub(crate) type Transcript<T> = (Conversation, std::result::Result<T, Unavailable>);
 
+/// Conversation `index` of `run`.
+pub(crate) fn nth_conversation(run: &HistoryRun, index: u32) -> Result<Conversation> {
+    let id = run.row.id.as_str();
+    let conversation = run.conversations.get(index as usize).cloned();
+    conversation.ok_or_else(|| {
+        Error::History(match run.conversations.len() {
+            0 => format!("run {id} has no conversations"),
+            count => format!(
+                "run {id} has no conversation {index}; they are numbered 0 to {}",
+                count - 1
+            ),
+        })
+    })
+}
+
 /// A history to ask.
 pub(crate) trait Origin {
     /// Where each part of it stands.
@@ -56,6 +119,9 @@ pub(crate) trait Origin {
 
     /// Every run, newest first.
     fn summaries(&self) -> Result<Vec<Summary>>;
+
+    /// Every rule set known apart from the runs judged by it, without addresses.
+    fn declarations(&self) -> Result<Vec<Declaration>>;
 
     /// One run whole, without addresses.
     fn run(&self, id: &RunId) -> Result<Option<HistoryRun>>;
@@ -80,20 +146,22 @@ pub(crate) trait Origin {
 }
 
 /// What a run is kept with, where a limit counts a repository's runs: its
-/// repository, else the directory it ran in.
+/// repository, else the directory it ran in on its machine.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Home {
     Repository(RepositoryId),
-    Directory(Directory),
-    Unknown,
+    Directory(DiscoveredBy, Directory),
+    Unknown(DiscoveredBy),
 }
 
 impl Home {
     pub fn of(row: &RunRow) -> Self {
         match (&row.repository, &row.directory) {
             (Some(repository), _) => Home::Repository(repository.clone()),
-            (None, Some(directory)) => Home::Directory(directory.clone()),
-            (None, None) => Home::Unknown,
+            (None, Some(directory)) => {
+                Home::Directory(row.discovered_by.clone(), directory.clone())
+            }
+            (None, None) => Home::Unknown(row.discovered_by.clone()),
         }
     }
 }
