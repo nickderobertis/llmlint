@@ -28,6 +28,19 @@ export interface RemovalQuery {
   apply: boolean;
 }
 
+/** Whether a dialog is open; what opened it takes focus once it is gone, as the page can only then. */
+function useDialog() {
+  const [asking, setAsking] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+  // The page takes focus only once the dialog over it is gone.
+  useEffect(() => {
+    if (asked.current && !asking) opener.current?.focus();
+    asked.current = asking;
+  }, [asking]);
+  return { asking, setAsking, opener };
+}
+
 /** One tool's history on disk, by repository, with its own removal. */
 export function StoragePanel({
   tool,
@@ -50,14 +63,7 @@ export function StoragePanel({
   remove?: Remove | undefined;
   onRemoved: () => void;
 }): ReactNode {
-  const [asking, setAsking] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
-  const asked = useRef(false);
-  // The page takes focus only once the dialog over it is gone.
-  useEffect(() => {
-    if (asked.current && !asking) opener.current?.focus();
-    asked.current = asking;
-  }, [asking]);
+  const { asking, setAsking, opener } = useDialog();
   const most = Math.max(1, ...facts.repositories.map((each) => each.bytes));
   const plural = `${noun}s`;
   const columns: Column<StorageFacts["repositories"][number]>[] = [

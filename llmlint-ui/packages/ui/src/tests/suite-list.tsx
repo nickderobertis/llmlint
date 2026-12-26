@@ -30,16 +30,8 @@ export interface SuiteListProps extends Styled<"controls" | "row"> {
   selected?: string | undefined;
 }
 
-/** Suite runs, each one execution of llmlint-test, newest first: where, when and how many cases answered as expected. */
-export function SuiteList({
-  suites,
-  discovery,
-  query,
-  controls = true,
-  selected,
-  className,
-  classNames,
-}: SuiteListProps): ReactNode {
+/** The suite runs a list shows: those given, or a source’s as a person narrows them. */
+function useSuiteRows({ suites, discovery, query, controls = true }: SuiteListProps) {
   const [repository, setRepository] = useState("");
   const [source, setSource] = useState("");
   const [dates, setDates] = useState<{ dates: Dates; since: string | undefined }>({ dates: "90", since: undefined });
@@ -54,22 +46,27 @@ export function SuiteList({
         },
   );
   const usage = useTestUsage(!suites && controls);
-  const { renderLink } = useUiSettings();
-  const hrefFor = useTestHref();
+  const repositories = [
+    ...(usage.data?.repositories.map((each) => each.repository) ?? []),
+    ...asked.pages.flatMap((page) => page.rows.map((row) => row.repository)),
+  ];
   const sources = discovery ?? asked.data?.discovery;
   const rows = suites ?? asked.pages.flatMap((page) => page.rows);
+  return { repository, setRepository, source, setSource, dates, setDates, asked, repositories, sources, rows };
+}
+
+/** Suite runs, each one execution of llmlint-test, newest first: where, when and how many cases answered as expected. */
+export function SuiteList(props: SuiteListProps): ReactNode {
+  const { suites, controls = true, selected, className, classNames } = props;
+  const { repository, setRepository, source, setSource, dates, setDates, asked, repositories, sources, rows } =
+    useSuiteRows(props);
+  const { renderLink } = useUiSettings();
+  const hrefFor = useTestHref();
   return (
     <div className={cx("llmlint-view llmlint-suite-list", className)}>
       {!suites && controls ? (
         <div className={cx("llmlint-controls", classNames?.controls)}>
-          <RepositoryChoice
-            repositories={[
-              ...(usage.data?.repositories.map((each) => each.repository) ?? []),
-              ...rows.map((row) => row.repository),
-            ]}
-            value={repository}
-            onChange={setRepository}
-          />
+          <RepositoryChoice repositories={repositories} value={repository} onChange={setRepository} />
           <SourceChoice discovery={sources} value={source} onChange={setSource} />
           <DatesChoice value={dates.dates} onChange={(next) => setDates({ dates: next, since: sinceOf(next) })} />
         </div>

@@ -1,0 +1,155 @@
+// What a person sees when an answer is lost, late or old, over the real page and its real requests.
+import { filePatch, RULES, RUN, testExample, violation } from "@llmlint/ui-fixtures";
+import type { Page } from "@playwright/test";
+import { copied, expect, type Journey, test } from "../support/journey.ts";
+
+const rows = (page: Page) => page.getByRole("row").filter({ has: page.getByRole("cell") });
+const lost = (what: string) => ({
+  status: 503,
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ error: { code: "busy", message: what } }),
+});
+const asks = (journey: Journey, path: string) => journey.server.asked.filter((each) => each.path === path).length;
+
+test("a next page that is lost keeps the rows, and is read when asked for again", async ({ page, journey }) => {
+  await journey.explorer("/runs");
+  await expect(rows(page)).toHaveCount(50);
+  journey.server.intercept = ({ path }) => (path.includes("cursor") ? lost("the history is being written") : undefined);
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(page.getByRole("alert")).toContainText("the history is being written");
+  await expect(rows(page)).toHaveCount(50);
+  journey.server.intercept = undefined;
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(rows(page)).toHaveCount(100);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("Refresh reads every page shown again, keeps them where one is lost, and shows a list grown shorter", async ({
+  page,
+  journey,
+}) => {
+  await journey.explorer("/runs");
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(rows(page)).toHaveCount(100);
+  const refresh = page.getByRole("button", { name: "Refresh" });
+  journey.server.intercept = ({ path }) => (path.includes("cursor") ? lost("the history is being written") : undefined);
+  await refresh.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(rows(page)).toHaveCount(100);
+  journey.server.intercept = undefined;
+  journey.server.history.runs = journey.server.history.runs.slice(0, 3);
+  await refresh.click();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
+});
+
+test("a filter keeps the last answer until its own is there, and another rule shows none of it", async ({
+  page,
+  journey,
+}) => {
+  await journey.explorer(`/rules/${encodeURIComponent(RULES.errors.id)}`);
+  const history = page.getByRole("table", { name: "History, newest first" });
+  await expect(history).toContainText("Reason of evaluation 2.");
+  let answer = (): void => undefined;
+  const held = new Promise<void>((done) => {
+    answer = done;
+  });
+  await page.route("**/api/rule?**", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("combobox", { name: "Outcome" }).selectOption({ label: "Failed" });
+  await expect(history).toHaveAttribute("aria-busy", "true");
+  await expect(history).toContainText("Reason of evaluation 2.");
+  await page.getByRole("link", { name: "Rules", exact: true }).click();
+  await page.getByRole("link", { name: "links_name_destination" }).click();
+  await expect(page.getByRole("region", { name: "The rule" })).toContainText("Link text says where the link goes.");
+  await expect(page.getByText("Reason of evaluation")).toHaveCount(0);
+  answer();
+  await expect(history).toContainText("Link reason 1.");
+});
+
+test("a page returned to shows at once, asks again only once it is old, and drops what nobody waits for", async ({
+  page,
+  journey,
+}) => {
+  await journey.explorer("/runs");
+  await expect(rows(page)).toHaveCount(50);
+  const withdrawn = page.waitForEvent("requestfailed", (request) => request.url().includes("/api/run?"));
+  journey.server.intercept = ({ path }) => (path.startsWith("/run?") ? "never" : undefined);
+  await page.getByRole("link", { name: "Today 10:12" }).click();
+  await expect(page.getByText("Reading the run…")).toBeVisible();
+  await page.goBack();
+  await expect(rows(page)).toHaveCount(50);
+  expect((await withdrawn).failure()?.errorText).toBe("net::ERR_ABORTED");
+  expect(asks(journey, "/runs")).toBe(1);
+
+  journey.server.intercept = undefined;
+  await page.getByRole("link", { name: "Today 10:12" }).click();
+  await expect(page.getByRole("article", { name: "Run" })).toContainText("2 of 4 failed");
+  await page.clock.setFixedTime("2026-07-06T15:01:00Z");
+  await page.goBack();
+  await expect(rows(page)).toHaveCount(50);
+  await expect.poll(() => asks(journey, "/runs")).toBe(2);
+});
+
+test("odd patches read as what they are: quoted names, a cut end, a long replaced block, a folder of its own", async ({
+  page,
+  journey,
+}) => {
+  const block = (word: string) => Array.from({ length: 60 }, (_, index) => `${word}, ${index});`);
+  const patch = [
+    'diff --git "a/caf\\303\\251.ts" "b/caf\\303\\251.ts"\n--- "a/caf\\303\\251.ts"\n+++ "b/caf\\303\\251.ts"\n@@ -1 +1 @@\n-one();\n+two();\n',
+    filePatch("src/block.ts", {
+      before: 1,
+      after: 1,
+      lines: [...block("set(one").map((line) => `-${line}`), ...block("set(two").map((line) => `+${line}`)],
+    }),
+    filePatch("web/src/a.ts", { before: 1, after: 1, lines: ["+nested();"] }),
+    "diff --git a/src/cut.ts b/src/cut.ts\n--- a/src/cut.ts\n+++ b/src/cut.ts\n@@ -1,9 +1,9 @@\n kept();\n+added();\nand then the mail server cut it off\n",
+  ].join("");
+  const run = journey.server.history.runs.find((each) => each.id === RUN.six);
+  if (!run?.diff) throw new Error("the workshop holds this run");
+  const files = ["café.ts", "src/block.ts", "web/src/a.ts", "src/cut.ts"].map((path) => ({
+    path,
+    added: 1,
+    removed: 0,
+  }));
+  run.diff = { ...run.diff, files };
+  for (const outcome of run.outcomes) {
+    // The judge ran in web/, so it names the file from there.
+    if (outcome.outcome === "fail") outcome.violations = [violation("src/a.ts", 1, "Found from its folder.")];
+  }
+  journey.server.history.diffs[run.id] = { schema_version: 1, run: run.id, diff: run.diff, patch, unavailable: null };
+  await journey.explorer(`/runs/${run.id}`);
+  await expect(page.getByRole("region", { name: "café.ts" })).toContainText("two();");
+  const long = page.getByRole("region", { name: "src/block.ts" });
+  await expect(long.getByRole("code").filter({ hasText: "set(two, 59)" }).getByRole("insertion")).toHaveText("two");
+  const cut = page.getByRole("region", { name: "src/cut.ts" });
+  await expect(cut.getByRole("code")).toHaveText(["  kept();".slice(1), "+added();"]);
+  await page.getByRole("link", { name: "src/a.ts:1" }).first().click();
+  await expect(page.locator(":focus")).toContainText("nested();");
+  await expect(page.getByRole("region", { name: "web/src/a.ts" }).getByRole("note").first()).toContainText(
+    "Found from its folder.",
+  );
+});
+
+test("a place on the side before a change is marked there, and part of a line copies as that part", async ({
+  page,
+  journey,
+}) => {
+  const examples = testExample("rule-examples");
+  const [, , declined] = examples.examples;
+  if (!declined?.rule_id) throw new Error("the committed examples hold one of a removed line");
+  await page.addInitScript((handed) => Object.assign(window, { handed }), examples);
+  await journey.gallery(`view=examples&id=${encodeURIComponent(declined.rule_id)}`);
+  const failing = page.getByRole("figure").filter({ hasText: "Fails" });
+  await expect(failing.getByRole("note")).toContainText("Line 15, characters 5–65, before the change");
+  const removed = failing.getByRole("code").filter({ hasText: "Try another card" });
+  await expect(failing.getByText("Line 15, removed.", { exact: false })).toBeAttached();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await removed.getByText("Error", { exact: true }).dblclick();
+  await page.keyboard.press("ControlOrMeta+c");
+  expect((await page.evaluate(() => navigator.clipboard.readText())).trim()).toBe("Error");
+  expect(await copied(page, removed)).toContain('throw new Error("Your card was declined. Try another card.");');
+});

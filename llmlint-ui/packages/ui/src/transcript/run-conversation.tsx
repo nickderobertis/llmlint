@@ -50,22 +50,32 @@ export function RunConversation({ conversation, run, index = 0, source, classNam
   );
 }
 
+/** What `conversationFromHistory` reads of every record, each a text. */
+const TURN_TEXTS = ["harness", "name", "project", "prompt", "session", "status", "timestamp"];
+
 /** Whether a record holds what a turn is drawn from; one still being written does not. */
 function isTurn(record: unknown): record is HistoryRecordLike {
   return (
     isRecord(record) &&
     record.type !== "incomplete" &&
-    typeof record.history_id === "string" &&
-    typeof record.timestamp === "string"
+    TURN_TEXTS.every((name) => typeof record[name] === "string") &&
+    isRecord(record.usage) &&
+    (record.events === undefined || record.events === null || Array.isArray(record.events))
   );
 }
 
-function Transcript({ records }: { records: readonly unknown[] }): ReactNode {
+/** The turns of a session’s records, `undefined` where none can be drawn, and the one a person chose. */
+function useTurns(records: readonly unknown[]) {
   const [turn, setTurn] = useState<string>();
   const turns = useMemo(() => {
     const read = records.filter(isTurn);
     return read.length > 0 ? conversationFromHistory(read).turns : undefined;
   }, [records]);
+  return { turns, turn, setTurn };
+}
+
+function Transcript({ records }: { records: readonly unknown[] }): ReactNode {
+  const { turns, turn, setTurn } = useTurns(records);
   if (!turns) return <p>The conversation’s records cannot be read.</p>;
   return (
     <>

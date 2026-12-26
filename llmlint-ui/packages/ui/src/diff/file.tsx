@@ -247,6 +247,22 @@ function Chunk({
 /** Stands between two hunks' lines, so a block of changes never runs across. */
 const GAP: DiffLine = { kind: "context", text: "", before: undefined, after: undefined, unended: false };
 
+/** A line’s marks and changed words, and the element that is scrolled to and focused when it is the one to show. */
+function useLine(line: DiffLine, marks: readonly DiffMark[], focus: DiffFocus | undefined, changed: readonly Span[]) {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!focus || !root.current) return;
+    root.current.scrollIntoView({ block: "center" });
+    root.current.focus({ preventScroll: true });
+  }, [focus]);
+  const here = marks.filter((mark) => covers(mark, line));
+  const number = line.after ?? line.before;
+  const ranges = here.filter(isRange).map((mark) => ({ ...rangeOn(mark, line), tone: mark.tone }));
+  const numberOf = (mark: DiffMark) => (mark.side === "before" ? line.before : line.after);
+  const words = changed.map(({ start, end }) => line.text.slice(start, end).trim()).filter(Boolean);
+  return { root, here, number, numberOf, ranges, words };
+}
+
 function LineView({
   line,
   marks,
@@ -263,17 +279,7 @@ function LineView({
   tokens: readonly Token[];
   classNames: PartClassNames<DiffPart> | undefined;
 }): ReactNode {
-  const root = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!focus || !root.current) return;
-    root.current.scrollIntoView({ block: "center" });
-    root.current.focus({ preventScroll: true });
-  }, [focus]);
-  const here = marks.filter((mark) => covers(mark, line));
-  const number = line.after ?? line.before;
-  const ranges = here.filter(isRange).map((mark) => ({ ...rangeOn(mark, line), tone: mark.tone }));
-  const numberOf = (mark: DiffMark) => (mark.side === "before" ? line.before : line.after);
-  const words = changed.map(({ start, end }) => line.text.slice(start, end).trim()).filter(Boolean);
+  const { root, here, number, numberOf, ranges, words } = useLine(line, marks, focus, changed);
   return (
     <>
       <div

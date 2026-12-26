@@ -1,5 +1,7 @@
 # packages/ui
 
+- **Answers are held to the tools' own schemas**: `src/generated/` is written by `scripts/generate.ts` from
+  the bundles both tools commit, and `lint` fails where it is stale.
 - **Only `src/tests/` may know llmlint-test.** No other folder imports from it, or holds a word, type or
   route of llmlint-test's: the explorer knows `TestParts` (`src/explorer/parts.ts`) alone, whose words
   come with the parts. `ui-e2e/tests/package.spec.ts` reads every file each entry point reaches.

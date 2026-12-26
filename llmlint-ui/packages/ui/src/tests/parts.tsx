@@ -182,14 +182,19 @@ function CaseTrail({ suite, name }: { suite: string; name: string }): ReactNode 
 /** A suite run stands beside the list of them from this width up. */
 const BESIDE = 860;
 
-/** The suite runs with the chosen one beside them, or in a narrow width one or the other. */
-function SuiteRuns({ selected }: { selected: string | undefined }): ReactNode {
+/** The suite run to show, and whether the width holds it beside the list: there the newest stands open until another is chosen. */
+function useSuiteChoice(selected: string | undefined) {
   const [root, width] = useWidth<HTMLDivElement>();
   const beside = width !== undefined && width >= BESIDE;
   const list = useTestSuites({});
-  const hrefFor = useTestHref();
-  // Beside the list, the newest stands open until another is chosen.
   const shown = selected ?? (beside ? list.data?.rows[0]?.id : undefined);
+  return { root, beside, shown, discovery: list.data?.discovery };
+}
+
+/** The suite runs with the chosen one beside them, or in a narrow width one or the other. */
+function SuiteRuns({ selected }: { selected: string | undefined }): ReactNode {
+  const { root, beside, shown, discovery } = useSuiteChoice(selected);
+  const hrefFor = useTestHref();
   return (
     <div ref={root} className="llmlint-suite-runs" data-beside={beside ? "" : undefined}>
       {beside || selected === undefined ? <SuiteList selected={shown} /> : null}
@@ -200,7 +205,7 @@ function SuiteRuns({ selected }: { selected: string | undefined }): ReactNode {
               <OwnLink to={hrefFor({ view: "suites" })}>← Suite runs</OwnLink>
             </p>
           )}
-          <SuiteView id={shown} discovery={list.data?.discovery} />
+          <SuiteView id={shown} discovery={discovery} />
         </div>
       )}
     </div>

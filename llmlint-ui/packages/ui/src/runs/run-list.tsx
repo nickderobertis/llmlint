@@ -43,17 +43,8 @@ export interface RunListProps extends Styled<"controls" | "row"> {
   onFiltersChange?: (filters: RunFilters) => void;
 }
 
-/** Runs across repositories, newest first: when, where, on what diff and how each came out. */
-export function RunList({
-  runs,
-  discovery,
-  query,
-  controls = true,
-  filters: given,
-  onFiltersChange,
-  className,
-  classNames,
-}: RunListProps): ReactNode {
+/** The runs a list shows: those given, or a source’s as a person narrows them. */
+function useRunRows({ runs, discovery, query, controls = true, filters: given, onFiltersChange }: RunListProps) {
   const [own, setOwn] = useState(ALL_RUNS);
   const filters = given ?? own;
   const change = (part: Partial<RunFilters>) => (onFiltersChange ?? setOwn)({ ...filters, ...part });
@@ -70,6 +61,13 @@ export function RunList({
   const repositories = useOverview(runs || !controls ? undefined : {});
   const sources = discovery ?? asked.data?.discovery;
   const rows = runs ?? asked.pages.flatMap((page) => page.rows);
+  return { filters, change, asked, repositories, sources, rows };
+}
+
+/** Runs across repositories, newest first: when, where, on what diff and how each came out. */
+export function RunList(props: RunListProps): ReactNode {
+  const { runs, controls = true, className, classNames } = props;
+  const { filters, change, asked, repositories, sources, rows } = useRunRows(props);
   return (
     <div className={cx("llmlint-view llmlint-run-list", className)}>
       {!runs && controls ? (

@@ -22,15 +22,8 @@ export interface CaseListProps extends Styled<"controls" | "row"> {
   controls?: boolean;
 }
 
-/** Test cases with how each has fared, those whose newest run was not as expected first. */
-export function CaseList({
-  cases,
-  discovery,
-  query,
-  controls = true,
-  className,
-  classNames,
-}: CaseListProps): ReactNode {
+/** The cases a list shows, those not as expected first: those given, or a source’s as a person narrows them. */
+function useCaseRows({ cases, discovery, query, controls = true }: CaseListProps) {
   const [search, setSearch] = useState("");
   const [repository, setRepository] = useState("");
   const [source, setSource] = useState("");
@@ -48,9 +41,48 @@ export function CaseList({
         },
   );
   const usage = useTestUsage(!cases && controls);
+  const repositories = [
+    ...(usage.data?.repositories.map((each) => each.repository) ?? []),
+    ...asked.pages.flatMap((page) => page.rows.map((row) => row.repository)),
+  ];
   const sources = discovery ?? asked.data?.discovery;
   const held = cases ?? asked.pages.flatMap((page) => page.rows);
   const rows = [...held.filter((row) => !row.passed), ...held.filter((row) => row.passed)];
+  return {
+    search,
+    setSearch,
+    repository,
+    setRepository,
+    source,
+    setSource,
+    asExpected,
+    setAsExpected,
+    words,
+    asked,
+    repositories,
+    sources,
+    rows,
+  };
+}
+
+/** Test cases with how each has fared, those whose newest run was not as expected first. */
+export function CaseList(props: CaseListProps): ReactNode {
+  const { cases, controls = true, className, classNames } = props;
+  const {
+    search,
+    setSearch,
+    repository,
+    setRepository,
+    source,
+    setSource,
+    asExpected,
+    setAsExpected,
+    words,
+    asked,
+    repositories,
+    sources,
+    rows,
+  } = useCaseRows(props);
   const hrefFor = useTestHref();
   const columns: Column<CaseRow>[] = [
     {
@@ -110,14 +142,7 @@ export function CaseList({
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
-          <RepositoryChoice
-            repositories={[
-              ...(usage.data?.repositories.map((each) => each.repository) ?? []),
-              ...held.map((row) => row.repository),
-            ]}
-            value={repository}
-            onChange={setRepository}
-          />
+          <RepositoryChoice repositories={repositories} value={repository} onChange={setRepository} />
           <Choice
             label="Newest run"
             value={asExpected}

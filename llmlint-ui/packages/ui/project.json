@@ -30,10 +30,19 @@
     "lint": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "biome check --error-on-warnings llmlint-ui/packages/ui"
+        "commands": [
+          "biome check --error-on-warnings llmlint-ui/packages/ui",
+          "bun llmlint-ui/packages/ui/scripts/generate.ts --check"
+        ],
+        "parallel": false
       },
       "cache": true,
-      "inputs": ["default", "^default"]
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/tests/fixtures/document_schemas/bundle.json",
+        "{workspaceRoot}/llmlint-test/schemas/documents/bundle.json"
+      ]
     },
     "typecheck": {
       "executor": "nx:run-commands",

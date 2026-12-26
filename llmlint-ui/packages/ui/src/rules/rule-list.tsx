@@ -38,17 +38,8 @@ export interface RuleListProps extends Styled<"controls" | "group" | "heading" |
   onFiltersChange?: (filters: RuleFilters) => void;
 }
 
-/** Rules with how each has fared, under the rule set each comes from. */
-export function RuleList({
-  rules,
-  discovery,
-  query,
-  controls = true,
-  filters: given,
-  onFiltersChange,
-  className,
-  classNames,
-}: RuleListProps): ReactNode {
+/** The rules a list shows: those given, or a source’s as a person narrows them. */
+function useRuleRows({ rules, discovery, query, controls = true, filters: given, onFiltersChange }: RuleListProps) {
   const [own, setOwn] = useState(ALL_RULES);
   const filters = given ?? own;
   const change = (part: Partial<RuleFilters>) => (onFiltersChange ?? setOwn)({ ...filters, ...part });
@@ -68,6 +59,13 @@ export function RuleList({
   const sources = discovery ?? asked.data?.discovery;
   const rows = rules ?? asked.pages.flatMap((page) => page.rows);
   const groups = groupBySource(rows, (row) => row.definition);
+  return { filters, change, search, asked, repositories, sources, rows, groups };
+}
+
+/** Rules with how each has fared, under the rule set each comes from. */
+export function RuleList(props: RuleListProps): ReactNode {
+  const { rules, controls = true, className, classNames } = props;
+  const { filters, change, search, asked, repositories, sources, rows, groups } = useRuleRows(props);
   return (
     <div className={cx("llmlint-view llmlint-rule-list", className)}>
       {!rules && controls ? (

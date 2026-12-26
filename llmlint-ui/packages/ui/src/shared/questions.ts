@@ -225,7 +225,12 @@ export function useQuestion<T>(
 /** A person returning asks again, though not within this long of the last look. */
 const RETURN_MS = 10_000;
 
-/** Ask `questions` again when a person comes back to the page; never on a timer. */
+/**
+ * Ask `questions` again when a person comes back to the page; never on a timer. No browser journey
+ * covers it: a headless Chromium raises neither event when its page is left or returned to, and a
+ * browser with a screen is more than this is worth in the gate. test/recovery.test.tsx raises both
+ * over the real components, in each of the cases below.
+ */
 export function useRefreshOnReturn(questions: Questions, enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return;

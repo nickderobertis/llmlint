@@ -1,16 +1,5 @@
 import { createClient, type HttpSourceOptions } from "../shared/http.ts";
-import {
-  conversationCheck,
-  diffCheck,
-  linksCheck,
-  overviewCheck,
-  pruneCheck,
-  ruleCheck,
-  rulesCheck,
-  runCheck,
-  runsCheck,
-  usageCheck,
-} from "./checks.ts";
+import { documentCheck, linksCheck } from "./checks.ts";
 import type { LlmlintDataSource } from "./types.ts";
 
 /**
@@ -20,15 +9,15 @@ import type { LlmlintDataSource } from "./types.ts";
 export function createHttpSource(options: HttpSourceOptions): LlmlintDataSource {
   const client = createClient(options);
   return {
-    overview: (query, ask) => client.get("/overview", { ...query }, overviewCheck, ask),
-    runs: (query, ask) => client.get("/runs", { ...query }, runsCheck, ask),
-    run: (query, ask) => client.get("/run", { ...query }, runCheck, ask),
-    diff: (query, ask) => client.get("/diff", { ...query }, diffCheck, ask),
-    rules: (query, ask) => client.get("/rules", { ...query }, rulesCheck, ask),
-    rule: (query, ask) => client.get("/rule", { ...query }, ruleCheck, ask),
-    usage: (ask) => client.get("/usage", {}, usageCheck, ask),
-    conversation: (query, ask) => client.get("/conversation", { ...query }, conversationCheck, ask),
-    prune: (query) => client.post("/prune", query, pruneCheck),
+    overview: (query, ask) => client.get("/overview", { ...query }, documentCheck("history-overview"), ask),
+    runs: (query, ask) => client.get("/runs", { ...query }, documentCheck("history-list"), ask),
+    run: (query, ask) => client.get("/run", { ...query }, documentCheck("history-run"), ask),
+    diff: (query, ask) => client.get("/diff", { ...query }, documentCheck("history-diff"), ask),
+    rules: (query, ask) => client.get("/rules", { ...query }, documentCheck("history-rules"), ask),
+    rule: (query, ask) => client.get("/rule", { ...query }, documentCheck("history-rule"), ask),
+    usage: (ask) => client.get("/usage", {}, documentCheck("history-usage"), ask),
+    conversation: (query, ask) => client.get("/conversation", { ...query }, documentCheck("history-conversation"), ask),
+    prune: (query) => client.post("/prune", query, documentCheck("history-prune")),
     links: (ask) => client.state("/links", linksCheck, ask),
   };
 }

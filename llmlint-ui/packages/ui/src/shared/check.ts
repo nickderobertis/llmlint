@@ -1,61 +1,113 @@
-// Checks of what a server answers. Each is typed by the document it checks, so a member the SDKs'
-// types gain, lose or change stops this package compiling until its check says the same.
+/** As much of JSON Schema as the tools' own document schemas use. */
+export interface Schema {
+  readonly $ref?: string;
+  readonly type?: string | readonly string[];
+  readonly const?: string | number;
+  readonly enum?: readonly string[];
+  readonly pattern?: string;
+  readonly minimum?: number;
+  readonly required?: readonly string[];
+  readonly properties?: Schemas;
+  readonly patternProperties?: Schemas;
+  readonly items?: Schema;
+  readonly anyOf?: readonly Schema[];
+  readonly oneOf?: readonly Schema[];
+  /** The name of a document of llmlint's own, in a document of another tool's. */
+  readonly "x-llmlint-schema"?: string;
+}
+
+export interface Schemas {
+  readonly [name: string]: Schema;
+}
+
+/** Schemas by document name, and what they refer to. */
+export interface SchemaBundle {
+  readonly properties: Schemas;
+  readonly $defs: Schemas;
+}
 
 /** What is wrong with a value, as where it is; nothing where it is a `T`. */
-export type Check<T> = ((value: unknown, at: string) => string | undefined) & { readonly of?: T };
-
-export const text: Check<string> = (value, at) => (typeof value === "string" ? undefined : at);
-export const number: Check<number> = (value, at) => (Number.isFinite(value) ? undefined : at);
-export const flag: Check<boolean> = (value, at) => (typeof value === "boolean" ? undefined : at);
-export const anything: Check<unknown> = () => undefined;
-
-/** Exactly one of some words, for what is looked up by them. */
-export const oneOf =
-  <const T extends string | number>(...words: readonly T[]): Check<T> =>
-  (value, at) =>
-    words.some((word) => word === value) ? undefined : at;
-
-export const maybe =
-  <T>(check: Check<T>): Check<T | null> =>
-  (value, at) =>
-    value === null ? undefined : check(value, at);
-
-export const list =
-  <T>(check: Check<T>): Check<T[]> =>
-  (value, at) => {
-    if (!Array.isArray(value)) return at;
-    for (const [index, each] of value.entries()) {
-      const wrong = check(each, `${at}[${index}]`);
-      if (wrong) return wrong;
-    }
-    return undefined;
-  };
+export type Check<T = unknown> = ((value: unknown, at: string) => string | undefined) & { readonly of?: T };
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** An object with every member of `T`; one it has beside them is a later tool's, and let be. */
-export const object =
-  <T extends object>(members: { readonly [Name in keyof T]-?: Check<T[Name]> }): Check<T> =>
-  (value, at) => {
-    if (!isRecord(value)) return at || "the whole";
-    for (const [name, check] of Object.entries<Check<unknown>>(members)) {
-      const wrong = check(value[name], at ? `${at}.${name}` : name);
-      if (wrong) return wrong;
-    }
-    return undefined;
-  };
+/** The type `value` has, as a schema names it. */
+function isType(value: unknown, type: string): boolean {
+  switch (type) {
+    case "null":
+      return value === null;
+    case "array":
+      return Array.isArray(value);
+    case "object":
+      return isRecord(value);
+    case "integer":
+      return Number.isSafeInteger(value);
+    case "number":
+      return Number.isFinite(value);
+    default:
+      return typeof value === type;
+  }
+}
 
-/** An object of any names, each holding a `T`. */
-export const named =
-  <T>(check: Check<T>): Check<{ [name: string]: T }> =>
-  (value, at) => {
-    if (!isRecord(value)) return at;
-    return Object.entries(value)
-      .map(([name, each]) => check(each, `${at}.${name}`))
-      .find((wrong) => wrong !== undefined);
+/** The first of `wrongs`, asked for only as far as that. */
+function firstOf<T>(values: Iterable<T>, wrong: (value: T) => string | undefined): string | undefined {
+  for (const value of values) {
+    const found = wrong(value);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * A check of `schema`, whose references are in `$defs`. A member no schema names is a later tool's,
+ * and let be. `documents` checks what a schema says is another tool's document.
+ */
+export function checkOf<T>(
+  schema: Schema,
+  $defs: Schemas = {},
+  documents: (name: string) => Check = () => () => undefined,
+): Check<T> {
+  const patterns = new Map<string, RegExp>();
+  const matches = (pattern: string, value: string) => {
+    const held = patterns.get(pattern) ?? new RegExp(pattern, "u");
+    patterns.set(pattern, held);
+    return held.test(value);
   };
+  const check = (of: Schema, value: unknown, at: string): string | undefined => {
+    const here = at || "the whole";
+    if (of.$ref) return check($defs[of.$ref.slice("#/$defs/".length)] ?? {}, value, at);
+    if (of["x-llmlint-schema"]) return documents(of["x-llmlint-schema"])(value, at);
+    if (of.const !== undefined && value !== of.const) return here;
+    if (of.enum && !of.enum.some((each) => each === value)) return here;
+    if (of.type && ![of.type].flat().some((type) => isType(value, type))) return here;
+    if (typeof value === "string" && of.pattern && !matches(of.pattern, value)) return here;
+    if (typeof value === "number" && of.minimum !== undefined && value < of.minimum) return here;
+    for (const branches of [of.anyOf, of.oneOf]) {
+      const wrongs = branches?.map((branch) => check(branch, value, at)) ?? [];
+      // Of the branches that all refuse it, the one that read furthest is the one that was meant.
+      if (wrongs.length > 0 && !wrongs.includes(undefined)) {
+        return wrongs.reduce((furthest, each) => ((each?.length ?? 0) > (furthest?.length ?? 0) ? each : furthest));
+      }
+    }
+    const { items } = of;
+    if (items && Array.isArray(value)) {
+      return firstOf(value.entries(), ([index, each]) => check(items, each, `${at}[${index}]`));
+    }
+    if (!isRecord(value)) return undefined;
+    const inside = (name: string) => (at ? `${at}.${name}` : name);
+    const others = Object.values(of.patternProperties ?? {});
+    return (
+      of.required?.filter((name) => !(name in value)).map(inside)[0] ??
+      firstOf(Object.entries(value), ([name, each]) => {
+        const member = of.properties?.[name] ?? others[0];
+        return member && check(member, each, inside(name));
+      })
+    );
+  };
+  return (value, at) => check(schema, value, at);
+}
 
 /** `value` as the whole number it says, from `least` up; nothing for any other text. */
 export function wholeNumber(value: string | null | undefined, least: number): number | undefined {

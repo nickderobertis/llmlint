@@ -3,10 +3,21 @@
 // answer for a package the consumer lacks. `pages` has the optional peer and holds the browser pages
 // (consumer/*.html), built by Vite as a consumer's own build would; `bare` has React alone.
 import { execFile, execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PROJECT = fileURLToPath(new URL("..", import.meta.url));
@@ -52,28 +63,43 @@ export function runAside(command: string, args: readonly string[], cwd: string):
   });
 }
 
-function versionOf(name: string): string {
-  const manifest: unknown = createRequire(join(PROJECT, "package.json"))(`${name}/package.json`);
-  if (typeof manifest === "object" && manifest && "version" in manifest && typeof manifest.version === "string") {
-    return manifest.version;
-  }
-  throw new Error(`${name}'s package.json names no version; run \`bun install\`, then rerun`);
+/** Where `name` is installed for whoever imports it from `from`. */
+function installed(name: string, from: string): string {
+  const paths = createRequire(join(from, "package.json")).resolve.paths(name) ?? [];
+  const found = paths.map((path) => join(path, name)).find((path) => existsSync(join(path, "package.json")));
+  if (!found) throw new Error(`${name} is not installed; run \`bun install\`, then rerun`);
+  return realpathSync(found);
 }
 
+/** The names a package's manifest lists under `field`. */
+function named(directory: string, field: "dependencies" | "peerDependencies"): string[] {
+  const manifest: unknown = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
+  const names = typeof manifest === "object" && manifest !== null ? Object.entries(manifest) : [];
+  return Object.keys(names.find(([name]) => name === field)?.[1] ?? {});
+}
+
+/**
+ * A project holding the packed package, what its manifest depends on, and `others`: exactly what an
+ * install would give it. They are linked from the workspace's own install, so nothing here asks a
+ * registry; a package the manifest leaves out is missing here as it would be there.
+ */
 function install(directory: string, tarball: string, others: readonly string[]): void {
-  mkdirSync(directory, { recursive: true });
-  const react = versionOf("react");
-  const dependencies = {
-    "@llmlint/ui": `file:${tarball}`,
-    react,
-    "react-dom": react,
-    ...Object.fromEntries(others.map((name) => [name, versionOf(name)])),
+  const modules = join(directory, "node_modules");
+  const library = join(modules, "@llmlint", "ui");
+  mkdirSync(library, { recursive: true });
+  run("tar", ["-xzf", tarball, "-C", library, "--strip-components", "1"], directory);
+  writeFileSync(
+    join(directory, "package.json"),
+    JSON.stringify({ name: "llmlint-ui-consumer", private: true, type: "module" }),
+  );
+  const link = (name: string, from: string) => {
+    const at = join(modules, name);
+    if (existsSync(at)) return;
+    mkdirSync(dirname(at), { recursive: true });
+    symlinkSync(installed(name, from), at, "junction");
   };
-  const manifest = { name: "llmlint-ui-consumer", private: true, type: "module", dependencies };
-  writeFileSync(join(directory, "package.json"), JSON.stringify(manifest, null, 2));
-  // The workspace's own install left these packages in bun's cache; asking the registry again has
-  // been seen to wait for ever on a connection that stalled.
-  run(bun, ["install", "--silent", "--prefer-offline"], directory);
+  for (const name of named(library, "dependencies")) link(name, PACKAGE);
+  for (const name of others) link(name, PROJECT);
 }
 
 /** Pack the built package, install it into fresh consumers and build their pages. */
@@ -84,8 +110,17 @@ export async function buildConsumer(): Promise<void> {
   run(bun, ["pm", "pack", "--destination", WORK, "--quiet"], PACKAGE);
   const tarball = readdirSync(WORK).find((name) => name.endsWith(".tgz"));
   if (!tarball) throw new Error(`bun pm pack wrote no tarball into ${WORK}`);
-  install(BARE, join(WORK, tarball), ["@types/react", "@types/react-dom"]);
-  install(PAGES, join(WORK, tarball), ["@oneharness/ui"]);
+  const own = ["react", "react-dom", "@types/react", "@types/react-dom"];
+  install(BARE, join(WORK, tarball), own);
+  const harness = installed("@oneharness/ui", PROJECT);
+  install(PAGES, join(WORK, tarball), [...own, "@oneharness/ui"]);
+  // The optional peer brings peers of its own, which are installed beside it.
+  for (const name of named(harness, "peerDependencies")) {
+    const at = join(PAGES, "node_modules", name);
+    if (existsSync(at)) continue;
+    mkdirSync(dirname(at), { recursive: true });
+    symlinkSync(installed(name, harness), at, "junction");
+  }
   cpSync(join(PROJECT, "consumer"), PAGES, { recursive: true });
   // Its stylesheet is Tailwind's own source and names folders of its own repository to scan, which
   // Tailwind refuses where they are missing. What to scan here is the installed package.

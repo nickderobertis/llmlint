@@ -72,7 +72,8 @@ function rowOf(evaluation: Evaluation): HistoryRow {
   };
 }
 
-function AskedHistory({ rule, ...styled }: { rule: string } & Styled<HistoryPart>): ReactNode {
+/** A rule’s history as a person narrows it, and the repositories it was judged in. */
+function useNarrowedHistory(rule: string) {
   const [repository, setRepository] = useState("");
   const [outcome, setOutcome] = useState<Outcome | "">("");
   const [source, setSource] = useState("");
@@ -86,6 +87,12 @@ function AskedHistory({ rule, ...styled }: { rule: string } & Styled<HistoryPart
     ...(dates.since ? { since: dates.since } : {}),
   });
   const known = useRules({ rule, limit: 1 });
+  return { repository, setRepository, outcome, setOutcome, source, setSource, dates, setDates, asked, known };
+}
+
+function AskedHistory({ rule, ...styled }: { rule: string } & Styled<HistoryPart>): ReactNode {
+  const { repository, setRepository, outcome, setOutcome, source, setSource, dates, setDates, asked, known } =
+    useNarrowedHistory(rule);
   const { data } = asked;
   return (
     <>

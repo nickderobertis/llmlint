@@ -16,6 +16,8 @@ import {
   CaseView,
   createHttpTestSource,
   LlmlintTestDataProvider,
+  RuleExamples,
+  type RuleExamplesDocument,
   RuleTestHistory,
   SuiteList,
   SuiteView,
@@ -39,6 +41,9 @@ function Strip(): ReactNode {
   ) : null;
 }
 
+/** Examples the journey hands the page before it loads. */
+const examples = () => (window as unknown as { handed: RuleExamplesDocument }).handed;
+
 const initialFailures = number("initial");
 const full = query.get("full");
 const views: Record<string, () => ReactNode> = {
@@ -49,6 +54,7 @@ const views: Record<string, () => ReactNode> = {
       {...(full === null ? {} : { fullRunHref: full })}
     />
   ),
+  examples: () => <RuleExamples rule={id} examples={examples()} />,
   diff: () => <DiffView run={id} />,
   runs: () => <RunList />,
   rules: () => <RuleList />,

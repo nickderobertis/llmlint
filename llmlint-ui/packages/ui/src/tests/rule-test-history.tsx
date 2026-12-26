@@ -69,8 +69,8 @@ function rowOf(evaluation: TestEvaluation, hrefFor: TestHrefFor): HistoryRow {
   };
 }
 
-function AskedHistory({ rule, ...styled }: { rule: string } & Styled<HistoryPart>): ReactNode {
-  const hrefFor = useTestHref();
+/** Every time a test judged a rule, as a person narrows it. */
+function useNarrowedEvaluations(rule: string) {
   const [repository, setRepository] = useState("");
   const [outcome, setOutcome] = useState<Outcome | "">("");
   const [source, setSource] = useState("");
@@ -82,6 +82,13 @@ function AskedHistory({ rule, ...styled }: { rule: string } & Styled<HistoryPart
     ...(source ? { discovered_by: source } : {}),
     ...(dates.since ? { since: dates.since } : {}),
   });
+  return { repository, setRepository, outcome, setOutcome, source, setSource, dates, setDates, asked };
+}
+
+function AskedHistory({ rule, ...styled }: { rule: string } & Styled<HistoryPart>): ReactNode {
+  const hrefFor = useTestHref();
+  const { repository, setRepository, outcome, setOutcome, source, setSource, dates, setDates, asked } =
+    useNarrowedEvaluations(rule);
   const { data } = asked;
   const evaluations = asked.pages.flatMap((page) => page.evaluations);
   return (

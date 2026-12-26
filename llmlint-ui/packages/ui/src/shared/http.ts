@@ -92,7 +92,7 @@ export function createClient({ baseUrl, fetch }: HttpSourceOptions) {
   function checked<T>(at: string, body: unknown, check: Check<T>): T {
     const wrong = check(body, "");
     if (wrong) throw new SourceError(`${at} answered a document of another shape, at ${wrong}`);
-    // Its check, which is typed by T, found nothing wrong.
+    // The tool's own schema, which T is generated from too, found nothing wrong.
     return body as T;
   }
 

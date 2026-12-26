@@ -19,7 +19,7 @@ export function repositoryName(repository: string | null): string {
   return host?.includes(".") && rest.length > 1 ? rest.join("/") : repository;
 }
 
-/** The end of a repository's name, for where its owner is already plain. */
+/** A commit's id in the seven digits people know one by. */
 export function shortCommit(commit: string): string {
   return commit.slice(0, 7);
 }

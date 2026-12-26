@@ -24,15 +24,22 @@ import { StoragePanel } from "../shared/storage.tsx";
 import { OwnLink } from "../shared/ui.tsx";
 import type { RenderConversation, TestParts } from "./parts.ts";
 
-/** One rule: its text and source, its tests where a companion tool shows some, and its history. */
-export function RulePage({ rule, parts }: { rule: string; parts: TestParts | undefined }): ReactNode {
-  const [switched, setSwitched] = useState(false);
+/** A rule as last seen and its wordings, and the question to speak of while neither is known. */
+function useRule(rule: string) {
   const known = useRules({ rule, limit: 1 });
   // The rule's own definition comes with its history too, which has it where the list does not.
   const history = useRuleHistory({ id: rule });
   const definition = known.data?.rows[0]?.definition ?? history.data?.definition;
+  const asked = known.error && !history.error ? known : history;
   const versions = history.data?.versions ?? [];
-  if (!definition) return <Asked asked={history.error ? history : known.error ? known : history} what="the rule" />;
+  return { definition, versions, asked };
+}
+
+/** One rule: its text and source, its tests where a companion tool shows some, and its history. */
+export function RulePage({ rule, parts }: { rule: string; parts: TestParts | undefined }): ReactNode {
+  const [switched, setSwitched] = useState(false);
+  const { definition, versions, asked } = useRule(rule);
+  if (!definition) return <Asked asked={asked} what="the rule" />;
   return (
     <div className="llmlint-view llmlint-rule-page">
       <section className="llmlint-card" aria-label="The rule">
