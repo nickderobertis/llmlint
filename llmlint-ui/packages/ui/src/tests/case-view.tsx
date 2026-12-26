@@ -18,7 +18,7 @@ import {
 } from "./expected.ts";
 import { LintUnavailable } from "./lint-unavailable.tsx";
 import { useTestCase, useTestDiff, useTestHref } from "./provider.tsx";
-import { PlaceTexts } from "./rule-cases.tsx";
+import { CaseHistoryAsked, PlaceTexts } from "./rule-cases.tsx";
 import type { CaseRunInSuite, TestCase } from "./types.ts";
 import { AsExpected, CaseCommit, CaseLinks, CaseReason, CaseRule } from "./words.tsx";
 
@@ -47,12 +47,14 @@ function useCaseRuns(given: TestCase | undefined, name: string | undefined, repo
   const [newest] = ever;
   const reached = ever.some((run) => run.lint_run !== null);
   usePagesUntil(!newest || (reached && (!namedNowhere(newest) || earlierNaming(ever) !== undefined)), always);
-  return { asked, shown, runs, ever, dates, setDates };
+  // Over every date both are one question, whose failure is said once.
+  const lost = always.error !== undefined && always.error !== asked.error;
+  return { asked, shown, runs, ever, always, lost, dates, setDates };
 }
 
 /** One test case: what was expected of which rule, what llmlint said and why, where, and every run of it. */
 export function CaseView({ case: given, name, repository, className, classNames }: CaseViewProps): ReactNode {
-  const { asked, shown, runs, ever, dates, setDates } = useCaseRuns(given, name, repository);
+  const { asked, shown, runs, ever, always, lost, dates, setDates } = useCaseRuns(given, name, repository);
   const newest = ever[0];
   if (!shown) return <Asked asked={asked} what="the test case" />;
   return (
@@ -78,6 +80,9 @@ export function CaseView({ case: given, name, repository, className, classNames 
           </li>
         ))}
       </ul>
+      {lost || (!newest && always.loading) ? (
+        <CaseHistoryAsked asked={always} what={newest ? "this case’s earlier runs" : "this case’s newest run"} />
+      ) : null}
       {newest ? <Newest run={newest} runs={ever} classNames={classNames} /> : null}
       <section className={cx("llmlint-card", classNames?.runs)} aria-label="Runs of this case">
         <div className="llmlint-controls">

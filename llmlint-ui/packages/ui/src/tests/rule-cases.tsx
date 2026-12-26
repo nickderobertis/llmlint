@@ -5,12 +5,13 @@ import { PatchExcerpt } from "../diff/patch.tsx";
 import { counted } from "../shared/format.ts";
 import { Glyph } from "../shared/glyph.tsx";
 import { ALWAYS, Asked, RepositoryName, When } from "../shared/parts.tsx";
-import { usePagesUntil } from "../shared/questions.ts";
+import { type LoadedPages, usePagesUntil } from "../shared/questions.ts";
 import { cx, OwnLink, type Styled } from "../shared/ui.tsx";
 import { caseMarks, earlierNaming, expectedText, namedNowhere, saidText } from "./expected.ts";
 import { LintUnavailable } from "./lint-unavailable.tsx";
 import { useRuleCases, useTestCase, useTestDiff, useTestHref } from "./provider.tsx";
 import type { RuleCase } from "./rule-cases-data.ts";
+import type { TestCase } from "./types.ts";
 import { CaseReason } from "./words.tsx";
 
 /** Props of {@link RuleCases}. */
@@ -99,7 +100,7 @@ function RuleCaseCard({
   const hrefFor = useTestHref();
   const ran = run.lint_run !== null;
   const diff = useTestDiff(ran ? { suite, case: row.name } : undefined);
-  const marks = useCaseMarks(row, run, expected.rule.id ?? undefined);
+  const { marks, history } = useCaseMarks(row, run, expected.rule.id ?? undefined);
   const patch = diff.data?.document?.patch;
   return (
     <article className={cx("llmlint-card llmlint-case", className)} aria-label={`Test case ${row.name}`}>
@@ -115,6 +116,7 @@ function RuleCaseCard({
           <RepositoryName repository={row.repository} />
         </span>
       </p>
+      {history.error ? <CaseHistoryAsked asked={history} what="this case’s earlier runs" /> : null}
       {patch ? (
         <PatchExcerpt patch={patch} marks={marks} covered={covered} onOpen={onGrow} />
       ) : (
@@ -157,7 +159,12 @@ export function PlaceTexts({ places }: { places: readonly { path: string; text: 
     ));
 }
 
-/** A case's marks, an earlier run's among them where only that one named a place. */
+/** What stands for the part of a case's history that is not here, whichever of its pages were read. */
+export function CaseHistoryAsked({ asked, what }: { asked: LoadedPages<TestCase>; what: string }): ReactNode {
+  return <Asked asked={{ data: undefined, error: asked.error, retry: asked.retry }} what={what} />;
+}
+
+/** A case's marks, an earlier run's among them where only that one named a place, and the history that one is read from. */
 export function useCaseMarks(
   { name, repository }: { name: string; repository: string | null },
   run: RuleCase["run"],
@@ -171,5 +178,6 @@ export function useCaseMarks(
   const earlier = wanted ? earlierNaming(runs, rule) : undefined;
   usePagesUntil(earlier !== undefined, history);
   // biome-ignore lint/correctness/useExhaustiveDependencies: an earlier run is told apart by when it was
-  return useMemo(() => caseMarks(run, earlier, rule), [run, earlier?.timestamp, rule]);
+  const marks = useMemo(() => caseMarks(run, earlier, rule), [run, earlier?.timestamp, rule]);
+  return { marks, history };
 }

@@ -1,6 +1,6 @@
 import { type FixtureHistory, LONG_PATH, RULES, workshopHistory } from "@llmlint/ui-fixtures";
 import type { Locator, Page } from "@playwright/test";
-import { expect, overflowing, test } from "../support/journey.ts";
+import { expect, type Journey, overflowing, test } from "../support/journey.ts";
 
 const casePage = (name: string) => `/cases/case/${encodeURIComponent("github.example.com/acme/storefront")}/${name}`;
 const rowsOf = (page: Page, name: string): Locator =>
@@ -78,6 +78,18 @@ const buried =
     return { ...history, tests: { ...tests, suites: [newest, ...between, ...older] } };
   };
 
+/** Refuses a case's runs over every date: their first page, or those after it. */
+const losing =
+  (which: "first" | "later"): Journey["server"]["intercept"] =>
+  ({ path }) =>
+    path.startsWith("/tests/case?") && path.includes("since=1970") && path.includes("cursor") === (which === "later")
+      ? {
+          status: 503,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ error: { code: "busy", message: "the history is being written" } }),
+        }
+      : undefined;
+
 test.describe("where the run that named a line is pages back", () => {
   const POINTED = /llmlint pointed here on Jun 21, in an earlier run/;
 
@@ -99,6 +111,61 @@ test.describe("where the run that named a line is pages back", () => {
       const card = page.getByRole("article", { name: "Test case icon_only_button" });
       await expect(card.getByRole("note").filter({ hasText: POINTED })).toBeVisible();
     });
+
+    test("a case whose runs over every date are lost says so beside what it has, and reads them when asked", async ({
+      page,
+      journey,
+    }) => {
+      const diff = page.getByRole("region", { name: "Diff", exact: true });
+      const lost = page.getByRole("alert");
+      const again = page.getByRole("button", { name: "Try again" });
+      // One for each run; one that never reached llmlint has a second row saying so.
+      const runs = rowsOf(page, "Runs of this case, newest first").getByRole("link", { name: "Suite run" });
+
+      journey.server.intercept = losing("first");
+      await journey.explorer(casePage("icon_only_button"));
+      await expect(lost).toContainText("Could not read this case’s newest run: the history is being written");
+      await expect(runs).toHaveCount(20);
+      await expect(page.getByRole("region", { name: "Newest run" })).toHaveCount(0);
+
+      // Its newest run is then there, and the page after it is the one lost.
+      journey.server.intercept = losing("later");
+      await again.click();
+      await expect(lost).toContainText("Could not read this case’s earlier runs: the history is being written");
+      await expect(page.getByRole("region", { name: "Newest run" })).toContainText("said pass, so it named no line");
+      await expect(diff.getByRole("note")).toHaveText([/The case says the rule fails here/]);
+
+      // Listed over every date, the runs shown and the runs behind the marks are one question.
+      await page.getByRole("combobox", { name: "Dates" }).selectOption({ label: "All dates" });
+      await expect(lost).toHaveCount(1);
+      await expect(lost).toContainText("Could not read the test case again: the history is being written");
+      await expect(runs).toHaveCount(20);
+
+      journey.server.intercept = undefined;
+      await again.click();
+      await expect(diff.getByRole("note").filter({ hasText: POINTED })).toBeVisible();
+      await expect(lost).toHaveCount(0);
+    });
+
+    for (const [which, title] of [
+      ["first", "a rule's case whose history is lost"],
+      ["later", "a rule's case whose history is lost pages back"],
+    ] as const) {
+      test(`${title} says so in its card, and is marked once it is read`, async ({ page, journey }) => {
+        journey.server.intercept = losing(which);
+        await journey.explorer(`/rules/${encodeURIComponent(RULES.buttons.id)}`);
+        const card = page.getByRole("article", { name: "Test case icon_only_button" });
+        await expect(card.getByRole("alert")).toContainText(
+          "Could not read this case’s earlier runs: the history is being written",
+        );
+        await expect(card.getByRole("note")).toHaveText([/The case says the rule fails here/]);
+        await expect(card).toContainText("said pass, so it named no line");
+        journey.server.intercept = undefined;
+        await card.getByRole("button", { name: "Try again" }).click();
+        await expect(card.getByRole("note").filter({ hasText: POINTED })).toBeVisible();
+        await expect(card.getByRole("alert")).toHaveCount(0);
+      });
+    }
   });
 });
 
