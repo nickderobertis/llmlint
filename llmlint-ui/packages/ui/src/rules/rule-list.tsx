@@ -84,6 +84,7 @@ export function RuleList(props: RuleListProps): ReactNode {
               // A repository whose rules no run has judged is known by them alone.
               ...rows.flatMap((row) => row.repositories),
             ]}
+            asked={repositories}
             value={filters.repository}
             onChange={(repository) => change({ repository })}
           />

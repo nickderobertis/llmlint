@@ -109,6 +109,7 @@ function AskedHistory({ rule, ...styled }: { rule: string } & Styled<HistoryPart
             <>
               <RepositoryChoice
                 repositories={known.data?.rows[0]?.repositories ?? []}
+                asked={known}
                 value={repository}
                 onChange={setRepository}
               />

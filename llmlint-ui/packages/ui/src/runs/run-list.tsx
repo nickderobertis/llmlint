@@ -74,6 +74,7 @@ export function RunList(props: RunListProps): ReactNode {
         <div className={cx("llmlint-controls", classNames?.controls)}>
           <RepositoryChoice
             repositories={repositories.data?.repositories.map((each) => each.repository) ?? []}
+            asked={repositories}
             value={filters.repository}
             onChange={(repository) => change({ repository })}
           />

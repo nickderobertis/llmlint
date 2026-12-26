@@ -18,7 +18,7 @@ import {
 } from "./expected.ts";
 import { LintUnavailable } from "./lint-unavailable.tsx";
 import { useTestCase, useTestDiff, useTestHref } from "./provider.tsx";
-import { CaseHistoryAsked, PlaceTexts } from "./rule-cases.tsx";
+import { PlaceTexts } from "./rule-cases.tsx";
 import type { CaseRunInSuite, TestCase } from "./types.ts";
 import { AsExpected, CaseCommit, CaseLinks, CaseReason, CaseRule } from "./words.tsx";
 
@@ -81,7 +81,10 @@ export function CaseView({ case: given, name, repository, className, classNames 
         ))}
       </ul>
       {lost || (!newest && always.loading) ? (
-        <CaseHistoryAsked asked={always} what={newest ? "this case’s earlier runs" : "this case’s newest run"} />
+        <Asked
+          asked={{ ...always, data: undefined }}
+          what={newest ? "this case’s earlier runs" : "this case’s newest run"}
+        />
       ) : null}
       {newest ? <Newest run={newest} runs={ever} classNames={classNames} /> : null}
       <section className={cx("llmlint-card", classNames?.runs)} aria-label="Runs of this case">

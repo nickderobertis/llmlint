@@ -112,6 +112,32 @@ test("a list read whole stops at a page that is lost, and goes on when asked", a
   await expect(page.getByRole("article")).toHaveCount(122);
 });
 
+for (const [view, address, asking, kept] of [
+  ["runs", "/runs", "/overview", "Today 10:12"],
+  ["rules", "/rules", "/overview", "links_name_destination"],
+  ["a rule's history", `/rules/${encodeURIComponent(RULES.errors.id)}`, "/rules?", "Reason of evaluation 2."],
+  ["test cases", "/cases", "/tests/usage", "icon_only_button"],
+  ["suite runs", "/cases/suites", "/tests/usage", "acme/storefront"],
+] as const) {
+  test(`${view} are shown where the repositories to narrow by are lost, which is said and can be asked again`, async ({
+    page,
+    journey,
+  }) => {
+    journey.server.intercept = ({ path }) =>
+      path.startsWith(asking) ? lost("the history is being written") : undefined;
+    await journey.explorer(address);
+    const said = page.getByRole("alert");
+    await expect(said).toHaveText(/^Could not read the repositories to narrow by: the history is being written/);
+    await expect(page.getByText(kept).filter({ visible: true }).first()).toBeVisible();
+    journey.server.intercept = undefined;
+    await said.getByRole("button", { name: "Try again" }).click();
+    await expect(said).toHaveCount(0);
+    const repositories = page.getByRole("combobox", { name: "Repository" });
+    await repositories.selectOption({ label: "acme/storefront" });
+    await expect(repositories).toHaveValue(repo("storefront"));
+  });
+}
+
 test("a rule's cases are gathered from every page, and one that is lost is asked for again", async ({
   page,
   journey,

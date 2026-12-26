@@ -105,30 +105,37 @@ export function Choice<Value extends string>({
   );
 }
 
-/** The repositories a list can be narrowed to, the one it is narrowed to always among them. */
+/** The repositories a list can be narrowed to, the one it is narrowed to always among them, and why
+ * some may be missing where `asked`, the question that names them, could not be answered. */
 export function RepositoryChoice({
   repositories,
+  asked,
   value,
   onChange,
 }: {
   repositories: readonly (string | null)[];
+  asked?: Pick<Loaded<unknown>, "data" | "error" | "retry">;
   value: string;
   onChange: (repository: string) => void;
 }): ReactNode {
   const named = [...new Set([...repositories, value])].filter((each): each is string => Boolean(each));
-  if (named.length < 2 && !value) return null;
   return (
-    <Choice
-      label="Repository"
-      value={value}
-      options={[
-        { value: "", text: "Every repository" },
-        ...named
-          .map((repository) => ({ value: repository, text: repositoryName(repository) }))
-          .sort((a, b) => a.text.localeCompare(b.text)),
-      ]}
-      onChange={onChange}
-    />
+    <>
+      {named.length < 2 && !value ? null : (
+        <Choice
+          label="Repository"
+          value={value}
+          options={[
+            { value: "", text: "Every repository" },
+            ...named
+              .map((repository) => ({ value: repository, text: repositoryName(repository) }))
+              .sort((a, b) => a.text.localeCompare(b.text)),
+          ]}
+          onChange={onChange}
+        />
+      )}
+      {asked?.error ? <Asked asked={asked} what="the repositories to narrow by" /> : null}
+    </>
   );
 }
 

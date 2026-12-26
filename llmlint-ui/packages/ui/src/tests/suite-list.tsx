@@ -52,13 +52,13 @@ function useSuiteRows({ suites, discovery, query, controls = true }: SuiteListPr
   ];
   const sources = discovery ?? asked.data?.discovery;
   const rows = suites ?? asked.pages.flatMap((page) => page.rows);
-  return { repository, setRepository, source, setSource, dates, setDates, asked, repositories, sources, rows };
+  return { repository, setRepository, source, setSource, dates, setDates, asked, usage, repositories, sources, rows };
 }
 
 /** Suite runs, each one execution of llmlint-test, newest first: where, when and how many cases answered as expected. */
 export function SuiteList(props: SuiteListProps): ReactNode {
   const { suites, controls = true, selected, className, classNames } = props;
-  const { repository, setRepository, source, setSource, dates, setDates, asked, repositories, sources, rows } =
+  const { repository, setRepository, source, setSource, dates, setDates, asked, usage, repositories, sources, rows } =
     useSuiteRows(props);
   const { renderLink } = useUiSettings();
   const hrefFor = useTestHref();
@@ -66,7 +66,7 @@ export function SuiteList(props: SuiteListProps): ReactNode {
     <div className={cx("llmlint-view llmlint-suite-list", className)}>
       {!suites && controls ? (
         <div className={cx("llmlint-controls", classNames?.controls)}>
-          <RepositoryChoice repositories={repositories} value={repository} onChange={setRepository} />
+          <RepositoryChoice repositories={repositories} asked={usage} value={repository} onChange={setRepository} />
           <SourceChoice discovery={sources} value={source} onChange={setSource} />
           <DatesChoice value={dates.dates} onChange={(next) => setDates({ dates: next, since: sinceOf(next) })} />
         </div>

@@ -59,6 +59,7 @@ function useCaseRows({ cases, discovery, query, controls = true }: CaseListProps
     setAsExpected,
     words,
     asked,
+    usage,
     repositories,
     sources,
     rows,
@@ -79,6 +80,7 @@ export function CaseList(props: CaseListProps): ReactNode {
     setAsExpected,
     words,
     asked,
+    usage,
     repositories,
     sources,
     rows,
@@ -142,7 +144,7 @@ export function CaseList(props: CaseListProps): ReactNode {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
-          <RepositoryChoice repositories={repositories} value={repository} onChange={setRepository} />
+          <RepositoryChoice repositories={repositories} asked={usage} value={repository} onChange={setRepository} />
           <Choice
             label="Newest run"
             value={asExpected}
