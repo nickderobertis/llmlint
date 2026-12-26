@@ -71,7 +71,13 @@
         "cwd": "llmlint-ui/packages/ui"
       },
       "cache": true,
-      "inputs": ["default", "^default", "{workspaceRoot}/tests/e2e/file_globs.json"]
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/tests/e2e/file_globs.json",
+        "{workspaceRoot}/tests/fixtures/document_schemas/bundle.json",
+        "{workspaceRoot}/llmlint-test/schemas/documents/bundle.json"
+      ]
     },
     "budgets": {
       "executor": "nx:run-commands",

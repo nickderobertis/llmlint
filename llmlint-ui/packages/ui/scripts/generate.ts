@@ -61,10 +61,20 @@ function referred(schema: unknown, $defs: Record<string, unknown>, found = new S
   return found;
 }
 
+/** Does `does`, or stops with what went wrong in the system's words and what to do about it. */
+function orStop<T>(does: () => T, what: string, next: string): T {
+  try {
+    return does();
+  } catch (error) {
+    console.error(`generate: ${what}: ${error instanceof Error ? error.message : String(error)}; ${next}`);
+    process.exit(1);
+  }
+}
+
 function written(bundle: string, documents: RegExp): string {
   const read: unknown = JSON.parse(readFileSync(new URL(bundle, ROOT), "utf8"));
   if (!isRecord(read) || !isRecord(read.properties) || !isRecord(read.$defs)) {
-    throw new Error(`${bundle} is no schema bundle; restore it from git`);
+    throw new Error(`${bundle} holds no \`properties\` and \`$defs\``);
   }
   const $defs = each(read.$defs, bare);
   // An address of another kind is shown as text and never linked (ExternalLink), which is no reason
@@ -88,11 +98,17 @@ if (process.argv.length > (check ? 3 : 2)) {
   process.exit(2);
 }
 for (const { bundle, written: path, documents } of BUNDLES) {
-  const text = written(bundle, documents);
+  const rerun = "run bun llmlint-ui/packages/ui/scripts/generate.ts";
+  const text = orStop(
+    () => written(bundle, documents),
+    `cannot generate from ${bundle}`,
+    `if that file is damaged, restore it with git checkout -- ${bundle}, then ${rerun}`,
+  );
   const file = fileURLToPath(new URL(path, ROOT));
-  if (!check) writeFileSync(file, text);
-  else if (readFileSync(file, "utf8") !== text) {
-    console.error(`generate: ${path} is not what ${bundle} gives; run bun llmlint-ui/packages/ui/scripts/generate.ts`);
+  if (!check) {
+    orStop(() => writeFileSync(file, text), `cannot write ${path}`, `make it writable, then ${rerun}`);
+  } else if (orStop(() => readFileSync(file, "utf8"), `cannot read ${path}`, rerun) !== text) {
+    console.error(`generate: ${path} is not what ${bundle} gives; ${rerun}`);
     process.exit(1);
   }
 }
