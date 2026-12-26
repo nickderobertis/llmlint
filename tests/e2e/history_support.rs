@@ -1,6 +1,8 @@
 //! What the history journeys share: one machine with several repositories and one
 //! history, and a code host serving rule sets by path.
 
+// llmlint: ignore-file[e2e_not_mocked] the stand-in oneharness doubles the oneharness subprocess, the suite's one external boundary (AGENTS.md); the llmlint these helpers run, the repositories, the code host and the history are real
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
@@ -321,4 +323,5 @@ pub fn seed(directory: &Path, seed: &Seed) -> String {
         .unwrap()
         .record(&recording, PatchRetention::Kept, MaxRuns::Unlimited)
         .unwrap()
+        .into()
 }

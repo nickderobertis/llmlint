@@ -52,7 +52,7 @@ pub fn resolve(config: &Config, asked_for: bool) -> Settings {
         enabled: config.history_enabled() && !legacy_off,
         dir: directory(config),
         max_runs: config.history_max_runs(),
-        diffs: config.history_diffs().into(),
+        diffs: config.history_diffs(),
     }
 }
 
@@ -655,7 +655,7 @@ mod tests {
         config.history = crate::domain::config::HistoryCfg {
             enabled: None,
             max_runs: Some("3".parse().unwrap()),
-            diffs: Some(false),
+            diffs: Some(PatchRetention::NotKept),
             dir: Some("/srv/example/history".into()),
         };
         std::env::set_var("LLMLINT_NO_HISTORY", "1");

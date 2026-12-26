@@ -17,6 +17,7 @@ use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use crate::domain::ignore::UnknownRules;
 use crate::domain::version::Version;
 use crate::errors::{Error, Result};
+use crate::history::documents::PatchRetention;
 
 /// Include/exclude glob set used to select target files.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -116,7 +117,7 @@ pub struct HistoryCfg {
     /// Whether to keep the text of each diff judged (default `true`). Set `false`
     /// to keep only which files changed and by how many lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub diffs: Option<bool>,
+    pub diffs: Option<PatchRetention>,
     /// Directory the JSON records are written to. Defaults to the platform
     /// per-user data directory for llmlint (e.g. `~/.local/share/llmlint/history`
     /// on Linux, `%LOCALAPPDATA%\llmlint\data\history` on Windows). The
@@ -179,15 +180,18 @@ impl<'de> Deserialize<'de> for MaxRuns {
             }
 
             fn visit_u64<E: de::Error>(self, count: u64) -> std::result::Result<MaxRuns, E> {
-                self.visit_str(&count.to_string())
+                count.to_string().parse().map_err(E::custom)
             }
 
             fn visit_i64<E: de::Error>(self, count: i64) -> std::result::Result<MaxRuns, E> {
-                self.visit_str(&count.to_string())
+                count.to_string().parse().map_err(E::custom)
             }
 
             fn visit_str<E: de::Error>(self, text: &str) -> std::result::Result<MaxRuns, E> {
-                text.parse().map_err(E::custom)
+                match text {
+                    MaxRuns::UNLIMITED => Ok(MaxRuns::Unlimited),
+                    _ => Err(E::invalid_value(de::Unexpected::Str(text), &self)),
+                }
             }
         }
         deserializer.deserialize_any(Visitor)
@@ -556,8 +560,8 @@ impl Config {
     }
 
     /// Whether the text of a judged diff is kept: `history.diffs`, else `true`.
-    pub fn history_diffs(&self) -> bool {
-        self.history.diffs.unwrap_or(true)
+    pub fn history_diffs(&self) -> PatchRetention {
+        self.history.diffs.unwrap_or(PatchRetention::Kept)
     }
 
     /// How many recent runs to keep after merging: the config's `history.max_runs`
@@ -673,7 +677,7 @@ pub const SETTING_KEYS: &[&str] = &[
 
 /// The per-rule fields a `rules.<name>.<field>` query can name. `name` always
 /// resolves to the definition site; the rest may be set by an `override`.
-const RULE_FIELDS: &[&str] = &[
+pub(crate) const RULE_FIELDS: &[&str] = &[
     "name",
     "description",
     "agent",
@@ -1795,7 +1799,7 @@ mod tests {
             history: HistoryCfg {
                 enabled: Some(true),
                 max_runs: Some(newest(50)),
-                diffs: Some(true),
+                diffs: Some(PatchRetention::Kept),
                 dir: Some("h".into()),
             },
             files: FileFilter {
@@ -1892,20 +1896,20 @@ mod tests {
         let c = Config::default();
         assert!(c.history_enabled());
         assert_eq!(c.history_max_runs(), MaxRuns::Unlimited);
-        assert!(c.history_diffs());
+        assert_eq!(c.history_diffs(), PatchRetention::Kept);
         // Explicit values win.
         let c = Config {
             history: HistoryCfg {
                 enabled: Some(false),
                 max_runs: Some(newest(5)),
-                diffs: Some(false),
+                diffs: Some(PatchRetention::NotKept),
                 dir: Some("/tmp/h".into()),
             },
             ..Default::default()
         };
         assert!(!c.history_enabled());
         assert_eq!(c.history_max_runs(), newest(5));
-        assert!(!c.history_diffs());
+        assert_eq!(c.history_diffs(), PatchRetention::NotKept);
     }
 
     #[test]
@@ -1922,7 +1926,7 @@ mod tests {
             history: HistoryCfg {
                 enabled: Some(true), // clash -> root wins
                 max_runs: Some(newest(7)),
-                diffs: Some(false),
+                diffs: Some(PatchRetention::NotKept),
                 dir: Some("/plugin/h".into()),
             },
             ..Default::default()
@@ -1947,8 +1951,23 @@ mod tests {
         }
         let zero = read(serde_json::json!(0)).unwrap_err().to_string();
         assert!(zero.contains("history.max_runs is 0"), "{zero}");
-        assert!(read(serde_json::json!("many")).is_err());
-        assert!(read(serde_json::json!(-1)).is_err());
+        // The published schema takes what a config may say, and nothing else.
+        let schema = serde_json::to_value(schemars::schema_for!(MaxRuns)).unwrap();
+        for value in [
+            serde_json::json!(1),
+            serde_json::json!("none"),
+            serde_json::json!(0),
+            serde_json::json!(-1),
+            serde_json::json!("3"),
+            serde_json::json!("many"),
+            serde_json::json!(null),
+        ] {
+            assert_eq!(
+                jsonschema::is_valid(&schema, &value),
+                read(value.clone()).is_ok(),
+                "{value}"
+            );
+        }
     }
 
     #[test]
@@ -1967,7 +1986,7 @@ mod tests {
             history: HistoryCfg {
                 enabled: Some(false),
                 max_runs: Some(newest(9)),
-                diffs: Some(false),
+                diffs: Some(PatchRetention::NotKept),
                 dir: Some("/h".into()),
             },
             ..Default::default()

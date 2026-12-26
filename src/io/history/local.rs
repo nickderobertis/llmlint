@@ -10,9 +10,9 @@ use crate::errors::{Error, Result};
 use crate::history::documents::{
     Continuation, Conversation, ConversationState, Directory, Discovery, DiscoveryName,
     DiscoveryState, HistoryDiff, HistoryPrune, HistoryRun, HistoryUsage, PruneMode, Recorded,
-    RepositoryId, RepositoryUsage, SchemaVersion, Unavailable,
+    RepositoryId, RepositoryUsage, RunId, SchemaVersion, Unavailable,
 };
-use crate::history::origin::{read, Origin, Summary, Transcript};
+use crate::history::origin::{Origin, Summary, Transcript};
 use crate::history::query::PruneRuns;
 use crate::history::transcript::ConversationReader;
 
@@ -28,7 +28,7 @@ impl Local {
     /// Conversation `index` of run `id`, with what `read` gives for it.
     fn conversation_with<T>(
         &self,
-        id: &str,
+        id: &RunId,
         index: u32,
         read: impl Fn(&Conversation) -> std::result::Result<T, Unavailable>,
     ) -> Result<Option<Transcript<T>>> {
@@ -42,9 +42,10 @@ impl Local {
             .nth(index as usize)
             .ok_or_else(|| {
                 Error::History(match count {
-                    0 => format!("run {id} has no conversations"),
+                    0 => format!("run {} has no conversations", id.as_str()),
                     _ => format!(
-                        "run {id} has no conversation {index}; they are numbered 0 to {}",
+                        "run {} has no conversation {index}; they are numbered 0 to {}",
+                        id.as_str(),
                         count - 1
                     ),
                 })
@@ -80,11 +81,11 @@ impl Origin for Local {
             .collect())
     }
 
-    fn run(&self, id: &str) -> Result<Option<HistoryRun>> {
+    fn run(&self, id: &RunId) -> Result<Option<HistoryRun>> {
         self.store.run(id)
     }
 
-    fn diff(&self, id: &str) -> Result<Option<HistoryDiff>> {
+    fn diff(&self, id: &RunId) -> Result<Option<HistoryDiff>> {
         let Some(run) = self.store.run(id)? else {
             return Ok(None);
         };
@@ -105,11 +106,11 @@ impl Origin for Local {
         }))
     }
 
-    fn conversation(&self, id: &str, index: u32) -> Result<Option<Transcript<Vec<Value>>>> {
+    fn conversation(&self, id: &RunId, index: u32) -> Result<Option<Transcript<Vec<Value>>>> {
         self.conversation_with(id, index, |c| self.reader.records(c))
     }
 
-    fn conversation_text(&self, id: &str, index: u32) -> Result<Option<Transcript<String>>> {
+    fn conversation_text(&self, id: &RunId, index: u32) -> Result<Option<Transcript<String>>> {
         self.conversation_with(id, index, |c| self.reader.text(c))
     }
 
@@ -119,24 +120,22 @@ impl Origin for Local {
         let mut repositories = sizes
             .repositories
             .into_iter()
-            .map(|(repository, (runs, bytes))| {
-                Ok(RepositoryUsage {
-                    repository: repository.as_deref().map(read).transpose()?,
-                    runs,
-                    bytes,
-                })
+            .map(|(repository, (runs, bytes))| RepositoryUsage {
+                repository,
+                runs,
+                bytes,
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Vec<_>>();
         repositories.sort_by(|a, b| (b.bytes, &a.repository).cmp(&(a.bytes, &b.repository)));
-        let moment = |entry: Option<&Entry>| entry.map(|e| read(&e.summary.timestamp)).transpose();
+        let moment = |entry: Option<&Entry>| entry.map(|e| e.summary.row.timestamp.clone());
         Ok(HistoryUsage {
             schema_version: SchemaVersion,
             directory: absolute(self.store.directory().to_path_buf())?,
             bytes: sizes.total,
             runs: entries.len() as u64,
             diff_bytes: sizes.diffs,
-            oldest: moment(entries.last())?,
-            newest: moment(entries.first())?,
+            oldest: moment(entries.last()),
+            newest: moment(entries.first()),
             repositories,
             discovered: Vec::new(),
         })
@@ -161,5 +160,5 @@ impl Origin for Local {
 fn absolute(path: PathBuf) -> Result<Directory> {
     let path = std::path::absolute(&path)
         .map_err(|e| crate::errors::io_err(format!("resolving {}", path.display()), e))?;
-    read(&path.display().to_string())
+    Directory::try_from(path.display().to_string()).map_err(Error::History)
 }

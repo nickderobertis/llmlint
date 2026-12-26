@@ -6,8 +6,12 @@ use std::str::FromStr;
 
 use clap::ValueEnum;
 
-use super::documents::{Outcome, PageCursor, RepositoryId, SessionId, SourceId, Timestamp};
+use super::documents::{
+    Outcome, PageCursor, RepositoryId, RuleId, RunId, SessionId, SourceId, Timestamp,
+};
+use crate::domain::config::is_valid_rule_name;
 use crate::domain::labels::Label;
+use crate::domain::rule_listing::RuleName;
 use crate::errors::{Error, Result};
 
 /// The days counts and runs cover when a question names no dates.
@@ -26,17 +30,20 @@ pub enum Moment {
 
 impl Moment {
     /// The first second of it.
-    pub fn start(&self) -> &str {
+    pub fn start(&self) -> &Timestamp {
         match self {
-            Moment::Day(at) | Moment::Instant(at) => at.as_str(),
+            Moment::Day(at) | Moment::Instant(at) => at,
         }
     }
 
     /// The last second of it.
-    pub fn end(&self) -> String {
+    pub fn end(&self) -> Timestamp {
         match self {
-            Moment::Day(at) => at.as_str().replace("T00:00:00Z", "T23:59:59Z"),
-            Moment::Instant(at) => at.as_str().to_string(),
+            Moment::Day(at) => {
+                let last = at.as_str().replace("T00:00:00Z", "T23:59:59Z");
+                Timestamp::try_from(last).unwrap_or_else(|_| at.clone())
+            }
+            Moment::Instant(at) => at.clone(),
         }
     }
 }
@@ -61,36 +68,79 @@ impl FromStr for Moment {
 
 /// A rule, by its id or by its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RuleSelector(String);
+pub enum RuleSelector {
+    Id(RuleId),
+    /// Every rule of this name.
+    Name(RuleName),
+}
 
 impl RuleSelector {
-    pub fn new(text: impl Into<String>) -> Self {
-        RuleSelector(text.into())
-    }
-
-    /// The text it was given as.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Whether `id` (`<source id>#<name>`) is the rule, or one of that name.
-    pub fn is(&self, id: &str) -> bool {
-        if self.0.contains('#') {
-            self.0 == id
-        } else {
-            name_of(id) == self.0
+    pub fn selects(&self, id: &RuleId) -> bool {
+        match self {
+            RuleSelector::Id(asked) => asked == id,
+            RuleSelector::Name(name) => name.0 == id.name(),
         }
     }
 }
 
-/// The name in a rule's id.
-pub(crate) fn name_of(id: &str) -> &str {
-    id.rsplit_once('#').map_or(id, |(_, name)| name)
+impl FromStr for RuleSelector {
+    type Err = String;
+
+    fn from_str(text: &str) -> std::result::Result<Self, String> {
+        if text.contains('#') {
+            return RuleId::try_from(text.to_string()).map(RuleSelector::Id);
+        }
+        if is_valid_rule_name(text) {
+            return Ok(RuleSelector::Name(RuleName(text.to_string())));
+        }
+        Err(format!(
+            "{text:?} is neither a rule's name (letters, digits and underscores) nor its id \
+             (<source id>#<name>)"
+        ))
+    }
 }
 
-/// The source's id in a rule's id, empty where it was never recorded.
-pub(crate) fn source_of(id: &str) -> &str {
-    id.rsplit_once('#').map_or("", |(source, _)| source)
+impl std::fmt::Display for RuleSelector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RuleSelector::Id(id) => f.write_str(id.as_str()),
+            RuleSelector::Name(name) => write!(f, "{name}"),
+        }
+    }
+}
+
+/// A run, by its id or as the most recent one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunSelector {
+    /// Spelled `latest`.
+    Latest,
+    Id(RunId),
+}
+
+impl FromStr for RunSelector {
+    type Err = String;
+
+    fn from_str(text: &str) -> std::result::Result<Self, String> {
+        match text {
+            "latest" => Ok(RunSelector::Latest),
+            id => RunId::try_from(id.to_string()).map(RunSelector::Id),
+        }
+    }
+}
+
+impl From<RunId> for RunSelector {
+    fn from(id: RunId) -> Self {
+        RunSelector::Id(id)
+    }
+}
+
+impl std::fmt::Display for RunSelector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            RunSelector::Latest => "latest",
+            RunSelector::Id(id) => id.as_str(),
+        })
+    }
 }
 
 /// What to narrow an answer to. An empty filter narrows nothing; several values
@@ -198,7 +248,7 @@ pub enum PruneRuns {
     /// All but the newest this many of each repository.
     KeepNewest(usize),
     /// These, one that is not there counting as already removed.
-    Named(Vec<String>),
+    Named(Vec<RunId>),
 }
 
 /// What to prune, and whether to.
@@ -213,14 +263,14 @@ pub struct PruneQuery {
 /// The first and last second an answer covers, either open.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Window {
-    pub since: Option<String>,
-    pub until: Option<String>,
+    pub since: Option<Timestamp>,
+    pub until: Option<Timestamp>,
 }
 
 impl Window {
-    pub fn covers(&self, timestamp: &str) -> bool {
-        self.since.as_deref().is_none_or(|s| timestamp >= s)
-            && self.until.as_deref().is_none_or(|u| timestamp <= u)
+    pub fn covers(&self, timestamp: &Timestamp) -> bool {
+        self.since.as_ref().is_none_or(|since| timestamp >= since)
+            && self.until.as_ref().is_none_or(|until| timestamp <= until)
     }
 }
 
@@ -244,8 +294,8 @@ pub(crate) struct Cursor {
 impl Cursor {
     pub fn encode(&self) -> Result<PageCursor> {
         let text = [
-            self.window.since.as_deref().unwrap_or(""),
-            self.window.until.as_deref().unwrap_or(""),
+            self.window.since.as_ref().map_or("", Timestamp::as_str),
+            self.window.until.as_ref().map_or("", Timestamp::as_str),
             &self.last.rank.to_string(),
             &self.last.moment,
             &self.last.id,
@@ -268,7 +318,7 @@ impl Cursor {
         let open = |text: &str| match text {
             "" => Ok(None),
             at => Timestamp::try_from(at.to_string())
-                .map(|at| Some(at.into()))
+                .map(Some)
                 .map_err(|_| refused()),
         };
         Ok(Cursor {
@@ -292,10 +342,10 @@ mod tests {
     #[test]
     fn a_day_covers_all_of_itself() {
         let day: Moment = "2026-07-05".parse().unwrap();
-        assert_eq!(day.start(), "2026-07-05T00:00:00Z");
-        assert_eq!(day.end(), "2026-07-05T23:59:59Z");
+        assert_eq!(day.start().as_str(), "2026-07-05T00:00:00Z");
+        assert_eq!(day.end().as_str(), "2026-07-05T23:59:59Z");
         let instant: Moment = "2026-07-05T14:22:10Z".parse().unwrap();
-        assert_eq!(instant.start(), instant.end());
+        assert_eq!(instant.start(), &instant.end());
         for text in ["", "yesterday", "2026-02-30", "2026-07-05T14:22:10+01:00"] {
             assert!(text.parse::<Moment>().is_err(), "{text}");
         }
@@ -305,7 +355,7 @@ mod tests {
     fn a_cursor_reads_back_whole_and_a_made_up_one_is_refused() {
         let cursor = Cursor {
             window: Window {
-                since: Some("2026-07-05T00:00:00Z".into()),
+                since: Some("2026-07-05T00:00:00Z".to_string().try_into().unwrap()),
                 until: None,
             },
             last: SortKey {
@@ -323,10 +373,15 @@ mod tests {
 
     #[test]
     fn a_rule_is_found_by_its_id_or_its_name() {
-        let id = "github.example.com/acme/shared-rules/a.yml#one";
-        assert!(RuleSelector::new("one").is(id));
-        assert!(RuleSelector::new(id).is(id));
-        assert!(!RuleSelector::new("#one").is(id));
-        assert!(!RuleSelector::new("two").is(id));
+        let text = "github.example.com/acme/shared-rules/a.yml#one";
+        let id = RuleId::try_from(text.to_string()).unwrap();
+        let selects = |text: &str| text.parse::<RuleSelector>().unwrap().selects(&id);
+        assert!(selects("one"));
+        assert!(selects(text));
+        assert!(!selects("#one"));
+        assert!(!selects("two"));
+        for no_rule in ["", "two words", "a#b c"] {
+            assert!(no_rule.parse::<RuleSelector>().is_err(), "{no_rule:?}");
+        }
     }
 }

@@ -14,8 +14,8 @@ use crate::domain::report::Report;
 /// Where in a hosted repository a run ran.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Position {
-    /// The run's directory inside the repository, empty at its root.
-    pub directory: String,
+    /// The run's directory inside the repository; `None` at its root.
+    pub directory: Option<FilePath>,
     /// The commit checked out.
     pub commit: Option<CommitId>,
     /// The newest commit on that line the fetched `origin` holds.

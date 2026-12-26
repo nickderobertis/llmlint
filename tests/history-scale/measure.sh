@@ -12,7 +12,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.." || {
 export CARGO_TARGET_DIR=target/history-scale
 export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 cargo build --release --locked --quiet \
-  -p llmlint -p llmlint-mock-oneharness -p llmlint-history-scale
+  -p llmlint -p llmlint-mock-oneharness -p llmlint-history-scale || {
+  echo "measure.sh: the optimized build into $CARGO_TARGET_DIR failed (above); fix it, or free disk space, then rerun" >&2
+  exit 1
+}
 built="$CARGO_TARGET_DIR/release"
 exec "$built/llmlint-history-scale" measure \
   "$built/llmlint" "$built/llmlint-mock-oneharness" \

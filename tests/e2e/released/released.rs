@@ -287,7 +287,7 @@ impl<'a> Judge<'a> {
             .with_conversations(llmlint::io::transcripts::Oneharness::new(
                 self.oneharness.to_str(),
             ))
-            .conversation(run, index)
+            .conversation(&run.parse().unwrap(), index)
             .unwrap();
         assert_eq!(printed, json!(library));
         printed
@@ -432,10 +432,12 @@ fn a_verdict_failed_over_names_the_session_that_gave_it() {
 fn with_oneharnesss_history_off_a_run_is_recorded_without_its_conversation() {
     let machine = Machine::new();
     let judge = Judge::new(&machine, CLAUDE);
-    let run = judge.lint(&[provider_answer("src/a.rs", "No next step.")], &[]);
+    let asked = ("LLMLINT_ONEHARNESS_MODEL", PathBuf::from("asked-model"));
+    let run = judge.lint(&[provider_answer("src/a.rs", "No next step.")], &[asked]);
     let conversations = judge.conversations(&run);
     assert_eq!(conversations.len(), 1);
     assert_eq!(conversations[0]["harness"], "claude-code", "it did judge");
+    assert_eq!(conversations[0]["model"], "asked-model");
     assert_eq!(conversations[0]["state"], "not-recorded");
     assert_eq!(conversations[0]["session"], Value::Null);
     let answer = judge.transcript(&run, 0);
@@ -473,7 +475,7 @@ fn answers_link_to_the_rule_the_commits_and_the_comparison() {
         .unwrap()
         .with_links(Onevcs::at(&onevcs));
     let document = machine.ask(llmlint(), &["history", "run", &run]);
-    let answer = library.run(&run).unwrap();
+    let answer = library.run(&run.parse().unwrap()).unwrap();
     assert_eq!(answer.links_unavailable, None);
     assert_eq!(document, json!(answer.document));
     let diff = &document["diff"];

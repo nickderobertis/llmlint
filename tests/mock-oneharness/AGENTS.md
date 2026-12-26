@@ -62,7 +62,8 @@ only; it never reimplements llmlint's own logic.
 - `LLMLINT_MOCK_HISTORY=<dir>` — turn on a stand-in for oneharness's own history:
   each `run` leaves a session file under `<dir>/project/` and names it as the
   report's `history_file`, and `history show <session> --project P --history-dir
-  <dir>` reads it back. The released oneharness's own store is driven by
+  <dir>` reads it back. `LLMLINT_MOCK_HISTORY_SEALED=1` leaves a file no record can
+  be read from, as a session sealed for a confidentiality domain is. The released oneharness's own store is driven by
   `llmlint-e2e-released`.
 - `LLMLINT_MOCK_BARRIER=<dir>` (+ `_N`, `_MS`) — a rendezvous that releases only
   when `N` invocations are present at once, to prove `--max-parallel` overlapped

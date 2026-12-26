@@ -17,11 +17,12 @@ use crate::domain::ignore::Suppressions;
 use crate::domain::labels::{self, Labels};
 use crate::domain::plan::{self, JudgeRun, PlanContext, SkipReason};
 use crate::domain::report::{Report, RunWarning};
+use crate::domain::rule_listing::RuleName;
 use crate::domain::template::{self};
 use crate::domain::verdict::{Outcome, RuleOutcome, RuleVerdict};
 use crate::domain::{applicability, attribution, diffmodel, ignore, promptsize, schema, vote};
 use crate::errors::{io_err, Error, Result};
-use crate::history::documents;
+use crate::history::documents::{self, CommandName};
 use crate::io::configfs::RuleScope;
 use crate::io::rule_set::Declarations;
 use crate::io::{assets, configfs, diff, env, files, history, oneharness};
@@ -117,8 +118,9 @@ pub(crate) fn run_loaded(
     check_cli_files(&cwd, &cli_files, &args, &config)?;
 
     let settings = history::resolve(&config, args.recording.history);
+    let command = CommandName::try_from(command.to_string()).map_err(Error::Io)?;
     let identity = Identity {
-        command,
+        command: &command,
         config_files: &sources,
         labels: &labels,
     };
@@ -401,7 +403,10 @@ pub(crate) fn run_loaded(
 
     let subject = subject(&diffs, &targets);
     let mut judged = Judged {
-        selected: selected.iter().map(|rule| rule.name.clone()).collect(),
+        selected: selected
+            .iter()
+            .map(|rule| RuleName(rule.name.clone()))
+            .collect(),
         ..Judged::default()
     };
 
@@ -492,7 +497,8 @@ pub(crate) fn run_loaded(
                 .collect();
             for (run, handle) in wave.iter().zip(handles) {
                 let (attempts, result) = handle.join().expect("judge thread panicked");
-                let asked: Vec<String> = run.rules.iter().map(|r| r.name.clone()).collect();
+                let asked: Vec<RuleName> =
+                    run.rules.iter().map(|r| RuleName(r.name.clone())).collect();
                 let calls = attempts.iter().filter_map(|trace| trace.call.clone());
                 judged.calls.extend(calls.map(|call| (asked.clone(), call)));
                 if let Some(trace) = attempts.into_iter().last().filter(|_| want_trace) {
@@ -552,7 +558,7 @@ pub(crate) fn run_loaded(
         let answers = votes(by_judge);
         if answers.len() > 1 {
             let found = answers.into_iter().map(|v| v.violations).collect();
-            judged.violations.insert(name.clone(), found);
+            judged.violations.insert(RuleName(name.clone()), found);
         }
     }
     for o in &mut outcomes {
@@ -565,7 +571,7 @@ pub(crate) fn run_loaded(
     }
     for skip in &the_plan.skipped {
         let reason = recording::skip_reason(skip.reason);
-        judged.unasked.insert(skip.rule.clone(), reason);
+        judged.unasked.insert(RuleName(skip.rule.clone()), reason);
         outcomes.push(match skip.reason {
             SkipReason::NoFiles => RuleOutcome::skipped(&skip.rule),
             SkipReason::AllFilesIgnored => RuleOutcome::ignored(&skip.rule),
@@ -573,7 +579,7 @@ pub(crate) fn run_loaded(
     }
     for name in &not_relevant {
         let reason = documents::SkipReason::NeverRelevant;
-        judged.unasked.insert(name.clone(), reason);
+        judged.unasked.insert(RuleName(name.clone()), reason);
         outcomes.push(RuleOutcome::not_relevant(name));
     }
 
@@ -627,7 +633,7 @@ fn finish(
         // The report on stdout stays the clean report/JSON channel; the note goes to
         // stderr, and only for the human format (the JSON report holds the id).
         Some(Ok(id)) if args.format == OutputFormat::Human => {
-            eprintln!("{}", results_pointer(id, identity.labels));
+            eprintln!("{}", results_pointer(id.as_str(), identity.labels));
         }
         Some(Err(e)) => eprintln!("llmlint: warning: could not log run results: {e}"),
         _ => {}

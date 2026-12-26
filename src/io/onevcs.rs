@@ -18,6 +18,9 @@ use crate::history::MIN_ONEVCS;
 /// How long one answer waits for its links.
 const TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The version of what `onevcs link` reads and prints.
+const WIRE_VERSION: u64 = 1;
+
 /// Asks the `onevcs` on `PATH`, or another.
 #[derive(Debug, Clone)]
 pub struct Onevcs {
@@ -32,6 +35,7 @@ impl Default for Onevcs {
 
 #[derive(Deserialize)]
 struct Answers {
+    schema_version: u64,
     answers: Vec<Answer>,
 }
 
@@ -48,7 +52,7 @@ impl Onevcs {
     /// One address, or none, for each of `requests`.
     fn ask(&self, requests: Vec<Value>) -> std::result::Result<Vec<Option<Url>>, String> {
         let count = requests.len();
-        let asked = json!({"schema_version": 1, "requests": requests}).to_string();
+        let asked = json!({"schema_version": WIRE_VERSION, "requests": requests}).to_string();
         let mut child = Command::new(&self.bin)
             .arg("link")
             .stdin(Stdio::piped())
@@ -85,7 +89,7 @@ impl Onevcs {
         let said = receive.recv_timeout(TIMEOUT).map_err(|_| late())?;
         let answers: Answers = serde_json::from_slice(&said)
             .ok()
-            .filter(|answers: &Answers| answers.answers.len() == count)
+            .filter(|a: &Answers| a.schema_version == WIRE_VERSION && a.answers.len() == count)
             .ok_or("this onevcs answered `onevcs link` with something else")?;
         Ok(answers.answers.into_iter().map(|a| a.url).collect())
     }

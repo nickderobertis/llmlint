@@ -35,7 +35,7 @@ find_bin() {
   done
   return 1
 }
-if ! bin="$(find_bin)" || ! "$bin" --version 2>/dev/null | grep -qF "$tool $version"; then
+if ! bin="$(find_bin)" || [ "$("$bin" --version 2>/dev/null)" != "$tool $version" ]; then
   py="$(command -v python3 || command -v python)" \
     || fail "python3 is required to install $tool-cli==$version; install Python 3 with its venv module"
   rm -rf "$venv" || fail "could not remove the stale venv $venv; delete it by hand"

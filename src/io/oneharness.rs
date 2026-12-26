@@ -21,7 +21,9 @@ use wait_timeout::ChildExt;
 
 use crate::domain::verdict::RuleVerdict;
 use crate::errors::{io_err, Error, Result};
-use crate::history::documents::{Directory, HistoryRecordId, ProjectId, SessionId};
+use crate::history::documents::{
+    Directory, HarnessName, HistoryRecordId, ModelName, ProjectId, SessionId,
+};
 
 /// Default binary name, resolved on `PATH`.
 pub const DEFAULT_BIN: &str = "oneharness";
@@ -178,8 +180,8 @@ pub struct RunTrace {
 /// holds the conversation where oneharness's own history is on.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct JudgeCall {
-    pub harness: Option<String>,
-    pub model: Option<String>,
+    pub harness: Option<HarnessName>,
+    pub model: Option<ModelName>,
     pub session: Option<Session>,
 }
 
@@ -240,8 +242,10 @@ fn judge_call(stdout: &[u8], cwd: &Path) -> Option<JudgeCall> {
         .and_then(|i| report.results.get(i))
         .or(report.results.last());
     Some(JudgeCall {
-        harness: answered.and_then(|r| r.harness.clone()),
-        model: answered.and_then(|r| r.observed_model.clone().or(r.model.clone())),
+        harness: answered.and_then(|r| r.harness.clone()?.try_into().ok()),
+        model: answered
+            .and_then(|r| r.observed_model.clone().or(r.model.clone()))
+            .and_then(|model| model.try_into().ok()),
         session: report
             .history_file
             .as_deref()
@@ -1093,6 +1097,25 @@ mod tests {
             oneharness_config: &[],
             no_config: true,
         }
+    }
+
+    #[test]
+    fn a_call_names_the_model_that_answered_over_the_one_asked_for() {
+        let model = |observed: Value, asked: Value| {
+            let report = json!({
+                "history_file": null,
+                "results": [{"harness": "claude-code", "observed_model": observed, "model": asked}],
+            });
+            let call = judge_call(report.to_string().as_bytes(), Path::new("/srv")).unwrap();
+            assert_eq!(call.harness.unwrap().as_str(), "claude-code");
+            assert_eq!(call.session, None);
+            call.model.map(|model| model.as_str().to_string())
+        };
+        let (answered, asked) = (json!("answered"), json!("asked"));
+        assert_eq!(model(answered, asked.clone()).as_deref(), Some("answered"));
+        assert_eq!(model(Value::Null, asked).as_deref(), Some("asked"));
+        assert_eq!(model(Value::Null, Value::Null), None);
+        assert_eq!(judge_call(b"no report", Path::new("/srv")), None);
     }
 
     #[test]

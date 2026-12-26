@@ -235,7 +235,7 @@ impl Model {
         if remaining < needed {
             return Some(());
         }
-        // SortKey item i into an existing batch that has room.
+        // Place item i into an existing batch that has room.
         for b in 0..batches.len() {
             if batches[b].len() >= batch_size {
                 continue;

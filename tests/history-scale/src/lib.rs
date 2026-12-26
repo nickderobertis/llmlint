@@ -319,7 +319,7 @@ fn run(
             rules: judged.iter().map(|rule| (*rule).clone()).collect(),
         },
         position: Some(Position {
-            directory: String::new(),
+            directory: None,
             commit: Some(held(&*commit)?),
             held: Some(held(&*commit)?),
         }),
@@ -341,7 +341,7 @@ fn run(
 
 #[cfg(test)]
 mod tests {
-    use llmlint::history::query::{Page, RuleQuery, RuleSelector, RulesQuery, RunsQuery};
+    use llmlint::history::query::{Page, RuleQuery, RulesQuery, RunsQuery};
 
     use super::*;
 
@@ -383,7 +383,7 @@ mod tests {
             });
             assert_eq!(rules.unwrap().document.total, 40);
             let busiest = history.rule(&RuleQuery {
-                rule: RuleSelector::new(BUSIEST_RULE),
+                rule: BUSIEST_RULE.parse().unwrap(),
                 filters: Default::default(),
                 sort: Default::default(),
                 page: all(),

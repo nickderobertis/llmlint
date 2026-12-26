@@ -202,7 +202,7 @@ fn apply_from(
         note(prov, "history.max_runs", "LLMLINT_HISTORY_MAX_RUNS");
     }
     if let Some(v) = get("LLMLINT_HISTORY_DIFFS") {
-        config.history.diffs = Some(parse_bool("LLMLINT_HISTORY_DIFFS", &v)?);
+        config.history.diffs = Some(parse_bool("LLMLINT_HISTORY_DIFFS", &v)?.into());
         note(prov, "history.diffs", "LLMLINT_HISTORY_DIFFS");
     }
     if let Some(v) = get("LLMLINT_HISTORY_DIR") {
@@ -356,7 +356,7 @@ mod tests {
         assert_eq!(config.max_prompt_chars, std::num::NonZeroU64::new(250_000));
         assert_eq!(config.history.enabled, Some(false));
         assert_eq!(config.history.max_runs, Some("7".parse().unwrap()));
-        assert_eq!(config.history.diffs, Some(false));
+        assert_eq!(config.history.diffs, Some(false.into()));
         assert_eq!(config.history.dir.as_deref(), Some("/tmp/h"));
         assert_eq!(
             prov.settings["max_prompt_chars"],

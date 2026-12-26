@@ -476,6 +476,7 @@ fn recording_only_settings_leave_the_digest_alone() {
         ),
         ("LLMLINT_HISTORY_ENABLED", "false"),
         ("LLMLINT_HISTORY_MAX_RUNS", "3"),
+        ("LLMLINT_HISTORY_DIFFS", "false"),
         ("LLMLINT_NO_HISTORY", "1"),
     ] {
         assert_eq!(
@@ -492,7 +493,9 @@ fn recording_only_settings_leave_the_digest_alone() {
     let cfg = fs::read_to_string(p.path().join("llmlint.yml")).unwrap();
     p.write(
         "llmlint.yml",
-        &format!("history:\n  enabled: false\n  max_runs: 7\n  dir: /var/tmp/h\n{cfg}"),
+        &format!(
+            "history:\n  enabled: false\n  max_runs: 7\n  diffs: false\n  dir: /var/tmp/h\n{cfg}"
+        ),
     );
     assert_eq!(
         digest(&mut fingerprint(&p)),

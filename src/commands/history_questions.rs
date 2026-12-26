@@ -7,11 +7,10 @@ use crate::cli::{
     RunFilterArgs,
 };
 use crate::commands::{history_text, lint};
-use crate::domain::labels;
 use crate::errors::{Error, Result};
 use crate::history::documents::PruneMode;
 use crate::history::query::{
-    Filters, Page, PruneQuery, PruneRuns, RuleQuery, RuleSelector, RulesQuery, RunsQuery,
+    Filters, Page, PruneQuery, PruneRuns, RuleQuery, RulesQuery, RunsQuery,
 };
 use crate::history::History;
 use crate::io::terminal;
@@ -19,13 +18,13 @@ use crate::io::terminal;
 pub fn run(question: HistoryQuestion) -> Result<i32> {
     match question {
         HistoryQuestion::Overview(args) => {
-            let filters = filters(args.runs, args.evaluations)?;
+            let filters = filters(args.runs, args.evaluations);
             let overview = open(&args.ask)?.overview(&filters)?;
             print(&args.ask, &overview, || history_text::overview(&overview))
         }
         HistoryQuestion::Runs(args) => {
             let query = RunsQuery {
-                filters: filters(args.runs, args.evaluations)?,
+                filters: filters(args.runs, args.evaluations),
                 sort: args.sort,
                 page: page(args.page),
             };
@@ -58,7 +57,7 @@ pub fn run(question: HistoryQuestion) -> Result<i32> {
         }
         HistoryQuestion::Rules(args) => {
             let query = RulesQuery {
-                filters: filters(args.runs, args.evaluations)?,
+                filters: filters(args.runs, args.evaluations),
                 sort: args.sort,
                 page: page(args.page),
             };
@@ -71,8 +70,8 @@ pub fn run(question: HistoryQuestion) -> Result<i32> {
                 ..EvaluationFilterArgs::default()
             };
             let query = RuleQuery {
-                rule: RuleSelector::new(args.rule),
-                filters: filters(args.runs, evaluations)?,
+                rule: args.rule,
+                filters: filters(args.runs, evaluations),
                 sort: args.sort,
                 page: page(args.page),
             };
@@ -123,22 +122,18 @@ fn print(ask: &AskArgs, document: &impl Serialize, text: impl FnOnce() -> String
     Ok(0)
 }
 
-fn filters(runs: RunFilterArgs, evaluations: EvaluationFilterArgs) -> Result<Filters> {
-    Ok(Filters {
+fn filters(runs: RunFilterArgs, evaluations: EvaluationFilterArgs) -> Filters {
+    Filters {
         repositories: runs.repository,
         sources: evaluations.source,
-        rules: evaluations
-            .rule
-            .into_iter()
-            .map(RuleSelector::new)
-            .collect(),
+        rules: evaluations.rule,
         outcomes: evaluations.outcome,
-        labels: labels::parse_flags(&runs.label)?,
+        labels: runs.label,
         session: runs.session,
         search: runs.search.filter(|text| !text.is_empty()),
         since: runs.since,
         until: runs.until,
-    })
+    }
 }
 
 fn page(args: PageArgs) -> Page {

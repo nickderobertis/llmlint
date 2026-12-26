@@ -949,6 +949,91 @@ fn the_released_tools_installer_reuses_an_install_at_the_pin() {
     );
 }
 
+/// A pin not installed is installed, over whatever another release left there, and
+/// each way that can fail is named with what to do. The Python here is a stand-in
+/// that does what `venv` and `pip` do, or fails at the step the case names: a real
+/// one would reach PyPI, which `just bootstrap` proves on every fresh checkout.
+#[cfg(unix)]
+#[test]
+fn the_released_tools_installer_installs_or_says_what_stopped_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("install-released.sh");
+    let write = |path: &Path, text: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    for (fails_at, why) in [
+        ("nothing", None),
+        ("venv", Some("could not create")),
+        ("pip", Some("check network access to pypi.org")),
+        ("wheel", Some("installed no onevcs")),
+        ("python", Some("install Python 3")),
+    ] {
+        let root = TempDir::new().unwrap();
+        let installer = root
+            .path()
+            .join("tests/real-oneharness/install-released.sh");
+        fs::create_dir_all(installer.parent().unwrap()).unwrap();
+        fs::copy(&script, &installer).unwrap();
+        let pin = "onevcs-cli-version := \"1.2.3\"\n";
+        fs::write(root.path().join("justfile"), pin).unwrap();
+        // Another release whose version only begins as the pin does.
+        let bin = root.path().join(".dev/onevcs-cli-1.2.3/bin/onevcs");
+        write(&bin, "#!/bin/sh\necho onevcs 1.2.30\n");
+        let tools = root.path().join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        for tool in [
+            "dirname", "grep", "head", "cut", "rm", "mkdir", "cp", "chmod",
+        ] {
+            let found = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                .map(|dir| dir.join(tool))
+                .find(|path| path.is_file());
+            std::os::unix::fs::symlink(found.unwrap(), tools.join(tool)).unwrap();
+        }
+        if fails_at != "python" {
+            write(
+                &tools.join("python3"),
+                &format!(
+                    "#!/bin/sh\n\
+                     case \"$2\" in\n\
+                     venv) [ {fails_at} != venv ] || exit 1\n\
+                       mkdir -p \"$3/bin\" && cp \"$0\" \"$3/bin/python\" ;;\n\
+                     pip) [ {fails_at} != pip ] || exit 1\n\
+                       [ {fails_at} != wheel ] || exit 0\n\
+                       tool=\"${{0%/python}}/onevcs\"\n\
+                       printf '#!/bin/sh\\necho onevcs 1.2.3\\n' >\"$tool\"; chmod +x \"$tool\" ;;\n\
+                     esac\n"
+                ),
+            );
+        }
+        let bash = std::process::Command::new("sh")
+            .args(["-c", "command -v bash"])
+            .output()
+            .unwrap();
+        let bash = String::from_utf8(bash.stdout).unwrap();
+        let out = std::process::Command::new(bash.trim())
+            .arg(&installer)
+            .arg("onevcs-cli-version")
+            .env("PATH", &tools)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        match why {
+            None => {
+                assert!(out.status.success(), "{err}");
+                let installed = fs::read_to_string(&bin).unwrap();
+                assert!(installed.contains("onevcs 1.2.3\n"), "{installed}");
+            }
+            Some(why) => {
+                assert_eq!(out.status.code(), Some(1), "{fails_at}: {err}");
+                assert!(err.contains(why), "{fails_at}: {err}");
+                assert!(out.stdout.is_empty(), "{fails_at}: no path is printed");
+            }
+        }
+    }
+}
+
 /// The installer's argument names which pin to install, and only the tier's
 /// two justfile pins and llmlint-test's `oneharness-version` are installable —
 /// any other name is refused before anything is read, created or fetched.

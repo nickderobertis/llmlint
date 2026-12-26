@@ -22,6 +22,7 @@ use crate::history::identity::{
 };
 use crate::io::configfs::{self, Document, LocalFile, RuleScope};
 use crate::io::env;
+use crate::io::plugins::PluginRef;
 use crate::io::repository::Checkouts;
 
 /// Every rule the configs a run from `cwd` would load declare. `configs` replaces
@@ -187,34 +188,36 @@ impl Files<'_> {
     }
 
     fn source(&mut self, key: &str, document: &Document) -> Result<Source> {
+        let mut source = match &document.read_from {
+            PluginRef::Remote { url, .. } => {
+                match (hosted_file(url), url.strip_prefix("file://")) {
+                    (Some(file), _) => Source {
+                        repository: Some(file.repository.clone()),
+                        path: Some(file.path.clone()),
+                        r#ref: Some(file.revision),
+                        ..source_at(hosted_source(&file.repository, file.path.as_str()), key)?
+                    },
+                    (None, Some(path)) => self.local(&file_path(path), key)?,
+                    (None, None) => source_at(address_source(url), key)?,
+                }
+            }
+            PluginRef::Local(path) => self.local(path, key)?,
+        };
+        let named_as_plugin = |path: &Path| {
+            let files = self.declarations.local_files.iter();
+            files
+                .into_iter()
+                .any(|file| matches!(file, LocalFile::Plugin { path: named, .. } if named == path))
+        };
+        let (kind, pin) = match &document.read_from {
+            PluginRef::Remote { req, .. } => (SourceKind::Plugin, req.as_ref()),
+            PluginRef::Local(path) if named_as_plugin(path) => (SourceKind::Plugin, None),
+            PluginRef::Local(_) => (SourceKind::File, None),
+        };
+        source.kind = kind;
+        source.pin = pin.and_then(|pin| VersionPin::try_from(pin.to_string()).ok());
         let version = document.version.as_ref().map(ToString::to_string);
-        let mut source = match &document.address {
-            Some((address, _)) => match (hosted_file(address), address.strip_prefix("file://")) {
-                (Some(file), _) => Source {
-                    repository: Some(file.repository.clone()),
-                    path: Some(file.path.clone()),
-                    r#ref: Some(file.revision),
-                    ..source_at(hosted_source(&file.repository, file.path.as_str()), key)?
-                },
-                (None, Some(path)) => self.local(&file_path(path), key)?,
-                (None, None) => source_at(address_source(address), key)?,
-            },
-            None => self.local(Path::new(key), key)?,
-        };
-        let is_plugin = document.address.is_some()
-            || self.declarations.local_files.iter().any(
-                |file| matches!(file, LocalFile::Plugin { path, .. } if path == Path::new(key)),
-            );
-        source.kind = match is_plugin {
-            true => SourceKind::Plugin,
-            false => SourceKind::File,
-        };
         source.version = version.and_then(|v| DeclaredVersion::try_from(v).ok());
-        source.pin = document
-            .address
-            .as_ref()
-            .and_then(|(_, pin)| pin.as_ref())
-            .and_then(|pin| VersionPin::try_from(pin.to_string()).ok());
         Ok(source)
     }
 
@@ -273,9 +276,27 @@ struct Lines {
     rules: Vec<RuleLines>,
 }
 
+/// Whether an entry defines its rule or changes one defined elsewhere.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(from = "bool")]
+enum Entry {
+    #[default]
+    Definition,
+    Override,
+}
+
+impl From<bool> for Entry {
+    fn from(is_override: bool) -> Self {
+        match is_override {
+            true => Entry::Override,
+            false => Entry::Definition,
+        }
+    }
+}
+
 struct RuleLines {
-    name: String,
-    is_override: bool,
+    name: RuleName,
+    entry: Entry,
     first: u64,
     fields: BTreeMap<&'static str, u64>,
 }
@@ -288,9 +309,9 @@ struct RawConfig {
 
 #[derive(Deserialize)]
 struct RawRule {
-    name: String,
+    name: RuleName,
     #[serde(default, rename = "override")]
-    is_override: bool,
+    entry: Entry,
     description: Option<Spanned<IgnoredAny>>,
     agent: Option<Spanned<IgnoredAny>>,
     judges: Option<Spanned<IgnoredAny>>,
@@ -328,7 +349,7 @@ impl Lines {
                 .collect();
                 RuleLines {
                     name: rule.name,
-                    is_override: rule.is_override,
+                    entry: rule.entry,
                     first,
                     fields,
                 }
@@ -341,7 +362,7 @@ impl Lines {
     fn base(&self, rule: &str) -> Option<u64> {
         self.rules
             .iter()
-            .find(|r| r.name == rule && !r.is_override)
+            .find(|r| r.name.0 == rule && r.entry == Entry::Definition)
             .map(|r| r.first)
     }
 
@@ -349,7 +370,7 @@ impl Lines {
     fn field(&self, rule: &str, field: &str) -> Option<u64> {
         self.rules
             .iter()
-            .filter(|r| r.name == rule && r.is_override)
+            .filter(|r| r.name.0 == rule && r.entry == Entry::Override)
             .find_map(|r| r.fields.get(field))
             .copied()
     }
@@ -370,6 +391,18 @@ fn key_line(written: &[&str], field: &str, first: u64, value: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::config::RULE_FIELDS;
+
+    /// [`RawRule`] names each field a rule can be changed by.
+    #[test]
+    fn every_field_an_override_can_change_has_its_line() {
+        for field in RULE_FIELDS.iter().filter(|field| **field != "name") {
+            let lines = Lines::of(&format!(
+                "rules:\n  - name: one\n    override: true\n    {field}: []\n"
+            ));
+            assert_eq!(lines.field("one", field), Some(4), "{field}");
+        }
+    }
 
     #[test]
     fn a_rule_and_each_field_it_changes_are_found_at_their_lines() {

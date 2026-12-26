@@ -115,6 +115,145 @@ fn every_run_is_kept_however_many_end_together() {
 }
 
 #[test]
+fn a_damaged_store_answers_with_what_is_left_of_it() {
+    let machine = Machine::new();
+    let shop = shop(&machine);
+    let store = machine.history().join("store");
+    let runs: Vec<String> = (0..4)
+        .map(|n| {
+            shop.write("src/a.rs", &format!("fn a() {{}}\n// {MARKER} {n}\n"));
+            shop.lint(&["--diff"], verdicts())
+        })
+        .collect();
+    let whole = machine.ask(&["history", "runs"]);
+
+    // The index: a line cut short, one that contradicts its rules, a list gone.
+    let index = store.join("index/runs.ndjson");
+    let text = fs::read_to_string(&index).unwrap();
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    lines[0].truncate(40);
+    lines[1] = lines[1].replace("\"outcomes\":\"p\"", "\"outcomes\":\"pp\"");
+    lines[2] = lines[2].replace("\"outcomes\":\"p\"", "\"outcomes\":\"?\"");
+    let damaged = lines.join("\n");
+    assert_eq!(
+        damaged.matches("\"pp\"").count() + damaged.matches("\"?\"").count(),
+        2
+    );
+    fs::write(&index, &damaged).unwrap();
+    assert_eq!(machine.ask(&["history", "runs"]), whole);
+    fs::write(&index, text).unwrap();
+    fs::remove_dir_all(store.join("index/rules")).unwrap();
+    assert_eq!(machine.ask(&["history", "runs"]), whole);
+
+    // A diff's text: gone, then unreadable.
+    let patches: Vec<PathBuf> = tree(&store.join("patches"))
+        .into_iter()
+        .map(|f| f.0)
+        .collect();
+    assert_eq!(patches.len(), runs.len());
+    fs::write(&patches[0], "not compressed").unwrap();
+    fs::remove_file(&patches[1]).unwrap();
+    let mut states: Vec<Value> = runs
+        .iter()
+        .map(|run| {
+            let diff = machine.ask(&["history", "diff", run]);
+            assert_eq!(diff["patch"].is_null(), !diff["unavailable"].is_null());
+            diff["unavailable"].clone()
+        })
+        .collect();
+    states.sort_by_key(Value::to_string);
+    assert_eq!(
+        states,
+        [
+            json!("missing"),
+            json!("unreadable"),
+            Value::Null,
+            Value::Null
+        ]
+    );
+
+    // What only the facts said is gone with them, and the outcomes are left.
+    fs::write(store.join(format!("facts/{}.json.gz", runs[0])), "torn").unwrap();
+    fs::remove_file(store.join(format!("facts/{}.json.gz", runs[1]))).unwrap();
+    for run in &runs[..2] {
+        let left = machine.ask(&["history", "run", run]);
+        assert_eq!(left["recorded"], "outcomes-only");
+        assert_eq!(left["outcomes"][0]["outcome"], "pass");
+        assert_eq!(left["repository"], Value::Null);
+    }
+
+    // A name in a stored file is never followed out of the store.
+    let secret = machine.p.path().join("secret.txt");
+    fs::write(&secret, "outside").unwrap();
+    let facts = store.join(format!("facts/{}.json.gz", runs[2]));
+    let mut plain = String::new();
+    let packed = fs::read(&facts).unwrap();
+    flate2::read::GzDecoder::new(packed.as_slice())
+        .read_to_string(&mut plain)
+        .unwrap();
+    let mut value: Value = serde_json::from_str(&plain).unwrap();
+    value["run"]["rule_set"]["rules"][0]["description"] = json!(secret);
+    let mut packed = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+    packed.write_all(value.to_string().as_bytes()).unwrap();
+    fs::write(&facts, packed.finish().unwrap()).unwrap();
+    let refused = machine.refusal(&["history", "run", &runs[2]]);
+    assert!(!refused.contains("outside"), "{refused}");
+
+    // What a writer stopped midway left is cleared by the next, and nothing else.
+    fs::write(store.join("partial/abandoned.json"), "{").unwrap();
+    let next = shop.lint(&[], verdicts());
+    assert!(!store.join("partial/abandoned.json").exists());
+    let listed: BTreeSet<String> = machine.runs(&[]).into_iter().collect();
+    assert_eq!(listed, runs.into_iter().chain([next]).collect());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_history_that_cannot_be_written_can_still_be_asked() {
+    use std::os::unix::fs::PermissionsExt;
+    let machine = Machine::new();
+    let shop = shop(&machine);
+    shop.lint(&[], verdicts());
+    let store = machine.history().join("store");
+    let whole = machine.ask(&["history", "rules"]);
+    fs::remove_dir_all(store.join("index")).unwrap();
+    let allow = |mode| fs::set_permissions(&store, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    let answer = machine.ask(&["history", "rules"]);
+    let rebuilt = store.join("index").exists();
+    allow(0o700);
+    assert_eq!(answer, whole);
+    // An account that ignores permissions writes it all the same.
+    let ignores_permissions = std::process::Command::new("id").arg("-u").output().unwrap();
+    assert_eq!(rebuilt, ignores_permissions.stdout.starts_with(b"0\n"));
+}
+
+#[test]
+fn the_last_of_two_opposite_flags_wins() {
+    let machine = Machine::new();
+    let shop = shop(&machine);
+    let run = |flags: &[&str]| {
+        let args = [&["--diff"], flags].concat();
+        let out = shop
+            .command(&args, verdicts())
+            .args(["--format", "json"])
+            .output();
+        let report: Value = serde_json::from_slice(&out.unwrap().stdout).unwrap();
+        report["history_id"].as_str().map(String::from)
+    };
+    assert_eq!(run(&["--history", "--no-history"]), None);
+    assert!(run(&["--no-history", "--history"]).is_some());
+    for (flags, kept) in [
+        (["--history-diffs", "--no-history-diffs"], false),
+        (["--no-history-diffs", "--history-diffs"], true),
+    ] {
+        let id = run(&flags).unwrap();
+        let diff = machine.ask(&["history", "diff", &id]);
+        assert_eq!(diff["diff"]["patch"], kept, "{flags:?}");
+    }
+}
+
+#[test]
 fn an_older_llmlints_runs_show_what_it_recorded_and_no_more() {
     let machine = Machine::new();
     let shop = shop(&machine);

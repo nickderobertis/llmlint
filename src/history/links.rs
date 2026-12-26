@@ -14,20 +14,20 @@ use super::documents::{
 pub enum LinkRequest {
     /// A file at a commit, branch or tag, and one of its lines (from 1).
     File {
-        repository: String,
-        revision: String,
-        path: String,
+        repository: RepositoryId,
+        revision: Revision,
+        path: FilePath,
         line: Option<u64>,
     },
     Commit {
-        repository: String,
-        commit: String,
+        repository: RepositoryId,
+        commit: CommitId,
     },
     /// The change between two commits.
     Compare {
-        repository: String,
-        base: String,
-        head: String,
+        repository: RepositoryId,
+        base: CommitId,
+        head: CommitId,
     },
 }
 
@@ -105,28 +105,21 @@ pub(crate) fn link(
 }
 
 fn file_link(source: &Source, line: Option<u64>, visit: &mut Visit) -> Option<Url> {
-    let (repository, path, revision): (&RepositoryId, &FilePath, &Revision) = (
-        source.repository.as_ref()?,
-        source.path.as_ref()?,
-        source.r#ref.as_ref()?,
-    );
     visit(LinkRequest::File {
-        repository: repository.as_str().to_string(),
-        revision: revision.as_str().to_string(),
-        path: path.as_str().to_string(),
+        repository: source.repository.clone()?,
+        revision: source.r#ref.clone()?,
+        path: source.path.clone()?,
         line,
     })
 }
 
 fn visit_diff(repository: Option<&RepositoryId>, diff: &mut DiffFacts, visit: &mut Visit) {
-    let Some(repository) = repository.map(|r| r.as_str().to_string()) else {
-        return;
-    };
+    let Some(repository) = repository else { return };
     let mut commit = |at: &Option<CommitId>| {
         at.as_ref().and_then(|commit| {
             visit(LinkRequest::Commit {
                 repository: repository.clone(),
-                commit: commit.as_str().to_string(),
+                commit: commit.clone(),
             })
         })
     };
@@ -134,9 +127,9 @@ fn visit_diff(repository: Option<&RepositoryId>, diff: &mut DiffFacts, visit: &m
     diff.head_url = commit(&diff.head);
     if let (Some(base), Some(head)) = (&diff.base, &diff.head) {
         diff.compare_url = visit(LinkRequest::Compare {
-            repository,
-            base: base.as_str().to_string(),
-            head: head.as_str().to_string(),
+            repository: repository.clone(),
+            base: base.clone(),
+            head: head.clone(),
         });
     }
 }

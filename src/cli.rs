@@ -5,10 +5,11 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::domain::labels::{self, Label};
 use crate::history::documents::{
-    DocumentName, Outcome, PageCursor, RepositoryId, SessionId, SourceId,
+    DocumentName, Outcome, PageCursor, RepositoryId, RunId, SessionId, SourceId,
 };
-use crate::history::query::{EvaluationSort, Moment, RuleSort, RunSort};
+use crate::history::query::{EvaluationSort, Moment, RuleSelector, RuleSort, RunSelector, RunSort};
 use crate::io::diff::DiffBackend;
 
 #[derive(Parser, Debug)]
@@ -331,6 +332,7 @@ pub struct LintArgs {
 
 /// How a run is kept in history: the options `lint` and `lint-config` share, each
 /// above its `LLMLINT_HISTORY_*` variable and its `history` setting.
+// llmlint: ignore-block[invalid_states_unrepresentable] clap gives each of two opposite flags a field of its own, as `--rationales` has; `overrides_with` keeps clap from setting both, and `chosen` makes the one choice before anything else reads them
 #[derive(Args, Debug, Default, Clone)]
 pub struct RecordingArgs {
     /// Record this run, whatever `history.enabled` says. Recording is on by
@@ -362,6 +364,7 @@ pub struct RecordingArgs {
     #[arg(long = "no-history-diffs", overrides_with = "history_diffs", action = clap::ArgAction::SetTrue)]
     pub no_history_diffs: bool,
 }
+// llmlint: ignore-end[invalid_states_unrepresentable]
 
 /// The choice two opposite flags make, or `None` when neither was given. Each
 /// overrides the other, so at most one is set: the last on the command line.
@@ -378,7 +381,9 @@ impl RecordingArgs {
     pub fn apply(&self, settings: &mut crate::domain::config::HistoryCfg) {
         settings.enabled = chosen(self.history, self.no_history).or(settings.enabled);
         settings.max_runs = self.history_max_runs.or(settings.max_runs);
-        settings.diffs = chosen(self.history_diffs, self.no_history_diffs).or(settings.diffs);
+        settings.diffs = chosen(self.history_diffs, self.no_history_diffs)
+            .map(Into::into)
+            .or(settings.diffs);
         if let Some(dir) = &self.history_dir {
             settings.dir = Some(dir.display().to_string());
         }
@@ -1089,6 +1094,10 @@ fn held<T: TryFrom<String, Error = String>>(text: &str) -> std::result::Result<T
     T::try_from(text.to_string())
 }
 
+fn label(text: &str) -> std::result::Result<Label, String> {
+    labels::parse_entry(text, labels::FLAG).map_err(|e| e.to_string())
+}
+
 fn outcome(text: &str) -> std::result::Result<Outcome, String> {
     serde_json::from_value(serde_json::Value::from(text.replace('-', "_")))
         .map_err(|_| "expected pass, fail, not_relevant, skipped, ignored or errored".to_string())
@@ -1103,8 +1112,8 @@ pub struct RunFilterArgs {
 
     /// Only runs labelled KEY=VALUE, by `lint --label` or in the harness's own
     /// history (`ONEHARNESS_HISTORY_LABELS`); repeatable, all of them.
-    #[arg(long = "label", value_name = "KEY=VALUE")]
-    pub label: Vec<String>,
+    #[arg(long = "label", value_name = "KEY=VALUE", value_parser = label)]
+    pub label: Vec<Label>,
 
     /// Only runs this oneharness session judged in, by its name or by the id of one
     /// of its records.
@@ -1134,8 +1143,8 @@ pub struct EvaluationFilterArgs {
     pub source: Vec<SourceId>,
 
     /// Only this rule, by id or name; repeatable, any of them.
-    #[arg(long = "rule", value_name = "RULE")]
-    pub rule: Vec<String>,
+    #[arg(long = "rule", value_name = "RULE", value_parser = str::parse::<RuleSelector>)]
+    pub rule: Vec<RuleSelector>,
 
     /// Only rules that came out this way: `pass`, `fail`, `not_relevant`,
     /// `skipped`, `ignored` or `errored`; repeatable, any of them.
@@ -1183,8 +1192,8 @@ pub struct RunsArgs {
 #[derive(Args, Debug)]
 pub struct RunArgs {
     /// The run's id, or `latest`.
-    #[arg(value_name = "ID")]
-    pub id: String,
+    #[arg(value_name = "ID", value_parser = str::parse::<RunSelector>)]
+    pub id: RunSelector,
     #[command(flatten)]
     pub ask: AskArgs,
 }
@@ -1192,8 +1201,8 @@ pub struct RunArgs {
 #[derive(Args, Debug)]
 pub struct ConversationArgs {
     /// The run's id, or `latest`.
-    #[arg(value_name = "ID")]
-    pub id: String,
+    #[arg(value_name = "ID", value_parser = str::parse::<RunSelector>)]
+    pub id: RunSelector,
     /// Which of the run's `conversations`, from 0.
     #[arg(value_name = "INDEX")]
     pub index: u32,
@@ -1219,8 +1228,8 @@ pub struct RuleListArgs {
 #[derive(Args, Debug)]
 pub struct RuleArgs {
     /// The rule's id, or its name where only one rule has it.
-    #[arg(value_name = "RULE")]
-    pub rule: String,
+    #[arg(value_name = "RULE", value_parser = str::parse::<RuleSelector>)]
+    pub rule: RuleSelector,
     #[command(flatten)]
     pub runs: RunFilterArgs,
     /// Only evaluations that came out this way; repeatable, any of them.
@@ -1247,8 +1256,8 @@ pub struct PruneArgs {
     pub keep: Option<usize>,
 
     /// These runs, by id. One that is not there counts as removed.
-    #[arg(long = "run", value_name = "ID", num_args = 1..)]
-    pub run: Vec<String>,
+    #[arg(long = "run", value_name = "ID", num_args = 1.., value_parser = held::<RunId>)]
+    pub run: Vec<RunId>,
 
     /// Only this repository's runs (`host/owner/name`).
     #[arg(long = "repository", value_name = "REPOSITORY", value_parser = held::<RepositoryId>)]

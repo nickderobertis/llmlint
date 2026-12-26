@@ -33,19 +33,21 @@ use serde_json::Value;
 
 use self::documents::{
     HistoryConversation, HistoryDiff, HistoryList, HistoryOverview, HistoryPrune, HistoryRule,
-    HistoryRules, HistoryRun, HistoryUsage, Outcome, PatchRetention, RuleSet, SchemaVersion,
-    Unavailable,
+    HistoryRules, HistoryRun, HistoryUsage, Outcome, PatchRetention, RuleSet, RunId, SchemaVersion,
+    Timestamp, Unavailable,
 };
 use self::links::{link, DiffOf, LinkResolver, Linked, LinksUnavailable};
 use self::origin::Origin;
-use self::query::{Filters, PruneQuery, RuleQuery, RulesQuery, RunsQuery, DEFAULT_DAYS};
+use self::query::{
+    Filters, PruneQuery, RuleQuery, RulesQuery, RunSelector, RunsQuery, DEFAULT_DAYS,
+};
 use self::recording::Recording;
 use self::transcript::ConversationReader;
 use crate::domain::config::MaxRuns;
 use crate::errors::{Error, Result};
 use crate::io::history::local::Local;
 use crate::io::history::store::Store;
-use crate::io::history::{directory, format_timestamp, LATEST};
+use crate::io::history::{directory, format_timestamp};
 use crate::io::onevcs::Onevcs;
 use crate::io::transcripts::Oneharness;
 use crate::io::{configfs, env, rule_set};
@@ -147,15 +149,15 @@ impl History {
     }
 
     /// One run whole. Here and below, `latest` is the most recent run.
-    pub fn run(&self, id: &str) -> Result<Answer<HistoryRun>> {
+    pub fn run(&self, id: &RunSelector) -> Result<Answer<HistoryRun>> {
         let run = self.on(id, |origin, id| origin.run(id))?;
         Ok(self.linked(run))
     }
 
     /// The change one run judged, with its text.
-    pub fn diff(&self, id: &str) -> Result<Answer<HistoryDiff>> {
+    pub fn diff(&self, id: &RunSelector) -> Result<Answer<HistoryDiff>> {
         let mut document = self.on(id, |origin, id| origin.diff(id))?;
-        let run = self.on(document.run.as_str(), |origin, id| origin.run(id))?;
+        let run = self.on(&document.run.clone().into(), |origin, id| origin.run(id))?;
         let links_unavailable = link(
             &mut DiffOf(run.row.repository.as_ref(), &mut document),
             self.links.as_ref(),
@@ -167,10 +169,10 @@ impl History {
     }
 
     /// The whole transcript behind a verdict: conversation `index` of a run.
-    pub fn conversation(&self, id: &str, index: u32) -> Result<HistoryConversation> {
+    pub fn conversation(&self, id: &RunSelector, index: u32) -> Result<HistoryConversation> {
         let (run, (conversation, records)) = self.on(id, |origin, id| {
             let read = origin.conversation(id, index)?;
-            Ok(read.map(|read| (id.to_string(), read)))
+            Ok(read.map(|read| (id.clone(), read)))
         })?;
         let (records, unavailable): (Option<Vec<Value>>, _) = match records {
             Ok(records) => (Some(records), None),
@@ -178,7 +180,7 @@ impl History {
         };
         Ok(HistoryConversation {
             schema_version: SchemaVersion,
-            run: origin::read(&run)?,
+            run,
             index,
             conversation,
             records,
@@ -190,7 +192,7 @@ impl History {
     /// none.
     pub fn conversation_text(
         &self,
-        id: &str,
+        id: &RunSelector,
         index: u32,
     ) -> Result<std::result::Result<String, Unavailable>> {
         let (_, text) = self.on(id, |origin, id| origin.conversation_text(id, index))?;
@@ -236,20 +238,25 @@ impl History {
         recording: &Recording,
         diffs: PatchRetention,
         limit: MaxRuns,
-    ) -> Result<String> {
+    ) -> Result<RunId> {
         self.local.store.record(recording, diffs, limit)
     }
 
     /// What `ask` gives for run `id`.
-    fn on<T>(&self, id: &str, ask: impl Fn(&dyn Origin, &str) -> Result<Option<T>>) -> Result<T> {
+    fn on<T>(
+        &self,
+        id: &RunSelector,
+        ask: impl Fn(&dyn Origin, &RunId) -> Result<Option<T>>,
+    ) -> Result<T> {
         let origin = self.origin();
-        let latest = match id {
-            LATEST => origin.summaries()?.into_iter().next().map(|run| run.id),
-            _ => None,
+        let run = match id {
+            RunSelector::Id(id) => Some(id.clone()),
+            RunSelector::Latest => origin.summaries()?.into_iter().next().map(|run| run.row.id),
         };
-        ask(origin, latest.as_deref().unwrap_or(id))?.ok_or_else(|| {
+        let answer = run.map(|run| ask(origin, &run)).transpose()?.flatten();
+        answer.ok_or_else(|| {
             Error::History(format!(
-                "no run with id {id:?} in {} (list runs with `llmlint history runs`)",
+                "no run with id \"{id}\" in {} (list runs with `llmlint history runs`)",
                 self.directory().display()
             ))
         })
@@ -271,10 +278,11 @@ pub fn declared_rules(
 }
 
 /// The first second an answer covers when a question names no dates.
-fn default_since() -> String {
+fn default_since() -> Timestamp {
     let days = Duration::from_secs(DEFAULT_DAYS * 24 * 60 * 60);
     let since = SystemTime::now().checked_sub(days);
-    format_timestamp(since.unwrap_or(SystemTime::UNIX_EPOCH))
+    Timestamp::try_from(format_timestamp(since.unwrap_or(SystemTime::UNIX_EPOCH)))
+        .expect("a formatted moment is a timestamp")
 }
 
 #[cfg(test)]

@@ -84,7 +84,12 @@ fn a_run_lists_every_rule_in_force_with_its_file_and_line() {
     let shop = two_repositories(&machine);
     let all = shop.lint(
         &[],
-        json!({"money_is_exact": true, "docs_match": [true, false, true]}),
+        json!({
+            "money_is_exact": true,
+            "docs_match": [true, {"holds": false, "violations": [
+                {"file": "src/a.rs", "line": 1, "message": "One judge's own."}
+            ]}, true],
+        }),
     );
     let run = machine.ask(&["history", "run", &all]);
     assert_eq!(declared(&run["rule_set"]), expected_rules(), "{run:#}");
@@ -116,7 +121,18 @@ fn a_run_lists_every_rule_in_force_with_its_file_and_line() {
     let voted = outcome("docs_match");
     assert_eq!(voted["outcome"], "pass");
     assert_eq!(voted["votes"]["total"], 3);
-    assert_eq!(voted["judges"].as_array().unwrap().len(), 3);
+    let judges = voted["judges"].as_array().unwrap();
+    assert_eq!(judges.len(), 3);
+    assert_eq!(voted["violations"], json!([]), "the rule held");
+    for judge in judges {
+        let own = match judge["outcome"].as_str().unwrap() {
+            "fail" => json!([{
+                "file": "src/a.rs", "line": 1, "end_line": null, "message": "One judge's own.",
+            }]),
+            _ => json!([]),
+        };
+        assert_eq!(judge["violations"], own);
+    }
     assert_eq!(voted["conversations"], json!([0, 1, 2]));
 
     // One rule selected: the others were in force all the same.
@@ -263,6 +279,23 @@ fn a_run_is_found_by_the_labels_and_the_session_it_was_judged_under() {
     for by in [session, record] {
         assert_eq!(machine.runs(&["--session", by]), [ours.as_str()], "{by}");
     }
+    // One whose records cannot be read is still known by where it is.
+    let mut sealed = shop.command(&["--rule", "money_is_exact"], json!({}));
+    sealed
+        .env("LLMLINT_MOCK_HISTORY", &store)
+        .env("LLMLINT_MOCK_HISTORY_SEALED", "1");
+    let sealed = machine.ask(&["history", "run", &recorded(sealed)]);
+    let conversation = &sealed["conversations"][0];
+    assert_eq!(conversation["state"], "recorded");
+    assert_eq!(conversation["history_ids"], json!([]));
+    assert_eq!(conversation["project"], shop.path.to_str().unwrap());
+    let file = format!(
+        "project/{}.jsonl",
+        conversation["session"].as_str().unwrap()
+    );
+    let kept_in = Path::new(conversation["history_dir"].as_str().unwrap());
+    assert!(kept_in.join(file).is_file(), "{conversation:#}");
+
     let other = machine.ask(&["history", "run", &nobodys]);
     assert_ne!(other["conversations"][0]["session"], session);
 }
@@ -408,4 +441,86 @@ fn a_history_a_newer_llmlint_changed_is_refused_and_left_alone() {
     assert!(report.get("history_id").is_none(), "{report:#}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("98.7.6"));
     assert_eq!(contents(), before);
+}
+
+#[test]
+fn a_change_names_the_commits_it_is_between() {
+    let machine = Machine::new();
+    let shop = two_repositories(&machine);
+    let first = git_out(&shop.path, &["rev-parse", "HEAD"]);
+    git(&shop.path, &["checkout", "-q", "-b", "work"]);
+    shop.write("src/a.rs", "fn b() {}\n");
+    let second = shop.commit();
+    shop.write("src/a.rs", "fn c() {}\n");
+    let third = shop.commit();
+    git(&shop.path, &["checkout", "-q", "main"]);
+    shop.write("other.txt", "main moved on\n");
+    let moved = shop.commit();
+    git(&shop.path, &["checkout", "-q", "work"]);
+
+    let between = |base: &str| {
+        let args = ["--diff", "--diff-base", base, "--rule", "money_is_exact"];
+        let id = shop.lint(&args, json!({"money_is_exact": true}));
+        let run = machine.ask(&["history", "run", &id]);
+        (run["diff"]["base"].clone(), run["diff"]["head"].clone())
+    };
+    let commits = |base: &str, head: &str| (json!(base), json!(head));
+    assert_eq!(
+        between(&format!("{first}..{second}")),
+        commits(&first, &second)
+    );
+    assert_eq!(between(&format!("{second}..")), commits(&second, &third));
+    // From where the two parted, not from where main is now.
+    assert_eq!(between("main...work"), commits(&first, &third));
+    assert_eq!(between("main..."), commits(&first, &third));
+    assert_eq!(between("main"), commits(&first, &third));
+    assert_ne!(moved, first);
+    // An uncommitted line in a judged file: the working tree is what was judged.
+    shop.write("src/a.rs", "fn c() {}\nfn d() {}\n");
+    assert_eq!(between("main"), (json!(first), Value::Null));
+}
+
+#[test]
+fn a_rules_files_are_recorded_as_they_select() {
+    let machine = Machine::new();
+    let shop = machine.repository(
+        "shop",
+        "https://github.com/acme/shop",
+        &[
+            (
+                "llmlint.yml",
+                "version: 1\nfiles:\n  include: [\"src/**\"]\n  exclude: [\"**/generated/**\"]\nrules:\n  \
+                 - { name: inherits, description: \"true when ok; false otherwise.\" }\n",
+            ),
+            (
+                "api/llmlint.yml",
+                "version: 1\nfiles:\n  include: [\"*.rs\"]\nrules:\n  \
+                 - name: scoped\n    description: \"true when ok; false otherwise.\"\n    \
+                 files:\n      include: [\"routes/**\"]\n      exclude: [\"routes/old/**\"]\n",
+            ),
+            ("src/a.rs", "fn a() {}\n"),
+            ("api/routes/a.rs", "fn a() {}\n"),
+        ],
+    );
+    let id = shop.lint(
+        &["--exclude", "vendor/**"],
+        json!({"inherits": true, "scoped": true}),
+    );
+    let run = machine.ask(&["history", "run", &id]);
+    let rules = run["rule_set"]["rules"].as_array().unwrap();
+    let files = |name: &str| {
+        let rule = rules.iter().find(|rule| rule["name"] == name).unwrap();
+        rule["files"].clone()
+    };
+    assert_eq!(
+        files("inherits"),
+        json!({"include": ["src/**"], "exclude": ["**/generated/**", "vendor/**"]})
+    );
+    assert_eq!(
+        files("scoped"),
+        json!({
+            "include": ["api/routes/**"],
+            "exclude": ["api/routes/old/**", "**/generated/**", "vendor/**"],
+        })
+    );
 }

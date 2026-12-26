@@ -630,9 +630,13 @@ pub fn rule(
 
     let covering = match (&filters.since, &filters.until) {
         (None, None) => format!("in the last {DEFAULT_DAYS} days"),
-        (Some(since), None) => format!("since {}", since.start()),
-        (None, Some(until)) => format!("until {}", until.end()),
-        (Some(since), Some(until)) => format!("from {} to {}", since.start(), until.end()),
+        (Some(since), None) => format!("since {}", since.start().as_str()),
+        (None, Some(until)) => format!("until {}", until.end().as_str()),
+        (Some(since), Some(until)) => format!(
+            "from {} to {}",
+            since.start().as_str(),
+            until.end().as_str()
+        ),
     };
     out.push_str(&format!(
         "\n{}. {} {covering}:\n{}\n",

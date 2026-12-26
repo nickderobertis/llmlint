@@ -7,8 +7,8 @@ use std::path::Path;
 
 use llmlint::history::documents::{schema, DocumentName, Outcome, PruneMode, SessionId};
 use llmlint::history::query::{
-    EvaluationSort, Filters, Page, PruneQuery, PruneRuns, RuleQuery, RuleSelector, RuleSort,
-    RulesQuery, RunSort, RunsQuery,
+    EvaluationSort, Filters, Page, PruneQuery, PruneRuns, RuleQuery, RuleSort, RulesQuery,
+    RunSelector, RunSort, RunsQuery,
 };
 use llmlint::history::History;
 use llmlint::io::transcripts::Oneharness;
@@ -147,7 +147,7 @@ fn a_cursor_followed_gives_every_evaluation_once() {
     let library = |filters: Filters, limit: Option<usize>| {
         follow(|cursor| {
             let query = RuleQuery {
-                rule: RuleSelector::new(RULE_ID),
+                rule: RULE_ID.parse().unwrap(),
                 filters: filters.clone(),
                 sort: EvaluationSort::Newest,
                 page: Page {
@@ -238,6 +238,10 @@ fn asked_of(machine: &Machine) -> (String, String) {
     (run, session.to_string())
 }
 
+fn selector(run: &str) -> RunSelector {
+    run.parse().unwrap()
+}
+
 /// Both answers to one question, which must be one document its schema takes.
 fn same(machine: &Machine, name: DocumentName, args: &[&str], document: &impl Serialize) -> Value {
     let printed = machine.ask(args);
@@ -280,7 +284,7 @@ fn every_question_and_filter_has_one_answer() {
         (
             vec!["--rule", "money_is_exact"],
             Filters {
-                rules: vec![RuleSelector::new("money_is_exact")],
+                rules: vec!["money_is_exact".parse().unwrap()],
                 ..since()
             },
         ),
@@ -373,7 +377,7 @@ fn every_question_and_filter_has_one_answer() {
         }
         if filters.sources.is_empty() && filters.rules.is_empty() {
             let query = RuleQuery {
-                rule: RuleSelector::new("errors_say"),
+                rule: "errors_say".parse().unwrap(),
                 filters: filters.clone(),
                 sort: EvaluationSort::Newest,
                 page: Page::default(),
@@ -398,7 +402,7 @@ fn every_question_and_filter_has_one_answer() {
     valid(DocumentName::RuleSet, &printed);
     assert_eq!(printed, json!(document));
 
-    let whole = history.run(&run).unwrap().document;
+    let whole = history.run(&selector(&run)).unwrap().document;
     same(
         &machine,
         DocumentName::HistoryRun,
@@ -411,14 +415,14 @@ fn every_question_and_filter_has_one_answer() {
         &["history", "run", "latest"],
         &whole,
     );
-    let diff = history.diff(&run).unwrap().document;
+    let diff = history.diff(&selector(&run)).unwrap().document;
     same(
         &machine,
         DocumentName::HistoryDiff,
         &["history", "diff", &run],
         &diff,
     );
-    let conversation = history.conversation(&run, 0).unwrap();
+    let conversation = history.conversation(&selector(&run), 0).unwrap();
     let asked = ["history", "conversation", &run, "0"];
     let printed = same(
         &machine,
@@ -452,11 +456,11 @@ fn every_question_and_filter_has_one_answer() {
     for (args, refusal) in [
         (
             vec!["history", "run", "none"],
-            history.run("none").unwrap_err(),
+            history.run(&selector("none")).unwrap_err(),
         ),
         (
             vec!["history", "conversation", &run, "9"],
-            history.conversation(&run, 9).unwrap_err(),
+            history.conversation(&selector(&run), 9).unwrap_err(),
         ),
     ] {
         assert!(

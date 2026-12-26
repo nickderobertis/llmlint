@@ -79,7 +79,7 @@ fn written<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 macro_rules! patterned {
     ($(#[doc = $doc:literal])+ $name:ident, $pattern:expr) => {
         $(#[doc = $doc])+
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[serde(try_from = "String", into = "String")]
         pub struct $name(String);
 
@@ -917,6 +917,18 @@ pub struct HistoryRun {
     /// What kept judges from answering.
     pub errors: Vec<String>,
     pub conversations: Vec<Conversation>,
+}
+
+impl RuleId {
+    /// The id of the source that declares it, empty where that was never recorded.
+    pub fn source(&self) -> &str {
+        self.0.rsplit_once('#').map_or("", |(source, _)| source)
+    }
+
+    /// The rule's name.
+    pub fn name(&self) -> &str {
+        self.0.rsplit_once('#').map_or("", |(_, name)| name)
+    }
 }
 
 impl HistoryRun {

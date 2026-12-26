@@ -10,11 +10,12 @@ use crate::domain::config::Config;
 use crate::domain::labels::{self, Labels};
 use crate::domain::plan::SkipReason as PlanSkip;
 use crate::domain::report::Report;
+use crate::domain::rule_listing::RuleName;
 use crate::domain::verdict::{Outcome as Verdict, RuleOutcome as Tallied, Violation as Found};
 use crate::errors::{io_err, Error, Result};
 use crate::history::documents::{
-    Conversation, ConversationState, FilePath, Judge, JudgeOutcome, Outcome, RuleId, RuleOutcome,
-    RuleSet, SkipReason, Violation, Votes,
+    CommandName, Conversation, ConversationState, FilePath, Judge, JudgeOutcome, Outcome, RuleId,
+    RuleOutcome, RuleSet, RunId, SkipReason, Violation, Votes,
 };
 use crate::history::recording::{JudgedDiff, Position, Recording};
 use crate::history::History;
@@ -47,7 +48,7 @@ impl Subject {
             .map_err(|e| io_err(format!("resolving {}", cwd.display()), e))?;
         let mut checkouts = Checkouts::default();
         let position = checkouts.of(cwd).map(|(checkout, inside)| Position {
-            directory: inside.trim_end_matches('/').to_string(),
+            directory: FilePath::try_from(inside.trim_end_matches('/').to_string()).ok(),
             commit: checkout.commit,
             held: checkout.held,
         });
@@ -76,13 +77,13 @@ impl Subject {
 #[derive(Default)]
 pub(crate) struct Judged {
     /// The rules selected, by name.
-    pub selected: Vec<String>,
+    pub selected: Vec<RuleName>,
     /// Those no judge was asked about, and why.
-    pub unasked: HashMap<String, SkipReason>,
+    pub unasked: HashMap<RuleName, SkipReason>,
     /// What each judge of a rule reported, where it had more than one.
-    pub violations: HashMap<String, Vec<Vec<Found>>>,
+    pub violations: HashMap<RuleName, Vec<Vec<Found>>>,
     /// Each call to a judge, with the rules it was asked about.
-    pub calls: Vec<(Vec<String>, JudgeCall)>,
+    pub calls: Vec<(Vec<RuleName>, JudgeCall)>,
 }
 
 /// Why the planner asked no judge.
@@ -95,7 +96,7 @@ pub(crate) fn skip_reason(reason: PlanSkip) -> SkipReason {
 
 /// What a run is called and labelled by.
 pub(crate) struct Identity<'a> {
-    pub command: &'a str,
+    pub command: &'a CommandName,
     pub config_files: &'a [String],
     pub labels: &'a Labels,
 }
@@ -107,7 +108,7 @@ pub(crate) fn keep(
     subject: Subject,
     judged: Judged,
     report: &Report,
-) -> Result<String> {
+) -> Result<RunId> {
     let directory = settings.dir.as_ref().ok_or_else(|| {
         Error::History(
             "results logging is on but no history directory could be determined (set \
@@ -115,11 +116,11 @@ pub(crate) fn keep(
                 .to_string(),
         )
     })?;
-    let ids: HashMap<&str, &RuleId> = subject
+    let ids: HashMap<&RuleName, &RuleId> = subject
         .rule_set
         .rules
         .iter()
-        .map(|rule| (rule.name.0.as_str(), &rule.id))
+        .map(|rule| (&rule.name, &rule.id))
         .collect();
     let conversations = judged
         .calls
@@ -132,11 +133,7 @@ pub(crate) fn keep(
         .unwrap_or_default();
     let recording = Recording {
         at: SystemTime::now(),
-        command: identity
-            .command
-            .to_string()
-            .try_into()
-            .map_err(Error::History)?,
+        command: identity.command.clone(),
         directory: subject.directory,
         exit_code: report.exit_code(),
         config_files: identity.config_files.to_vec(),
@@ -152,15 +149,19 @@ pub(crate) fn keep(
     History::open(directory)?.record(&recording, settings.diffs, settings.max_runs)
 }
 
-fn conversation(rules: &[String], call: &JudgeCall, ids: &HashMap<&str, &RuleId>) -> Conversation {
+fn conversation(
+    rules: &[RuleName],
+    call: &JudgeCall,
+    ids: &HashMap<&RuleName, &RuleId>,
+) -> Conversation {
     let session = call.session.as_ref();
     Conversation {
         rules: rules
             .iter()
-            .filter_map(|name| ids.get(name.as_str()).map(|id| (*id).clone()))
+            .filter_map(|name| ids.get(name).map(|id| (*id).clone()))
             .collect(),
-        harness: call.harness.clone().and_then(|h| h.try_into().ok()),
-        model: call.model.clone().and_then(|m| m.try_into().ok()),
+        harness: call.harness.clone(),
+        model: call.model.clone(),
         session: session.map(|s| s.name.clone()),
         project: session.map(|s| s.project.clone()),
         history_dir: session.map(|s| s.history_dir.clone()),
@@ -174,13 +175,17 @@ fn conversation(rules: &[String], call: &JudgeCall, ids: &HashMap<&str, &RuleId>
 
 /// How each selected rule came out, one the report has no outcome for having
 /// errored.
-fn outcomes(judged: &Judged, report: &Report, ids: &HashMap<&str, &RuleId>) -> Vec<RuleOutcome> {
+fn outcomes(
+    judged: &Judged,
+    report: &Report,
+    ids: &HashMap<&RuleName, &RuleId>,
+) -> Vec<RuleOutcome> {
     let tallied: HashMap<&str, &Tallied> = report
         .outcomes
         .iter()
         .map(|outcome| (outcome.name.as_str(), outcome))
         .collect();
-    let mut asked_in: HashMap<&str, BTreeSet<u32>> = HashMap::new();
+    let mut asked_in: HashMap<&RuleName, BTreeSet<u32>> = HashMap::new();
     for (index, (rules, _)) in judged.calls.iter().enumerate() {
         for rule in rules {
             asked_in.entry(rule).or_default().insert(index as u32);
@@ -190,13 +195,13 @@ fn outcomes(judged: &Judged, report: &Report, ids: &HashMap<&str, &RuleId>) -> V
         .selected
         .iter()
         .filter_map(|name| {
-            let rule_id = (*ids.get(name.as_str())?).clone();
+            let rule_id = (*ids.get(name)?).clone();
             let conversations = asked_in
-                .get(name.as_str())
+                .get(name)
                 .map(|calls| calls.iter().copied().collect())
                 .unwrap_or_default();
             let skip_reason = judged.unasked.get(name).copied();
-            let Some(tallied) = tallied.get(name.as_str()) else {
+            let Some(tallied) = tallied.get(name.0.as_str()) else {
                 return Some(RuleOutcome {
                     rule_id,
                     outcome: Outcome::Errored,

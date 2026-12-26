@@ -12,7 +12,7 @@ use crate::domain::config::{Config, FileFilter, HistoryCfg, Provenance, Provenan
 use crate::domain::version::{Version, VersionReq};
 use crate::errors::{io_err, Error, Result};
 use crate::io::assets;
-use crate::io::plugins::{self, PluginResolution, ResolveOpts};
+use crate::io::plugins::{self, PluginRef, PluginResolution, ResolveOpts};
 
 /// Maximum depth of transitive `plugins:` resolution. A config's `plugins`
 /// pull in further configs, whose own `plugins` are pulled in turn, and so on.
@@ -67,8 +67,8 @@ pub struct Loaded {
 #[derive(Debug, Clone)]
 pub struct Document {
     pub text: String,
-    /// The address and pin of a plugin named by one; `None` for a local file.
-    pub address: Option<(String, Option<VersionReq>)>,
+    /// Where it was read from.
+    pub read_from: PluginRef,
     /// The version it declares.
     pub version: Option<Version>,
 }
@@ -319,7 +319,10 @@ pub fn load_config_lint(cwd: &Path) -> Result<Loaded> {
     };
     let document = Document {
         text: assets::CONFIG_LINT_PLUGIN.to_string(),
-        address: Some((assets::CONFIG_LINT_URL.to_string(), None)),
+        read_from: PluginRef::Remote {
+            url: assets::CONFIG_LINT_URL.to_string(),
+            req: None,
+        },
         version: config.version.clone(),
     };
     Ok(Loaded {
@@ -735,7 +738,7 @@ struct ReadOnce {
 
 struct ReadFile {
     text: String,
-    address: Option<(String, Option<VersionReq>)>,
+    read_from: PluginRef,
     version: Option<Version>,
     base_dir: Option<PathBuf>,
     settings_recorded: bool,
@@ -748,7 +751,7 @@ impl ReadOnce {
             .map(|(SourceKey(key), file)| {
                 let document = Document {
                     text: file.text,
-                    address: file.address,
+                    read_from: file.read_from,
                     version: file.version,
                 };
                 (key, document)
@@ -833,11 +836,13 @@ impl Node {
         })
     }
 
-    /// A remote plugin's address and pin; `None` for a local file.
-    fn address(&self) -> Option<(String, Option<VersionReq>)> {
+    fn read_from(&self) -> PluginRef {
         match self {
-            Node::File(_) => None,
-            Node::Remote { url, req, .. } => Some((url.clone(), req.clone())),
+            Node::File(path) => PluginRef::Local(normalize(path)),
+            Node::Remote { url, req, .. } => PluginRef::Remote {
+                url: url.clone(),
+                req: req.clone(),
+            },
         }
     }
 
@@ -926,7 +931,7 @@ fn load_node(
             key.clone(),
             ReadFile {
                 text,
-                address: node.address(),
+                read_from: node.read_from(),
                 version: None,
                 base_dir,
                 settings_recorded: false,

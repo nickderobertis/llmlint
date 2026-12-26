@@ -792,7 +792,11 @@ fn record_session(
         "prompt": arg_value(args, "--prompt").unwrap_or_default(),
         "text": report["results"].to_string(),
     });
-    fs::write(&file, format!("{record}\n"))?;
+    let text = match flag("LLMLINT_MOCK_HISTORY_SEALED") {
+        true => "sealed: no record can be read here\n".to_string(),
+        false => format!("{record}\n"),
+    };
+    fs::write(&file, text)?;
     Ok(file)
 }
 
