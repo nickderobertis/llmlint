@@ -51,7 +51,8 @@ test("a file that is lost, damaged or cannot be written is named in one line, wi
   mkdirSync(join(root, WRITTEN));
   const unwritten = generate();
   expect(unwritten.exitCode).toBe(1);
-  expect(unwritten.said).toMatch(/^generate: cannot write .*: EISDIR.*; make it writable, then run bun .*$/);
+  // Windows says EEXIST of a directory standing where the file goes.
+  expect(unwritten.said).toMatch(/^generate: cannot write .*: (EISDIR|EEXIST).*; make it writable, then run bun .*$/);
   for (const damage of ["{", "{}"]) {
     writeFileSync(join(root, BUNDLE), damage);
     const damaged = generate("--check");
