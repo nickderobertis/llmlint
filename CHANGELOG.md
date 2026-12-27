@@ -7,6 +7,16 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.29](https://github.com/nickderobertis/llmlint/compare/v0.4.28...v0.4.29) - 2026-12-27
+
+### Added
+
+- *(ui)* serve rules, runs and rule history across repositories as an app and a mountable API ([#388](https://github.com/nickderobertis/llmlint/pull/388))
+
+### Fixed
+
+- *(ui)* keep the UI's release digest through the release it leads to ([#391](https://github.com/nickderobertis/llmlint/pull/391))
+
 ## [0.4.28](https://github.com/nickderobertis/llmlint/compare/v0.4.27...v0.4.28) - 2026-12-27
 
 ### Added
