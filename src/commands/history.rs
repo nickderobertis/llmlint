@@ -38,6 +38,7 @@ pub fn run(args: HistoryArgs) -> Result<i32> {
     };
 
     validate_filters(&args)?;
+    args.discovery.given()?;
     // Parsed through the same grammar `lint --label` records with, so a filter
     // that could never match a recorded label is a usage error, not a silent
     // empty result.
@@ -99,9 +100,7 @@ fn resolve_dir(args: &HistoryArgs, cwd: &Path) -> Result<PathBuf> {
     if let Some(dir) = &args.dir {
         return Ok(dir.clone());
     }
-    let config = configfs::load(&[], cwd)
-        .map(|l| l.config)
-        .unwrap_or_default();
+    let config = configfs::load_for_history(cwd)?;
     history::directory_over(&config).ok_or_else(|| {
         Error::History(
             "no history directory could be determined (set history.dir, \

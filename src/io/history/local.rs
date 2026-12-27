@@ -12,7 +12,7 @@ use crate::history::documents::{
     DiscoveryState, HistoryDiff, HistoryPrune, HistoryRun, HistoryUsage, PruneMode, Recorded,
     RepositoryId, RepositoryUsage, RunId, SchemaVersion, Unavailable,
 };
-use crate::history::origin::{Origin, Summary, Transcript};
+use crate::history::origin::{nth_conversation, Declaration, Origin, Summary, Transcript};
 use crate::history::query::PruneRuns;
 use crate::history::transcript::ConversationReader;
 
@@ -35,21 +35,7 @@ impl Local {
         let Some(run) = self.store.run(id)? else {
             return Ok(None);
         };
-        let count = run.conversations.len();
-        let conversation = run
-            .conversations
-            .into_iter()
-            .nth(index as usize)
-            .ok_or_else(|| {
-                Error::History(match count {
-                    0 => format!("run {} has no conversations", id.as_str()),
-                    _ => format!(
-                        "run {} has no conversation {index}; they are numbered 0 to {}",
-                        id.as_str(),
-                        count - 1
-                    ),
-                })
-            })?;
+        let conversation = nth_conversation(&run, index)?;
         let answer = match conversation.state {
             ConversationState::NotRecorded => Err(Unavailable::NotRecorded),
             ConversationState::Recorded => read(&conversation),
@@ -79,6 +65,10 @@ impl Origin for Local {
             .into_iter()
             .map(|entry: Entry| entry.summary)
             .collect())
+    }
+
+    fn declarations(&self) -> Result<Vec<Declaration>> {
+        Ok(Vec::new())
     }
 
     fn run(&self, id: &RunId) -> Result<Option<HistoryRun>> {

@@ -59,7 +59,7 @@ of each project that has lines to run. React is composed for `@llmlint/ui`
 console buffer), **Python** (`screenshots/demo-gif.py`, the README GIF),
 **JavaScript on bun** (Nx itself, from `package.json` + the one `bun.lock`, bun
 pinned in `.tool-versions`; the `tools/` checks, the CI routing scripts and their
-tests) and **Ruby** (`tools/coverage/shcov.rb`, driving bashcov from the root
+tests, and the test discovery plugin) and **Ruby** (`tools/coverage/shcov.rb`, driving bashcov from the root
 `Gemfile.lock`).
 
 [//]: # "llmlint: ignore-block[agents_md_durable_and_terse] this list is the composition record the create-repo baseline requires Stack and composition to carry: the projects in the graph, each with its boundary tag and the one-line reason it is a project, and the only place tags and ownership read together; each project.json holds a definition, not why the graph is cut this way"
@@ -71,6 +71,9 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
   schema and embedded templates; depends on nothing.
 - `llmlint-mock-oneharness` (`type:fixture`, `tests/mock-oneharness/`) — the
   oneharness wire double behind `--oneharness-bin`.
+- `discovery-plugin` (`type:fixture`, `tests/discovery-plugin/`) — a discovery
+  plugin over made-up documents, for any suite to register, and the README's
+  worked example; a script on bun that links nothing of llmlint.
 - `llmlint-e2e` (`type:e2e`, `tests/e2e/`) — the binary journeys.
 - `llmlint-e2e-released` (`type:e2e`, `tests/e2e/released/`) — history beside an
   older llmlint, oneharness and onevcs as released (`just bootstrap` installs

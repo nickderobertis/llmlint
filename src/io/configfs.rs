@@ -6,12 +6,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use ignore::WalkBuilder;
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
+use serde_saphyr::Spanned;
 
+use crate::discovery::{self, DiscoveryPlugin};
 use crate::domain::config::{Config, FileFilter, HistoryCfg, Provenance, ProvenanceBuilder, Rule};
 use crate::domain::version::{Version, VersionReq};
 use crate::errors::{io_err, Error, Result};
 use crate::io::assets;
+use crate::io::history::registered;
 use crate::io::plugins::{self, PluginRef, PluginResolution, ResolveOpts};
 
 /// Maximum depth of transitive `plugins:` resolution. A config's `plugins`
@@ -180,12 +184,182 @@ pub fn discover_subtree(cwd: &Path) -> Vec<PathBuf> {
 /// Parse one YAML document into a [`Config`]. The YAML parser resolves anchors
 /// and merge keys; the map adapter only rejects the retired top-level `include`.
 pub fn parse(text: &str, origin: &str) -> Result<Config> {
+    if holds_discovery(text) {
+        // First, for the messages that repeat nothing of what an entry holds.
+        discovery_entries(text, origin)?;
+    }
     serde_saphyr::from_str::<ConfigDocument>(text)
         .map(|document| document.0)
-        .map_err(|error| Error::ConfigParse {
-            path: origin.to_string(),
-            message: error.to_string(),
-        })
+        .map_err(|error| parse_error(text, origin, &error))
+}
+
+fn parse_error(text: &str, origin: &str, error: &serde_saphyr::Error) -> Error {
+    Error::ConfigParse {
+        path: origin.to_string(),
+        // The lines around a mistake can hold a credential written where a
+        // variable's name goes.
+        message: match holds_discovery(text) {
+            true => error.without_snippet().to_string(),
+            false => error.to_string(),
+        },
+    }
+}
+
+/// Whether `text` can hold `history.discovery`: a cheap look before reading it
+/// again for that alone. A backslash can spell the key another way.
+fn holds_discovery(text: &str) -> bool {
+    text.contains("discovery") || text.contains('\\')
+}
+
+/// A config with nothing read of it but `history.discovery`, as a `T`.
+#[derive(Deserialize)]
+struct DiscoveryAlone<T> {
+    #[serde(default = "Option::default")]
+    history: Option<HistoryAlone<T>>,
+}
+
+#[derive(Deserialize)]
+struct HistoryAlone<T> {
+    #[serde(default = "Option::default")]
+    discovery: Option<T>,
+}
+
+fn discovery_alone<T: serde::de::DeserializeOwned>(
+    text: &str,
+) -> std::result::Result<Option<T>, serde_saphyr::Error> {
+    Ok(serde_saphyr::from_str::<Option<DiscoveryAlone<T>>>(text)?
+        .and_then(|config| config.history)
+        .and_then(|history| history.discovery))
+}
+
+/// The line `text` holds `history.discovery` at, where it does.
+fn discovery_line(text: &str) -> Option<u64> {
+    let found: Spanned<IgnoredAny> = discovery_alone(text).ok()??;
+    Some(found.referenced.line())
+}
+
+/// The entries of `history.discovery` in the config `origin`, a malformed one
+/// refused by its line. `None` where it has none, or is no config to begin with,
+/// which reading it whole refuses.
+fn discovery_entries(text: &str, origin: &str) -> Result<Option<Vec<DiscoveryPlugin>>> {
+    if discovery_line(text).is_none() {
+        return Ok(None);
+    }
+    let refused = |message: String, line: Option<u64>| {
+        let at = line.map(|line| format!(", line {line}"));
+        Error::DiscoveryEntry(format!(
+            "{message} (from {origin}{})",
+            at.unwrap_or_default()
+        ))
+    };
+    let entries: Vec<Spanned<DiscoveryPlugin>> = discovery_alone(text)
+        .map_err(|e| {
+            let message = e.without_snippet().to_string();
+            let line = e.location().map(|at| at.line());
+            // It ends in the place, which is said once and in one way.
+            let said = message.split(" at line ").next().unwrap_or(&message);
+            refused(said.to_string(), line)
+        })?
+        .unwrap_or_default();
+    let mut plugins: Vec<DiscoveryPlugin> = Vec::new();
+    for entry in entries {
+        let line = entry.referenced.line();
+        plugins.push(entry.value);
+        discovery::check(&plugins).map_err(|message| refused(message, Some(line)))?;
+    }
+    Ok(Some(plugins))
+}
+
+/// The user-level config: the one in the home directory.
+fn user_level_config() -> Option<PathBuf> {
+    let home = std::env::home_dir()?;
+    CONFIG_NAMES
+        .iter()
+        .map(|name| home.join(name))
+        .find(|path| path.is_file())
+}
+
+/// The plugins the user-level config registers, and its path; `None` where it
+/// registers none. Any other mistake in that config is for what reads it whole.
+pub fn user_level_discovery() -> Result<Option<(PathBuf, Vec<DiscoveryPlugin>)>> {
+    let Some(path) = user_level_config() else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| io_err(format!("reading config {}", path.display()), e))?;
+    if !holds_discovery(&text) {
+        return Ok(None);
+    }
+    let origin = path.display().to_string();
+    if let Err(e) = discovery_alone::<IgnoredAny>(&text) {
+        // One that may name plugins, however the key is spelled, must not read as
+        // naming none.
+        return Err(parse_error(&text, &origin, &e));
+    }
+    Ok(discovery_entries(&text, &origin)?.map(|plugins| (path, plugins)))
+}
+
+/// The settings of the configs at and around `cwd`, for a command about past runs:
+/// those stay readable where no config, or a broken one, is. Only a mistake over
+/// what history asks is refused.
+pub fn load_for_history(cwd: &Path) -> Result<Config> {
+    match load(&[], cwd) {
+        Ok(loaded) => Ok(loaded.config),
+        Err(e @ (Error::DiscoveryMisplaced { .. } | Error::DiscoveryEntry(_))) => Err(e),
+        Err(_) => Ok(Config::default()),
+    }
+}
+
+/// Refuse `history.discovery` in `text`, read from anywhere but the user-level
+/// config.
+fn refuse_misplaced_discovery(node: &Node, text: &str, origin: &str) -> Result<()> {
+    if !holds_discovery(text) {
+        return Ok(());
+    }
+    let Some(line) = discovery_line(text) else {
+        return Ok(());
+    };
+    // Compared as the disk has them: a home can be reached through a link.
+    let real = |path: PathBuf| std::fs::canonicalize(path).ok();
+    let read = node.local_path().and_then(real);
+    if read.is_some() && read == user_level_config().and_then(real) {
+        return Ok(());
+    }
+    Err(Error::DiscoveryMisplaced {
+        config: format!("{origin}, line {line}"),
+    })
+}
+
+/// [`load`], for telling a person where each setting comes from: the user-level
+/// config's `history.discovery` holds wherever `cwd` is, with or without a config
+/// there.
+pub fn load_with_user_level(entries: &[PathBuf], cwd: &Path) -> Result<Loaded> {
+    let user_level = user_level_discovery()?;
+    let set = user_level.is_some() || std::env::var_os(registered::VARIABLE).is_some();
+    let mut loaded = match load(entries, cwd) {
+        Err(Error::ConfigNotFound { .. }) if set => Loaded {
+            config: Config::default(),
+            sources: Vec::new(),
+            provenance: Provenance::default(),
+            plugins: Vec::new(),
+            scopes: BTreeMap::new(),
+            local_files: Vec::new(),
+            documents: BTreeMap::new(),
+        },
+        loaded => loaded?,
+    };
+    if let Some((path, plugins)) = user_level {
+        let key = SourceKey::local(&path);
+        loaded.config.history.discovery = Some(plugins);
+        loaded
+            .provenance
+            .settings
+            .insert("history.discovery".to_string(), key.as_str().to_string());
+        if !loaded.sources.contains(&key) {
+            loaded.sources.push(key);
+        }
+    }
+    Ok(loaded)
 }
 
 struct ConfigDocument(Config);
@@ -958,6 +1132,7 @@ fn load_node(
         .files
         .get_mut(&key)
         .expect("the file was read above or by an earlier chain");
+    refuse_misplaced_discovery(&node, &file.text, &origin)?;
     let cfg = parse(&file.text, &origin)?;
     file.version = cfg.version.clone();
     let base_dir = file.base_dir.clone();

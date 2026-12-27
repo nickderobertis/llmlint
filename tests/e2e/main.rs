@@ -20,6 +20,8 @@ use predicates::prelude::*;
 use serde_json::Value;
 use tempfile::TempDir;
 
+mod discovery_library;
+mod discovery_plugins;
 mod fingerprint;
 mod fingerprint_judgment;
 mod history_links;

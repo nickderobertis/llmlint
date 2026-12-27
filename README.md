@@ -338,6 +338,7 @@ unset.
 | `history.max_runs` | `LLMLINT_HISTORY_MAX_RUNS` | `--history-max-runs` | ≥ 1, or `none` (default) for every run |
 | `history.diffs` | `LLMLINT_HISTORY_DIFFS` | `--history-diffs` / `--no-history-diffs` | bool; whether a judged diff's text is kept |
 | `history.dir` | `LLMLINT_HISTORY_DIR` | `--history-dir` (`--dir` on `llmlint history`) | path |
+| `history.discovery` | `LLMLINT_HISTORY_DISCOVERY` | `--discovery` (repeatable) / `--no-discovery` on `llmlint history` | a JSON list of entries in the variable, one entry per flag; each layer replaces the whole list; user-level config only (see [History from somewhere else](#history-from-somewhere-else)) |
 | — (run labels; no config key) | `LLMLINT_LABELS` | `--label KEY=VALUE` (repeatable) | comma-separated `KEY=VALUE` entries, each trimmed; `--label` overrides the same key (see [Labelling runs](#labelling-runs)) |
 
 The env layer applies **process-wide**, after the nearest-wins config merge — it
@@ -954,6 +955,103 @@ a new wording, and each evaluation names the one it was judged by.
 `lint --format json` gives the recorded run's id as `history_id`. From Rust, the
 same questions are the methods of `llmlint::history::History`.
 
+#### History from somewhere else
+
+A **discovery plugin** is a program, in any language, that supplies runs and rules
+kept somewhere other than this machine: a build server, a colleague's laptop, a
+shared store. (A plain [plugin](#plugins-shared-rule-sets) is something else, a
+shared rule set.) With one registered, every question above covers this machine's
+history and the plugin's together. With none, nothing changes.
+
+Register it in the user-level config, `.llmlint.yml` in your home directory. This
+one is [tests/discovery-plugin](tests/discovery-plugin/plugin.mjs) in this
+repository, which gives the made-up documents of a folder:
+
+```yaml
+history:
+  discovery:
+    - name: other-machine
+      command: ["bun", "/path/to/llmlint/tests/discovery-plugin/plugin.mjs", "/path/to/llmlint/tests/discovery-plugin/documents"]
+```
+
+```console
+llmlint history refresh
+llmlint history runs --discovered-by other-machine --since 2026-06-01
+llmlint history rules --discovered-by other-machine
+llmlint history conversation 20260603T101112Z-0a1b2c3d-00112233445566778899aabb 0
+```
+
+- **A question never waits for a plugin.** It answers from what was indexed when
+  the plugin was last asked, and its text says when that was. `llmlint history
+  refresh` asks for what is new, and `--refresh` on any question does so first. The
+  text of a diff or a conversation is the exception: the plugin is asked for it
+  each time.
+- **`--discovered-by NAME`** keeps to one source; `local` is this machine.
+- **A plugin that fails** hides nothing. What it gave before still shows, and
+  `discovery` in each document (a line below the text) says what kind of failure
+  it was.
+- **One run is counted once**, however many sources give it: as `local`, else as
+  the first plugin's registered. An id an older llmlint made can repeat between
+  machines, so from a plugin it is `<plugin name>:<id>`. A plugin's own files are
+  `<plugin name>:<path>` where this machine's are `local:<path>`.
+- **Plugins are only read.** Limits, `usage`'s total and `prune` are about this
+  machine's runs. Take an entry out of the config and what was indexed from it is
+  deleted; leaving it out of one call by a flag or the variable deletes nothing.
+
+An entry holds:
+
+- `name`: lower-case letters, digits and dashes, and not `local`, `http`, `https`,
+  `file` or a single letter, which its ids would be misread by.
+- `command`: the program, by absolute path or as a name on `PATH`, and its
+  arguments. No shell runs it, so nothing in it is expanded. It is started in your
+  home directory.
+- `env`: the names of the environment variables it may see, never their values. It
+  sees no others but `PATH`, `HOME`, the locale and what the operating system
+  needs. Where one named is not set the program is not started, and the variable is
+  named.
+
+`--discovery` and `LLMLINT_HISTORY_DISCOVERY` take the same entries as JSON, for one
+call. `history.discovery` in any other config, a repository's or a shared rule set's,
+is refused: a repository you clone must not name a program to run.
+
+**Writing one.** The program is started once per request. It reads one JSON document
+on standard input, writes one on standard output and exits 0. `llmlint schema
+discovery-request` and `llmlint schema discovery-answer` print what they hold.
+
+| Request | Answer |
+| --- | --- |
+| `{"schema_version": 1, "request": "discover", "cursor": null}` | `{"schema_version": 1, "runs": […], "rule_sets": […], "cursor": "…", "more": false}`: the runs since `cursor`, and rule sets whether or not any run was judged by them |
+| `{"schema_version": 1, "request": "read", "run": "<id>", "what": "diff", "index": null}` | `{"schema_version": 1, "diff": {…}}`, a `history-diff` |
+| the same with `"what": "conversation"` and an `index` | `{"schema_version": 1, "conversation": {…}}`, a `history-conversation` |
+| any | `{"schema_version": 1, "error": {"kind": "auth", "retry_after_seconds": null}}`, `kind` being `config`, `auth`, `rate-limited` or `unavailable` |
+
+- **`cursor` is yours.** llmlint keeps it with the answer it came in, hands it back
+  next time, and reads nothing into it. A program that gives none is asked for
+  everything each time. Say `more` when there is more to ask for at once, so that a
+  slow store can be read in parts: each part is kept as it arrives.
+- **A run is whole.** A `rule_set` declares each rule once, by an id made of its
+  source's, `#` and its name; a run's outcomes, one to a rule, and its conversations
+  are of rules its own declares, and an outcome names, by their place in the run's,
+  conversations that judged its rule. An answer that breaks this is refused.
+- **Limits.** A request has 30 seconds, and a refresh asks again while there is
+  `more`, for 2 minutes in all; what is left is fetched by the next one. After its
+  time the program, and everything it started, is ended. An answer over 64 MB is
+  refused. An answer is indexed whole with its cursor, or not at all.
+- **What was indexed stays**, also when the store it came from has since let it go.
+  The text of a diff or a conversation is not indexed; once it is gone, answer with
+  `"unavailable": "missing"` in the document.
+- **What you write is data.** A path, directory or session in it is shown and never
+  opened. Addresses are built from the repository, commit and path you give; one of
+  your own is kept where none can be built, if it is `http` or `https`.
+- **Nothing private is shown.** Your standard error is discarded and so is any
+  message beside an error's `kind`, since either may hold a credential.
+- **Versions.** Ignore members you do not know; llmlint does too. A new one is
+  optional and has a stated default, and any other change raises `schema_version`.
+
+From Rust, `History::with_discovery` takes typed entries, `History::refresh` asks
+them, and `history.refreshed(None)?` does so before a question. Another program can use
+the same machinery for documents of its own through `llmlint::discovery`.
+
 #### Labelling runs
 
 A caller that runs `llmlint` on its own behalf can tag a run so it can find
@@ -1415,9 +1513,10 @@ demoted below it). The JSON is declared once as `RulesDocument`
   repeatable) drill into part of a run; `--path` prints just the record's file
   path; `--format json` emits the raw record (or a JSON array when listing);
   `--dir`/`--cwd`/`--limit` tune where and how much.
-- `llmlint history overview|runs|run|diff|conversation|rules|rule|usage|prune` —
+- `llmlint history overview|runs|run|diff|conversation|rules|rule|usage|prune|refresh` —
   [ask about rules and runs](#asking-about-rules-and-runs) across every repository
-  recorded, see how much space that takes, and remove runs.
+  recorded, see how much space that takes, remove runs, and ask
+  [discovery plugins](#history-from-somewhere-else) for what is new.
 - `llmlint fingerprint` — print one stable digest of everything that decides a
   `lint` verdict: exactly one line on stdout, 64 lowercase hex characters (a
   SHA-256) and a newline, exit `0`. It is the cache key for a judged-lint result —
@@ -1487,9 +1586,10 @@ demoted below it). The JSON is declared once as `RulesDocument`
   confirmation timestamps contribute nothing — the same judge in two worktrees at
   different absolute paths prints the same digest. **Recording-only settings**,
   which record a run but cannot change its verdict, are left out as well:
-  llmlint's `history.enabled`, `history.max_runs`, `history.diffs` and `history.dir` (with
+  llmlint's `history.enabled`, `history.max_runs`, `history.diffs`, `history.dir` and
+  `history.discovery` (with
   `LLMLINT_HISTORY_ENABLED`, `LLMLINT_HISTORY_MAX_RUNS`, `LLMLINT_HISTORY_DIFFS`,
-  `LLMLINT_HISTORY_DIR` and `LLMLINT_NO_HISTORY`), and oneharness's `history`, `history_dir`,
+  `LLMLINT_HISTORY_DIR`, `LLMLINT_HISTORY_DISCOVERY` and `LLMLINT_NO_HISTORY`), and oneharness's `history`, `history_dir`,
   `history_pointer_file` and `history_labels` — so an orchestrator's per-attempt
   run labels never turn a replay into a miss.
 

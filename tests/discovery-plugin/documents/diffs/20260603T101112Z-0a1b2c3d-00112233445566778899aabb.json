@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "run": "20260603T101112Z-0a1b2c3d-00112233445566778899aabb",
+  "diff": {
+    "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "head": "dddddddddddddddddddddddddddddddddddddddd",
+    "base_url": null,
+    "head_url": null,
+    "compare_url": null,
+    "files": [
+      {
+        "path": "src/import.py",
+        "added": 2,
+        "removed": 1
+      }
+    ],
+    "patch": true
+  },
+  "patch": "diff --git a/src/import.py b/src/import.py\n--- a/src/import.py\n+++ b/src/import.py\n@@ -7,2 +7,3 @@\n try:\n-    load(path)\n+    load_fast(path)\n+    print(\"import failed\")\n",
+  "unavailable": null
+}

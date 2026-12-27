@@ -68,7 +68,7 @@ type Visit<'a> = dyn FnMut(LinkRequest) -> Option<Url> + 'a;
 
 /// A document with addresses in it.
 pub(crate) trait Linked {
-    /// Set every address to what `visit` gives for it.
+    /// Set every address to what `visit` gives for it, where it gives one.
     fn visit_links(&mut self, visit: &mut Visit);
 }
 
@@ -104,6 +104,12 @@ pub(crate) fn link(
     }
 }
 
+/// Set `url` to the address built from a document's own facts. Only where none can
+/// be built does the one a discovery plugin gave stay.
+fn keep(url: &mut Option<Url>, own: Option<Url>) {
+    *url = own.or(url.take());
+}
+
 fn file_link(source: &Source, line: Option<u64>, visit: &mut Visit) -> Option<Url> {
     visit(LinkRequest::File {
         repository: source.repository.clone()?,
@@ -123,34 +129,38 @@ fn visit_diff(repository: Option<&RepositoryId>, diff: &mut DiffFacts, visit: &m
             })
         })
     };
-    diff.base_url = commit(&diff.base);
-    diff.head_url = commit(&diff.head);
+    keep(&mut diff.base_url, commit(&diff.base));
+    keep(&mut diff.head_url, commit(&diff.head));
     if let (Some(base), Some(head)) = (&diff.base, &diff.head) {
-        diff.compare_url = visit(LinkRequest::Compare {
+        let compare = visit(LinkRequest::Compare {
             repository: repository.clone(),
             base: base.clone(),
             head: head.clone(),
         });
+        keep(&mut diff.compare_url, compare);
     }
 }
 
 impl Linked for Source {
     fn visit_links(&mut self, visit: &mut Visit) {
-        self.url = file_link(self, None, visit);
+        let own = file_link(self, None, visit);
+        keep(&mut self.url, own);
     }
 }
 
 impl Linked for RuleDefinition {
     fn visit_links(&mut self, visit: &mut Visit) {
         self.source.visit_links(visit);
-        self.url = self
+        let own = self
             .line
             .and_then(|line| file_link(&self.source, Some(line), visit));
+        keep(&mut self.url, own);
         for change in &mut self.overrides {
             change.source.visit_links(visit);
-            change.url = change
+            let own = change
                 .line
                 .and_then(|line| file_link(&change.source, Some(line), visit));
+            keep(&mut change.url, own);
         }
     }
 }

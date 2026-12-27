@@ -149,6 +149,21 @@ pub enum Error {
     #[error("{0}")]
     History(String),
 
+    /// An entry registering a discovery plugin that cannot be one. It repeats
+    /// nothing the entry holds but a plugin's name, and says where it came from.
+    #[error("invalid discovery plugin: {0}")]
+    DiscoveryEntry(String),
+
+    #[error(
+        "config {config}: `history.discovery` belongs in the user-level config alone \
+         (`.llmlint.yml` in your home directory). History covers every repository, and a \
+         repository or a shared rule set must not name a program to run; move it there"
+    )]
+    DiscoveryMisplaced {
+        /// The config holding it, with the line.
+        config: String,
+    },
+
     #[error("invalid environment variable {var}: {message}")]
     Env { var: String, message: String },
 

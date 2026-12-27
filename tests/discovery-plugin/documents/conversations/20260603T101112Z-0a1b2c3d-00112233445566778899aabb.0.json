@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "run": "20260603T101112Z-0a1b2c3d-00112233445566778899aabb",
+  "index": 0,
+  "conversation": {
+    "rules": ["github.com/acme/shared-rules/rules/shared.yml#errors_say"],
+    "harness": "claude-code",
+    "model": "example-model",
+    "session": "judge-the-change-2",
+    "project": "/srv/example/build/ledger",
+    "history_dir": "/srv/example/build/history",
+    "history_ids": ["019fd7c0-0000-7000-8000-000000000002"],
+    "state": "recorded"
+  },
+  "records": [
+    {
+      "schema_version": "1.1",
+      "history_id": "019fd7c0-0000-7000-8000-000000000002",
+      "session": "judge-the-change-2",
+      "project": "/srv/example/build/ledger",
+      "timestamp": "2026-06-03T10:11:12Z",
+      "harness": "claude-code",
+      "model": "example-model",
+      "prompt": "Judge the change against each rule.",
+      "status": "ok",
+      "text": "{\"errors_say\": {\"holds\": false}}",
+      "events": null
+    }
+  ],
+  "unavailable": null
+}

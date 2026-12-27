@@ -56,6 +56,7 @@ pub const RECORDING_ONLY: &[(Owner, &str)] = &[
     (Owner::Llmlint, "history.max_runs"),
     (Owner::Llmlint, "history.diffs"),
     (Owner::Llmlint, "history.dir"),
+    (Owner::Llmlint, "history.discovery"),
     (Owner::Oneharness, "history"),
     (Owner::Oneharness, "history_dir"),
     (Owner::Oneharness, "history_pointer_file"),

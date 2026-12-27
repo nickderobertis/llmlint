@@ -1,11 +1,11 @@
 //! Which repository, file and wording something recorded is about: the ids that
 //! let two repositories using one rule share its history. Pure.
 
-use ring::digest::{digest, SHA256};
 use serde_json::json;
 
 use super::documents::{Digest, FilePath, RepositoryId, Revision, RuleId, SourceId};
 use crate::domain::config::Relevance;
+use crate::domain::digest::sha256;
 
 /// The hosted repository a git remote address names, as `host/owner/name`, with
 /// any credential, query and `.git` dropped. `None` for an address that names no
@@ -119,15 +119,6 @@ pub fn wording_digest(description: &str, relevance: &Relevance) -> Digest {
     let told = json!({"description": description, "relevance": relevance});
     Digest::try_from(sha256(told.to_string().as_bytes()))
         .expect("a SHA-256 in hexadecimal is a digest")
-}
-
-/// The SHA-256 of `bytes`, in lowercase hexadecimal.
-pub(crate) fn sha256(bytes: &[u8]) -> String {
-    hex(digest(&SHA256, bytes).as_ref())
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]

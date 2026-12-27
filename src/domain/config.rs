@@ -14,6 +14,7 @@ use std::str::FromStr;
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::discovery::DiscoveryPlugin;
 use crate::domain::ignore::UnknownRules;
 use crate::domain::version::Version;
 use crate::errors::{Error, Result};
@@ -124,6 +125,14 @@ pub struct HistoryCfg {
     /// `LLMLINT_HISTORY_DIR` environment variable overrides this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
+    /// Programs that supply history from somewhere other than this machine's own
+    /// files. Read only from the user-level config, the one in the home directory:
+    /// history covers every repository, and a repository or a shared rule set must
+    /// not name a program to run. `LLMLINT_HISTORY_DISCOVERY` (a JSON list of the
+    /// same entries) and `--discovery` each replace the whole list; `[]` leaves this
+    /// machine's own history alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery: Option<Vec<DiscoveryPlugin>>,
 }
 
 /// How many runs of one repository history keeps.
@@ -222,6 +231,7 @@ impl HistoryCfg {
             && self.max_runs.is_none()
             && self.diffs.is_none()
             && self.dir.is_none()
+            && self.discovery.is_none()
     }
 
     /// Fill any unset field from `other` (a plugin's or more-distant config's
@@ -232,6 +242,7 @@ impl HistoryCfg {
         self.max_runs = self.max_runs.or(other.max_runs);
         self.diffs = self.diffs.or(other.diffs);
         self.dir = self.dir.take().or(other.dir);
+        self.discovery = self.discovery.take().or(other.discovery);
     }
 }
 
@@ -673,6 +684,7 @@ pub const SETTING_KEYS: &[&str] = &[
     "history.max_runs",
     "history.diffs",
     "history.dir",
+    "history.discovery",
 ];
 
 /// The per-rule fields a `rules.<name>.<field>` query can name. `name` always
@@ -779,6 +791,7 @@ impl ProvenanceBuilder {
             ("history.max_runs", cfg.history.max_runs.is_some()),
             ("history.diffs", cfg.history.diffs.is_some()),
             ("history.dir", cfg.history.dir.is_some()),
+            ("history.discovery", cfg.history.discovery.is_some()),
         ];
         for (key, present) in settings {
             if *present {
@@ -1797,6 +1810,7 @@ mod tests {
             max_prompt_chars: NonZeroU64::new(5000),
             unknown_rule_ignores: Some(UnknownRules::Warn),
             history: HistoryCfg {
+                discovery: Some(Vec::new()),
                 enabled: Some(true),
                 max_runs: Some(newest(50)),
                 diffs: Some(PatchRetention::Kept),
@@ -1900,6 +1914,7 @@ mod tests {
         // Explicit values win.
         let c = Config {
             history: HistoryCfg {
+                discovery: None,
                 enabled: Some(false),
                 max_runs: Some(newest(5)),
                 diffs: Some(PatchRetention::NotKept),
@@ -1924,6 +1939,7 @@ mod tests {
         };
         let plugin = Config {
             history: HistoryCfg {
+                discovery: None,
                 enabled: Some(true), // clash -> root wins
                 max_runs: Some(newest(7)),
                 diffs: Some(PatchRetention::NotKept),
@@ -1984,6 +2000,7 @@ mod tests {
         };
         let plugin = Config {
             history: HistoryCfg {
+                discovery: None,
                 enabled: Some(false),
                 max_runs: Some(newest(9)),
                 diffs: Some(PatchRetention::NotKept),

@@ -5,10 +5,11 @@ use std::collections::HashMap;
 
 use crate::domain::config::Relevance;
 use crate::history::documents::{
-    CommitId, Conversation, ConversationState, Counts, DiffFacts, FilePath, HistoryDiff,
-    HistoryList, HistoryOverview, HistoryPrune, HistoryRule, HistoryRules, HistoryRun,
-    HistoryUsage, Outcome, PruneMode, Recorded, RepositoryId, RuleDefinition, RuleSet, RuleVersion,
-    Source, Timestamp, Unavailable, Url, Violation,
+    CommitId, Continuation, Conversation, ConversationState, Counts, DiffFacts, DiscoveredBy,
+    Discovery, DiscoveryReason, FilePath, HistoryDiff, HistoryList, HistoryOverview, HistoryPrune,
+    HistoryRule, HistoryRules, HistoryRun, HistoryUsage, Outcome, PruneMode, Recorded,
+    RepositoryId, RuleDefinition, RuleSet, RuleVersion, Source, Timestamp, Unavailable, Url,
+    VariableName, Violation, SCHEMA_VERSION,
 };
 use crate::history::query::{Filters, PruneQuery, PruneRuns, DEFAULT_DAYS};
 use crate::history::Answer;
@@ -253,7 +254,7 @@ pub fn overview(document: &HistoryOverview) -> String {
                 row.totals.runs.to_string(),
                 row.totals.rules.to_string(),
                 row.totals.failing_rules.to_string(),
-                row.last_run.as_ref().map_or(UNKNOWN.to_string(), minute),
+                row.last_run.as_ref().map_or("never".to_string(), minute),
             ]
         })
         .collect();
@@ -287,20 +288,30 @@ pub fn runs(answer: &Answer<HistoryList>) -> String {
     if document.rows.is_empty() {
         return "No runs match.\n".to_string();
     }
+    let mut heading = vec!["WHEN", "REPOSITORY", "CHANGE", "RESULT", "RUN"];
+    // Where there is only this machine's history there is nothing to tell apart.
+    let several = document.discovery.len() > 1;
+    if several {
+        heading.push("DISCOVERED BY");
+    }
     let rows: Vec<Vec<String>> = document
         .rows
         .iter()
         .map(|row| {
-            vec![
+            let mut cells = vec![
                 minute(&row.timestamp),
                 repository(row.repository.as_ref()).to_string(),
                 change(row.diff.as_ref(), Some(row.recorded)),
                 judged(&row.counts),
                 row.id.as_str().to_string(),
-            ]
+            ];
+            if several {
+                cells.push(row.discovered_by.clone().into());
+            }
+            cells
         })
         .collect();
-    let mut out = table(&["WHEN", "REPOSITORY", "CHANGE", "RESULT", "RUN"], &rows);
+    let mut out = table(&heading, &rows);
     out.push_str(&paging(
         document.rows.len(),
         document.total,
@@ -361,6 +372,9 @@ pub fn run(answer: &Answer<HistoryRun>) -> String {
         "  repository: {}\n",
         repository(row.repository.as_ref())
     ));
+    if let DiscoveredBy::Plugin(name) = &row.discovered_by {
+        out.push_str(&format!("  discovered by: {}\n", name.as_str()));
+    }
     for (what, labels) in [
         ("labels", &row.labels),
         ("harness labels", &row.harness_labels),
@@ -521,7 +535,7 @@ pub fn no_transcript(why: Unavailable) -> String {
              ONEHARNESS_HISTORY=1)"
         }
         Unavailable::Missing => "oneharness recorded it and no longer has its file",
-        Unavailable::Unreadable => "oneharness has its file and cannot read it",
+        Unavailable::Unreadable => "what holds it cannot read it",
         Unavailable::Unreachable => "what holds it did not answer",
     };
     format!("No transcript, {}: {because}.", state(why))
@@ -754,7 +768,86 @@ pub fn usage(document: &HistoryUsage) -> String {
         out.push_str(&table(&["REPOSITORY", "RUNS", "SIZE"], &rows));
         out.push_str("\nRemove old runs with `llmlint history prune --before DATE`.\n");
     }
+    if !document.discovered.is_empty() {
+        let rows: Vec<Vec<String>> = document
+            .discovered
+            .iter()
+            .map(|one| vec![one.name.as_str().to_string(), size(one.bytes)])
+            .collect();
+        out.push_str("\nApart from it, what discovery plugins gave:\n");
+        out.push_str(&table(&["DISCOVERY PLUGIN", "SIZE"], &rows));
+    }
     out
+}
+
+/// Why a discovery plugin is unavailable, `answered` being the `schema_version` it
+/// spoke where that is why.
+fn unavailable(plugin: &Discovery, reason: DiscoveryReason, answered: Option<u64>) -> String {
+    let why = match reason {
+        DiscoveryReason::NotYetReached => return "not asked yet".to_string(),
+        DiscoveryReason::NotStarted => "its program could not be started".to_string(),
+        DiscoveryReason::Crashed => "it ended without answering".to_string(),
+        DiscoveryReason::TimedOut => "it did not answer in time".to_string(),
+        DiscoveryReason::InvalidAnswer => {
+            "its answer was not the document it was asked for".to_string()
+        }
+        DiscoveryReason::UnsupportedVersion => match answered {
+            Some(answered) => {
+                format!("it speaks schema_version {answered} and llmlint reads {SCHEMA_VERSION}")
+            }
+            None => format!("it speaks a schema_version other than {SCHEMA_VERSION}"),
+        },
+        DiscoveryReason::Config if !plugin.missing_env.is_empty() => {
+            let names: Vec<&str> = plugin
+                .missing_env
+                .iter()
+                .map(VariableName::as_str)
+                .collect();
+            format!(
+                "its entry names variables that are not set: {}",
+                names.join(", ")
+            )
+        }
+        DiscoveryReason::Config => "its configuration is wrong".to_string(),
+        DiscoveryReason::Auth => "it was refused access".to_string(),
+        DiscoveryReason::RateLimited => "it must wait before asking again".to_string(),
+        DiscoveryReason::Unavailable => "what it reads from is unavailable".to_string(),
+    };
+    match plugin.retry_after_seconds {
+        Some(seconds) => format!(
+            "unavailable, {why} (try again after {})",
+            plural(seconds, "second", "seconds")
+        ),
+        None => format!("unavailable, {why}"),
+    }
+}
+
+/// A line for each discovery plugin: where it stood when last asked, which is as old
+/// as what it adds to an answer. Nothing where there is none.
+pub fn standing(plugins: &[(&Discovery, Option<u64>)]) -> String {
+    if plugins.is_empty() {
+        return String::new();
+    }
+    let rows: Vec<Vec<String>> = plugins
+        .iter()
+        .map(|(plugin, answered)| {
+            let reached = plugin.last_reached.as_ref();
+            let mut said = vec![reached.map_or("never reached".to_string(), |at| {
+                format!("last reached {}", minute(at))
+            })];
+            if let Some(reason) = plugin.reason {
+                said.push(unavailable(plugin, reason, *answered));
+            }
+            if plugin.more == Continuation::More {
+                said.push("there is more to fetch".to_string());
+            }
+            vec![plugin.name.as_str().to_string(), said.join("; ")]
+        })
+        .collect();
+    format!(
+        "\n{}\nAsk them for what is new with --refresh.\n",
+        table(&["DISCOVERY PLUGIN", "STATE"], &rows)
+    )
 }
 
 /// `history-prune`.

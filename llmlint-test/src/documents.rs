@@ -16,8 +16,10 @@
 //! - A whole llmlint document held here ([`LlmlintRun`] and its like) is carried
 //!   as llmlint wrote it: the schema names the `llmlint schema` that describes
 //!   it and copies nothing. The small shapes both tools use ([`Source`],
-//!   [`Discovery`], [`Counts`], …) are declared again, and a journey holds each
-//!   equal to what the built `llmlint schema` prints.
+//!   [`SourceId`], [`Discovery`], [`Counts`], …) are declared again, and the gate
+//!   holds each, pattern and all, equal to what the built `llmlint schema` prints
+//!   (`every_shape_declared_in_both_tools_is_the_one_the_built_llmlint_prints`, in
+//!   `tests/e2e/journeys/schema.rs`).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -265,12 +267,13 @@ patterned!(
     /// The id of a file that declares rules: `host/owner/name/path` where the file
     /// lives in a hosted repository, whether it was read from a checkout or from a
     /// plugin address naming that repository; else the plugin address without its
-    /// pin; else `local:` and the absolute path.
+    /// pin; else `local:` and the absolute path. A file on the machine a discovery
+    /// plugin reads has the name that plugin is registered under in place of `local`.
     SourceId,
     concat!(
         r"^(?:[^/:\s]+(?::[0-9]+)?(?:/[^/\r\n]+){3,}",
         r"|(?:https?|file)://[^\r\n]+",
-        r"|local:(?:/|[A-Za-z]:[/\\]|\\\\)[^\r\n]*)$"
+        r"|[a-z0-9-]+:(?:/|[A-Za-z]:[/\\]|\\\\)[^\r\n]*)$"
     )
 );
 

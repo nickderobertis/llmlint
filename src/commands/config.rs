@@ -14,7 +14,7 @@ pub fn run(args: ConfigArgs) -> Result<i32> {
         Some(d) => d.clone(),
         None => std::env::current_dir().map_err(|e| Error::Io(e.to_string()))?,
     };
-    let loaded = configfs::load(&args.config, &cwd)?;
+    let loaded = configfs::load_with_user_level(&args.config, &cwd)?;
     let mut config = loaded.config;
     let mut provenance = loaded.provenance;
     // Fold the `LLMLINT_*` env overrides in so the reported config and its

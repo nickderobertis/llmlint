@@ -24,6 +24,7 @@
 
 use crate::domain::config::{Config, Provenance};
 use crate::errors::{io_err, Error, Result};
+use crate::io::history::registered;
 
 /// The top-level settings that accept an `LLMLINT_` env override, each paired
 /// with its variable name. This is the single source of truth for which
@@ -56,6 +57,7 @@ pub const ENV_SETTINGS: &[(&str, &str)] = &[
     ("history.max_runs", "LLMLINT_HISTORY_MAX_RUNS"),
     ("history.diffs", "LLMLINT_HISTORY_DIFFS"),
     ("history.dir", "LLMLINT_HISTORY_DIR"),
+    ("history.discovery", registered::VARIABLE),
 ];
 
 /// Settings that are deliberately **not** env-overridable, kept as an explicit
@@ -208,6 +210,10 @@ fn apply_from(
     if let Some(v) = get("LLMLINT_HISTORY_DIR") {
         config.history.dir = Some(v);
         note(prov, "history.dir", "LLMLINT_HISTORY_DIR");
+    }
+    if let Some(v) = get(registered::VARIABLE) {
+        config.history.discovery = Some(registered::from_variable(&v)?);
+        note(prov, "history.discovery", registered::VARIABLE);
     }
     Ok(())
 }

@@ -5,12 +5,14 @@
 pub mod assets;
 pub mod configfs;
 pub mod diff;
+pub(crate) mod discovery;
 pub mod env;
 pub mod files;
 pub mod history;
 pub mod oneharness;
 pub mod onevcs;
 pub mod plugins;
+pub(crate) mod private_files;
 pub mod repository;
 pub mod rule_set;
 pub mod terminal;

@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "id": "20260603T101112Z-0a1b2c3d-00112233445566778899aabb",
+  "timestamp": "2026-06-03T10:11:12Z",
+  "command": "lint",
+  "llmlint_version": "0.4.25",
+  "exit_code": 1,
+  "repository": "github.com/acme/ledger",
+  "directory": "/srv/example/build/ledger",
+  "counts": {
+    "pass": 0,
+    "fail": 1,
+    "not_relevant": 0,
+    "skipped": 0,
+    "ignored": 0,
+    "errored": 0
+  },
+  "diff": {
+    "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "head": "dddddddddddddddddddddddddddddddddddddddd",
+    "base_url": null,
+    "head_url": null,
+    "compare_url": null,
+    "files": [
+      {
+        "path": "src/import.py",
+        "added": 2,
+        "removed": 1
+      }
+    ],
+    "patch": true
+  },
+  "labels": {
+    "branch": "faster-import"
+  },
+  "harness_labels": {},
+  "recorded": "full",
+  "discovered_by": "local",
+  "rule_set": {
+    "schema_version": 1,
+    "repository": "github.com/acme/ledger",
+    "sources": [
+      {
+        "id": "github.com/acme/shared-rules/rules/shared.yml",
+        "kind": "plugin",
+        "repository": "github.com/acme/shared-rules",
+        "path": "rules/shared.yml",
+        "ref": "v1",
+        "version": "1.2",
+        "pin": "1",
+        "url": null
+      },
+      {
+        "id": "github.com/acme/ledger/llmlint.yml",
+        "kind": "file",
+        "repository": "github.com/acme/ledger",
+        "path": "llmlint.yml",
+        "ref": "dddddddddddddddddddddddddddddddddddddddd",
+        "version": null,
+        "pin": null,
+        "url": "https://code.example.com/acme/ledger/llmlint.yml"
+      }
+    ],
+    "agents": [
+      {
+        "name": "default",
+        "framing": ""
+      }
+    ],
+    "rules": [
+      {
+        "id": "github.com/acme/shared-rules/rules/shared.yml#errors_say",
+        "name": "errors_say",
+        "description": "An error a person can see says what they can do next.",
+        "agent": "default",
+        "judges": 1,
+        "files": {
+          "include": ["src/**"],
+          "exclude": []
+        },
+        "relevance": true,
+        "rationale": true,
+        "require_line_attribution": false,
+        "source": {
+          "id": "github.com/acme/shared-rules/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.com/acme/shared-rules",
+          "path": "rules/shared.yml",
+          "ref": "v1",
+          "version": "1.2",
+          "pin": "1",
+          "url": null
+        },
+        "line": 5,
+        "url": null,
+        "overrides": [
+          {
+            "field": "files",
+            "source": {
+              "id": "github.com/acme/ledger/llmlint.yml",
+              "kind": "file",
+              "repository": "github.com/acme/ledger",
+              "path": "llmlint.yml",
+              "ref": "dddddddddddddddddddddddddddddddddddddddd",
+              "version": null,
+              "pin": null,
+              "url": "https://code.example.com/acme/ledger/llmlint.yml"
+            },
+            "line": 9,
+            "url": "https://code.example.com/acme/ledger/llmlint.yml#L9"
+          }
+        ],
+        "digest": "2249835f671c0013eaacaf75142361a944bf048eb2ba4403c642799398d34c19"
+      }
+    ]
+  },
+  "outcomes": [
+    {
+      "rule_id": "github.com/acme/shared-rules/rules/shared.yml#errors_say",
+      "outcome": "fail",
+      "rationale": "The import error says only that it failed.",
+      "votes": {
+        "total": 1,
+        "hold": 0
+      },
+      "judges": [],
+      "violations": [
+        {
+          "file": "src/import.py",
+          "line": 8,
+          "end_line": null,
+          "message": "`import failed` names no next step."
+        }
+      ],
+      "skip_reason": null,
+      "conversations": [0]
+    }
+  ],
+  "errors": [],
+  "conversations": [
+    {
+      "rules": ["github.com/acme/shared-rules/rules/shared.yml#errors_say"],
+      "harness": "claude-code",
+      "model": "example-model",
+      "session": "judge-the-change-2",
+      "project": "/srv/example/build/ledger",
+      "history_dir": "/srv/example/build/history",
+      "history_ids": ["019fd7c0-0000-7000-8000-000000000002"],
+      "state": "recorded"
+    }
+  ]
+}
