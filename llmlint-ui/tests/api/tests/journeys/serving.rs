@@ -219,7 +219,9 @@ fn a_config_of_a_repository_below_home_is_never_read_for_the_history_directory()
 
     let user_level = machine.at("home/.llmlint.yml");
     let empty = serde_json::json!(machine.at("empty"));
-    std::fs::write(&user_level, format!("history:\n  dir: {empty}\n")).unwrap();
+    // Whatever else is wrong in it is for the program that reads that.
+    let mistaken = format!("rules: 3\nhistory:\n  max_runs: few\n  dir: {empty}\n");
+    std::fs::write(&user_level, mistaken).unwrap();
     assert_eq!(served(&by_platform), 0, "the user-level config's");
 
     // One nothing can be read of is refused where it is asked, and not read beside the
