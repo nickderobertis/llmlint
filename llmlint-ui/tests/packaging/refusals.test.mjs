@@ -98,6 +98,7 @@ test('the check of an installed program passes a whole one, and says what any ot
     [{}, { '/api/runs': null }, /its API did not answer/],
     [{}, { '/api/runs': '{"rows":[{}]}' }, /listed something other than no runs/],
     [{}, { '/api/links': null }, /\/api\/links did not answer/],
+    [{}, { '/api/links': '{}' }, /\/api\/links gave no state: \{\}/],
   ]) {
     const { status, stdout, stderr } = check(change, answers);
     assert.deepEqual([status, stdout, why.test(stderr)], [1, '', true], `${why}: ${stderr}`);

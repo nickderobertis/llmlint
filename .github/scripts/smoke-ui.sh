@@ -42,4 +42,6 @@ ask "$script" >"$work/script" || fail "its page names $script, which it does not
 ask /api/runs >"$work/runs" || fail "its API did not answer (curl's message above); see what \`$program serve\` prints"
 grep -q '"rows":\[\]' "$work/runs" || fail "a new history listed something other than no runs: $(head -c 200 "$work/runs"); compare it with \`llmlint history runs --dir DIR --format json\` over an empty DIR"
 ask /api/links >"$work/links" || fail "/api/links did not answer (curl's message above); see what \`$program serve\` prints"
-printf 'smoke test passed for %s: links %s\n' "$said" "$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' "$work/links")"
+links="$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' "$work/links")" || fail "/api/links's answer could not be read (sed's message above); check that TMPDIR is readable"
+[ -n "$links" ] || fail "/api/links gave no state: $(head -c 200 "$work/links"); install an llmlint-ui of version $version again"
+echo "smoke test passed for $said: links $links"
