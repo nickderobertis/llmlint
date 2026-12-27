@@ -109,17 +109,21 @@ class Program:
             raise self.refusal(f"{self.name} printed no {name}: {error}", None) from error
 
     async def _run(self, explicit: object, arguments: Sequence[str]) -> tuple[int, bytes, bytes]:
+        path = ""
         try:
+            path = self._found(explicit)
             process = await asyncio.create_subprocess_exec(
-                self._found(explicit),
+                path,
                 *arguments,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
         except OSError as error:
+            # Windows does not say which program it could not start.
+            at = f" at {path}" if path else ""
             raise self.refusal(
-                f"could not run {self.name}: {error}; install {self.distribution}, or name the "
+                f"could not run {self.name}{at}: {error}; install {self.distribution}, or name the "
                 f"program with `program` or {self.variable}",
                 None,
             ) from error
