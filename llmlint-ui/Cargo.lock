@@ -1210,6 +1210,7 @@ dependencies = [
  "axum",
  "llmlint",
  "llmlint-ui",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

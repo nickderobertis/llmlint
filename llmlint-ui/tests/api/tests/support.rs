@@ -555,3 +555,52 @@ impl Mounted {
         self._runtime.block_on(asked)
     }
 }
+
+/// The folders any program lists, of those there when it began to look.
+#[cfg(target_os = "linux")]
+pub struct FoldersListed {
+    events: std::os::fd::OwnedFd,
+    folders: BTreeMap<i32, PathBuf>,
+}
+
+#[cfg(target_os = "linux")]
+impl FoldersListed {
+    /// `home` and every folder below it.
+    pub fn below(home: &Path) -> FoldersListed {
+        use rustix::fs::inotify::{add_watch, init, CreateFlags, WatchFlags};
+        let mut all = vec![home.to_path_buf()];
+        let mut next = 0;
+        while let Some(folder) = all.get(next) {
+            let entries = fs::read_dir(folder).unwrap().map(Result::unwrap);
+            let below = entries.filter(|entry| entry.file_type().unwrap().is_dir());
+            let below: Vec<_> = below.map(|entry| entry.path()).collect();
+            all.extend(below);
+            next += 1;
+        }
+        let events = init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).unwrap();
+        let watch = |folder: &PathBuf| add_watch(&events, folder, WatchFlags::OPEN).unwrap();
+        let folders = all.into_iter().map(|folder| (watch(&folder), folder));
+        let folders = folders.collect();
+        FoldersListed { events, folders }
+    }
+
+    /// Those listed since it was last asked.
+    pub fn since(&mut self) -> Vec<PathBuf> {
+        use rustix::fs::inotify::{ReadFlags, Reader};
+        let mut room = [std::mem::MaybeUninit::uninit(); 4096];
+        let mut events = Reader::new(&self.events, &mut room);
+        let mut listed = Vec::new();
+        loop {
+            match events.next() {
+                // A named one is of a file or folder inside, which has a watch of its own.
+                Ok(event) if event.file_name().is_none() => {
+                    assert!(event.events().contains(ReadFlags::ISDIR), "{event:?}");
+                    listed.push(self.folders[&event.wd()].clone());
+                }
+                Ok(_) => (),
+                Err(rustix::io::Errno::WOULDBLOCK) => return listed,
+                Err(error) => panic!("{error}"),
+            }
+        }
+    }
+}

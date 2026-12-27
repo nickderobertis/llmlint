@@ -195,12 +195,7 @@ fn the_history_directory_is_the_flags_then_the_environments_then_the_user_level_
 #[test]
 fn a_config_of_a_repository_below_home_is_never_read_for_the_history_directory() {
     let machine = Machine::recorded();
-    let nested = serde_json::json!(machine.at("elsewhere"));
-    // Refused by whatever reads it, as no config but the user-level one may name plugins.
-    let config = format!("version: 1\nhistory:\n  dir: {nested}\n  discovery: []\nrules: []\n");
-    let repository = machine.at("home/code/shop");
-    std::fs::create_dir_all(repository.join(".git")).unwrap();
-    std::fs::write(repository.join("llmlint.yml"), config).unwrap();
+    keep_a_repository_below_home(&machine);
     let served = |more: &dyn Fn(&mut Command)| {
         let served = machine.serve_bare(|command| {
             command.args(["--no-discovery", "--no-llmlint-test"]);
@@ -237,6 +232,60 @@ fn a_config_of_a_repository_below_home_is_never_read_for_the_history_directory()
         command.env("LLMLINT_HISTORY_DIR", machine.at("history"));
     };
     assert_eq!(served(&by_variable), 4, "the variable's");
+}
+
+/// A repository in the home folder whose own config names another `history.dir`.
+fn keep_a_repository_below_home(machine: &Machine) -> std::path::PathBuf {
+    let nested = serde_json::json!(machine.at("elsewhere"));
+    // Refused by whatever reads it, as no config but the user-level one may name plugins.
+    let config = format!("version: 1\nhistory:\n  dir: {nested}\n  discovery: []\nrules: []\n");
+    let repository = machine.at("home/code/shop");
+    std::fs::create_dir_all(repository.join(".git")).unwrap();
+    std::fs::write(repository.join("llmlint.yml"), config).unwrap();
+    repository
+}
+
+/// Linux alone says which folders a program lists; what it lists is no different elsewhere.
+#[cfg(target_os = "linux")]
+#[test]
+fn no_folder_of_home_is_listed_for_the_history_directory_and_the_user_levels_plugin_is_loaded() {
+    let machine = Machine::recorded();
+    let repository = keep_a_repository_below_home(&machine);
+    let user_level = |dir: Option<&str>| {
+        let mut history = serde_json::json!({"discovery": [plugin("by-config", &[])]});
+        if let Some(dir) = dir {
+            history["dir"] = serde_json::json!(machine.at(dir));
+        }
+        // JSON is YAML too.
+        let config = serde_json::json!({"history": history}).to_string();
+        std::fs::write(machine.at("home/.llmlint.yml"), config).unwrap();
+    };
+    let serve = |variable: Option<&str>| {
+        let served = machine.serve_bare(|command| {
+            command.arg("--no-llmlint-test");
+            // A person starts it anywhere, and its place is not in the way here.
+            command.current_dir(machine.at("shop"));
+            command.env("XDG_DATA_HOME", machine.at("data"));
+            if let Some(dir) = variable {
+                command.env("LLMLINT_HISTORY_DIR", machine.at(dir));
+            }
+        });
+        let document = served.api().get("/runs").document();
+        assert_eq!(document["discovery"][1]["name"], "by-config");
+    };
+
+    let mut listed = FoldersListed::below(&machine.at("home"));
+    user_level(None);
+    serve(None);
+    assert_eq!(listed.since(), Vec::<std::path::PathBuf>::new(), "platform");
+    user_level(Some("history"));
+    serve(None);
+    assert_eq!(listed.since(), Vec::<std::path::PathBuf>::new(), "config");
+    serve(Some("empty"));
+    assert_eq!(listed.since(), Vec::<std::path::PathBuf>::new(), "variable");
+
+    std::fs::read_dir(&repository).unwrap();
+    assert_eq!(listed.since(), [repository], "one listed is noticed");
 }
 
 fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
