@@ -53,11 +53,5 @@ test-release-targets` runs the two network tests (its `network` target); the
 `Release targets` workflow (`.github/workflows/release-targets.yml`) runs it on a
 change to what they read and weekly. `release-targets.toml` is the canonical
 release-target declaration (schema defined in onevcs's `docs/contract.md`) other
-repositories wait on; its target ids and short names (`crate:llmlint`/`crate`,
-`pypi:llmlint-cli`/`cli`, `crate:llmlint-test`/`test-crate`,
-`pypi:llmlint-test-cli`/`test-cli`, `npm:@llmlint/cli`/`npm`,
-`npm:@llmlint/test`/`test-npm`, `npm:@llmlint/sdk`/`sdk-npm`,
-`pypi:llmlint-sdk`/`sdk-pypi`, `npm:@llmlint/test-sdk`/`test-sdk-npm`,
-`pypi:llmlint-test-sdk`/`test-sdk-pypi`, `crate:llmlint-ui`/`ui-crate`,
-`pypi:llmlint-ui-cli`/`ui-cli`, `npm:@llmlint/ui`/`ui-npm`) are named by consumers' plans, so never rename them
-unilaterally.
+repositories wait on; the target ids and short names it declares are named by consumers'
+plans, so never rename one unilaterally.
