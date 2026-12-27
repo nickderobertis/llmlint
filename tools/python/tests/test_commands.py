@@ -107,18 +107,19 @@ name, arguments = here.name, sys.argv[1:]
 with open(root / "calls", "a") as calls:
     print(name, *arguments, file=calls)
 version = here.with_name("version")
-if name == "uv" and arguments == ["--version"]:
-    print("uv", version.read_text())
-elif name == "uv":
-    sys.exit(7 if "fail" in arguments else 0)
-elif arguments[:2] == ["-m", "venv"]:
-    (made := pathlib.Path(arguments[2]) / "bin").mkdir(parents=True)
-    shutil.copy2(here, made / "python")
-elif arguments[:2] == ["-m", "pip"]:
-    if (root / "offline").exists():
-        sys.exit("no network")
-    shutil.copy2(here, here.with_name("uv"))
-    version.write_text(arguments[-1].removeprefix("uv=="))
+match [name, *arguments]:
+    case ["uv", "--version"]:
+        print("uv", version.read_text())
+    case ["uv", *asked]:
+        sys.exit(7 if "fail" in asked else 0)
+    case [_, "-m", "venv", folder]:
+        (made := pathlib.Path(folder) / "bin").mkdir(parents=True)
+        shutil.copy2(here, made / "python")
+    case [_, "-m", "pip", *_, requirement]:
+        if (root / "offline").exists():
+            sys.exit("no network")
+        shutil.copy2(here, here.with_name("uv"))
+        version.write_text(requirement.removeprefix("uv=="))
 """
 
 
