@@ -1,0 +1,204 @@
+//! The routes: each reads its parameters, asks the one method for them and sends the
+//! document as it is.
+
+use axum::body::Bytes;
+use axum::extract::{RawQuery, State};
+use axum::http::{header, HeaderMap, HeaderName, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, MethodRouter};
+use axum::Router;
+use serde::Serialize;
+
+use crate::api::{LlmlintApi, WithLinks};
+use crate::error::{ApiError, ErrorCode};
+use crate::links::LinkState;
+use crate::query::{self, Parameters, Removal};
+use crate::suites;
+
+/// How an answer's links stand: `ready`, `pending` or `unavailable`.
+const LINKS: HeaderName = HeaderName::from_static("llmlint-links");
+
+type Answered = Result<Response, ApiError>;
+
+/// The largest body a removal may have.
+const MOST: usize = 64 * 1024;
+
+pub(crate) fn router(api: LlmlintApi) -> Router {
+    let answers = Router::new()
+        .route("/overview", get(overview))
+        .route("/runs", get(runs))
+        .route("/run", get(run))
+        .route("/diff", get(diff))
+        .route("/rules", get(rules))
+        .route("/rule", get(rule))
+        .route("/usage", get(usage))
+        .route("/conversation", get(conversation))
+        .route("/prune", post(prune))
+        .route("/links", get(links))
+        .route("/tests", get(tests));
+    let of_tests = [
+        "suites",
+        "suite",
+        "cases",
+        "case",
+        "evaluations",
+        "run",
+        "diff",
+        "conversation",
+        "usage",
+    ];
+    of_tests
+        .into_iter()
+        .fold(answers, |router, name| {
+            router.route(&format!("/tests/{name}"), of_test(name))
+        })
+        .route("/tests/prune", post(test_prune))
+        .layer(axum::extract::DefaultBodyLimit::max(MOST))
+        .fallback(no_route)
+        .method_not_allowed_fallback(other_method)
+        .with_state(api)
+}
+
+async fn no_route(uri: Uri) -> ApiError {
+    ApiError::new(
+        ErrorCode::NotFound,
+        format!("there is no route {}", uri.path()),
+    )
+}
+
+async fn other_method(uri: Uri) -> ApiError {
+    ApiError::new(
+        ErrorCode::BadMethod,
+        format!("{} answers another method", uri.path()),
+    )
+}
+
+fn send(document: Vec<u8>, links: LinkState) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, "application/json"),
+        (header::CACHE_CONTROL, "no-store"),
+        (LINKS, links.as_str()),
+    ];
+    (headers, document).into_response()
+}
+
+fn sent(document: &impl Serialize, links: LinkState) -> Answered {
+    let document = serde_json::to_vec(document)
+        .map_err(|why| ApiError::new(ErrorCode::Failed, why.to_string()))?;
+    Ok(send(document, links))
+}
+
+fn linked<T: Serialize>(answer: WithLinks<T>) -> Answered {
+    sent(&answer.document, answer.links)
+}
+
+fn given(query: Option<String>) -> Parameters {
+    Parameters::of(query.as_deref())
+}
+
+async fn overview(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answered {
+    let overview = api.overview(query::overview(given(query))?).await?;
+    sent(&overview, LinkState::Ready)
+}
+
+async fn runs(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answered {
+    linked(api.linked_runs(query::runs(given(query))?).await?)
+}
+
+async fn run(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answered {
+    linked(api.linked_run(query::run(given(query), "id")?).await?)
+}
+
+async fn diff(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answered {
+    linked(api.linked_diff(query::run(given(query), "run")?).await?)
+}
+
+async fn rules(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answered {
+    linked(api.linked_rules(query::rules(given(query))?).await?)
+}
+
+async fn rule(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answered {
+    linked(api.linked_rule(query::rule(given(query))?).await?)
+}
+
+async fn usage(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answered {
+    given(query).done()?;
+    sent(&api.usage().await?, LinkState::Ready)
+}
+
+async fn conversation(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answered {
+    let (run, index) = query::conversation(given(query))?;
+    sent(&api.conversation(run, index).await?, LinkState::Ready)
+}
+
+async fn links(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answered {
+    given(query).done()?;
+    let links = api.links().await?;
+    sent(&links, links.state)
+}
+
+async fn prune(State(api): State<LlmlintApi>, headers: HeaderMap, body: Bytes) -> Answered {
+    let removal = removal(&headers, &body)?;
+    sent(&api.prune(removal.of_runs()?).await?, LinkState::Ready)
+}
+
+async fn tests(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answered {
+    given(query).done()?;
+    sent(&api.tests().await?, LinkState::Ready)
+}
+
+fn of_test(name: &'static str) -> MethodRouter<LlmlintApi> {
+    get(
+        move |State(api): State<LlmlintApi>, uri: Uri, RawQuery(query): RawQuery| async move {
+            let question = suites::question(name, given(query))?;
+            // llmlint-test makes the links of its own answers.
+            match api.ask_tests(question).await {
+                Ok(document) => Ok(send(document.into_bytes(), LinkState::Ready)),
+                Err(error) => Err(worded(error, &uri)),
+            }
+        },
+    )
+}
+
+async fn test_prune(
+    State(api): State<LlmlintApi>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Answered {
+    let removal = removal(&headers, &body)?;
+    let pruned = api.test_prune(removal).await;
+    let document = pruned.map_err(|error| worded(error, &uri))?;
+    Ok(send(document.into_bytes(), LinkState::Ready))
+}
+
+/// A route of a tool that is not there is a route there is not.
+fn worded(error: ApiError, uri: &Uri) -> ApiError {
+    match error.message == suites::NO_ROUTE {
+        true => ApiError::new(error.code, format!("there is no route {}", uri.path())),
+        false => error,
+    }
+}
+
+/// The removal a body asks for, from this server's own page or no page at all: a page of
+/// another site can send a request here, but not without its `Origin`, nor JSON unasked.
+fn removal(headers: &HeaderMap, body: &[u8]) -> Result<Removal, ApiError> {
+    let text = |name: HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let site = origin.to_str().ok().and_then(|o| o.split_once("://"));
+        if site.map(|(_, host)| host) != text(header::HOST) {
+            return Err(ApiError::new(
+                ErrorCode::ForeignOrigin,
+                "a page of another site may remove nothing here",
+            ));
+        }
+    }
+    let json = text(header::CONTENT_TYPE).is_some_and(|kind| {
+        let kind = kind.split(';').next().unwrap_or_default();
+        kind.trim().eq_ignore_ascii_case("application/json")
+    });
+    if !json {
+        return Err(ApiError::query("content-type", "send application/json"));
+    }
+    Removal::read(body)
+}

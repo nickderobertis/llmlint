@@ -139,8 +139,8 @@ export async function machine() {
   const [judged] = (answer.document as HistoryRun).conversations;
   if (!judged) throw new Error(`the lint ${lost} kept no conversation`);
   // As a person deleting the harness's own record of it does.
-  const kept = readdirSync(sessions, { recursive: true, encoding: "utf8" });
-  rmSync(join(sessions, kept.find((file) => file.endsWith(`${judged.session}.jsonl`)) ?? ""));
+  const files = readdirSync(sessions, { recursive: true, encoding: "utf8" });
+  rmSync(join(sessions, files.find((file) => file.endsWith(`${judged.session}.jsonl`)) ?? ""));
 
   let copies = 0;
   return {

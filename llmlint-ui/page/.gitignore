@@ -1,0 +1,2 @@
+# The explorer's build writes dist/ here, for build.rs to put into the program.
+/dist
