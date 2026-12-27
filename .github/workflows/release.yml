@@ -573,11 +573,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .tool-versions
+      - uses: extractions/setup-just@v3
       - name: Build both SDKs
-        run: |
-          bash scripts/nx --version
-          bun tools/python/uv.mjs ensure
-          bash scripts/nx run-many -t build --projects=sdk-typescript,sdk-python
+        run: just build-sdks
       - name: Pack @llmlint/sdk
         run: node npm/build.mjs sdk --out npm-sdk-dist
       - uses: actions/upload-artifact@v4

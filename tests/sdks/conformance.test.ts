@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { HistoryRuleOptions, HistoryRulesOptions, HistoryRunsOptions } from "@llmlint/sdk";
 import type {
   HistoryConversation,
   HistoryDiff,
@@ -115,7 +117,35 @@ async function each<T>(items: readonly T[], does: (item: T) => Promise<void>): P
   );
 }
 
+/** Every order @llmlint/sdk's types name, all of them and no other, or this does not compile. */
+const SORTS = {
+  history_runs: { newest: true, oldest: true, failed: true } satisfies Orders<HistoryRunsOptions>,
+  history_rules: { newest: true, name: true, failed: true, evaluated: true } satisfies Orders<HistoryRulesOptions>,
+  history_rule: { newest: true, oldest: true } satisfies Orders<HistoryRuleOptions>,
+};
+type Orders<Options extends { sort?: string | undefined }> = Record<NonNullable<Options["sort"]>, true>;
+
+/** Prints the orders llmlint-sdk's types name for the options class it is given. */
+const PYTHON_SORTS = `import json, sys, typing
+from llmlint_sdk import options
+kinds = typing.get_args(typing.get_type_hints(getattr(options, sys.argv[1]))["sort"])
+print(json.dumps([order for kind in kinds for order in typing.get_args(kind)]))`;
+
 describe("every question and option", () => {
+  test.each([
+    ["history_runs", "HistoryRunsOptions"],
+    ["history_rules", "HistoryRulesOptions"],
+    ["history_rule", "HistoryRuleOptions"],
+  ] as const)("the orders of %s are the command's own in each language's types", async (name, options) => {
+    const help = await run(LLMLINT, [...COMMANDS[name], "-h"]);
+    const orders = help.stdout.match(/--sort .*\[possible values: ([^\]]+)\]/)?.[1]?.split(", ");
+    expect(Object.keys(SORTS[name])).toEqual(orders ?? []);
+    const uv = join(ROOT, "tools/python/uv.mjs");
+    const python = await run(process.execPath, [uv, "run", "python", "-c", PYTHON_SORTS, options]);
+    expect(python.stderr).toBe("");
+    expect(JSON.parse(python.stdout)).toEqual(orders);
+  });
+
   test("gives in each language the document the command prints, and an option that is dropped is seen", async () => {
     const wrong: string[] = [];
     await each(asked, async (one) => {

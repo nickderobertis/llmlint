@@ -83,9 +83,7 @@ bootstrap:
     rustup show active-toolchain
     rustup component add rustfmt clippy llvm-tools
     cargo fetch --locked
-    bash scripts/bun.sh ensure
-    bash scripts/nx --version >/dev/null
-    "$(bash scripts/bun.sh path)" tools/python/uv.mjs ensure
+    just workspace-tools
     bash tools/shell/install-shell-tools.sh
     bash tools/coverage/shcov.sh install
     bash pool-maintenance/install-pruner.sh
@@ -94,6 +92,16 @@ bootstrap:
     bash tests/real-oneharness/install-released.sh onevcs-cli-version >/dev/null
     bash tests/real-oneharness/install-released.sh older-llmlint-cli-version >/dev/null
     bash .github/scripts/install-release-plz.sh >/dev/null || [ $? -eq 3 ]
+
+# The pinned Bun, Nx and Python tools, which are all that building the SDKs needs.
+workspace-tools:
+    bash scripts/bun.sh ensure
+    bash scripts/nx --version >/dev/null
+    "$(bash scripts/bun.sh path)" tools/python/uv.mjs ensure
+
+# Build both SDKs as the release publishes them, on a machine nothing is bootstrapped on.
+build-sdks: workspace-tools
+    bash scripts/nx run-many -t build --projects=sdk-typescript,sdk-python
 
 # Remove superseded cargo builds older than 2 days from every target dir, keeping
 # each unit's newest build and every build from the last 2 days: the pass

@@ -172,15 +172,21 @@ def test_a_question_nobody_waits_for_ends_its_program(
     asked: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("STAND_IN_ANSWER")
+    alive = asked.with_suffix(".alive")
 
     async def give_up() -> None:
         question = asyncio.create_task(PROGRAM.ask(NOTE, {"program": SCRIPT}))
-        while not asked.exists():
+        while not alive.exists():
             await asyncio.sleep(0.01)
         question.cancel()
         with pytest.raises(asyncio.CancelledError):
             # The stand-in waits longer than this unless it is ended.
             async with asyncio.timeout(30):
                 await question
+        # Ended, it adds nothing more; running, it would for longer than this.
+        async with asyncio.timeout(30):
+            before = -1
+            while before != (before := alive.stat().st_size):
+                await asyncio.sleep(1)
 
     asyncio.run(give_up())
