@@ -200,6 +200,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "sdk-tools" },
     { name = "ty" },
 ]
 
@@ -211,6 +212,7 @@ dev = [
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-cov", specifier = "==7.1.0" },
     { name = "ruff", specifier = "==0.17.8" },
+    { name = "sdk-tools", editable = "tools/python" },
     { name = "ty", specifier = "==1.5.0" },
 ]
 

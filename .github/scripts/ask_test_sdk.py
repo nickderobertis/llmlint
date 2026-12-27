@@ -18,7 +18,9 @@ async def main() -> None:
         nowhere = Path(folder) / "history"
         suites = await test_suites(dir=nowhere, discovery=[])
         if (suites.rows, suites.total) != ([], 0):
-            raise SystemExit(f"ask_test_sdk: an empty history has no {suites.rows}")
+            raise SystemExit(
+                f"ask_test_sdk: an empty history gave {suites.total} suite runs: {suites.rows}"
+            )
         try:
             await test_suite("none", dir=nowhere, discovery=[])
         except LlmlintTestError as refused:
