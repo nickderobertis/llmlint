@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Publish one package's npm packages, as build.mjs packed them:
 //
-//   node npm/publish.mjs <cli|test|sdk> --dist <dir>
+//   node npm/publish.mjs <cli|test|sdk|test-sdk> --dist <dir>
 //
 // <dir> must hold exactly the package's four platform tarballs and its
-// launcher (for sdk, its one tarball), all at the crate's Cargo.toml version. They are published platform
+// launcher (for an SDK, its one tarball), all at the crate's Cargo.toml version. They are published platform
 // packages first, launcher last, so the launcher never names a platform package
 // npm lacks; and only the versions npm lacks, so a re-run after a publish
 // succeeds having published nothing. Asking npm what it serves fails the run on
@@ -34,7 +34,7 @@ import {
 } from './packages.mjs';
 
 const SCRIPT = 'npm-publish';
-const USAGE = 'usage: node npm/publish.mjs <cli|test|sdk> --dist <dir>';
+const USAGE = 'usage: node npm/publish.mjs <cli|test|sdk|test-sdk> --dist <dir>';
 
 function output(published) {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `published=${published}\n`);

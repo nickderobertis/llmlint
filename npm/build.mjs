@@ -16,11 +16,11 @@
 // version. Each is packed with `npm pack` into --out, and the tarballs' paths
 // are printed, platform packages first. Nothing here publishes (publish.mjs).
 //
-//   node npm/build.mjs sdk --out <dir>
+//   node npm/build.mjs <sdk|test-sdk> --out <dir>
 //
-// packs @llmlint/sdk from what its own build wrote (sdks/typescript/dist, the
-// sdk-typescript project's `build`): its package.json with the version stamped,
-// the exports it publishes, and @llmlint/cli at exactly that version.
+// packs @llmlint/sdk or @llmlint/test-sdk from what its own project's `build` wrote
+// (its `dist`): its package.json with the version stamped, the exports it publishes,
+// and the package of the command it runs at exactly that version.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -33,7 +33,7 @@ import {
 } from './packages.mjs';
 
 const SCRIPT = 'npm-build';
-const USAGE = 'usage: node npm/build.mjs <cli|test> --archives <dir> --out <dir>, or node npm/build.mjs sdk --out <dir>';
+const USAGE = 'usage: node npm/build.mjs <cli|test> --archives <dir> --out <dir>, or node npm/build.mjs <sdk|test-sdk> --out <dir>';
 
 // Every file of a zip archive (stored or deflated entries), by name. Every
 // offset and length the archive states is held inside the archive before it is
@@ -165,7 +165,7 @@ function stageLibrary(pkg, version, stage) {
   const exports = publishConfig?.exports;
   const missing = exportedFiles(exports).find((file) => !existsSync(join(source, file)));
   if (manifest.name !== pkg.name || !exports) throw new Refusal(`${pkg.template}/package.json must be ${pkg.name} with the exports it publishes in publishConfig`);
-  if (missing) throw new Refusal(`${pkg.template}/${missing} is missing; build it first (bash scripts/nx run sdk-typescript:build)`);
+  if (missing) throw new Refusal(`${pkg.template}/${missing} is missing; build it first (bash scripts/nx run ${pkg.project}:build)`);
   mkdirSync(dir, { recursive: true });
   for (const file of ['dist', 'README.md']) cpSync(join(source, file), join(dir, file), { recursive: true });
   cpSync(join(REPO_ROOT, 'LICENSE'), join(dir, 'LICENSE'));

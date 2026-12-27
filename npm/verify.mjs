@@ -2,7 +2,7 @@
 // Install a just-published package from npm the way a consumer does, and prove
 // it works:
 //
-//   node npm/verify.mjs <cli|test|sdk> <version>
+//   node npm/verify.mjs <cli|test|sdk|test-sdk> <version>
 //
 // Both release workflows' verify-npm jobs run this, on Linux and on Windows.
 // It waits for npm to serve the launcher and the host's platform package at
@@ -18,9 +18,9 @@
 //     `llmlint-test check` in a scratch repository, in which llmlint-test runs
 //     the installed llmlint and that llmlint runs the installed oneharness.
 //
-// @llmlint/sdk has no command: it is installed into a scratch project, where
-// npm/ask-sdk.mjs asks it questions, which the @llmlint/cli installed with it
-// answers.
+// An SDK has no command: it is installed into a scratch project, where a script
+// (packages.mjs's `asks`) asks it questions, which the command's package installed
+// with it answers.
 //
 // Then, unless LLMLINT_NPM_VERIFY_PROVENANCE=0 (a registry that signs nothing,
 // as the test suite's stand-in), it installs the package into a scratch
@@ -42,7 +42,7 @@ import {
 } from './packages.mjs';
 
 const SCRIPT = 'npm-verify';
-const USAGE = 'usage: node npm/verify.mjs <cli|test|sdk> <version>';
+const USAGE = 'usage: node npm/verify.mjs <cli|test|sdk|test-sdk> <version>';
 const windows = process.platform === 'win32';
 
 // The directory holding `program` on PATH, or null.
@@ -146,8 +146,8 @@ function main(argv) {
       if (local.status !== 0) throw new Refusal(`npm install --save-dev failed: ${npmError(local.stderr)}`);
     }
     if (pkg.library) {
-      copyFileSync(join(REPO_ROOT, 'npm/ask-sdk.mjs'), join(project, 'ask-sdk.mjs'));
-      const asked = spawnSync(process.execPath, ['ask-sdk.mjs'], { cwd: project, encoding: 'utf8' });
+      copyFileSync(join(REPO_ROOT, pkg.asks), join(project, 'ask.mjs'));
+      const asked = spawnSync(process.execPath, ['ask.mjs'], { cwd: project, encoding: 'utf8' });
       const said = `${asked.stdout ?? ''}${asked.stderr ?? ''}`.trim();
       if (asked.status !== 0) throw new Refusal(`the installed ${pkg.name} did not answer: ${said}`);
       process.stdout.write(`${said}\n`);

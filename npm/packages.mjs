@@ -74,6 +74,19 @@ export const PACKAGES = {
     // One tarball of what its own build wrote, with no binary: it runs the
     // command of its dependency, which it needs at exactly its own version.
     library: true,
+    // The project whose `build` writes it, and what asks it once it is installed.
+    project: 'sdk-typescript',
+    asks: 'npm/ask-sdk.mjs',
+  },
+  'test-sdk': {
+    name: '@llmlint/test-sdk',
+    template: 'llmlint-test/sdks/typescript',
+    cargo: 'llmlint-test/Cargo.toml',
+    dependency: { npm: '@llmlint/test' },
+    tagPrefix: 'llmlint-test-v',
+    library: true,
+    project: 'llmlint-test-sdk-typescript',
+    asks: 'npm/ask-test-sdk.mjs',
   },
 };
 
