@@ -5,12 +5,12 @@
 use std::collections::BTreeSet;
 
 use onevcs::history::Commit;
-use onevcs::{LinkAnswer, LinkRequest};
 use serde::Serialize;
 
 use crate::cases::{self, Ask, Case};
-use crate::documents::{Example, FilePath, RepositoryId, RuleExamples, SchemaVersion, Url};
+use crate::documents::{Example, FilePath, RuleExamples, SchemaVersion};
 use crate::error::{Error, Program, Result};
+use crate::links;
 use crate::llmlint::{Declared, Llmlint};
 use crate::locate;
 use crate::names::{CaseName, CommitId, RuleName};
@@ -185,7 +185,7 @@ fn of_case(
     let url = declared
         .repository
         .as_ref()
-        .and_then(|repository| commit_page(repository, &commit));
+        .and_then(|repository| links::commit(repository, &case.commit));
     verdicts(case, wanted)
         .map(|(rule, verdict)| {
             let mut at = Vec::new();
@@ -227,7 +227,7 @@ fn of_case(
 }
 
 /// The paths a commit changed, both of a rename's.
-fn files(repo: &Repo, commit: &Commit) -> Result<Vec<FilePath>> {
+pub(crate) fn files(repo: &Repo, commit: &Commit) -> Result<Vec<FilePath>> {
     repo.commit_changes(commit)?
         .iter()
         .flat_map(repo::paths)
@@ -241,16 +241,4 @@ fn files(repo: &Repo, commit: &Commit) -> Result<Vec<FilePath>> {
             })
         })
         .collect()
-}
-
-/// Where a person reads `commit`; `None` on a host with no known pages.
-fn commit_page(repository: &RepositoryId, commit: &Commit) -> Option<Url> {
-    let request = LinkRequest::Commit {
-        repository: repository.as_str().to_string(),
-        commit: commit.id.0.clone(),
-    };
-    match onevcs::web_link(&request) {
-        LinkAnswer::Linked { url } => Url::try_from(url).ok(),
-        LinkAnswer::Unlinked { .. } => None,
-    }
 }

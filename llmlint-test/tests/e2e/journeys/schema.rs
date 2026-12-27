@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use llmlint_test::documents::Unavailable;
 use llmlint_test::{DocumentName, SchemaTarget};
 use serde_json::{json, Value};
 
@@ -124,6 +125,18 @@ fn every_shape_declared_in_both_tools_is_the_one_the_built_llmlint_prints() {
     let mut dropped = ours.clone();
     dropped["$defs"].as_object_mut().unwrap().remove("Source");
     assert_eq!(disagreements(&theirs, &dropped), ["Source"]);
+}
+
+/// No document of llmlint-test's own has it, so the bundles cannot be compared by it.
+#[test]
+fn every_reason_the_built_llmlint_gives_for_having_no_transcript_is_known() {
+    let theirs = llmlint_schema(&[]);
+    let reasons = theirs["$defs"]["Unavailable"]["oneOf"].as_array().unwrap();
+    assert!(!reasons.is_empty());
+    for reason in reasons {
+        let known = serde_json::from_value::<Unavailable>(reason["const"].clone());
+        assert!(known.is_ok(), "{reason}");
+    }
 }
 
 /// Every schema in `value` that names the `llmlint schema` describing it.

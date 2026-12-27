@@ -23,16 +23,16 @@ const NUMBER: &str = "7";
 
 /// A repository that squash-merged a pull request of two commits, then renamed
 /// the directory they changed, and the bare repository standing in for its host.
-struct Squashed {
-    s: Sandbox,
+pub struct Squashed {
+    pub s: Sandbox,
     /// The commit the reviewer objected to: only the pull request holds it.
-    objected: String,
+    pub objected: String,
     /// The pull request's head.
     head: String,
 }
 
 impl Squashed {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let s = Sandbox::new();
         s.write("llmlint.yml", ROOT_CONFIG)
             .write("AGENTS.md", "Keep functions small.\n")
@@ -77,7 +77,7 @@ impl Squashed {
 
     /// A user's clone of the host's branches, made with `options`, its `origin`
     /// a GitHub URL the host stands in for.
-    fn clone(&self, name: &str, options: &[&str]) -> PathBuf {
+    pub fn clone(&self, name: &str, options: &[&str]) -> PathBuf {
         let url = file_url(&self.s.base().join("host.git"));
         let mut args = vec!["clone", "-q"];
         args.extend(options);
@@ -99,7 +99,7 @@ impl Squashed {
         );
     }
 
-    fn write_cases(&self, clone: &Path, cases: &str) {
+    pub fn write_cases(&self, clone: &Path, cases: &str) {
         let dir = clone.join("llmlint-tests");
         std::fs::create_dir_all(&dir).unwrap();
         let text = format!("schema_version: 1\ncases:\n{cases}");

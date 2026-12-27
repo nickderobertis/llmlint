@@ -28,7 +28,7 @@ dynamic = ["version", "description", "license"]
 # makes `pip install llmlint-test-cli` a complete install. The floor is
 # llmlint::MIN_LLMLINT in src/llmlint.rs, the first llmlint release with what
 # llmlint-test reads; a unit test holds the two equal.
-dependencies = ["llmlint-cli>=0.4.15"]
+dependencies = ["llmlint-cli>=0.4.27"]
 
 [project.urls]
 Repository = "https://github.com/nickderobertis/llmlint"

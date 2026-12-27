@@ -20,7 +20,7 @@ pub struct Output {
     pub stderr: String,
 }
 
-/// Run `program` with `args` in `cwd` to completion, its stdin closed.
+/// Run `program` with `args` in `cwd` to completion, its stdin empty.
 ///
 /// `what` names the program in the error a failed spawn becomes (for instance
 /// "llmlint", so the message says which setting names the binary).
@@ -31,11 +31,23 @@ pub fn run<S: AsRef<OsStr>>(
     cwd: &Path,
     env: &[(&str, &OsStr)],
 ) -> Result<Output> {
+    run_with_stdin(what, program, args, cwd, env, Stdio::null())
+}
+
+/// [`run`], with a stdin of the caller's.
+pub fn run_with_stdin<S: AsRef<OsStr>>(
+    what: Program,
+    program: &str,
+    args: &[S],
+    cwd: &Path,
+    env: &[(&str, &OsStr)],
+    stdin: Stdio,
+) -> Result<Output> {
     let mut command = Command::new(program);
     command
         .args(args)
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for (key, value) in env {

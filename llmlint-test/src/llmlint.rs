@@ -1,7 +1,7 @@
 //! The llmlint under test, driven as a user drives it: its `--version`, its
 //! `config --sources` and `fingerprint --format json` in the user's checkout
 //! (what today's resolution reads), its `rules --all` there (the rules'
-//! ids), and `lint --diff` in each snapshot.
+//! ids), `lint --diff` in each snapshot, and `history` over the lint runs kept.
 //!
 //! What this reads is detected by what the binary supports, never by its
 //! version number, so a workspace-built llmlint passes before its release.
@@ -10,14 +10,16 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::at::Range;
-use crate::documents::{FilePath, RepositoryId, RuleId, SchemaVersion};
+use crate::documents::{FilePath, RepositoryId, RuleId, RunId, SchemaVersion, ToolVersion};
 use crate::error::{Error, Program, Result};
+use crate::history::CheckoutRule;
 use crate::names::{FileName, LlmlintVersion, NonBlank, RepoFile, RuleName};
 use crate::process;
 use crate::report::Cited;
@@ -78,11 +80,12 @@ impl TryFrom<String> for Referrer {
 
 /// The first llmlint release with everything llmlint-test reads from it
 /// (`lint --unknown-rule-ignores` and the report's `warnings` array, `config
-/// --sources`, `fingerprint --format json`). Support is still detected by
-/// capability (a workspace-built llmlint passes before its release); this is
-/// the floor stated to users, and the one place it is stated: the
-/// `llmlint-test-cli` wheel's `llmlint-cli` dependency is held to it by a test.
-pub const MIN_LLMLINT: &str = "0.4.15";
+/// --sources`, `fingerprint --format json`, `history prune --run` and
+/// `--no-discovery`). Support is still detected by capability (a workspace-built
+/// llmlint passes before its release); this is the floor stated to users, and the
+/// one place it is stated: the `llmlint-test-cli` wheel's `llmlint-cli` dependency
+/// is held to it by a test.
+pub const MIN_LLMLINT: &str = "0.4.27";
 
 /// The llmlint the settings name, probed for what llmlint-test reads.
 #[derive(Debug, Clone)]
@@ -213,6 +216,15 @@ pub struct Declared {
     pub ids: BTreeMap<RuleName, RuleId>,
 }
 
+/// The user's checkout as `rules --all` describes it.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Checkout {
+    #[serde(rename = "schema_version")]
+    _version: SchemaVersion,
+    pub repository: Option<RepositoryId>,
+    pub rules: Vec<CheckoutRule>,
+}
+
 /// The parts of the `rule-set` document llmlint-test reads.
 #[derive(Debug, Deserialize)]
 struct RuleSet {
@@ -254,6 +266,20 @@ pub struct LintReport {
     pub errors: Vec<String>,
     /// What the run noticed without failing.
     pub warnings: Vec<ReportWarning>,
+    /// The id llmlint kept the run under, when it did.
+    #[serde(default)]
+    pub history_id: Option<RunId>,
+    /// What llmlint said beside the report.
+    #[serde(skip)]
+    pub stderr: String,
+}
+
+/// How the lint runs of a kept suite run are recorded.
+pub(crate) struct Kept {
+    /// The arguments that say where and how.
+    pub args: Vec<String>,
+    /// The stdin each llmlint gets.
+    pub stdin: Stdio,
 }
 
 impl LintReport {
@@ -339,10 +365,21 @@ fn run<S: AsRef<OsStr>>(
     bin: &str,
     args: &[S],
     cwd: &Path,
-    env: &[(&'static str, OsString)],
+    path: Option<&OsStr>,
+    stdin: Stdio,
 ) -> Result<process::Output> {
-    let env: Vec<(&str, &OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
-    process::run(Program::Llmlint, bin, args, cwd, &env)
+    let env: Vec<(&str, &OsStr)> = path.iter().map(|path| ("PATH", *path)).collect();
+    process::run_with_stdin(Program::Llmlint, bin, args, cwd, &env, stdin)
+}
+
+const RULES: [&str; 4] = ["rules", "--all", "--format", "json"];
+
+fn rules_failed(root: &Path, reason: String) -> Error {
+    Error::Llmlint {
+        command: command_line(&RULES),
+        cwd: root.to_path_buf(),
+        reason,
+    }
 }
 
 fn command_line(args: &[&str]) -> String {
@@ -350,35 +387,34 @@ fn command_line(args: &[&str]) -> String {
 }
 
 impl Llmlint {
-    /// Probe the llmlint `bin` names, from `cwd`: its version, and that `lint`
-    /// has `--unknown-rule-ignores`.
+    /// The llmlint `bin` names, asked for its version from `cwd`.
     ///
     /// `path`, when set, is the PATH every llmlint run gets.
-    pub fn probe(bin: &NonBlank, path: Option<OsString>, cwd: &Path) -> Result<Llmlint> {
-        let failed = |command: &str, reason: String| Error::Llmlint {
-            command: command.to_string(),
+    pub fn at(bin: &NonBlank, path: Option<OsString>, cwd: &Path) -> Result<Llmlint> {
+        let failed = |reason: String| Error::Llmlint {
+            command: "--version".to_string(),
             cwd: cwd.to_path_buf(),
             reason,
         };
-        let env = |path: &Option<OsString>| -> Vec<(&'static str, OsString)> {
-            path.iter().map(|p| ("PATH", p.clone())).collect()
-        };
-        let out = run(bin, &["--version"], cwd, &env(&path))?;
+        let out = run(bin, &["--version"], cwd, path.as_deref(), Stdio::null())?;
         if out.code != Some(0) {
-            return Err(failed("--version", out.stderr.trim().to_string()));
+            return Err(failed(out.stderr.trim().to_string()));
         }
-        let version = LlmlintVersion::try_from(out.stdout.trim())
-            .map_err(|reason| failed("--version", reason))?;
-        let llmlint = Llmlint {
+        Ok(Llmlint {
             bin: bin.clone(),
-            version,
+            version: LlmlintVersion::try_from(out.stdout.trim()).map_err(failed)?,
             path,
-        };
-        let help = run(bin, &["lint", "--help"], cwd, &env(&llmlint.path))?;
-        if help.code != Some(0) {
-            return Err(failed("lint --help", help.stderr.trim().to_string()));
-        }
-        if !help.stdout.contains("--unknown-rule-ignores") {
+        })
+    }
+
+    /// Probe the llmlint `bin` names, from `cwd`: its version, and that `lint`
+    /// has `--unknown-rule-ignores`.
+    pub fn probe(bin: &NonBlank, path: Option<OsString>, cwd: &Path) -> Result<Llmlint> {
+        let llmlint = Llmlint::at(bin, path, cwd)?;
+        if !llmlint
+            .help(&["lint"], cwd)?
+            .contains("--unknown-rule-ignores")
+        {
             return Err(llmlint.too_old(
                 "`lint --unknown-rule-ignores` and the JSON report's `warnings` array it adds",
             ));
@@ -386,9 +422,55 @@ impl Llmlint {
         Ok(llmlint)
     }
 
+    /// Hold this llmlint to what keeping and removing lint runs needs.
+    pub(crate) fn check_history(&self, cwd: &Path) -> Result<()> {
+        // An older llmlint takes `prune` for the id of a run, and prints the help of
+        // `history` itself.
+        let help = self.help(&["history", "prune"], cwd)?;
+        match ["--run", "--no-discovery"]
+            .iter()
+            .all(|flag| help.contains(flag))
+        {
+            true => Ok(()),
+            false => Err(self.too_old("`history prune --run` and `--no-discovery`")),
+        }
+    }
+
+    fn help(&self, command: &[&str], cwd: &Path) -> Result<String> {
+        let args = [command, &["--help"]].concat();
+        let help = self.run(&args, cwd)?;
+        if help.code != Some(0) {
+            return Err(Error::Llmlint {
+                command: command_line(&args),
+                cwd: cwd.to_path_buf(),
+                reason: help.stderr.trim().to_string(),
+            });
+        }
+        Ok(help.stdout)
+    }
+
+    /// Its version alone.
+    pub(crate) fn release(&self) -> Option<ToolVersion> {
+        let version = self.version.strip_prefix("llmlint ")?;
+        ToolVersion::try_from(version.to_string()).ok()
+    }
+
+    /// `llmlint history` with `args`, from `cwd`: its output, or what it said when it
+    /// failed.
+    pub(crate) fn history(
+        &self,
+        args: &[&str],
+        cwd: &Path,
+    ) -> Result<std::result::Result<String, String>> {
+        let out = self.run(&[&["history"], args].concat(), cwd)?;
+        Ok(match out.code {
+            Some(0) => Ok(out.stdout),
+            _ => Err(out.stderr.trim().to_string()),
+        })
+    }
+
     fn run<S: AsRef<OsStr>>(&self, args: &[S], cwd: &Path) -> Result<process::Output> {
-        let env: Vec<(&str, OsString)> = self.path.iter().map(|p| ("PATH", p.clone())).collect();
-        run(&self.bin, args, cwd, &env)
+        run(&self.bin, args, cwd, self.path.as_deref(), Stdio::null())
     }
 
     fn too_old(&self, missing: &str) -> Error {
@@ -470,29 +552,14 @@ impl Llmlint {
     /// Every rule in force in the user's checkout `root`, with its id. It asks
     /// no model and starts no harness.
     pub fn declared(&self, root: &Path) -> Result<Declared> {
-        let args = ["rules", "--all", "--format", "json"];
-        let failed = |reason: String| Error::Llmlint {
-            command: command_line(&args),
-            cwd: root.to_path_buf(),
-            reason,
-        };
-        let document = match self.json(&args, root)? {
-            Ok(document) => document,
-            // clap's refusals of a command or option this llmlint does not have.
-            Err(reason)
-                if reason.contains("unexpected argument '--all'")
-                    || reason.contains("unrecognized subcommand 'rules'") =>
-            {
-                return Err(self.too_old("`rules --all`"))
-            }
-            Err(reason) => return Err(failed(reason)),
-        };
-        let set: RuleSet = serde_json::from_value(document)
-            .map_err(|e| failed(format!("its output is malformed: {e}")))?;
+        let set: RuleSet = self.rule_set(root)?;
         let mut ids = BTreeMap::new();
         for RuleSetEntry { id, name } in set.rules {
             if ids.insert(name.clone(), id).is_some() {
-                return Err(failed(format!("it declares rule {name:?} twice")));
+                return Err(rules_failed(
+                    root,
+                    format!("it declares rule {name:?} twice"),
+                ));
             }
         }
         Ok(Declared {
@@ -501,14 +568,37 @@ impl Llmlint {
         })
     }
 
+    /// The checkout at `root`, each rule with the file and line that says it.
+    pub(crate) fn checkout(&self, root: &Path) -> Result<Checkout> {
+        self.rule_set(root)
+    }
+
+    fn rule_set<T: serde::de::DeserializeOwned>(&self, root: &Path) -> Result<T> {
+        let document = match self.json(&RULES, root)? {
+            Ok(document) => document,
+            // clap's refusals of a command or option this llmlint does not have.
+            Err(reason)
+                if reason.contains("unexpected argument '--all'")
+                    || reason.contains("unrecognized subcommand 'rules'") =>
+            {
+                return Err(self.too_old("`rules --all`"))
+            }
+            Err(reason) => return Err(rules_failed(root, reason)),
+        };
+        serde_json::from_value(document)
+            .map_err(|e| rules_failed(root, format!("its output is malformed: {e}")))
+    }
+
     /// `llmlint lint` over the commit's change in `snapshot`: the diff against
     /// the snapshot's HEAD, named explicitly so a `diff_base` in today's configs
     /// or `LLMLINT_DIFF_BASE` cannot move it, with today's configs discovered in
-    /// the tree. `Ok(Err(..))` is a failure of this one case.
-    pub fn lint(
+    /// the tree. `Ok(Err(..))` is a failure of this one case. The run is recorded as
+    /// `kept` says, or not at all.
+    pub(crate) fn lint(
         &self,
         snapshot: &Path,
         extra: &[String],
+        kept: Option<Kept>,
     ) -> Result<std::result::Result<LintReport, String>> {
         let mut args: Vec<String> = [
             "lint",
@@ -519,7 +609,6 @@ impl Llmlint {
             "json",
             "--unknown-rule-ignores",
             "warn",
-            "--no-history",
             "--progress",
             "never",
             "--color",
@@ -529,7 +618,13 @@ impl Llmlint {
         .map(|s| s.to_string())
         .collect();
         args.extend(extra.iter().cloned());
-        let out = self.run(&args, snapshot)?;
+        let kept = kept.unwrap_or_else(|| Kept {
+            args: vec!["--no-history".to_string()],
+            stdin: Stdio::null(),
+        });
+        // Last, so that no label among `extra` stands for the suite run's.
+        args.extend(kept.args);
+        let out = run(&self.bin, &args, snapshot, self.path.as_deref(), kept.stdin)?;
         let exited = out
             .code
             .map_or("by a signal".to_string(), |c| format!("with {c}"));
@@ -547,11 +642,12 @@ impl Llmlint {
                 self.too_old("the `lint --format json` report's top-level `warnings` array")
             );
         }
-        let report: LintReport = serde_json::from_value(report).map_err(|e| Error::Llmlint {
-            command: "lint".to_string(),
-            cwd: snapshot.to_path_buf(),
-            reason: format!("llmlint's report is malformed: {e}"),
-        })?;
+        let mut report: LintReport =
+            serde_json::from_value(report).map_err(|e| Error::Llmlint {
+                command: "lint".to_string(),
+                cwd: snapshot.to_path_buf(),
+                reason: format!("llmlint's report is malformed: {e}"),
+            })?;
         let mut seen = std::collections::BTreeSet::new();
         if let Some(twice) = report.rules.iter().find(|r| !seen.insert(&*r.name)) {
             return Err(Error::Llmlint {
@@ -573,6 +669,7 @@ impl Llmlint {
                 out.stderr.trim()
             )));
         }
+        report.stderr = out.stderr;
         Ok(Ok(report))
     }
 }

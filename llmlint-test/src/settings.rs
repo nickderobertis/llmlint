@@ -4,19 +4,20 @@
 //! documents: a CLI flag or SDK option (`--set path=value`), then the
 //! environment (`LLMLINT_TEST_<PATH>`, the dotted path upper-cased with each
 //! `.` written `__`, as skilltest joins nested keys), then the settings file,
-//! then the default. A layer sets any setting by its dotted path, a whole block
+//! then the user-level one, then the default. A layer sets any setting by its dotted path, a whole block
 //! (`judge`) included; objects merge key by key across layers, and a list or a
 //! scalar replaces. A value is JSON, except that a string setting takes its
 //! text bare (`LLMLINT_TEST_JUDGE__MODEL=opus`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU64, NonZeroUsize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::documents::flag;
 use crate::error::{Error, Result};
 use crate::names::{FileName, Glob, NonBlank, RepoDir, RepoFile, WarningKey};
 
@@ -26,8 +27,12 @@ pub const ENV_PREFIX: &str = "LLMLINT_TEST_";
 /// The settings file found in the working directory when none is named.
 pub const DEFAULT_FILE: &str = "llmlint-test.yaml";
 
+/// The user-level settings file, in the home directory.
+pub const USER_LEVEL_FILE: &str = ".llmlint-test.yaml";
+
 /// The settings: which cases to run, the llmlint they run, the judge that
-/// decides rationale expectations, and how instruction files are carried.
+/// decides rationale expectations, how instruction files are carried, and what is
+/// kept of each suite run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
@@ -35,7 +40,7 @@ pub const DEFAULT_FILE: &str = "llmlint-test.yaml";
     description = "Settings for llmlint-test (llmlint-test.yaml). Every key is also settable \
                    by `--set path=value` (CLI) or the SDK's `set`, and by the environment \
                    (LLMLINT_TEST_<PATH>, `.` written `__`), with the precedence CLI/SDK, \
-                   environment, this file, default."
+                   environment, this file, the user-level ~/.llmlint-test.yaml, default."
 )]
 pub struct Settings {
     /// Globs selecting the case files, relative to this file's directory (or
@@ -62,6 +67,51 @@ pub struct Settings {
     /// reported as such and fails nothing, even under `--deny-warnings`.
     #[serde(default)]
     pub acknowledge: Vec<WarningKey>,
+    /// What is kept of each suite run, for `llmlint-test history`.
+    #[serde(default)]
+    pub history: HistorySettings,
+}
+
+flag!(
+    /// Whether suite runs are kept.
+    SuiteRetention,
+    true: /// Each is.
+    Kept,
+    false: /// None is.
+    NotKept
+);
+
+flag!(
+    /// Whether the text of a tested change is kept.
+    DiffRetention,
+    true: /// It is.
+    Kept,
+    false: /// It is not.
+    NotKept
+);
+
+/// What is kept of each suite run. A history question covers every repository, so
+/// it reads these from `--set`, the environment and the user-level file, never from
+/// a project's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistorySettings {
+    /// Whether suite runs are kept.
+    #[serde(default = "default_enabled")]
+    pub enabled: SuiteRetention,
+    /// The directory they are kept in, `~/` standing for the home directory. In a
+    /// settings file a relative one is under that file's directory, elsewhere under
+    /// the working directory. Unset (`null`), `llmlint-test/history` in the user's
+    /// data directory.
+    #[serde(default)]
+    pub dir: Option<NonBlank>,
+    /// How many of its newest suite runs each repository keeps (at least 1); `null`
+    /// for no limit.
+    #[serde(default)]
+    pub max_suites: Option<NonZeroUsize>,
+    /// Whether the text of the tested changes is kept.
+    #[serde(default = "default_diffs")]
+    pub diffs: DiffRetention,
 }
 
 /// The llmlint each case runs.
@@ -75,7 +125,10 @@ pub struct LlmlintSettings {
     /// Extra `llmlint lint` arguments, such as `--rationales`. One that would
     /// change the judged diff (`--diff`, `--diff-base`, FILES), the config
     /// discovery (`--config`, `--cwd`) or the report (`--format`,
-    /// `--unknown-rule-ignores`, `--plan-only`) is refused.
+    /// `--unknown-rule-ignores`, `--plan-only`) is refused, and so is one that would
+    /// change what is kept (`--history`, `--history-dir`, `--history-max-runs`,
+    /// `--history-diffs`, `--no-history-diffs`): `history` holds that.
+    /// `--no-history` is accepted and does nothing.
     #[serde(default)]
     pub args: Vec<String>,
     /// Which rules each case's llmlint run judges: `expected`, only the rules
@@ -147,6 +200,12 @@ fn default_harness() -> Option<NonBlank> {
 fn default_timeout() -> NonZeroU64 {
     NonZeroU64::new(300).expect("300 is not zero")
 }
+fn default_enabled() -> SuiteRetention {
+    SuiteRetention::Kept
+}
+fn default_diffs() -> DiffRetention {
+    DiffRetention::Kept
+}
 fn default_names() -> Vec<FileName> {
     ["AGENTS.md", "CLAUDE.md"]
         .into_iter()
@@ -163,6 +222,18 @@ impl Default for Settings {
             max_parallel: default_max_parallel(),
             instructions: InstructionSettings::default(),
             acknowledge: Vec::new(),
+            history: HistorySettings::default(),
+        }
+    }
+}
+
+impl Default for HistorySettings {
+    fn default() -> Self {
+        HistorySettings {
+            enabled: default_enabled(),
+            dir: None,
+            max_suites: None,
+            diffs: default_diffs(),
         }
     }
 }
@@ -323,47 +394,71 @@ fn typed(value: &Value, assigned: Option<&str>) -> std::result::Result<Settings,
     })
 }
 
-/// Resolve the settings from their layers: the default, `file`, the
-/// environment `env` reads, then the `set` assignments in order.
+/// The user-level settings file, when there is one.
+pub fn user_level_file() -> Option<PathBuf> {
+    let path = std::env::home_dir()?.join(USER_LEVEL_FILE);
+    path.is_file().then_some(path)
+}
+
+/// `history.dir` as `written`, where a relative one is under `base`.
+pub(crate) fn placed(written: &str, base: &Path) -> PathBuf {
+    let home = written
+        .strip_prefix("~/")
+        .and_then(|rest| Some(std::env::home_dir()?.join(rest)));
+    home.unwrap_or_else(|| base.join(written))
+}
+
+/// What the settings file at `path` sets.
+fn file_layer(path: &Path) -> Result<Value> {
+    let failed = |reason: String| Error::File {
+        path: path.to_path_buf(),
+        reason,
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| failed(e.to_string()))?;
+    let mut layer: Value = if text.trim().is_empty() {
+        json!({})
+    } else {
+        serde_saphyr::from_str(&text).map_err(|e| failed(e.to_string()))?
+    };
+    if layer.is_null() {
+        layer = json!({});
+    }
+    let Some(fields) = layer.as_object_mut() else {
+        return Err(failed(
+            "a settings file is a mapping of settings".to_string(),
+        ));
+    };
+    if let Some(version) = fields.remove("schema_version") {
+        if version != json!(SCHEMA_VERSION) {
+            return Err(failed(format!(
+                "schema_version is {version}; only {SCHEMA_VERSION} exists"
+            )));
+        }
+    }
+    // Once the layers are merged, nothing says which file a directory came from.
+    if let Some(Value::String(dir)) = layer.pointer_mut("/history/dir") {
+        if let Some(base) = path.parent().filter(|_| !dir.trim().is_empty()) {
+            if let Some(placed) = placed(dir, base).to_str() {
+                *dir = placed.to_string();
+            }
+        }
+    }
+    Ok(layer)
+}
+
+/// Resolve the settings from their layers: the default, `files` from the weakest
+/// to the strongest, the environment `env` reads, then the `set` assignments in
+/// order.
 pub fn resolve(
-    file: Option<&Path>,
+    files: &[&Path],
     env: &dyn Fn(&str) -> Option<String>,
     set: &[String],
 ) -> Result<Settings> {
     let known = paths();
     let mut value = serde_json::to_value(Settings::default()).expect("settings serialize");
 
-    if let Some(path) = file {
-        let text = std::fs::read_to_string(path).map_err(|e| Error::File {
-            path: path.to_path_buf(),
-            reason: e.to_string(),
-        })?;
-        let mut layer: Value = if text.trim().is_empty() {
-            json!({})
-        } else {
-            serde_saphyr::from_str(&text).map_err(|e| Error::File {
-                path: path.to_path_buf(),
-                reason: e.to_string(),
-            })?
-        };
-        if layer.is_null() {
-            layer = json!({});
-        }
-        let Some(fields) = layer.as_object_mut() else {
-            return Err(Error::File {
-                path: path.to_path_buf(),
-                reason: "a settings file is a mapping of settings".to_string(),
-            });
-        };
-        if let Some(version) = fields.remove("schema_version") {
-            if version != json!(SCHEMA_VERSION) {
-                return Err(Error::File {
-                    path: path.to_path_buf(),
-                    reason: format!("schema_version is {version}; only {SCHEMA_VERSION} exists"),
-                });
-            }
-        }
-        merge(&mut value, layer);
+    for path in files {
+        merge(&mut value, file_layer(path)?);
         typed(&value, None).map_err(|reason| Error::File {
             path: path.to_path_buf(),
             reason,
@@ -418,8 +513,8 @@ pub fn resolve(
 }
 
 /// `llmlint lint` options that take a value, so the token after one is its
-/// value, not a FILES argument. The e2e suite holds this, [`FLAG_OPTIONS`] and
-/// [`REFUSED_FLAGS`] to the built llmlint's `lint --help`: together they are
+/// value, not a FILES argument. The e2e suite holds this, [`FLAG_OPTIONS`],
+/// [`REFUSED_FLAGS`] and [`HISTORY_FLAGS`] to the built llmlint's `lint --help`: together they are
 /// exactly its options, and each entry here takes a value there.
 pub const VALUE_FLAGS: &[&str] = &[
     "--exclude",
@@ -436,8 +531,6 @@ pub const VALUE_FLAGS: &[&str] = &[
     "--max-parallel",
     "--timeout",
     "--label",
-    "--history-dir",
-    "--history-max-runs",
 ];
 
 /// `llmlint lint` options that take no value and that `llmlint.args` may pass.
@@ -446,11 +539,21 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--no-rationales",
     "--verbose",
     "-v",
-    "--history",
-    "--no-history",
-    "--history-diffs",
-    "--no-history-diffs",
+    NO_HISTORY,
     "--no-ignore-check",
+];
+
+/// Accepted since before llmlint-test kept a history, when every case ran with it;
+/// it is never passed on.
+pub const NO_HISTORY: &str = "--no-history";
+
+/// `llmlint lint` options about what is kept, and the setting each belongs in.
+pub const HISTORY_FLAGS: &[(&str, &str)] = &[
+    ("--history", "history.enabled"),
+    ("--history-dir", "history.dir"),
+    ("--history-max-runs", "history.max_suites"),
+    ("--history-diffs", "history.diffs"),
+    ("--no-history-diffs", "history.diffs"),
 ];
 
 /// `llmlint lint` options llmlint-test sets itself, and what each would change.
@@ -471,6 +574,22 @@ impl Settings {
     /// Hold the resolved settings to what no layer may set.
     pub fn validate(&self) -> Result<()> {
         refuse_args(&self.llmlint.args)
+    }
+
+    /// The `llmlint.args` each case's `llmlint lint` gets.
+    pub fn lint_args(&self) -> Vec<String> {
+        let mut passed = Vec::new();
+        let mut tokens = self.llmlint.args.iter();
+        while let Some(token) = tokens.next() {
+            if token == NO_HISTORY {
+                continue;
+            }
+            passed.push(token.clone());
+            if VALUE_FLAGS.contains(&token.as_str()) {
+                passed.extend(tokens.next().cloned());
+            }
+        }
+        passed
     }
 
     /// Whether `llmlint.args` turn rationales on (`Some(true)`) or off
@@ -537,6 +656,13 @@ pub fn refuse_args(args: &[String]) -> Result<()> {
                 refuse(format!(
                     "`{token}` would change {changes}, which llmlint-test sets itself; remove it"
                 ))
+            })
+            .or_else(|| {
+                let (_, setting) = HISTORY_FLAGS.iter().find(|(flag, _)| *flag == name)?;
+                Some(refuse(format!(
+                    "`{token}` would change what is kept of the run, which the setting \
+                     `{setting}` holds; remove it and set that"
+                )))
             })
     };
     let mut tokens = args.iter();
@@ -636,6 +762,13 @@ mod tests {
                 json!(["config-changed:b"]),
                 json!(["config-changed:c"]),
             ],
+            "history.enabled" => [json!(false), json!(false), json!(false)],
+            "history.dir" => ["file", "environment", "cli"].map(|name| {
+                let root = if cfg!(windows) { "C:\\srv" } else { "/srv" };
+                json!(Path::new(root).join(name))
+            }),
+            "history.max_suites" => [json!(7), json!(8), json!(9)],
+            "history.diffs" => [json!(false), json!(false), json!(false)],
             other => panic!("no test values for the setting `{other}`: add them here"),
         }
     }
@@ -681,33 +814,33 @@ mod tests {
             let env = |key: &str| (key == name).then(|| env_text.clone());
             let set = vec![format!("{path}={}", raw(&cli_value))];
 
-            let only_default = resolve(None, &no_env, &[]).unwrap();
+            let only_default = resolve(&[], &no_env, &[]).unwrap();
             assert_eq!(read(&only_default, path), default, "{path}: default");
-            let with_file = resolve(Some(&file), &no_env, &[]).unwrap();
+            let with_file = resolve(&[&file], &no_env, &[]).unwrap();
             assert_eq!(
                 read(&with_file, path),
                 file_value,
                 "{path}: file over default"
             );
-            let with_env = resolve(Some(&file), &env, &[]).unwrap();
+            let with_env = resolve(&[&file], &env, &[]).unwrap();
             assert_eq!(
                 read(&with_env, path),
                 env_value,
                 "{path}: environment over file"
             );
-            let with_cli = resolve(Some(&file), &env, &set).unwrap();
+            let with_cli = resolve(&[&file], &env, &set).unwrap();
             assert_eq!(
                 read(&with_cli, path),
                 cli_value,
                 "{path}: CLI/SDK over environment"
             );
-            let env_only = resolve(None, &env, &[]).unwrap();
+            let env_only = resolve(&[], &env, &[]).unwrap();
             assert_eq!(
                 read(&env_only, path),
                 env_value,
                 "{path}: environment over default"
             );
-            let cli_only = resolve(None, &no_env, &set).unwrap();
+            let cli_only = resolve(&[], &no_env, &set).unwrap();
             assert_eq!(
                 read(&cli_only, path),
                 cli_value,
@@ -719,7 +852,7 @@ mod tests {
     #[test]
     fn a_whole_block_is_settable_and_its_keys_merge_with_the_lower_layers() {
         let env = |key: &str| (key == "LLMLINT_TEST_JUDGE").then(|| r#"{"model":"m"}"#.into());
-        let settings = resolve(None, &env, &["judge.timeout_secs=9".to_string()]).unwrap();
+        let settings = resolve(&[], &env, &["judge.timeout_secs=9".to_string()]).unwrap();
         assert_eq!(settings.judge.model.as_deref(), Some("m"));
         assert_eq!(settings.judge.timeout_secs.get(), 9);
         assert_eq!(settings.judge.oneharness_bin, None);
@@ -728,12 +861,12 @@ mod tests {
     #[test]
     fn a_bad_value_is_refused_naming_its_setting_and_layer() {
         let env = |key: &str| (key == "LLMLINT_TEST_MAX_PARALLEL").then(|| "many".into());
-        let err = resolve(None, &env, &[]).unwrap_err().to_string();
+        let err = resolve(&[], &env, &[]).unwrap_err().to_string();
         assert!(
             err.contains("LLMLINT_TEST_MAX_PARALLEL (max_parallel)"),
             "{err}"
         );
-        let err = resolve(None, &no_env, &["max_parallel=0".into()])
+        let err = resolve(&[], &no_env, &["max_parallel=0".into()])
             .unwrap_err()
             .to_string();
         assert!(
@@ -741,13 +874,13 @@ mod tests {
             "{err}"
         );
         for map in [r#"{"a/AGENTS.md": "../out"}"#, r#"{"/etc/AGENTS.md": "a"}"#] {
-            let err = resolve(None, &no_env, &[format!("instructions.map={map}")])
+            let err = resolve(&[], &no_env, &[format!("instructions.map={map}")])
                 .unwrap_err()
                 .to_string();
             assert!(err.contains("relative to the repository"), "{map}: {err}");
         }
         for names in [r#"[""]"#, r#"["docs/AGENTS.md"]"#, r#"[".."]"#] {
-            let err = resolve(None, &no_env, &[format!("instructions.names={names}")])
+            let err = resolve(&[], &no_env, &[format!("instructions.names={names}")])
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -755,21 +888,21 @@ mod tests {
                 "{names}: {err}"
             );
         }
-        let err = resolve(None, &no_env, &["nope=1".into()])
+        let err = resolve(&[], &no_env, &["nope=1".into()])
             .unwrap_err()
             .to_string();
         assert!(err.contains("setting nope: no such setting"), "{err}");
-        let err = resolve(None, &no_env, &["judge".into()])
+        let err = resolve(&[], &no_env, &["judge".into()])
             .unwrap_err()
             .to_string();
         assert!(err.contains("path=value"), "{err}");
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("llmlint-test.yaml");
         std::fs::write(&file, "judge: {modle: x}\n").unwrap();
-        let err = resolve(Some(&file), &no_env, &[]).unwrap_err().to_string();
+        let err = resolve(&[&file], &no_env, &[]).unwrap_err().to_string();
         assert!(err.contains("modle"), "{err}");
         std::fs::write(&file, "schema_version: 2\n").unwrap();
-        let err = resolve(Some(&file), &no_env, &[]).unwrap_err().to_string();
+        let err = resolve(&[&file], &no_env, &[]).unwrap_err().to_string();
         assert!(err.contains("only 1 exists"), "{err}");
     }
 
@@ -816,6 +949,10 @@ mod tests {
             ("`--confi`", vec!["--confi", "x.yml"]),
             ("`-x`", vec!["-x"]),
             ("`--rationales=yes`", vec!["--rationales=yes"]),
+            ("`history.enabled`", vec!["--history"]),
+            ("`history.dir`", vec!["--history-dir=x"]),
+            ("`history.max_suites`", vec!["--history-max-runs", "3"]),
+            ("`history.diffs`", vec!["--no-history-diffs"]),
             ("`--model`", vec!["--model"]),
             ("`-`", vec!["-"]),
         ]);
@@ -835,6 +972,7 @@ mod tests {
             "--exclude",
             "x/**",
             "--no-ignore-check",
+            "--no-history",
         ]
         .into_iter()
         .map(String::from)

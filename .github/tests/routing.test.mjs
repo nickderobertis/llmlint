@@ -19,7 +19,7 @@ const repo = fileURLToPath(root);
 const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 const contexts = [...readFileSync(new URL('./workflows.rs', import.meta.url), 'utf8').match(/const PR_CONTEXTS:[\s\S]*?= &\[([\s\S]*?)\];/)[1].matchAll(/"([^"\n]+)"/g)].map((m) => m[1]);
 const GATE_STEP = 'Gate (fmt + shfmt, clippy + shellcheck + boundaries, workflow lint, build, tests + Rust and shell coverage, docs)';
-const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-live', 'llmlint-test-packaging'];
+const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-history-scale', 'llmlint-test-live', 'llmlint-test-packaging'];
 
 // Jobs that run on a pull request whatever the change selects, each with why. A
 // job missing here that runs when the change selects no project fails the test:

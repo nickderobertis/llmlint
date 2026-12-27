@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "llmlint-test settings",
-  "description": "Settings for llmlint-test (llmlint-test.yaml). Every key is also settable by `--set path=value` (CLI) or the SDK's `set`, and by the environment (LLMLINT_TEST_<PATH>, `.` written `__`), with the precedence CLI/SDK, environment, this file, default.",
+  "description": "Settings for llmlint-test (llmlint-test.yaml). Every key is also settable by `--set path=value` (CLI) or the SDK's `set`, and by the environment (LLMLINT_TEST_<PATH>, `.` written `__`), with the precedence CLI/SDK, environment, this file, the user-level ~/.llmlint-test.yaml, default.",
   "type": "object",
   "properties": {
     "schema_version": {
@@ -65,6 +65,16 @@
         "pattern": "^(?:(instruction-not-placed|config-changed):((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*)|carried-not-placed:((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*|(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)[^\\n]*)|unknown-rule-ignore:((?:\\.(?:/\\.?)*/)?(?:[^/\\\\.]|[^/\\\\.][^/\\\\:][^/\\\\]*|\\.[^/\\\\.:][^/\\\\]*|\\.\\.[^/\\\\]+)(?:/(?:[^/\\\\.][^/\\\\]*|\\.(?:[^/\\\\.][^/\\\\]*|\\.[^/\\\\]+)?)?)*):([A-Za-z][A-Za-z0-9_]*))$"
       },
       "default": []
+    },
+    "history": {
+      "description": "What is kept of each suite run, for `llmlint-test history`.",
+      "$ref": "#/$defs/HistorySettings",
+      "default": {
+        "enabled": true,
+        "dir": null,
+        "max_suites": null,
+        "diffs": true
+      }
     }
   },
   "additionalProperties": false,
@@ -83,7 +93,7 @@
           "default": null
         },
         "args": {
-          "description": "Extra `llmlint lint` arguments, such as `--rationales`. One that would\nchange the judged diff (`--diff`, `--diff-base`, FILES), the config\ndiscovery (`--config`, `--cwd`) or the report (`--format`,\n`--unknown-rule-ignores`, `--plan-only`) is refused.",
+          "description": "Extra `llmlint lint` arguments, such as `--rationales`. One that would\nchange the judged diff (`--diff`, `--diff-base`, FILES), the config\ndiscovery (`--config`, `--cwd`) or the report (`--format`,\n`--unknown-rule-ignores`, `--plan-only`) is refused, and so is one that would\nchange what is kept (`--history`, `--history-dir`, `--history-max-runs`,\n`--history-diffs`, `--no-history-diffs`): `history` holds that.\n`--no-history` is accepted and does nothing.",
           "type": "array",
           "items": {
             "type": "string"
@@ -190,6 +200,42 @@
             "type": "string"
           },
           "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "HistorySettings": {
+      "description": "What is kept of each suite run. A history question covers every repository, so\nit reads these from `--set`, the environment and the user-level file, never from\na project's own.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Whether suite runs are kept.",
+          "type": "boolean",
+          "default": true
+        },
+        "dir": {
+          "description": "The directory they are kept in, `~/` standing for the home directory. In a\nsettings file a relative one is under that file's directory, elsewhere under\nthe working directory. Unset (`null`), `llmlint-test/history` in the user's\ndata directory.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "\\S",
+          "default": null
+        },
+        "max_suites": {
+          "description": "How many of its newest suite runs each repository keeps (at least 1); `null`\nfor no limit.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 1,
+          "default": null
+        },
+        "diffs": {
+          "description": "Whether the text of the tested changes is kept.",
+          "type": "boolean",
+          "default": true
         }
       },
       "additionalProperties": false

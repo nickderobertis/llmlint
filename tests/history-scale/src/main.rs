@@ -19,7 +19,7 @@ type Outcome<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const SEED: u64 = 20_261_225;
 
-const USAGE: &str = "usage: llmlint-history-scale generate DIR\n       \
+const USAGE: &str = "usage: llmlint-history-scale generate DIR [RUNS]\n       \
                      llmlint-history-scale measure LLMLINT ONEHARNESS TELEMETRY";
 
 fn main() -> ExitCode {
@@ -29,6 +29,12 @@ fn main() -> ExitCode {
         ["generate", directory] => {
             generate(Path::new(directory), Shape::BUDGET, SEED).map_err(Into::into)
         }
+        ["generate", directory, runs] => match runs.parse() {
+            Ok(runs) if runs > 0 => {
+                generate(Path::new(directory), Shape::of_runs(runs), SEED).map_err(Into::into)
+            }
+            _ => Err(format!("{runs:?} is no number of runs").into()),
+        },
         ["measure", llmlint, oneharness, telemetry] => measure(
             Path::new(llmlint),
             Path::new(oneharness),
