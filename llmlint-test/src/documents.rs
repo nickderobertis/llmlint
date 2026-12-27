@@ -73,7 +73,7 @@ impl JsonSchema for SchemaVersion {
 
 /// Read a key that must be written, `null` included: serde reads a missing
 /// `Option` as `None` unless the field names its own reader.
-fn written<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn written<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     Option::deserialize(deserializer)

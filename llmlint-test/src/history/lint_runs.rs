@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use super::origin::LintAnswer;
 use super::store::{CheckoutRule, LintRuns, Record, Removed};
 use crate::documents::{
-    CaseRun, ConversationState, Digest, LintPart, LintUnavailable, Outcome, PruneMode,
+    written, CaseRun, ConversationState, Digest, LintPart, LintUnavailable, Outcome, PruneMode,
     RepositoryId, RuleId, RunId, SchemaVersion, SuiteId, ToolVersion, Violation,
 };
 use crate::error::{Error, Program, Result};
@@ -29,16 +29,20 @@ pub(crate) const SUITE_LABEL: &str = "llmlint-test.suite";
 /// 32,767 characters, and Linux and macOS at some hundreds of thousands.
 const IDS_LENGTH: usize = if cfg!(windows) { 24_000 } else { 200_000 };
 
-/// What llmlint says of a lint run it kept.
+/// What llmlint says of a lint run it kept, held to all that is recorded, replaced or
+/// shown of it.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct LintRun {
     #[serde(rename = "schema_version")]
     _version: SchemaVersion,
     id: RunId,
-    #[serde(rename = "diff")]
+    #[serde(rename = "diff", deserialize_with = "written")]
     _diff: Option<ToldChange>,
+    #[serde(deserialize_with = "written")]
     pub rule_set: Option<JudgedRules>,
     pub outcomes: Vec<RuleOutcome>,
+    #[serde(rename = "errors")]
+    _errors: Vec<String>,
     pub conversations: Vec<Conversation>,
 }
 
@@ -59,6 +63,7 @@ pub(crate) struct JudgedRule {
 pub(crate) struct RuleOutcome {
     pub rule_id: RuleId,
     pub outcome: Outcome,
+    #[serde(deserialize_with = "written")]
     pub rationale: Option<String>,
     pub violations: Vec<Violation>,
 }
@@ -66,6 +71,7 @@ pub(crate) struct RuleOutcome {
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Conversation {
     pub rules: Vec<RuleId>,
+    #[serde(deserialize_with = "written")]
     pub session: Option<super::query::SessionId>,
     pub history_ids: Vec<super::query::SessionId>,
     pub state: ConversationState,
@@ -74,7 +80,7 @@ pub(crate) struct Conversation {
 /// The change a lint run judged, as far as it is replaced.
 #[derive(Debug, Clone, Deserialize)]
 struct ToldChange {
-    #[serde(rename = "base")]
+    #[serde(rename = "base", deserialize_with = "written")]
     _base: Option<CommitId>,
 }
 
@@ -84,9 +90,9 @@ struct ToldDiff {
     #[serde(rename = "schema_version")]
     _version: SchemaVersion,
     run: RunId,
-    #[serde(rename = "diff")]
+    #[serde(rename = "diff", deserialize_with = "written")]
     _diff: Option<ToldChange>,
-    #[serde(rename = "patch")]
+    #[serde(rename = "patch", deserialize_with = "written")]
     _patch: Option<String>,
 }
 
@@ -98,8 +104,10 @@ struct ToldConversation {
     run: RunId,
     #[serde(rename = "conversation")]
     _conversation: Conversation,
-    #[serde(rename = "records")]
+    #[serde(rename = "records", deserialize_with = "written")]
     _records: Option<Vec<Map<String, Value>>>,
+    #[serde(rename = "unavailable", deserialize_with = "written")]
+    _unavailable: Option<String>,
 }
 
 /// How llmlint prints an answer.

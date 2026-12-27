@@ -49,6 +49,9 @@
 //! - `transcript-fails`: `history conversation` for a person exits 2.
 //! - `history-malformed`: `history run`'s `outcomes`, and the `diff` and `conversation`
 //!   of those questions, are a string.
+//! - `history-notes-malformed`, `history-notes-missing`: what those answers say beside
+//!   it, a run's `errors`, a diff's `patch` and a conversation's `unavailable`, is a
+//!   number, or is not there.
 //! - `history-other-run`: each of the three answers about a lint run not asked for.
 //! - `history-twice`: `history run` gives its first outcome twice.
 //! - `lint-stops-after` (Unix): the second `lint` kills the llmlint-test that asked
@@ -107,6 +110,8 @@ const MODES: &[&str] = &[
     "prune-count-fails",
     "transcript-fails",
     "history-malformed",
+    "history-notes-malformed",
+    "history-notes-missing",
     "history-other-run",
     "history-twice",
 ];
@@ -256,6 +261,14 @@ fn main() -> ExitCode {
                 question => question,
             },
             malformed(),
+        )),
+        ("history-notes-malformed" | "history-notes-missing", "history") => Some((
+            match args[1].as_str() {
+                "run" => "errors",
+                "diff" => "patch",
+                _ => "unavailable",
+            },
+            (lacks == "history-notes-malformed").then(|| Value::from(7)),
         )),
         ("history-other-run", "history") => Some((
             if asks("run") { "id" } else { "run" },
