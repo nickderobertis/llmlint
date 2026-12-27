@@ -1,4 +1,4 @@
-import type { Documents } from "@llmlint/sdk";
+import type { Documents } from "@llmlint/sdk/types";
 import { SCHEMAS, type SchemaName } from "../generated/llmlint.ts";
 import { type Check, checkOf, schemaOf, TEXT_OR_NULL, wordOf } from "../shared/check.ts";
 import { LINK_STATES } from "../shared/questions.ts";

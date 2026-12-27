@@ -1,0 +1,42 @@
+[project]
+name = "llmlint-sdk"
+# The release stamps llmlint's version, and the llmlint-cli of that version among
+# the dependencies (tools/python/sdk_tools/wheel.py).
+version = "0"
+description = "llmlint's rules, runs and rule history as typed functions, asked of the installed llmlint."
+readme = "README.md"
+# Below the 3.14 this repository would otherwise take: a script asking its rule
+# history runs on whatever Python its machine has. Every check runs on 3.12.
+requires-python = ">=3.12"
+license = "MIT"
+classifiers = ["Development Status :: 4 - Beta", "Intended Audience :: Developers", "Typing :: Typed"]
+dependencies = ["pydantic>=2.11"]
+
+[project.urls]
+Repository = "https://github.com/nickderobertis/llmlint"
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["llmlint_sdk"]
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "pytest-cov==7.1.0", "ruff==0.17.8", "sdk-tools", "ty==1.5.0"]
+
+[tool.uv.sources]
+sdk-tools = { workspace = true }
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["llmlint_sdk/_generated"]
+
+[tool.ruff.lint]
+select = ["ANN", "B", "D", "E", "F", "I", "SIM", "UP"]
+pydocstyle.convention = "google"
+per-file-ignores = { "tests/*" = ["D"] }
+
+[tool.pytest.ini_options]
+addopts = "--cov=llmlint_sdk --cov-report=term-missing:skip-covered --cov-fail-under=95"
+testpaths = ["tests"]

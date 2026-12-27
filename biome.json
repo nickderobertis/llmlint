@@ -7,7 +7,10 @@
       "tools/typescript/**",
       "llmlint-ui/packages/**",
       "tests/discovery-plugin/**",
+      "tests/sdks/**",
+      "tools/python/**",
       "!**/node_modules",
+      "!sdks/typescript/dist",
       "!llmlint-ui/packages/ui/dist",
       "!llmlint-ui/packages/ui-e2e/test-results",
       "!**/src/generated"

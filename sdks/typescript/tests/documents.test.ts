@@ -30,8 +30,8 @@ test("a renamed member, a member of the wrong type and an unknown word are each 
   }
 });
 
-test("the package imports nothing of llmlint-test's", () => {
-  const manifest: unknown = JSON.parse(readFileSync(resolve(import.meta.dir, "../package.json"), "utf8"));
-  expect(JSON.stringify(manifest)).not.toMatch(/llmlint-test|@llmlint\/test/);
-  expect(readFileSync(TYPES, "utf8")).not.toMatch(/^import /m);
+test("the types entry has nothing to run, so a browser can load it", async () => {
+  const built = await Bun.build({ entrypoints: [resolve(import.meta.dir, "../src/types.ts")], target: "browser" });
+  expect(built.logs).toEqual([]);
+  expect((await built.outputs[0]?.text())?.replace(/\/\/.*|\s/g, "")).toBe("");
 });

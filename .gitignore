@@ -1,6 +1,7 @@
 # Build output
 /target
 /dist
+/sdks/typescript/dist
 
 # Budget reports `onebudgetspec check --save-results` writes for CI to upload
 /budget-reports
@@ -12,6 +13,8 @@
 *.profdata
 /lcov.info
 /coverage
+.coverage
+.coverage.*
 
 # Editor/OS noise
 *.rs.bk
@@ -33,6 +36,7 @@
 /shots/review/
 /site/
 __pycache__/
+/.venv
 # At the root, and the links bun makes in each workspace member.
 node_modules/
 /.nx

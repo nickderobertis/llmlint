@@ -952,8 +952,27 @@ a new wording, and each evaluation names the one it was judged by.
   read is still an answer (exit 0) that says which: `not-recorded` (oneharness's
   history was off), `missing` (its file is gone) or `unreadable`.
 
-`lint --format json` gives the recorded run's id as `history_id`. From Rust, the
-same questions are the methods of `llmlint::history::History`.
+`lint --format json` gives the recorded run's id as `history_id`.
+
+#### From TypeScript, Python and Rust
+
+Every question above, and `llmlint rules --all`, is a typed function too:
+
+| Question | [`@llmlint/sdk`](sdks/typescript/README.md) | [`llmlint-sdk`](sdks/python/README.md) |
+| --- | --- | --- |
+| a directory's rules | `ruleSet` | `rule_set` |
+| repositories | `historyOverview` | `history_overview` |
+| runs, one run, its diff | `historyRuns`, `historyRun`, `historyDiff` | `history_runs`, `history_run`, `history_diff` |
+| a verdict's transcript | `historyConversation` | `history_conversation` |
+| rules, one rule | `historyRules`, `historyRule` | `history_rules`, `history_rule` |
+| asking discovery plugins for what is new | `historyRefresh` | `history_refresh` |
+| space used, removing runs | `historyUsage`, `historyPrune` | `history_usage`, `history_prune` |
+
+`npm install @llmlint/sdk` or `pip install llmlint-sdk`. Each function runs the
+installed `llmlint` (an explicit `program`, else `LLMLINT_BIN`, else the one
+installed beside it, else `PATH`), takes the command's flags by name, and gives the
+document `--format json` prints. From Rust, the same questions are the methods of
+`llmlint::history::History`.
 
 #### History from somewhere else
 

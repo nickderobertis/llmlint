@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Publish one package's npm packages, as build.mjs packed them:
 //
-//   node npm/publish.mjs <cli|test> --dist <dir>
+//   node npm/publish.mjs <cli|test|sdk> --dist <dir>
 //
 // <dir> must hold exactly the package's four platform tarballs and its
-// launcher, all at the crate's Cargo.toml version. They are published platform
+// launcher (for sdk, its one tarball), all at the crate's Cargo.toml version. They are published platform
 // packages first, launcher last, so the launcher never names a platform package
 // npm lacks; and only the versions npm lacks, so a re-run after a publish
 // succeeds having published nothing. Asking npm what it serves fails the run on
@@ -29,12 +29,12 @@ import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import {
-  PACKAGES, Refusal, TARGETS, cargoVersion, dependencyFloor, envCount, fail, npmError, npm, packageOf, platformName,
+  PACKAGES, Refusal, TARGETS, cargoVersion, dependencyFloor, envCount, exportedFiles, fail, npmError, npm, packageOf, platformName,
   refuseUsage, served, servedVersions, sleep, tarballContents,
 } from './packages.mjs';
 
 const SCRIPT = 'npm-publish';
-const USAGE = 'usage: node npm/publish.mjs <cli|test> --dist <dir>';
+const USAGE = 'usage: node npm/publish.mjs <cli|test|sdk> --dist <dir>';
 
 function output(published) {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `published=${published}\n`);
@@ -56,7 +56,7 @@ function tarballs(pkg, dir, version) {
     if (found.has(manifest.name)) throw new Refusal(`${dir} holds ${manifest.name} twice`);
     found.set(manifest.name, { path, manifest, files: contents.files });
   }
-  const platforms = Object.keys(TARGETS).map((target) => platformName(pkg, target));
+  const platforms = pkg.library ? [] : Object.keys(TARGETS).map((target) => platformName(pkg, target));
   const expected = [...platforms, pkg.name];
   const names = [...found.keys()].sort();
   if (JSON.stringify(names) !== JSON.stringify([...expected].sort())) {
@@ -64,6 +64,18 @@ function tarballs(pkg, dir, version) {
   }
   for (const { path, manifest } of found.values()) {
     if (manifest.version !== version) throw new Refusal(`${path} is ${manifest.name}@${manifest.version}, but ${pkg.cargo} is at ${version}`);
+  }
+  if (pkg.library) {
+    // It must install as build.mjs stamps it: every module a consumer imports,
+    // and the command it runs at exactly this version.
+    const { path, manifest, files } = found.get(pkg.name);
+    const needs = JSON.stringify(manifest.optionalDependencies ?? {});
+    const want = JSON.stringify({ [pkg.dependency.npm]: version });
+    if (needs !== want) throw new Refusal(`${path} has optionalDependencies ${needs}; expected ${want} (npm/build.mjs ${pkg.key})`);
+    const exported = exportedFiles(manifest.exports);
+    const missing = exported.find((file) => !files.get(`package/${file}`)?.bytes.length);
+    if (!exported.length || missing) throw new Refusal(`${path} holds no ${missing ? `package/${missing}` : 'module to import'} (npm/build.mjs ${pkg.key})`);
+    return [found.get(pkg.name)];
   }
   // A platform package must install only on its own platform and hold the
   // binary where the launcher runs it, or npm would publish one that installs

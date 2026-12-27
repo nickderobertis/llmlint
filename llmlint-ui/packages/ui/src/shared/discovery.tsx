@@ -1,4 +1,4 @@
-import type { Discovery, DiscoveryReason } from "@llmlint/sdk";
+import type { Discovery, DiscoveryReason } from "@llmlint/sdk/types";
 import type { ReactNode } from "react";
 import { formatMoment, listed } from "./format.ts";
 import { Glyph } from "./glyph.tsx";

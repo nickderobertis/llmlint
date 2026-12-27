@@ -211,3 +211,17 @@ test('npm publishing self-activates on NPM_TOKEN, and verification follows only 
     }
   }
 });
+// Each SDK follows the llmlint it runs onto its registry, and where that was not
+// published, or llmlint-sdk has no token, it is skipped and nothing fails for it.
+test('each SDK is published only after its own llmlint is, llmlint-sdk only with PYPI_TOKEN, and both are always built',()=>{
+  const docs=workflows();
+  for (const publishNpm of [false,true]) for (const publishPypi of [false,true]) for (const publishSdkPypi of [false,true]) {
+    const id=`sdks/${publishNpm}/${publishPypi}/${publishSdkPypi}`;
+    const rows=graph({id,eventName:'release',event:{action:'published'},paths:[],tag:'v1.0.1',publish:true,publishNpm,npmPublished:publishNpm,publishPypi,publishSdkPypi,macosRequired:false},docs).filter(r=>r.workflow==='release.yml');
+    const results=(job)=>[...new Set(rows.filter(r=>r.job===job).map(r=>r.result))];
+    assert.deepEqual(results('build-sdks'),['success'],id);
+    for (const job of ['publish-sdk-npm','verify-sdk-npm']) assert.deepEqual(results(job),[publishNpm?'success':'skipped'],`${id}: ${job}`);
+    for (const job of ['publish-sdk-pypi','verify-sdk-pypi']) assert.deepEqual(results(job),[publishPypi&&publishSdkPypi?'success':'skipped'],`${id}: ${job}`);
+    assert.ok(rows.every(r=>r.result!=='failure'),id);
+  }
+});

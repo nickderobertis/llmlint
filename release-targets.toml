@@ -51,6 +51,22 @@ covers = [
   "npm:@llmlint/cli-win32-x64",
 ]
 
+# llmlint's SDKs, released with it at its version once the package each runs is
+# published. Installing llmlint brings neither.
+[[target]]
+id = "npm:@llmlint/sdk"
+name = "sdk-npm"
+what = "llmlint's rules, runs and rule history as typed TypeScript functions, installed with `npm install @llmlint/sdk` (which brings @llmlint/cli)."
+published_by = ".github/workflows/release.yml — the `publish-sdk-npm` job's `node npm/publish.mjs sdk` step, from the package npm/build.mjs stamps at Cargo.toml's version."
+manifest = "Cargo.toml"
+
+[[target]]
+id = "pypi:llmlint-sdk"
+name = "sdk-pypi"
+what = "llmlint's rules, runs and rule history as typed Python functions, installed with `pip install llmlint-sdk` (which brings llmlint-cli)."
+published_by = ".github/workflows/release.yml — the `publish-sdk-pypi` job's `pypa/gh-action-pypi-publish` step, from the wheel sdk-python's `build` stamps at Cargo.toml's version."
+manifest = "sdks/python/pyproject.toml"
+
 # llmlint-test, the rule-testing package beside llmlint: its own Cargo workspace,
 # versioned and tagged on its own (`llmlint-test-v<version>`) and released by its
 # own workflow.

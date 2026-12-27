@@ -791,6 +791,13 @@ fn record_session(
         "harness": harness,
         "prompt": arg_value(args, "--prompt").unwrap_or_default(),
         "text": report["results"].to_string(),
+        // A judge that read a file before it answered, as real records list it.
+        "events": [
+            {"kind": "tool_call", "index": 0, "name": "Read",
+             "input": {"file_path": "llmlint.yml"}, "output": null, "tool_call_id": "call-1"},
+            {"kind": "tool_result", "index": 1, "name": "Read", "input": null,
+             "output": "version: 1", "tool_call_id": "call-1"},
+        ],
     });
     let text = match flag("LLMLINT_MOCK_HISTORY_SEALED") {
         true => "sealed: no record can be read here\n".to_string(),

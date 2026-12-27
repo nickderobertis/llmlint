@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../../dist/typescript/tests-sdks",
+    "types": ["bun"]
+  },
+  "include": ["*.ts"],
+  "references": [
+    {
+      "path": "../../sdks/typescript"
+    },
+    {
+      "path": "../../tools/typescript"
+    }
+  ]
+}

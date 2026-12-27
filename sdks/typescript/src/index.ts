@@ -1,1 +1,2 @@
-export type * from "./generated/documents.ts";
+export * from "./client.ts";
+export type * from "./types.ts";
