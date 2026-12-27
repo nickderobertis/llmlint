@@ -108,7 +108,7 @@ export async function surface(program: string, command: readonly string[]) {
     flags: [...stdout.matchAll(/^ {2,6}(?:-\w, )?--([a-z][a-z-]*)/gm)].flatMap(([, name]) =>
       name && name !== "help" ? [name] : [],
     ),
-    operands: usage.replace(/\[OPTIONS\]|<--.*$/g, "").match(/<[A-Z]+>/g)?.length ?? 0,
+    operands: usage.replace(/\[OPTIONS\]|<--.*$|--[a-z-]+ <[A-Z]+>/g, "").match(/<[A-Z]+>/g)?.length ?? 0,
   };
 }
 
@@ -144,4 +144,64 @@ export async function unasked(
       missing.push(`${command.join(" ")} with ${operands} operands`);
   }
   return missing;
+}
+
+/** A question every SDK is asked, and the command line beside them. */
+export interface Case extends Asked {
+  /** Options that give another answer, so that one an SDK drops cannot pass; `null` where nothing in the document can tell. */
+  readonly unlike: Asked["options"] | null;
+  /** It changes the history its `dir` names, so each asker has a copy of its own. */
+  readonly changes?: boolean;
+}
+
+/** Whether an SDK said what the command did. A library's own words are the command's without its name. */
+export function agree(printed: Answer, given: Answer, language: string): boolean {
+  if (language === "Rust" && "refused" in printed && "refused" in given) {
+    return printed.refused.includes(given.refused) && printed.exit_code === given.exit_code;
+  }
+  return Bun.deepEquals(printed, given, true);
+}
+
+/** `answer` without what is each asker's own: its copy of the history, and when it asked. */
+function shared(answer: Answer, folder?: string): Answer {
+  const text = JSON.stringify(answer).replace(/"last_reached":"[^"]+"/g, '"last_reached":"then"');
+  return JSON.parse(folder ? text.replaceAll(JSON.stringify(folder).slice(1, -1), "its copy") : text);
+}
+
+/**
+ * Where an SDK answers one of `cases` with something else than the command line does, and each case
+ * answered the same without its option. `copy` gives a new copy of the history.
+ */
+export async function disagreements(
+  cases: readonly Case[],
+  cli: Asker,
+  sdks: readonly Asker[],
+  copy: () => string,
+  agrees = agree,
+): Promise<string[]> {
+  const answered = async (asker: Asker, each: Case, options = each.options) => {
+    const folder = each.changes ? copy() : undefined;
+    return shared(await asker.ask({ ...each, options: folder ? { ...options, dir: folder } : options }), folder);
+  };
+  const wrong: string[] = [];
+  const compare = async (one: Case) => {
+    const question = `${one.function}(${JSON.stringify([...one.operands, one.options])})`;
+    const [printed, unlike, ...given] = await Promise.all([
+      answered(cli, one),
+      one.unlike && answered(cli, one, one.unlike),
+      ...sdks.map(async (asker) => ({ language: asker.language, answer: await answered(asker, one) })),
+    ]);
+    if (Bun.deepEquals(printed, unlike)) wrong.push(`${question} is answered the same without its option`);
+    for (const { language, answer } of given) {
+      if (agrees(printed, answer, language)) continue;
+      wrong.push(`${language}: ${question}\n  ${JSON.stringify(answer)}\n  not ${JSON.stringify(printed)}`);
+    }
+  };
+  // A few at a time: each is a program for every asker.
+  const left = [...cases];
+  const some = Array.from({ length: 6 }, async () => {
+    for (let one = left.shift(); one !== undefined; one = left.shift()) await compare(one);
+  });
+  await Promise.all(some);
+  return wrong;
 }

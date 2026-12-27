@@ -1,6 +1,17 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
-import { type Asked, commandLine, run, sdk, surface, unasked } from "../src/conformance.ts";
+import {
+  type Answer,
+  type Asked,
+  type Asker,
+  type Case,
+  commandLine,
+  disagreements,
+  run,
+  sdk,
+  surface,
+  unasked,
+} from "../src/conformance.ts";
 
 // Each test starts programs, which can take over Bun's 5 s default on a macOS runner.
 setDefaultTimeout(60_000);
@@ -93,4 +104,38 @@ test("a driver's answers come in the order asked, and one that fails or ends is 
   const ended = "the ending driver ended with 4";
   expect((await why(ending.ask(one))).message).toBe(ended);
   expect((await why(ending.ask(one))).message).toBe(ended);
+});
+
+test("an SDK that answers otherwise, and an option whose loss nobody would see, are each named", async () => {
+  const asker = (language: string, answer: (asked: Asked) => Answer): Asker => ({
+    language,
+    ask: async (asked) => answer(asked),
+  });
+  const given = ({ options: { tag, dir } }: Asked): Answer =>
+    dir ? { document: { tag, at: `${dir}/notes`, last_reached: String(dir) } } : { document: { tag } };
+  const cli = asker("command line", given);
+  const cases: Case[] = [
+    { ...list({ tag: "a" }), unlike: {} },
+    { ...list({ tag: "b" }), unlike: null, changes: true },
+  ];
+  let copies = 0;
+  const copy = () => `copy-${++copies}`;
+  expect(await disagreements(cases, cli, [asker("TypeScript", given)], copy)).toEqual([]);
+  expect(copies).toBe(2);
+
+  const dropping = asker("Python", ({ options, ...asked }) => given({ ...asked, options: { ...options, tag: null } }));
+  expect(await disagreements(cases.slice(0, 1), cli, [asker("TypeScript", given), dropping], copy)).toEqual([
+    'Python: notes_list([{"tag":"a"}])\n  {"document":{"tag":null}}\n  not {"document":{"tag":"a"}}',
+  ]);
+  expect(await disagreements([{ ...list({ tag: "a" }), unlike: { tag: "a" } }], cli, [], copy)).toEqual([
+    'notes_list([{"tag":"a"}]) is answered the same without its option',
+  ]);
+
+  // Only a library speaks without the command's name before its words.
+  const refusing = (words: string) => () => ({ refused: words, exit_code: 2 });
+  const refused = asker("command line", refusing("standin: error: no such note"));
+  const said = ["Rust", "Python"].map((language) => asker(language, refusing("no such note")));
+  const [wrong, ...rest] = await disagreements([{ ...one, unlike: null }], refused, said, copy);
+  expect(wrong).toStartWith("Python: notes_one");
+  expect(rest).toEqual([]);
 });

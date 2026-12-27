@@ -1,16 +1,11 @@
+import type { Case as AskedCase } from "@llmlint/typescript-tools";
 import { JUDGED, type Machine, type Name, plugin, SHARED_RULE, SINCE } from "./machine.ts";
 
 type Options = Record<string, unknown>;
 
-/** One question every SDK is asked, and the command line beside them. */
-export interface Case {
+/** One question of llmlint's. */
+export interface Case extends AskedCase {
   readonly function: Name;
-  readonly operands: (string | number)[];
-  readonly options: Options;
-  /** Options that give another answer, so that one an SDK drops cannot pass; `null` where nothing in the document can tell. */
-  readonly unlike: Options | null;
-  /** It changes the history, so each asker has a copy of its own. */
-  readonly changes?: boolean;
 }
 
 /** Every question with every option it takes. */
