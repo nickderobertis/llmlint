@@ -44,7 +44,12 @@ def test_the_driver_answers_a_line_for_each_question(tmp_path: Path) -> None:
     (tmp_path / "made_up_sdk.py").write_text(SDK, encoding="utf-8")
     asked = [
         {"function": "note", "operands": [ident], "options": options}
-        for ident, options in [("a", {"discovery": [{"name": "x"}]}), ("none", {}), ("broken", {})]
+        for ident, options in [
+            ("a", {"discovery": [{"name": "x"}]}),
+            ("none", {}),
+            ("broken", {}),
+            ("a", {"discovery": [{"name": "x"}, 42]}),
+        ]
     ]
     driven = subprocess.run(
         [sys.executable, "-m", "sdk_tools.driver", "made_up_sdk"],
@@ -58,6 +63,7 @@ def test_the_driver_answers_a_line_for_each_question(tmp_path: Path) -> None:
         {"document": ["a", ["x"]]},
         {"refused": "no such note", "exit_code": 2},
         {"failed": "ValueError('it broke')"},
+        {"failed": "TypeError('42 is no plugin entry')"},
     ]
 
 

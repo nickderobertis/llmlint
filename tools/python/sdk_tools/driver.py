@@ -60,17 +60,22 @@ class Sdk(Protocol):
 async def answer(sdk: Sdk, asked: Asked) -> Answered | Refused | Failed:
     """What `sdk` says to `asked`."""
     options: dict[str, object] = dict(asked.options)
-    match asked.options.get("discovery"):
-        case [*plugins]:
-            entries = [plugin for plugin in plugins if isinstance(plugin, dict)]
-            options["discovery"] = [sdk.DiscoveryPlugin(**entry) for entry in entries]
     try:
+        match asked.options.get("discovery"):
+            case [*plugins]:
+                options["discovery"] = [_entry(sdk, plugin) for plugin in plugins]
         document = await getattr(sdk, asked.function)(*asked.operands, **options)
         return Answered(document=document.model_dump(mode="json", exclude_unset=True))
     except Exception as error:  # noqa: BLE001 - whatever it is, the suite is to hear of it.
         if hasattr(error, "exit_code"):
             return Refused.model_validate({"refused": str(error), "exit_code": error.exit_code})
         return Failed(failed=repr(error))
+
+
+def _entry(sdk: Sdk, members: JsonValue) -> object:
+    if not isinstance(members, dict):
+        raise TypeError(f"{members!r} is no plugin entry")
+    return sdk.DiscoveryPlugin(**members)
 
 
 def main() -> None:
