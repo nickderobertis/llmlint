@@ -56,6 +56,9 @@ dunce = "1"
 flate2 = "1"
 getrandom = "0.4"
 globset = "0.4"
+# llmlint's own shapes, and how it asks discovery plugins. By its release and never by
+# path, which would tie this lockfile to every release of it.
+llmlint = "=0.4.27"
 onevcs.workspace = true
 regex = "1"
 schemars = "1"

@@ -6,29 +6,37 @@ use serde_json::Value;
 
 use super::HistoryAnswer;
 use crate::documents::{
-    CaseResult, CaseRun, CaseStatus, ConversationState, Counts, Expectation, ExpectationResult,
-    Expected, LintPart, LintUnavailable, Outcome, PruneMode, RepositoryId, RuleRef, SuiteRow,
-    TestCase, TestCases, TestEvaluations, TestLint, TestPrune, TestSuite, TestSuites, TestUsage,
-    Timestamp, Unavailable, Url, Violation,
+    CaseResult, CaseRun, CaseStatus, Continuation, ConversationState, Counts, DiscoveredBy,
+    Discovery, DiscoveryReason, Expectation, ExpectationResult, Expected, LintPart,
+    LintUnavailable, Outcome, PruneMode, RepositoryId, RuleRef, SuiteRow, TestCase, TestCases,
+    TestEvaluations, TestLint, TestPrune, TestSuite, TestSuites, TestUsage, Timestamp, Unavailable,
+    Url, VariableName, Violation, SCHEMA_VERSION,
 };
 use crate::report::quoted;
 
 /// What stands for a fact that was never recorded.
 const UNKNOWN: &str = "not recorded";
 
+/// Where a discovery plugin stands, and the `schema_version` it last answered with
+/// where that is why it is unavailable.
+pub type Standing = (Discovery, Option<u64>);
+
 /// `answer` for a terminal; `transcript` is the text of the conversation it holds,
-/// when it holds one. No control character is left in it, since what a judge or a
-/// commit says must not steer a terminal.
-pub fn human(answer: &HistoryAnswer, transcript: Option<&str>) -> String {
+/// when it holds one, and `plugins` every discovery plugin there is. No control
+/// character is left in it, since what a judge, a commit or a plugin says must not
+/// steer a terminal.
+pub fn human(answer: &HistoryAnswer, transcript: Option<&str>, plugins: &[Standing]) -> String {
     let text = match answer {
-        HistoryAnswer::Suites(document) => suites(document),
-        HistoryAnswer::Suite(document) => suite(document),
-        HistoryAnswer::Cases(document) => cases(document),
-        HistoryAnswer::Case(document) => case(document),
-        HistoryAnswer::Evaluations(document) => evaluations(document),
+        HistoryAnswer::Suites(document) => suites(document) + &standing(plugins),
+        HistoryAnswer::Suite(document) => suite(document) + &standing(plugins),
+        HistoryAnswer::Cases(document) => cases(document) + &standing(plugins),
+        HistoryAnswer::Case(document) => case(document) + &standing(plugins),
+        HistoryAnswer::Evaluations(document) => evaluations(document) + &standing(plugins),
+        HistoryAnswer::Usage(document) => usage(document) + &standing(plugins),
         HistoryAnswer::Lint(document) => lint(document, transcript),
-        HistoryAnswer::Usage(document) => usage(document),
         HistoryAnswer::Prune(document) => prune(document),
+        HistoryAnswer::Refresh(_) if plugins.is_empty() => "No other source was asked.\n".into(),
+        HistoryAnswer::Refresh(_) => standing(plugins).trim_start().to_string(),
     };
     let plain = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
     text.chars().filter(plain).collect()
@@ -113,19 +121,25 @@ fn suites(document: &TestSuites) -> String {
     if document.rows.is_empty() {
         return "No suite runs match.\n".to_string();
     }
+    // One source is no news.
+    let several = document.discovery.len() > 1;
     let rows: Vec<Vec<String>> = document
         .rows
         .iter()
         .map(|row| {
-            vec![
+            let mut cells = vec![
                 minute(&row.started),
                 home(row).to_string(),
                 as_expected(row),
                 row.id.as_str().to_string(),
-            ]
+            ];
+            cells.extend(several.then(|| row.discovered_by.clone().into()));
+            cells
         })
         .collect();
-    let mut out = table(&["WHEN", "REPOSITORY", "RESULT", "SUITE RUN"], &rows);
+    let mut heading = vec!["WHEN", "REPOSITORY", "RESULT", "SUITE RUN"];
+    heading.extend(several.then_some("DISCOVERED BY"));
+    let mut out = table(&heading, &rows);
     let more = document.next_cursor.is_some();
     out.push_str(&paging(document.rows.len(), document.total, more));
     out
@@ -144,6 +158,9 @@ fn suite(document: &TestSuite) -> String {
         "  llmlint-test {}, llmlint {llmlint}\n",
         row.tool_version.as_str()
     ));
+    if let DiscoveredBy::Plugin(name) = &row.discovered_by {
+        out.push_str(&format!("  discovered by: {}\n", name.as_str()));
+    }
     if !row.harness_labels.is_empty() {
         let labels: Vec<String> = row
             .harness_labels
@@ -501,23 +518,91 @@ fn usage(document: &TestUsage) -> String {
             minute(newest)
         ));
     }
-    if document.repositories.is_empty() {
-        return out;
+    if !document.repositories.is_empty() {
+        let rows: Vec<Vec<String>> = document
+            .repositories
+            .iter()
+            .map(|row| {
+                vec![
+                    repository(row.repository.as_ref()).to_string(),
+                    row.suites.to_string(),
+                    size(row.bytes),
+                ]
+            })
+            .collect();
+        out.push('\n');
+        out.push_str(&table(&["REPOSITORY", "SUITE RUNS", "SIZE"], &rows));
     }
-    let rows: Vec<Vec<String>> = document
-        .repositories
+    if !document.discovered.is_empty() {
+        let rows: Vec<Vec<String>> = document
+            .discovered
+            .iter()
+            .map(|one| vec![one.name.as_str().to_string(), size(one.bytes)])
+            .collect();
+        out.push_str("\nApart from it, what discovery plugins gave:\n");
+        out.push_str(&table(&["DISCOVERY PLUGIN", "SIZE"], &rows));
+    }
+    out
+}
+
+/// Why a discovery plugin is unavailable, `answered` being the `schema_version` it
+/// spoke where that is why.
+fn unavailable(plugin: &Discovery, reason: DiscoveryReason, answered: Option<u64>) -> String {
+    let why = match reason {
+        DiscoveryReason::NotYetReached => return "not asked yet".to_string(),
+        DiscoveryReason::NotStarted => "its program could not be started".to_string(),
+        DiscoveryReason::Crashed => "it ended without answering".to_string(),
+        DiscoveryReason::TimedOut => "it did not answer in time".to_string(),
+        DiscoveryReason::InvalidAnswer => {
+            "its answer was not the document it was asked for".to_string()
+        }
+        DiscoveryReason::UnsupportedVersion => {
+            let spoken = answered.map_or("another".to_string(), |version| version.to_string());
+            format!("it speaks schema_version {spoken} and llmlint-test reads {SCHEMA_VERSION}")
+        }
+        DiscoveryReason::Config if !plugin.missing_env.is_empty() => {
+            let names = plugin.missing_env.iter().map(VariableName::as_str);
+            format!(
+                "its entry names variables that are not set: {}",
+                names.collect::<Vec<_>>().join(", ")
+            )
+        }
+        DiscoveryReason::Config => "its configuration is wrong".to_string(),
+        DiscoveryReason::Auth => "it was refused access".to_string(),
+        DiscoveryReason::RateLimited => "it must wait before asking again".to_string(),
+        DiscoveryReason::Unavailable => "what it reads from is unavailable".to_string(),
+    };
+    let again = plugin.retry_after_seconds.map(|seconds| {
+        let seconds = plural(seconds, "second", "seconds");
+        format!(" (try again after {seconds})")
+    });
+    format!("unavailable, {why}{}", again.unwrap_or_default())
+}
+
+/// A line for each discovery plugin: where it stood when last asked, which is as old
+/// as what it adds to an answer. Nothing where there is none.
+fn standing(plugins: &[Standing]) -> String {
+    if plugins.is_empty() {
+        return String::new();
+    }
+    let rows: Vec<Vec<String>> = plugins
         .iter()
-        .map(|row| {
-            vec![
-                repository(row.repository.as_ref()).to_string(),
-                row.suites.to_string(),
-                size(row.bytes),
-            ]
+        .map(|(plugin, answered)| {
+            let reached = plugin.last_reached.as_ref();
+            let mut said = vec![reached.map_or("never reached".to_string(), |at| {
+                format!("last reached {}", minute(at))
+            })];
+            said.extend(plugin.reason.map(|why| unavailable(plugin, why, *answered)));
+            if plugin.more == Continuation::More {
+                said.push("there is more to fetch".to_string());
+            }
+            vec![plugin.name.as_str().to_string(), said.join("; ")]
         })
         .collect();
-    out.push('\n');
-    out.push_str(&table(&["REPOSITORY", "SUITE RUNS", "SIZE"], &rows));
-    out
+    format!(
+        "\n{}\nAsk them for what is new with --refresh.\n",
+        table(&["DISCOVERY PLUGIN", "STATE"], &rows)
+    )
 }
 
 fn prune(document: &TestPrune) -> String {

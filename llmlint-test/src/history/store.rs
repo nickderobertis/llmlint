@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! lint/                     llmlint's own history of the lint runs
+//! discovery/                what discovery plugins gave, kept by llmlint's module
 //! suites/form.json          the layout's number, and the llmlint-test that reads it
 //! suites/lock               held by whoever writes
 //! suites/latest             the last moment a suite run was stamped with
@@ -244,6 +245,17 @@ impl Store {
         self.directory.join("lint")
     }
 
+    /// What discovery plugins gave, which is no suite run of this machine.
+    pub fn discovery_directory(&self) -> PathBuf {
+        self.directory.join("discovery")
+    }
+
+    /// Whether suite run `id` has a record here, a damaged one or one being removed too.
+    pub fn holds(&self, id: &SuiteId) -> bool {
+        let there = |directory| self.file(directory, id, RECORD).is_file();
+        is_file_name(id) && (there("records") || there("removing"))
+    }
+
     fn at(&self, name: &str) -> PathBuf {
         self.directory.join("suites").join(name)
     }
@@ -454,7 +466,7 @@ impl Store {
         }
         let place = |entry: &Indexed| {
             let row = &entry.summary.row;
-            (row.started.sortable().to_string(), row.id.clone())
+            (row.started.clone(), row.id.clone())
         };
         entries.sort_by_cached_key(|entry| std::cmp::Reverse(place(entry)));
         Ok(entries)
@@ -522,16 +534,14 @@ impl Store {
         let covers = |id: &SuiteId, home: &Home, at: &Timestamp, newer: usize| {
             spared != Some(id)
                 && match suites {
-                    PruneSuites::Before(moment) => at.sortable() < moment.start().sortable(),
+                    PruneSuites::Before(moment) => at < moment.start(),
                     PruneSuites::Suite(ids) => ids.contains(id),
                     // One that was killed counts toward no limit.
                     PruneSuites::Keep(count) => {
                         newer >= *count
                             || started
                                 .iter()
-                                .filter(|(other, began)| {
-                                    other == home && began.sortable() > at.sortable()
-                                })
+                                .filter(|(other, began)| other == home && *began > at)
                                 .count()
                                 >= *count
                     }
@@ -739,7 +749,9 @@ impl Store {
     pub fn sizes(&self) -> Result<Sizes> {
         let present = self.present()?;
         let lint = tree_size(&self.lint_directory())?;
-        let total = tree_size(&self.directory)?;
+        let discovered = tree_size(&self.discovery_directory())?;
+        // A refresh can index more between the two.
+        let total = tree_size(&self.directory)?.saturating_sub(discovered);
         let own: u64 = present.iter().map(|p| p.own_bytes).sum();
         let weights: Vec<u64> = present.iter().map(|p| p.lint_weight).collect();
         let even = vec![1; present.len()];
@@ -757,7 +769,7 @@ impl Store {
         }
         let mut started: Vec<&Timestamp> =
             present.iter().filter_map(|p| p.started.as_ref()).collect();
-        started.sort_by_key(|at| at.sortable());
+        started.sort();
         Ok(Sizes {
             total,
             lint,

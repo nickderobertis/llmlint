@@ -3,6 +3,7 @@
 mod basics;
 mod commands;
 mod diff;
+mod discovery_plugins;
 mod edges;
 mod examples;
 mod expectations;

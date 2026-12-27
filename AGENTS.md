@@ -122,6 +122,9 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
   the newest oneharness release `just bootstrap` installs; apart from
   `real-oneharness` so an installer edit never runs a real binary.
 - `screenshots` (`type:capture`), `bench` (`type:bench`) — informational.
+- `llmlint-test-discovery-plugin` (`type:fixture`,
+  `llmlint-test/tests/discovery-plugin/`) — the same over made-up suite runs, for
+  llmlint-test's suites and README.
 - `llmlint-test` (`type:app`, `llmlint-test/`), `llmlint-test-e2e` (`type:e2e`),
   `llmlint-test-live` (`type:live`), `llmlint-test-packaging`
   (`type:external`) and `llmlint-test-history-scale` (`type:bench`) — the

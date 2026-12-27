@@ -7,6 +7,7 @@
       "tools/typescript/**",
       "llmlint-ui/packages/**",
       "tests/discovery-plugin/**",
+      "llmlint-test/tests/discovery-plugin/**",
       "tests/sdks/**",
       "tools/python/**",
       "!**/node_modules",

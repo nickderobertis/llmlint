@@ -73,7 +73,8 @@
         "enabled": true,
         "dir": null,
         "max_suites": null,
-        "diffs": true
+        "diffs": true,
+        "discovery": []
       }
     }
   },
@@ -236,9 +237,72 @@
           "description": "Whether the text of the tested changes is kept.",
           "type": "boolean",
           "default": true
+        },
+        "discovery": {
+          "description": "Programs that supply suite runs from somewhere other than this machine. Each\nlayer's list replaces the one below, and `[]` is this machine alone. A\nsettings file may hold it only where it is the user-level one,\n~/.llmlint-test.yaml: a repository must not name a program to run.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiscoveryPlugin"
+          },
+          "default": []
         }
       },
       "additionalProperties": false
+    },
+    "DiscoveryPlugin": {
+      "description": "One registered discovery plugin.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/PluginName"
+        },
+        "command": {
+          "description": "The program and its arguments, run with no shell. The program is a name on\n`PATH` or an absolute path.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "env": {
+          "description": "The names of the environment variables it may see, never their values.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VariableName"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "command"
+      ]
+    },
+    "PluginName": {
+      "description": "The name a discovery plugin is registered under: lower-case letters, digits and dashes, unlike any other's, and nothing its ids would be misread by (`local`, `http`, `https`, `file`, one letter).",
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$",
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              "file",
+              "http",
+              "https",
+              "local"
+            ]
+          },
+          {
+            "pattern": "^[a-z]$"
+          }
+        ]
+      }
+    },
+    "VariableName": {
+      "description": "An environment variable's name.",
+      "type": "string",
+      "pattern": "^[^=\\s\\x00]+$"
     }
   }
 }

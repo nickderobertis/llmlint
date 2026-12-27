@@ -180,10 +180,10 @@ mod tests {
     }
 
     /// The package reaches a git library (git2, libgit2, gix) only through
-    /// onevcs, and the `ignore` crate (a gitignore walker) not at all, read
-    /// from its lockfile's dependency graph.
+    /// onevcs, and the `ignore` crate (a gitignore walker) only through llmlint, whose
+    /// lint walks with it, read from its lockfile's dependency graph.
     #[test]
-    fn git_libraries_are_reached_only_through_onevcs_and_ignore_not_at_all() {
+    fn git_libraries_are_reached_only_through_onevcs_and_ignore_only_through_llmlint() {
         let lock = std::fs::read_to_string(Path::new(MANIFEST_DIR).join("Cargo.lock"))
             .expect("read Cargo.lock");
         let mut graph: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -216,17 +216,17 @@ mod tests {
             "the lockfile holds no git library, so this test proves nothing"
         );
         // Everything reached from llmlint-test, stopping at `boundary`.
-        let reached = |boundary: Option<&str>| {
+        let reached = |boundary: &str| {
             let mut seen = BTreeSet::new();
             let mut stack = vec!["llmlint-test".to_string()];
             while let Some(name) = stack.pop() {
-                if seen.insert(name.clone()) && Some(name.as_str()) != boundary {
+                if seen.insert(name.clone()) && name != boundary {
                     stack.extend(graph.get(&name).cloned().unwrap_or_default());
                 }
             }
             seen
         };
-        let short_of_onevcs = reached(Some("onevcs"));
+        let short_of_onevcs = reached("onevcs");
         assert!(
             short_of_onevcs.contains("onevcs"),
             "llmlint-test depends on onevcs"
@@ -240,8 +240,8 @@ mod tests {
         // onebudgetspec-core, the budget measurer's, holds it in this lockfile.
         assert!(graph.contains_key("ignore"), "the lockfile names `ignore`");
         assert!(
-            !reached(None).contains("ignore"),
-            "llmlint-test depends on the `ignore` crate"
+            !reached("llmlint").contains("ignore"),
+            "llmlint-test reaches the `ignore` crate other than through llmlint"
         );
     }
 }

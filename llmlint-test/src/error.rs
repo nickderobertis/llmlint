@@ -111,6 +111,9 @@ pub enum Error {
     /// refused (exit 1, as a refused case fails `run`).
     #[error("{}", .0.message)]
     Refused(crate::validate::Refusal),
+    /// The index of what discovery plugins gave could not be read.
+    #[error("{0}")]
+    Discovery(String),
     /// A filesystem operation failed.
     #[error("{action} {}: {reason}", path.display())]
     Io {
@@ -121,6 +124,12 @@ pub enum Error {
         /// The OS error.
         reason: String,
     },
+}
+
+impl From<llmlint::errors::Error> for Error {
+    fn from(error: llmlint::errors::Error) -> Self {
+        Error::Discovery(error.to_string())
+    }
 }
 
 impl Error {

@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "id": "20260602T093000Z-0a1b2c3d-00112233445566778899aabb",
+  "started": "2026-06-02T09:30:00Z",
+  "finished": "2026-06-02T09:30:01Z",
+  "repository": null,
+  "directory": "/srv/example/notes",
+  "tool_version": "0.3.0",
+  "llmlint_version": "0.4.27",
+  "harness_labels": {},
+  "case_count": 1,
+  "passed_count": 0,
+  "discovered_by": "local",
+  "cases": [
+    {
+      "name": "dead link",
+      "subject": "Link the guide",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "base": null,
+      "pull_request": null,
+      "url": null,
+      "status": "errored",
+      "reason": "opening the snapshot failed: No space left on device",
+      "passed": false,
+      "seconds": 0.4,
+      "lint_run": null,
+      "conversations": [],
+      "expectations": [
+        {
+          "rule": {
+            "id": "local:/srv/example/notes/llmlint.yml#links_resolve",
+            "name": "links_resolve",
+            "source": {
+              "id": "local:/srv/example/notes/llmlint.yml",
+              "kind": "file",
+              "repository": null,
+              "path": "/srv/example/notes/llmlint.yml",
+              "ref": null,
+              "version": null,
+              "pin": null,
+              "url": null
+            },
+            "url": null
+          },
+          "kind": "result",
+          "expected": "fail",
+          "met": null,
+          "actual": null,
+          "rationale": null,
+          "violations": [],
+          "reason": null,
+          "cited": []
+        }
+      ]
+    }
+  ]
+}

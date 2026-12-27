@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "suite": "20260605T140000Z-0b1c2d3e-ffeeddccbbaa998877665544",
+  "case": "split",
+  "what": "diff",
+  "run": null,
+  "diff": {
+    "schema_version": 1,
+    "run": "20260605T140003Z-0c1d2e3f-112233445566778899aabbcc",
+    "diff": {
+      "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "head": null,
+      "base_url": "https://github.com/acme/shop/commit/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "head_url": null,
+      "compare_url": null,
+      "files": [
+        {
+          "path": "src/a.rs",
+          "added": 1,
+          "removed": 0
+        }
+      ],
+      "patch": true
+    },
+    "patch": "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1,2 @@\n fn a() {}\n+fn add_b() {}\n",
+    "unavailable": null
+  },
+  "conversation": null,
+  "unavailable": null,
+  "needs": null
+}

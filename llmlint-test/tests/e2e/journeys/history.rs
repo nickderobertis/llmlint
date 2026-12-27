@@ -55,6 +55,7 @@ pub fn ask(s: &Sandbox, args: &[&str]) -> Value {
         "evaluations" => DocumentName::TestEvaluations,
         "usage" => DocumentName::TestUsage,
         "prune" => DocumentName::TestPrune,
+        "refresh" => DocumentName::TestRefresh,
         _ => DocumentName::TestLint,
     };
     check(name, &document);
@@ -1118,6 +1119,7 @@ fn following_the_cursor_gives_every_row_once_and_each_filter_the_expected_ones()
     ];
     let runs = all_pages(&s, &args, "runs", |history, page| {
         let query = llmlint_test::history::query::CaseQuery {
+            only: Default::default(),
             name: "split".try_into().unwrap(),
             repository: Some(shop.parse().unwrap()),
             ended: Default::default(),
@@ -1153,6 +1155,7 @@ fn following_the_cursor_gives_every_row_once_and_each_filter_the_expected_ones()
         let args = [&["evaluations", "--rule", &small], args].concat();
         let found = all_pages(&s, &args, "evaluations", |history, page| {
             let mut query = EvaluationsQuery {
+                only: Default::default(),
                 rule: small.parse().unwrap(),
                 repositories: Default::default(),
                 ended: Default::default(),
