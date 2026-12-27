@@ -1572,3 +1572,63 @@ fn the_user_level_file_may_be_reached_through_a_link() {
     let out = s.cmd(&["check"]).output().unwrap();
     assert_eq!(code(&out), 0, "{}", stderr(&out));
 }
+
+/// An answer about anything but what was asked is no answer to it, whichever part says
+/// so.
+#[test]
+fn an_answer_about_another_lint_run_is_none() {
+    let (s, _) = shop_with_a_suite_run();
+    register(&s, &[plugin(THEIRS, &[])]);
+    ask(&s, &["refresh"]);
+    for (part, question) in PARTS {
+        let whole = given(part);
+        let mut suite = whole.clone();
+        suite["suite"] = json!(UNREACHED);
+        let mut case = whole.clone();
+        case["case"] = json!("another");
+        let mut index = whole.clone();
+        index[part]["index"] = json!(1);
+        let what = given(if part == "run" { "diff" } else { "run" });
+        let mut others = vec![suite, case, what];
+        // The other two have none.
+        others.extend((part == "conversation").then_some(index));
+        let answered = |lint: &Value| {
+            let answer = json!({"schema_version": 1, "lint": lint}).to_string();
+            register(&s, &[plugin(THEIRS, &["--answer", &answer])]);
+            ask(&s, question)
+        };
+        assert_eq!(answered(&whole), whole, "{part}");
+        for other in others {
+            let answer = answered(&other);
+            assert_eq!(answer["unavailable"], "unreachable", "{part}: {other:#}");
+            assert_eq!(answer[part], Value::Null, "{part}: {other:#}");
+        }
+    }
+}
+
+/// What this account may not write, it still answers from, and what it could not note
+/// it notes once it may. Unix's alone, whose modes say who may write a directory.
+#[cfg(unix)]
+#[test]
+fn a_history_nobody_may_write_still_answers_and_what_is_registered_is_noted_later() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (s, own) = shop_with_a_suite_run();
+    let history = kept_in(&s);
+    let allow = |mode| fs::set_permissions(&history, fs::Permissions::from_mode(mode)).unwrap();
+    register(&s, &[plugin(THEIRS, &[])]);
+    allow(0o500);
+    let suites = ask(&s, QUESTIONS[0]);
+    let text = read(&s, QUESTIONS[0]);
+    allow(0o700);
+    assert_eq!(listed(&suites, "rows", "id"), [own.as_str()]);
+    assert_eq!(state(&suites, THEIRS)["reason"], "not-yet-reached");
+    assert!(text.contains("not asked yet"), "{text}");
+    assert!(!history.join("discovery").exists());
+
+    ask(&s, &["refresh"]);
+    assert_eq!(ask(&s, QUESTIONS[0])["total"], 3);
+    register(&s, &[]);
+    assert_eq!(ask(&s, QUESTIONS[0])["total"], 1);
+    assert!(!history.join("discovery").exists());
+}
