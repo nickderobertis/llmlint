@@ -1,0 +1,32 @@
+# llmlint-ui's API, driven as its two callers do: the built program over HTTP, and the
+# router mounted in another server. The built llmlint and llmlint-test are asked the same
+# questions beside it. Test-only; never published.
+[package]
+name = "llmlint-ui-api-tests"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+# Stands in for an onevcs or llmlint-test a person can have and no released one can be
+# made to be: too old, slow, failing, or of a later document version.
+[[bin]]
+name = "llmlint-ui-stand-in"
+path = "src/stand_in.rs"
+test = false
+
+[[test]]
+name = "api"
+path = "tests/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+llmlint = { path = "../../.." }
+llmlint-ui = { path = "../.." }
+tempfile = "3"
+tokio = { version = "1", features = ["net", "rt-multi-thread"] }

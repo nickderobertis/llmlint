@@ -31,7 +31,7 @@ name = "llmlint-ui"
 path = "src/main.rs"
 
 [workspace]
-members = ["."]
+members = [".", "tests/api"]
 resolver = "2"
 
 [workspace.package]

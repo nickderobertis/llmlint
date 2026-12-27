@@ -1,0 +1,149 @@
+//! The program: where it serves, whom it answers, and what it reads.
+
+use std::process::Command;
+
+use llmlint_ui::LlmlintApi;
+
+use crate::support::*;
+
+#[test]
+fn the_address_is_its_flags_then_its_variables_and_one_line_says_it() {
+    let machine = Machine::recorded();
+    let serve = |more: &dyn Fn(&mut Command)| {
+        let mut command = machine.command(built("llmlint-ui"));
+        command
+            .args(["serve", "--no-discovery", "--dir"])
+            .arg(machine.at("history"));
+        more(&mut command);
+        command
+    };
+    let by_variable = |command: &mut Command| {
+        command.env("LLMLINT_UI_BIND", "localhost:0");
+    };
+    let named = Served::start(serve(&by_variable));
+    assert_eq!(named.api().get("/runs").status, 200);
+    let flagged = Served::start(serve(&|command| {
+        command
+            .env("LLMLINT_UI_BIND", "no address")
+            .args(["--bind", "127.0.0.1:0"]);
+    }));
+    assert!(flagged.address.starts_with("127.0.0.1:"));
+    assert_eq!(flagged.api().get("/runs").status, 200);
+
+    // One that is taken, or is none, is said with what to do.
+    for bind in [&*flagged.address, "nowhere", "256.0.0.1:1"] {
+        let out = serve(&|command| {
+            command.args(["--bind", bind]);
+        })
+        .output()
+        .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{bind}");
+        let words = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(
+            words.contains(&format!("cannot serve on {bind}")),
+            "{words}"
+        );
+        assert!(words.contains("--bind"), "{words}");
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn only_the_address_it_serves_is_answered_and_a_page_can_be_put_in_no_other() {
+    let machine = Machine::recorded();
+    let served = machine.serve(alone);
+    let port = served.address.rsplit_once(':').unwrap().1;
+    let host = |host: &str| served.api().send("GET", "/runs", &[("Host", host)], "");
+    for own in [served.address.clone(), format!("localhost:{port}")] {
+        assert_eq!(host(&own).status, 200, "{own}");
+    }
+    let foreign = [
+        "evil.example".to_string(),
+        format!("evil.example:{port}"),
+        format!("127.0.0.2:{port}"),
+        "127.0.0.1".to_string(),
+        "localhost:1".to_string(),
+        "a b".to_string(),
+        String::new(),
+    ];
+    for foreign in foreign {
+        host(&foreign).refused(421, "foreign-host");
+        let page = served.at("").send("GET", "/", &[("Host", &foreign)], "");
+        page.refused(421, "foreign-host");
+    }
+    let headers = served.api().get("/runs").headers;
+    assert!(headers["content-security-policy"].contains("frame-ancestors 'none'"));
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert!(!headers.contains_key("access-control-allow-origin"));
+    let other = served.at("").send("POST", "/", &[], "");
+    other.refused(405, "bad-method");
+    assert_eq!(served.at("").get("/no-such-file.js").status, 404);
+
+    // Every address of the host, by any of its numbers and by no name but its own.
+    let wide = machine.serve(|command| {
+        command.args(["--no-discovery", "--bind", "0.0.0.0:0"]);
+    });
+    let port = wide.address.rsplit_once(':').unwrap().1.to_string();
+    let wide = Client {
+        address: format!("127.0.0.1:{port}"),
+        path: "/api".to_string(),
+    };
+    assert_eq!(wide.get("/runs").status, 200);
+    let named = format!("evil.example:{port}");
+    wide.send("GET", "/runs", &[("Host", &named)], "")
+        .refused(421, "foreign-host");
+}
+
+#[test]
+fn the_history_directory_is_the_flags_then_the_environments_then_the_user_level_configs() {
+    let machine = Machine::recorded();
+    let total = |more: &dyn Fn(&mut Command)| {
+        let served = machine.serve_bare(|command| {
+            command.args(["--no-discovery", "--no-llmlint-test"]);
+            more(command);
+        });
+        served.api().get("/runs").document()["total"].clone()
+    };
+    assert_eq!(total(&|_| ()), 0, "the default place holds none");
+    let config = format!(
+        "history:\n  dir: {}\n",
+        serde_json::json!(machine.at("history"))
+    );
+    std::fs::write(machine.at("home/.llmlint.yml"), config).unwrap();
+    assert_eq!(total(&|_| ()), 4);
+    // No repository's own config has a say, wherever the server is started.
+    let project = machine.at("shop/llmlint.yml");
+    let own = std::fs::read_to_string(&project).unwrap();
+    let elsewhere = serde_json::json!(machine.at("elsewhere"));
+    std::fs::write(&project, format!("{own}history:\n  dir: {elsewhere}\n")).unwrap();
+    let from_shop = |command: &mut Command| {
+        command.current_dir(machine.at("shop"));
+    };
+    assert_eq!(total(&from_shop), 4);
+    let empty = |command: &mut Command| {
+        command.env("LLMLINT_HISTORY_DIR", machine.at("empty"));
+    };
+    assert_eq!(total(&empty), 0);
+    let flagged = |command: &mut Command| {
+        empty(command);
+        command.arg("--dir").arg(machine.at("history"));
+    };
+    assert_eq!(total(&flagged), 4);
+
+    let api = LlmlintApi::builder().directory(machine.at("history"));
+    let mounted = Mounted::new(api.discovery(Vec::new()).build().unwrap());
+    assert_eq!(mounted.api.directory(), machine.at("history"));
+    assert_eq!(mounted.client.get("/runs").document()["total"], 4);
+    let host = Client {
+        path: String::new(),
+        ..mounted.client.clone()
+    };
+    assert_eq!(
+        host.get("/").body,
+        "another product",
+        "its own routes are as they were"
+    );
+    let words = mounted.client.get("/nobody").refused(404, "not-found");
+    assert!(words.contains("/nobody"), "{words}");
+}

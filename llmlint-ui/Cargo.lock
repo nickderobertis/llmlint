@@ -1204,6 +1204,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "llmlint-ui-api-tests"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "llmlint",
+ "llmlint-ui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
