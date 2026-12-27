@@ -17,13 +17,23 @@
     ]
   },
   "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bun tools/python/uv.mjs run ruff format --check --config sdks/python/pyproject.toml .github/scripts/ask_sdk.py"
+      },
+      "configurations": {
+        "write": {
+          "command": "bun tools/python/uv.mjs run ruff format --config sdks/python/pyproject.toml .github/scripts/ask_sdk.py"
+        }
+      }
+    },
     "lint": {
       "executor": "nx:run-commands",
       "options": {
         "commands": [
           "node npm/check-syntax.mjs tests/sdks-packaging",
-          "bun tools/python/uv.mjs run ruff check --config sdks/python/pyproject.toml .github/scripts/ask_sdk.py",
-          "bun tools/python/uv.mjs run ruff format --check --config sdks/python/pyproject.toml .github/scripts/ask_sdk.py"
+          "bun tools/python/uv.mjs run ruff check --config sdks/python/pyproject.toml .github/scripts/ask_sdk.py"
         ],
         "parallel": false
       },
