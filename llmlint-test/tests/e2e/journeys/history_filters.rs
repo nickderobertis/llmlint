@@ -7,7 +7,9 @@
 use llmlint_test::history::History;
 use serde_json::{json, Value};
 
-use super::history::{ask, id, kept_in, made_up, rows, shop, suite, texts, two_cases, MadeUp};
+use super::history::{
+    ask, id, kept_in, made_up, read, refused, rows, shop, suite, texts, two_cases, MadeUp,
+};
 use crate::support::*;
 
 const SHOP: &str = "github.com/acme/shop";
@@ -254,6 +256,54 @@ fn a_rule_not_judged_is_counted_by_why() {
         let counts = counts.as_object_mut().unwrap();
         counts.retain(|_, count| *count != 0);
         assert_eq!(json!(counts), expected, "{rule}");
+        let text = read(&s, &["evaluations", "--rule", rule]);
+        for outcome in expected.as_object().unwrap().keys() {
+            assert!(text.contains(&format!("  {outcome}  said\n")), "{text}");
+        }
+    }
+
+    // A case that asks only for a rule not judged has no conversation to show.
+    s.cases(&case_yaml(
+        &s,
+        "unasked",
+        &changed,
+        "    expect:\n      - { rule: elsewhere, result: pass }\n",
+    ));
+    let unasked = id(&suite(&s, &[]));
+    let text = read(&s, &["suite", &unasked]);
+    assert!(
+        text.contains("NOT MET elsewhere: result pass (llmlint: skipped)"),
+        "{text}"
+    );
+    let error = refused(&s, &["conversation", &unasked, "unasked", "0"]);
+    assert!(error.contains("has no conversation"), "{error}");
+}
+
+#[test]
+fn a_rationale_expected_is_kept_beside_the_one_llmlint_gave() {
+    let (s, first, _) = shop("shop");
+    s.cases(&case_yaml(
+        &s,
+        "split",
+        &first,
+        "    expect:\n      - { rule: small, rationale: \"names both things\" }\n",
+    ));
+    let kept = id(&suite(&s, &[]));
+    let expectation = ask(&s, &["suite", &kept])["cases"][0]["expectations"][0].clone();
+    assert_eq!(
+        (&expectation["kind"], &expectation["expected"]),
+        (&json!("rationale"), &json!("names both things"))
+    );
+    assert_eq!(expectation["rationale"], "add_b does two things.");
+    let text = read(&s, &["suite", &kept]);
+    assert!(
+        text.contains("small: rationale \"names both things\" (llmlint: fail)"),
+        "{text}"
+    );
+    // A search finds what a violation says, as it does a rationale.
+    for (search, found) in [("split it", 1), ("src/a.rs", 1), ("no such words", 0)] {
+        let asked = ["evaluations", "--rule", "small", "--search", search];
+        assert_eq!(ask(&s, &asked)["total"], found, "{search}");
     }
 }
 

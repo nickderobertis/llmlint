@@ -534,6 +534,61 @@ fn each_suite_run_opens_by_its_reports_id_and_holds_the_cases_it_ran_and_no_othe
     }
     let error = refused(&s, &["diff", &id(&one), "lenient"]);
     assert!(error.contains("ran no case \"lenient\""), "{error}");
+
+    // A rule a case names and no config declares was never judged.
+    let gone = ask(&s, &["evaluations", "--rule", "gone"]);
+    assert_eq!(
+        (&gone["rule"]["name"], &gone["rule"]["id"], &gone["total"]),
+        (&json!("gone"), &Value::Null, &json!(0))
+    );
+}
+
+#[test]
+fn before_anything_is_kept_every_question_has_an_answer_and_nothing_is_created() {
+    let s = Sandbox::new();
+    for (question, list) in [
+        ("suites", "rows"),
+        ("cases", "rows"),
+        ("usage", "repositories"),
+    ] {
+        assert_eq!(rows(&ask(&s, &[question]), list), Vec::<Value>::new());
+        assert!(!read(&s, &[question]).is_empty(), "{question}");
+    }
+    let pruned = ask(&s, &["prune", "--keep", "0", "--yes"]);
+    assert_eq!(
+        (&pruned["suites"], &pruned["runs"], &pruned["bytes"]),
+        (&json!(0), &json!(0), &json!(0))
+    );
+    assert!(!kept_in(&s).exists());
+}
+
+/// Only what reads a lint run needs an llmlint, and says so where there is none.
+#[test]
+fn with_no_llmlint_installed_what_llmlint_test_kept_is_answered() {
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    let kept = id(&suite(&s, &[]));
+    let without = |args: &[&str]| {
+        let mut command = s.cmd(&["history"]);
+        let absent = s.base().join("no-llmlint");
+        let command = command.args(args).args(["--format", "json"]);
+        let out = command.env("LLMLINT_TEST_LLMLINT__BIN", absent).output();
+        out.unwrap()
+    };
+    let questions: [&[&str]; 6] = [
+        &["suites"],
+        &["suite", &kept],
+        &["cases"],
+        &["case", "split"],
+        &["evaluations", "--rule", "small"],
+        &["usage"],
+    ];
+    for args in questions {
+        assert_eq!(parse(&without(args)), ask(&s, args), "{args:?}");
+    }
+    let out = without(&["run", &kept, "split"]);
+    assert_eq!((code(&out), out.stdout.len()), (2, 0), "{out:?}");
+    assert!(stderr(&out).contains("no-llmlint"), "{out:?}");
 }
 
 #[test]
@@ -1325,6 +1380,17 @@ fn a_suite_run_that_cannot_be_recorded_whole_warns_and_leaves_nothing_a_prune_do
         );
         assert_eq!(left["total"], 0, "{how}");
     }
+
+    // One that cannot even begin leaves nothing at all.
+    let state = tree_state(&kept_in(&s));
+    let out = with_fake(&s, "rules-all-duplicate", &["run", "--format", "json"]);
+    let error = stderr(&out);
+    assert!(
+        error.contains("this suite run is not kept") && error.contains("declares rule"),
+        "{error}"
+    );
+    assert_eq!(parse(&out)["summary"]["passed"], 1);
+    assert_eq!(tree_state(&kept_in(&s)), state);
 
     // A removal that fails after a suite run was kept changes nothing about it.
     let older = id(&suite(&s, &[]));

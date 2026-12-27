@@ -236,6 +236,9 @@ fn the_whole_way_from_a_case_to_the_conversation_behind_it_is_llmlints_own() {
         "{text}"
     );
 
+    let listed = read(&s, &["suite", &suite]);
+    assert!(listed.contains("conversation 0 recorded"), "{listed}");
+
     // Found by the session that judged it too, by its name or a record's id.
     let judged = &given["conversation"]["conversation"];
     let by_run = ours(&["run", &suite, "lenient"]);
