@@ -375,6 +375,44 @@ fn every_way_a_case_ends_is_kept_with_the_facts_of_the_real_checkout() {
         (&Value::Null, &json!("errored"))
     );
 
+    // And as a person reads it, each with what explains it.
+    let suite_id = id(&report);
+    let text = read(s, &["suite", &suite_id]);
+    for says in [
+        "github.com/acme/widgets\n",
+        "harness labels: stage=ci, team=shop",
+        "2 of 5 as expected",
+        "ok small: at src/b.rs:1 (llmlint: fail)\n      | fn b() { c(); d(); }\n",
+        "llmlint named src/b.rs:2-3",
+        "ok shared: relevant true (llmlint: pass)",
+        "NOT MET small: result pass (llmlint: fail)",
+        "undecided gone: result pass\n  no lint run",
+        "undecided broken: result pass (llmlint: errored)",
+        "pull request #7\n",
+        "conversation 0 not recorded",
+    ] {
+        assert!(text.contains(says), "{says:?} in {text}");
+    }
+    let judged = read(s, &["run", &suite_id, "passing"]);
+    let small = real("small")["id"].as_str().unwrap().to_string();
+    for says in [
+        &format!("fail  {small}"),
+        "src/b.rs:2-3: And here.",
+        "conversation 0",
+    ] {
+        assert!(judged.contains(says), "{says:?} in {judged}");
+    }
+    let failed = read(s, &["run", &suite_id, "errored"]);
+    assert!(failed.contains("\nerror: "), "{failed}");
+    let unasked = read(s, &["run", &suite_id, "refused"]);
+    assert!(unasked.contains("llmlint never ran for it."), "{unasked}");
+    let told = read(s, &["case", "failing"]);
+    assert!(told.starts_with("failing  failed !\n"), "{told}");
+    assert!(
+        told.contains(&format!("expects something of {small}")),
+        "{told}"
+    );
+
     // Those whose newest run was not as expected come first.
     let listed = rows(&ask(s, &["cases"]), "rows");
     let passed: Vec<&Value> = listed.iter().map(|row| &row["passed"]).collect();
@@ -451,6 +489,35 @@ fn each_suite_run_opens_by_its_reports_id_and_holds_the_cases_it_ran_and_no_othe
 
     let line = read(&s, &["suites"]);
     assert!(line.contains("1 of 2 as expected"), "{line}");
+    let first_page = read(&s, &["suites", "--limit", "1"]);
+    assert!(first_page.contains("1 of 3 shown"), "{first_page}");
+    let table = read(&s, &["cases"]);
+    let row = table
+        .lines()
+        .find(|line| line.starts_with("split "))
+        .unwrap();
+    assert!(
+        row.contains("passed") && row.contains(" ... "),
+        "three runs as expected: {row}"
+    );
+    for (args, says) in [
+        (
+            vec!["suites", "--search", "no-such"],
+            "No suite runs match.",
+        ),
+        (vec!["cases", "--search", "no-such"], "No cases match."),
+        (
+            vec!["case", "split", "--until", "2000-01-01"],
+            "No run matches; it last ran",
+        ),
+        (
+            vec!["evaluations", "--rule", "small", "--until", "2000-01-01"],
+            "no evaluations",
+        ),
+    ] {
+        let text = read(&s, &args);
+        assert!(text.contains(says), "{args:?}: {text}");
+    }
     for (args, says) in [
         (vec!["suite", "nope"], "no suite run \"nope\" is kept"),
         (vec!["case", "nope"], "no case \"nope\" was ever run"),
@@ -589,6 +656,7 @@ fn without_the_lint_runs_only_the_questions_that_read_them_are_unavailable() {
     let missing = |s: &Sandbox| {
         for args in of_lint {
             assert_eq!(ask(s, args)["unavailable"], "missing", "{args:?}");
+            assert!(read(s, args).contains("Its lint run is gone."), "{args:?}");
         }
     };
     missing(&s);

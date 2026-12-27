@@ -118,6 +118,11 @@ fn a_prune_removes_the_suite_runs_it_names_with_their_lint_runs_and_no_others() 
     }
     let nothing = ask(&s, &["prune", "--keep", "0", "--yes"]);
     assert_eq!(nothing["suites"], 0);
+    let said = read(&s, &["prune", "--keep", "0", "--yes"]);
+    assert!(
+        said.starts_with("Removed 0 suite runs and 0 lint runs"),
+        "{said}"
+    );
     let which = s.cmd(&["history", "prune", "--yes"]).output().unwrap();
     assert_eq!(code(&which), 2, "a prune says which: {which:?}");
 }
