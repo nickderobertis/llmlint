@@ -802,8 +802,9 @@ pub struct MadeUp {
     pub wordings: Vec<Wording>,
 }
 
-/// Every row of a list, page after page, by the command line and by `sdk` alike:
-/// each page must be the same document from both.
+/// Every row of a list, page after page, by the command line and by `sdk` alike: each
+/// page must be the same document from both. Each follows its own cursor, which holds
+/// the moment its first page was asked where that says what the list covers.
 fn all_pages(
     s: &Sandbox,
     args: &[&str],
@@ -811,27 +812,29 @@ fn all_pages(
     sdk: impl Fn(&History, Page) -> Value,
 ) -> Vec<Value> {
     let mut found = Vec::new();
-    let mut cursor: Option<String> = None;
+    let mut cursors: Option<[String; 2]> = None;
     loop {
         let mut asked = args.to_vec();
         asked.extend(["--limit", "3"]);
-        if let Some(cursor) = &cursor {
-            asked.extend(["--cursor", cursor]);
+        if let Some([cli, _]) = &cursors {
+            asked.extend(["--cursor", cli]);
         }
-        let page = ask(s, &asked);
+        let mut page = ask(s, &asked);
         let same = Page {
-            cursor: cursor.clone().map(|c| c.try_into().unwrap()),
+            cursor: cursors.clone().map(|[_, sdk]| sdk.try_into().unwrap()),
             limit: "3".parse().ok(),
         };
-        let given = s.with_wired_env(&[], || sdk(&History::open(&[]).unwrap(), same));
+        let mut given = s.with_wired_env(&[], || sdk(&History::open(&[]).unwrap(), same));
+        let next = [&mut page, &mut given].map(|document| document["next_cursor"].take());
         assert_eq!(given, page, "{asked:?}");
         let rows = rows(&page, list);
         assert!(rows.len() <= 3);
         found.extend(rows);
         assert!(found.len() as u64 <= page["total"].as_u64().unwrap());
-        match page["next_cursor"].as_str() {
-            Some(next) => cursor = Some(next.to_string()),
-            None => {
+        cursors = match next {
+            [Value::String(cli), Value::String(sdk)] => Some([cli, sdk]),
+            next => {
+                assert_eq!(next, [Value::Null, Value::Null], "both end together");
                 assert_eq!(page["total"], found.len(), "{args:?}");
                 return found;
             }
