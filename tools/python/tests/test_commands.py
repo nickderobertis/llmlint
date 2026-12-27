@@ -5,11 +5,13 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 
 TOOLS = Path(__file__).parent.parent
+ROOT = TOOLS.parent.parent
 # What building one gives is tests/sdks-packaging's, whose builds need a build backend.
 MANIFEST = """[project]
 name = "made-up-sdk"
@@ -167,7 +169,11 @@ class TestUv:
         return ran.returncode, ran.stderr, [call for call in made if "--version" not in call]
 
     def sync(self) -> str:
-        members = "--package llmlint-sdk --package sdk-tools"
+        """The one sync there may be: of every member of the workspace, and never of its root."""
+        workspace = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["tool"]["uv"]
+        manifests = [ROOT / at / "pyproject.toml" for at in workspace["workspace"]["members"]]
+        names = [tomllib.loads(each.read_text("utf-8"))["project"]["name"] for each in manifests]
+        members = " ".join(f"--package {name}" for name in names)
         return f"uv sync --quiet --frozen --project {self.root} {members}"
 
     def test_one_on_path_at_the_pin_is_used_and_only_the_members_are_synced(self) -> None:

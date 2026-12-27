@@ -47,7 +47,7 @@
         "cwd": "tools/python"
       },
       "cache": true,
-      "inputs": ["default", "^default", "js"],
+      "inputs": ["default", "^default", "js", "{workspaceRoot}/sdks/python/pyproject.toml"],
       "//": "pyproject.toml holds sdk_tools/ to 95% lines, the commands it is started as included."
     }
   }
