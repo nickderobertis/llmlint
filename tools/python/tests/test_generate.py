@@ -28,6 +28,7 @@ NOTE = {
         "raw": {"type": "array", "items": True},
         "theirs": {"$ref": "#/$defs/Theirs"},
         "later": {"type": "boolean"},
+        "form": {"type": "integer", "const": 1},
     },
     "required": ["id", "kind", "tags", "labels", "pass", "raw", "theirs"],
 }
@@ -95,7 +96,7 @@ def written(package: Path) -> ModuleType:
 
 def test_a_document_is_read_and_dumped_as_it_was_written(package: Path) -> None:
     module = written(package)
-    for given in (A_NOTE, A_NOTE | {"later": True}):
+    for given in (A_NOTE, A_NOTE | {"later": True, "form": 1}):
         note = module.Note.model_validate_json(json.dumps(given | {"unknown": 1}))
         assert note.model_dump(mode="json", exclude_unset=True) == given
     assert module.Note.__doc__ == "One note."
@@ -109,7 +110,8 @@ def test_a_document_is_read_and_dumped_as_it_was_written(package: Path) -> None:
 @pytest.mark.parametrize(
     "wrong",
     [{"id": "m-1"}, {"kind": "wide"}, {"tags": [1]}, {"labels": {"x": 1}}, {"labels": {"k": -1}},
-     {"pass": -1}, {"raw": None}, {"theirs": []}, {"later": "yes"}],
+     {"pass": -1}, {"raw": None}, {"theirs": []}, {"later": "yes"},
+     {"form": 2}, {"form": True}],
 )  # fmt: skip
 def test_what_the_schema_does_not_allow_is_refused(package: Path, wrong: dict) -> None:
     with pytest.raises(ValidationError):

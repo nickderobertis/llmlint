@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field, JsonValue
+from pydantic import BeforeValidator, Field, JsonValue
 
-from .program import Document
+from .program import Document, no_boolean
 
 __all__ = [
     'Agent',
@@ -242,7 +242,7 @@ class RuleDefinition(Document):
 
 class RuleSet(Document):
     """The rules one repository is judged by, complete on its own."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     repository: RepositoryId | None
     """The repository, as `host/owner/name`."""
     sources: list[Source]
@@ -331,7 +331,7 @@ class Totals(Document):
 
 class HistoryOverview(Document):
     """Every repository llmlint has run in."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     discovery: list[Discovery]
     repositories: list[RepositoryOverview]
     totals: Totals
@@ -435,7 +435,7 @@ type PageCursor = Annotated[str, Field(pattern='\\S')]
 
 class HistoryList(Document):
     """A page of runs, newest first."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     discovery: list[Discovery]
     rows: list[RunRow]
     next_cursor: PageCursor | None
@@ -555,7 +555,7 @@ class Conversation(Document):
 
 class HistoryRun(Document):
     """One run, with everything recorded about it."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     id: RunId
     timestamp: Timestamp
     command: CommandName
@@ -596,7 +596,7 @@ type Unavailable = Literal['not-recorded', 'missing', 'unreadable', 'unreachable
 
 class HistoryDiff(Document):
     """The change one run judged, with its text."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     run: RunId
     """The run's id."""
     diff: DiffFacts | None
@@ -611,7 +611,7 @@ class HistoryDiff(Document):
 
 class HistoryConversation(Document):
     """One conversation of one run, with its transcript."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     run: RunId
     """The run's id."""
     index: Annotated[int, Field(ge=0)]
@@ -655,7 +655,7 @@ class RuleRow(Document):
 
 class HistoryRules(Document):
     """A page of rules, with how each has fared."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     discovery: list[Discovery]
     sources: list[SourceCounts]
     rows: list[RuleRow]
@@ -691,7 +691,7 @@ class Evaluation(Document):
 
 class HistoryRule(Document):
     """One rule's history: a page of its evaluations, newest first."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     discovery: list[Discovery]
     definition: RuleDefinition
     """The rule as last seen."""
@@ -723,7 +723,7 @@ class DiscoveredUsage(Document):
 class HistoryUsage(Document):
     """The disk history takes: this machine's own, and apart from it what is indexed
     from each discovery plugin."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     directory: Directory
     """The history directory."""
     bytes: Annotated[int, Field(ge=0)]
@@ -740,7 +740,7 @@ class HistoryUsage(Document):
 
 class HistoryPrune(Document):
     """What a prune removes."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     runs: Annotated[int, Field(ge=0)]
     bytes: Annotated[int, Field(ge=0)]
     applied: bool
@@ -749,7 +749,7 @@ class HistoryPrune(Document):
 
 class HistoryRefresh(Document):
     """Where each discovery plugin stands after being asked for what is new."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     discovery: list[Discovery]
 
 
@@ -761,7 +761,7 @@ came."""
 class DiscoveryRequestDiscover(Document):
     """Asks for the runs recorded since `cursor`."""
     request: Literal['discover']
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     cursor: DiscoveryCursor | None
     """The `cursor` the plugin last answered with; `null` the first time."""
 
@@ -775,7 +775,7 @@ type ReadPart = Literal['diff', 'conversation']
 class DiscoveryRequestRead(Document):
     """Asks for the text behind one run it gave."""
     request: Literal['read']
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     run: RunId
     """The run's id."""
     what: ReadPart
@@ -805,25 +805,25 @@ class DiscoveryError(Document):
 
 class DiscoveryRefusal(Document):
     """The answer to any request a discovery plugin cannot serve."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     error: DiscoveryError
 
 
 class ReadDiff(Document):
     """The answer to a `read` of a `diff`."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     diff: HistoryDiff
 
 
 class ReadConversation(Document):
     """The answer to a `read` of a `conversation`."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     conversation: HistoryConversation
 
 
 class Discovered(Document):
     """What a discovery plugin found: its answer to `discover`."""
-    schema_version: Literal[1]
+    schema_version: Annotated[Literal[1], BeforeValidator(no_boolean)]
     runs: list[HistoryRun]
     """Runs recorded since the request's `cursor`."""
     rule_sets: list[RuleSet]

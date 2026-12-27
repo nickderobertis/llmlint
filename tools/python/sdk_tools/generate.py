@@ -75,9 +75,12 @@ class Module:
             case {"$ref": str(reference)}:
                 _only(schema, at, "$ref")
                 return self.named(reference.removeprefix("#/$defs/"))
-            case {"const": word}:
+            case {"const": bool() | str() | None as word}:
                 _only(schema, at, "const", "type")
                 return f"Literal[{word!r}]"
+            case {"const": word}:
+                _only(schema, at, "const", "type")
+                return f"Annotated[Literal[{word!r}], BeforeValidator(no_boolean)]"
             case {"enum": [*words]}:
                 _only(schema, at, "enum", "type")
                 return f"Literal[{', '.join(map(repr, words))}]"
@@ -218,8 +221,8 @@ def documents(bundle: str) -> str:
         '"""Generated from the tool\'s schema bundle. Do not edit."""\n\n'
         "from __future__ import annotations\n\n"
         "from typing import Annotated, Literal\n\n"
-        "from pydantic import Field, JsonValue\n\n"
-        "from .program import Document\n\n"
+        "from pydantic import BeforeValidator, Field, JsonValue\n\n"
+        "from .program import Document, no_boolean\n\n"
         f"__all__ = [\n{exported}]\n\n\n" + "\n\n".join(module.declared)
     )
 

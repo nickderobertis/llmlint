@@ -26,6 +26,13 @@ class Document(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True, serialize_by_alias=True, strict=True)
 
 
+def no_boolean(value: object) -> object:
+    """Refuse the `True` that Python holds equal to 1 where a document has a number."""
+    if isinstance(value, bool):
+        raise ValueError("a boolean is no number")
+    return value
+
+
 @dataclass(frozen=True, kw_only=True)
 class DiscoveryPlugin:
     """A program that adds runs and rules recorded somewhere else to this machine's own."""
