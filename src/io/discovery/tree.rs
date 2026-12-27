@@ -153,6 +153,7 @@ mod system {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::process::{Child, Command};
     use std::ptr::null;
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -160,13 +161,35 @@ mod system {
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
+    /// The job of every program running now, or that no more may start.
+    enum Programs {
+        Running(Vec<Arc<OwnedHandle>>),
+        Ending,
+    }
+
+    static PROGRAMS: Mutex<Programs> = Mutex::new(Programs::Running(Vec::new()));
+
+    fn programs() -> MutexGuard<'static, Programs> {
+        PROGRAMS.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn terminate(job: &OwnedHandle) {
+        // SAFETY: the handle is open for as long as it is borrowed.
+        unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
+    }
+
     pub struct Whole {
-        job: OwnedHandle,
+        job: Arc<OwnedHandle>,
     }
 
     impl Whole {
         pub fn start(command: &mut Command) -> io::Result<(Child, Whole)> {
-            let job = job()?;
+            // Held while it starts, so that none starts unseen while all are ended.
+            let mut programs = programs();
+            let Programs::Running(running) = &mut *programs else {
+                return Err(io::Error::other("this process is ending"));
+            };
+            let job = Arc::new(job()?);
             let mut first = command.spawn()?;
             // SAFETY: both handles are open, and owned here for the whole call.
             let joined =
@@ -180,6 +203,7 @@ mod system {
                     return Err(refused);
                 }
             }
+            running.push(Arc::clone(&job));
             Ok((first, Whole { job }))
         }
 
@@ -188,8 +212,10 @@ mod system {
         }
 
         pub fn end(&mut self) {
-            // SAFETY: the handle is open for as long as `self` is.
-            unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
+            terminate(&self.job);
+            if let Programs::Running(running) = &mut *programs() {
+                running.retain(|other| !Arc::ptr_eq(other, &self.job));
+            }
         }
     }
 
@@ -219,8 +245,14 @@ mod system {
         }
     }
 
-    /// Closing the jobs, which this process's end does, already ends them.
-    pub fn end_running() {}
+    /// End every program running now, for a process about to end that handles its own
+    /// signals. None starts after.
+    pub fn end_running() {
+        let ended = std::mem::replace(&mut *programs(), Programs::Ending);
+        if let Programs::Running(running) = ended {
+            running.iter().for_each(|job| terminate(job));
+        }
+    }
 
     /// Closing the jobs, which this process's end does, already ends them.
     pub(crate) fn end_with_this_process() {}

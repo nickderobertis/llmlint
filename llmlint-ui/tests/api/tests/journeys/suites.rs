@@ -1,6 +1,8 @@
 //! llmlint-test beside the server: found, absent, too old, of a later document version,
 //! and hanging.
 
+use std::path::PathBuf;
+use std::process::Command;
 use std::time::Instant;
 
 use llmlint_ui::{LlmlintApi, TestProgram, MIN_LLMLINT_TEST};
@@ -212,48 +214,106 @@ fn one_that_hangs_costs_llmlints_routes_nothing_and_is_ended_after_its_time() {
     }
 }
 
-#[cfg(unix)]
+/// Whether it runs; one that ended and nobody has taken note of does not.
 fn is_running(pid: &Value) -> bool {
     let pid = pid.to_string();
-    let out = std::process::Command::new("ps")
-        .args(["-o", "stat=", "-p", &pid])
-        .output()
-        .unwrap();
-    let state = String::from_utf8(out.stdout).unwrap();
-    !state.trim().is_empty() && !state.starts_with('Z')
+    let mut command = if cfg!(windows) {
+        let mut command = Command::new("tasklist");
+        command.args(["/NH", "/FI", &format!("PID eq {pid}")]);
+        command
+    } else {
+        let mut command = Command::new("ps");
+        command.args(["-o", "stat=", "-p", &pid]);
+        command
+    };
+    let said = String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned();
+    match cfg!(windows) {
+        true => said.contains(&pid),
+        false => !said.trim().is_empty() && !said.trim().starts_with('Z'),
+    }
+}
+
+/// A plugin of each tool that hangs, and with it a process of its own.
+struct Hanging {
+    own: Value,
+    tests: Value,
+    logs: [PathBuf; 2],
+}
+
+impl Hanging {
+    fn new(machine: &Machine) -> Hanging {
+        let logs = ["own.log", "tests.log"].map(|name| machine.at(name));
+        let [own, tests] = logs.each_ref().map(|log| log.to_str().unwrap());
+        Hanging {
+            own: plugin("elsewhere", &["--as", "hang", "--log", own]),
+            tests: test_plugin("other-machine", &["--as", "hang", "--log", tests]),
+            logs,
+        }
+    }
+
+    fn test_setting(&self) -> String {
+        format!("history.discovery={}", json!([self.tests]))
+    }
+
+    /// The processes that hang behind an answer of each tool's.
+    fn processes(&self, client: &Client) -> Vec<Value> {
+        client.get("/runs").document();
+        client.get("/tests/suites").document();
+        let hanging = self.logs.iter().flat_map(|log| {
+            until("a hanging plugin", || {
+                let text = std::fs::read_to_string(log).ok()?;
+                let mut lines = text
+                    .lines()
+                    .filter_map(|l| serde_json::from_str::<Value>(l).ok());
+                lines.find_map(|line| line["hanging"].as_array().cloned())
+            })
+        });
+        let hanging: Vec<Value> = hanging.collect();
+        assert_eq!(hanging.len(), 4, "each hangs with a process of its own");
+        assert!(hanging.iter().all(is_running));
+        hanging
+    }
+}
+
+fn all_end(processes: &[Value]) {
+    for process in processes {
+        until("its end", || (!is_running(process)).then_some(()));
+    }
 }
 
 #[cfg(unix)]
 #[test]
 fn a_server_told_to_end_ends_what_it_started_and_what_that_started() {
     let machine = Machine::recorded();
-    let log = machine.at("plugin.log");
-    let options = ["--as", "hang", "--log", log.to_str().unwrap()];
-    let entry = json!([test_plugin("other-machine", &options)]).to_string();
-    let own_log = machine.at("own.log");
-    let options = ["--as", "hang", "--log", own_log.to_str().unwrap()];
-    let own = plugin("elsewhere", &options).to_string();
+    let hanging = Hanging::new(&machine);
     let served = machine.serve(|command| {
-        command.args(["--discovery", &own]);
-        command.args(["--llmlint-test-set", &format!("history.discovery={entry}")]);
+        command.args(["--discovery", &hanging.own.to_string()]);
+        command.args(["--llmlint-test-set", &hanging.test_setting()]);
     });
-    // An answer of each, behind which its plugin is asked and hangs.
-    served.api().get("/runs").document();
-    served.api().get("/tests/suites").document();
-    let hanging = |log: &std::path::Path| {
-        until("a hanging plugin", || {
-            let text = std::fs::read_to_string(log).ok()?;
-            let mut lines = text
-                .lines()
-                .filter_map(|l| serde_json::from_str::<Value>(l).ok());
-            lines.find_map(|line| line["hanging"].as_array().cloned())
-        })
-    };
-    let processes = [hanging(&log), hanging(&own_log)].concat();
-    assert_eq!(processes.len(), 4, "each hangs with a process of its own");
-    assert!(processes.iter().all(is_running));
+    let processes = hanging.processes(&served.api());
     assert!(served.interrupt().success());
-    for process in processes {
-        until("its end", || (!is_running(&process)).then_some(()));
-    }
+    all_end(&processes);
+}
+
+#[test]
+fn a_product_about_to_end_ends_what_its_mounted_router_started_and_none_starts_after() {
+    let machine = Machine::recorded();
+    let hanging = Hanging::new(&machine);
+    let mut set = machine.test_settings().to_vec();
+    set.push(hanging.test_setting());
+    let api = LlmlintApi::builder()
+        .directory(machine.at("history"))
+        .discovery(vec![serde_json::from_value(hanging.own.clone()).unwrap()])
+        .tests(TestProgram::At {
+            program: built("llmlint-test"),
+            set,
+        });
+    let mounted = Mounted::new(api.build().unwrap());
+    let processes = hanging.processes(&mounted.client);
+    llmlint_ui::end_programs();
+    all_end(&processes);
+    // The product still answers for a moment: what needs no program, and why the rest cannot.
+    assert_eq!(mounted.client.get("/runs").status, 200);
+    let words = mounted.client.get("/tests/suites").refused(500, "failed");
+    assert!(words.contains("this process is ending"), "{words}");
 }
