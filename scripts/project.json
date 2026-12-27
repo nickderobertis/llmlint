@@ -61,6 +61,7 @@
       "inputs": [
         "default",
         "{workspaceRoot}/justfile",
+        "{workspaceRoot}/uv.lock",
         "{workspaceRoot}/.claude/settings.json",
         "{workspaceRoot}/.tool-versions",
         {

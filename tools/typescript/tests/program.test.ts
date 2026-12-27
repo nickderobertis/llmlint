@@ -63,7 +63,10 @@ const program = process.execPath;
 const refusal = (options: Location = { program }) =>
   ask(LIST, options).then(
     (answer) => expect.unreachable(`it answered ${JSON.stringify(answer)}`),
-    (error: unknown) => error as StandInError,
+    (error: unknown) => {
+      if (error instanceof StandInError) return error;
+      throw error;
+    },
   );
 
 test("each option is one argument with its value, and what is left out is none", async () => {
@@ -95,7 +98,9 @@ test("each option is one argument with its value, and what is left out is none",
   });
   const none: Options = { program, discovery: [], tag: [] };
   expect(await ask<object>(LIST, none)).toEqual({ asked: ["notes", "--no-discovery", "--format=json"] });
-  expect(ask(LIST, { program, tags: "a" } as Location)).rejects.toThrow(new TypeError("no option is named tags"));
+  // As a caller without types can ask.
+  const misspelled = { program, tags: "a" };
+  expect(ask(LIST, misspelled)).rejects.toThrow(new TypeError("no option is named tags"));
 });
 
 test("a refusal is the program's own words and code, and what is no refusal has no code", async () => {

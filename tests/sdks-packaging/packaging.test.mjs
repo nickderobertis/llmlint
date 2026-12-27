@@ -124,3 +124,25 @@ test('the wheel, installed alone, is typed and answers through the llmlint-cli i
   assert.ok(metadata.includes("('Classifier', 'Typing :: Typed')"), metadata);
   assert.ok(metadata.includes(`('Requires-Dist', 'llmlint-cli==${VERSION}')`), metadata);
 });
+
+test('a wheel is built alone at its program\'s version, and a build that fails says so', { skip: SKIP }, async (t) => {
+  const dir = scratch(t);
+  const out = join(dir, 'dist');
+  const sdk = join(dir, 'sdk');
+  for (const folder of [out, join(sdk, 'made_up_sdk')]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(sdk, 'made_up_sdk/__init__.py'), '');
+  writeFileSync(join(dir, 'Cargo.toml'), '[package]\nname = "made-up"\nversion = "1.2.3"\n');
+  writeFileSync(join(out, 'made_up_sdk-1.2.2-py3-none-any.whl'), 'an older one');
+  const manifest = readFileSync(join(REPO_ROOT, 'sdks/python/pyproject.toml'), 'utf8').replaceAll('llmlint_sdk', 'made_up_sdk').replace('"llmlint-sdk"', '"made-up-sdk"').replace(/^readme = .*$/m, '');
+  const wheel = (text) => {
+    writeFileSync(join(sdk, 'pyproject.toml'), text);
+    return run('bun', [join(REPO_ROOT, 'tools/python/uv.mjs'), 'run', 'python', '-m', 'sdk_tools.wheel', sdk, '--cargo', join(dir, 'Cargo.toml'), '--program', 'made-up-cli', '--out', out], { env: { ...process.env, UV_OFFLINE: '1' }, cwd: REPO_ROOT });
+  };
+  const built = await wheel(manifest);
+  assert.equal(built.status, 0, built.stderr);
+  assert.deepEqual(readdirSync(out).filter((file) => file.endsWith('.whl')), ['made_up_sdk-1.2.3-py3-none-any.whl']);
+
+  const broken = await wheel(manifest.replace('hatchling.build', 'absent.build'));
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /sdk-wheel: .*returned non-zero exit status.*; mend that, then build again/);
+});

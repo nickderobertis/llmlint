@@ -151,7 +151,11 @@ fn packed_sdks(found: &mut BTreeMap<String, String>) {
     // A wheel is a zip.
     let read = "import json, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); \
                 print(json.dumps({n: z.read(n).decode() for n in z.namelist()}))";
-    let read = run(Path::new("python3"), &["-c", read, wheel.to_str().unwrap()]);
+    let python = ["python3", "python"]
+        .into_iter()
+        .find(|name| Command::new(name).arg("--version").output().is_ok())
+        .expect("Python 3, which `just bootstrap` needs, is on PATH");
+    let read = run(Path::new(python), &["-c", read, wheel.to_str().unwrap()]);
     let read: BTreeMap<String, String> = serde_json::from_str(&read).unwrap();
     found.extend(
         read.into_iter()

@@ -126,6 +126,7 @@ def test_what_the_schema_does_not_allow_is_refused(package: Path, wrong: dict) -
         ({"oneOf": [{"properties": {"a": {"type": "string"}}}]}, "tells it from the others"),
         ({"anyOf": 3}, "is no list of schemas"),
         ({"type": "object", "properties": {"a": 3}}, "N.a is no schema"),
+        ({"type": "object", "properties": {}, "required": "a"}, "no list of names"),
     ],
 )
 def test_a_shape_it_does_not_know_stops_it(shape: dict, why: str) -> None:

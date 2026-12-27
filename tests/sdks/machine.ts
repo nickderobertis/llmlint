@@ -165,4 +165,4 @@ export async function machine() {
 }
 export type Machine = Awaited<ReturnType<typeof machine>>;
 
-export const committedBundle = (): unknown => JSON.parse(readFileSync(BUNDLE, "utf8"));
+export const committedBundle = (): object => JSON.parse(readFileSync(BUNDLE, "utf8"));

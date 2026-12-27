@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type {
-  Discovery,
   HistoryConversation,
   HistoryDiff,
   HistoryList,
@@ -161,7 +160,7 @@ function agree(printed: Answer, given: Answer, language?: string): boolean {
 
 test("a refusal carries the command's own words and exit code", async () => {
   const own = { dir: here.history, discovery: [] };
-  const refused: [Asked, string][] = [
+  const refused: [About<Name>, string][] = [
     [ask("history_run", own, "none"), 'no run with id "none"'],
     [ask("history_conversation", own, here.runs.failed, 9), "numbered 0 to 0"],
     [ask("history_runs", { ...own, discovered_by: "elsewhere" }), "is registered as"],
@@ -177,7 +176,7 @@ test("a refusal carries the command's own words and exit code", async () => {
     const flags = Object.entries(question.options).some(([name, value]) => name === "since" || value === 0);
     const byLibrary = !flags && question.function !== "history_prune";
     // A value that reads as a flag has no spelling with its flag apart.
-    const args = [...COMMANDS[question.function as Name], "--since=--until", "--dir", here.history, "--no-discovery"];
+    const args = [...COMMANDS[question.function], "--since=--until", "--dir", here.history, "--no-discovery"];
     const said = question.options.since ? await run(LLMLINT, args, here.env) : undefined;
     const printed = said ? { refused: said.stderr.trim(), exit_code: said.code } : await all.cli.ask(question);
     expect(printed).toEqual({ refused: expect.stringContaining(words), exit_code: 2 });
@@ -227,7 +226,7 @@ test("a failing rule leads to its run, its verdict and the whole transcript behi
 
 test("the schemas and the types both SDKs are made from are the built program's own", async () => {
   const { stdout } = await run(LLMLINT, ["schema"], here.env);
-  expect(JSON.parse(stdout)).toEqual(committedBundle() as object);
+  expect(JSON.parse(stdout)).toEqual(committedBundle());
   const checks = [
     ["sdks/typescript/scripts/generate.ts", "--check"],
     ["tools/python/uv.mjs", "run", "python", "sdks/python/generate.py", "--check"],
@@ -248,7 +247,9 @@ describe("with a discovery plugin beside this machine's history", () => {
     const standings = answers.map(({ discovery }) => discovery.find((one) => one.name === "other-machine"));
     expect(standings).toEqual(standings.map(() => standings[0]));
     const told = answers.map(({ discovery: _, ...rest }) => rest);
-    return { told, runs: answers[1], standing: standings[0] };
+    const [standing] = standings;
+    if (!standing) throw new Error(`${asker.language} says nothing of the plugin`);
+    return { told, runs: answers[1], standing };
   }
 
   test("a refresh by its own function and by a question's is followed by the same runs and rules, whose plugin may then be lost", async () => {
@@ -274,9 +275,9 @@ describe("with a discovery plugin beside this machine's history", () => {
         const refresh = await document(sdk, ask("history_refresh", { dir, discovery: lost.discovery }));
         const still = await listed(sdk, lost);
         expect(still.told).toEqual(after.told);
-        expect(still.standing).toMatchObject({ state: "unavailable", last_reached: after.standing?.last_reached });
-        expect(still.standing?.reason).not.toBe("not-yet-reached");
-        expect(refresh.discovery).toContainEqual(still.standing as Discovery);
+        expect(still.standing).toMatchObject({ state: "unavailable", last_reached: after.standing.last_reached });
+        expect(still.standing.reason).not.toBe("not-yet-reached");
+        expect(refresh.discovery.slice(1)).toEqual([still.standing]);
       }
     }
     expect(reached).toEqual(reached.map((_, index) => reached[index % 2] ?? []));
@@ -305,10 +306,9 @@ describe("with a discovery plugin beside this machine's history", () => {
         expect(existsSync(spawned)).toBe(false);
       }
       // The log is where it would have been seen: a run of this machine's own is read by its harness.
-      await document(
-        watching.sdks[0] as Asker,
-        ask("history_conversation", { dir: here.history }, here.runs.failed, 0),
-      );
+      for (const sdk of watching.sdks.slice(0, 1)) {
+        await document(sdk, ask("history_conversation", { dir: here.history }, here.runs.failed, 0));
+      }
       expect(existsSync(spawned)).toBe(true);
     } finally {
       watching.stop();

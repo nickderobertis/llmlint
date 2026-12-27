@@ -43,6 +43,15 @@ def _branches(value: object, at: str) -> list[Schema]:
     return [_schema(each, f"{at}[{index}]") for index, each in enumerate(value)]
 
 
+def _names(schema: Schema, at: str) -> list[str]:
+    """The members `schema` requires."""
+    match schema.get("required", []):
+        case [*names] if all(isinstance(name, str) for name in names):
+            return [str(name) for name in names]
+        case _:
+            raise NotGenerated(f"{at} requires what is no list of names")
+
+
 def _only(schema: Schema, at: str, *known: str) -> None:
     unknown = sorted(schema.keys() - SAID - set(known))
     if unknown:
@@ -59,31 +68,27 @@ class Module:
 
     def of(self, schema: Schema, at: str) -> str:
         """The Python type `schema` describes."""
-        if "x-llmlint-schema" in schema:
-            # Another tool's document, carried as that tool wrote it.
-            return "dict[str, JsonValue]"
-        if "$ref" in schema:
-            _only(schema, at, "$ref")
-            return self.named(str(schema["$ref"]).removeprefix("#/$defs/"))
-        if "const" in schema:
-            _only(schema, at, "const", "type")
-            return f"Literal[{schema['const']!r}]"
-        if "enum" in schema:
-            _only(schema, at, "enum", "type")
-            return f"Literal[{', '.join(map(repr, cast('list[object]', schema['enum'])))}]"
-        for union in ("anyOf", "oneOf"):
-            if union in schema:
-                _only(schema, at, union)
-                return self.either(_branches(schema[union], at), at)
-        kinds = schema.get("type")
-        if isinstance(kinds, list):
-            rest = {key: value for key, value in schema.items() if key != "type"}
-            each = [
-                self.of({"type": kind} if kind == "null" else rest | {"type": kind}, at)
-                for kind in kinds
-            ]
-            return " | ".join(each)
-        return self.one(schema, str(kinds), at)
+        match schema:
+            case {"x-llmlint-schema": _}:
+                # Another tool's document, carried as that tool wrote it.
+                return "dict[str, JsonValue]"
+            case {"$ref": str(reference)}:
+                _only(schema, at, "$ref")
+                return self.named(reference.removeprefix("#/$defs/"))
+            case {"const": word}:
+                _only(schema, at, "const", "type")
+                return f"Literal[{word!r}]"
+            case {"enum": [*words]}:
+                _only(schema, at, "enum", "type")
+                return f"Literal[{', '.join(map(repr, words))}]"
+            case {"anyOf": branches} | {"oneOf": branches}:
+                _only(schema, at, "anyOf", "oneOf")
+                return self.either(_branches(branches, at), at)
+            case {"type": [*kinds], **rest}:
+                each = [{"type": kind} | ({} if kind == "null" else rest) for kind in kinds]
+                return " | ".join(self.of(one, at) for one in each)
+            case _:
+                return self.one(schema, str(schema.get("type")), at)
 
     def one(self, schema: Schema, kind: str, at: str) -> str:
         """The Python type of a schema with the one `kind`."""
@@ -123,22 +128,20 @@ class Module:
             raise NotGenerated(f"nothing defines {name}")
         self.names.add(name)
         schema = self.definitions[name]
-        if "properties" not in schema or "x-llmlint-schema" in schema:
-            shape = [
-                branch
-                for branch in _branches(schema.get("oneOf", []), name)
-                if "properties" in branch
-            ]
-            if shape:
-                self.alias(name, " | ".join(self.variants(name, {}, shape)), schema)
-            else:
+        match schema:
+            case {"x-llmlint-schema": _}:
                 self.alias(name, self.of(schema, name), schema)
-        elif "oneOf" in schema:
-            shared = {key: value for key, value in schema.items() if key != "oneOf"}
-            branches = _branches(schema["oneOf"], name)
-            self.alias(name, " | ".join(self.variants(name, shared, branches)), schema)
-        else:
-            self.model(name, schema)
+            case {"properties": _, "oneOf": branches}:
+                shared = {key: value for key, value in schema.items() if key != "oneOf"}
+                variants = self.variants(name, shared, _branches(branches, name))
+                self.alias(name, " | ".join(variants), schema)
+            case {"properties": _}:
+                self.model(name, schema)
+            case {"oneOf": [{"properties": _}, *_] as branches}:
+                variants = self.variants(name, {}, _branches(branches, name))
+                self.alias(name, " | ".join(variants), schema)
+            case _:
+                self.alias(name, self.of(schema, name), schema)
         return name
 
     def alias(self, name: str, shape: str, schema: Schema) -> None:
@@ -162,10 +165,7 @@ class Module:
             if not words:
                 raise NotGenerated(f"a branch of {name} has no word that tells it from the others")
             variant = name + "".join(part.title() for part in re.split(r"[-_]", str(words[0])))
-            required = [
-                *cast("list[str]", shared.get("required", [])),
-                *cast("list[str]", branch.get("required", [])),
-            ]
+            required = [*_names(shared, name), *_names(branch, name)]
             merged = {**branch, "properties": common | members, "required": required}
             self.names.add(variant)
             self.model(variant, merged)
@@ -174,7 +174,7 @@ class Module:
     def model(self, name: str, schema: Schema) -> None:
         """Declare `name` as a model of an object's members."""
         _only(schema, name, "type", "properties", "required", "additionalProperties")
-        required = cast("list[str]", schema.get("required", []))
+        required = _names(schema, name)
         body = _docstring(str(schema.get("description", "")) or f"One `{name}`.")
         for member, each in _schemas(schema["properties"], name).items():
             at = f"{name}.{member}"
