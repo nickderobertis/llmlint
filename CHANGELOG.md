@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.30](https://github.com/nickderobertis/llmlint/compare/v0.4.29...v0.4.30) - 2026-12-27
+
+### Fixed
+
+- *(ui)* build beside the current orchestration engine, find its history without a search, and build the Mac wheel ([#393](https://github.com/nickderobertis/llmlint/pull/393))
+
 ## [0.4.29](https://github.com/nickderobertis/llmlint/compare/v0.4.28...v0.4.29) - 2026-12-27
 
 ### Added
