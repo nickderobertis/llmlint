@@ -41,7 +41,7 @@ import {
   type TestCase,
 } from "../src/tests/index.ts";
 import { RunConversation } from "../src/transcript/index.ts";
-import { appears, choose, cleanup, happen, press, render, type, words } from "./render.tsx";
+import { appears, choose, cleanup, enter, happen, press, render, type, words } from "./render.tsx";
 import { answering } from "./server.ts";
 
 const MARKUP = '<img src="x" onerror="globalThis.ran = true"><b>bold</b>';
@@ -655,4 +655,28 @@ test("a diff is coloured where nothing can say what is near, and shows where a f
   } finally {
     globalThis.IntersectionObserver = IntersectionObserver;
   }
+});
+
+test("typing in a list's search draws none of its rows again, so nothing holds up the letter or its question", async () => {
+  const { fetch } = answering(withSources(history));
+  let drawn = 0;
+  const page = await render(
+    <LlmlintDataProvider
+      source={createHttpSource({ baseUrl: "/api", fetch })}
+      hrefFor={() => "#/somewhere"}
+      renderLink={({ href, children }) => {
+        drawn += 1;
+        return <a href={href}>{children}</a>;
+      }}
+    >
+      <RuleList />
+    </LlmlintDataProvider>,
+  );
+  expect(drawn).toBeGreaterThanOrEqual(page.querySelectorAll("tbody tr").length);
+  expect(page.querySelectorAll("tbody tr").length).toBeGreaterThan(2);
+  drawn = 0;
+  const field = page.querySelector<HTMLInputElement>('input[aria-label="Search rules"]');
+  await enter(field, "secrets");
+  expect(field?.value).toBe("secrets");
+  expect(drawn).toBe(0);
 });

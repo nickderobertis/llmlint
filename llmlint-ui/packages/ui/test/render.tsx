@@ -81,14 +81,18 @@ export async function choose(container: ParentNode, label: string, value: string
   await settle(20);
 }
 
-/** Types `text` into the field named `label`, and waits as long as a person's pause. */
-export async function type(container: ParentNode, label: string, text: string): Promise<void> {
-  const field = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
-  if (!field) throw new Error(`no field named ${label}`);
-  await happen(() => {
+/** Puts `text` into `field` as a person's typing does, waiting for no pause of theirs. */
+export async function enter(field: HTMLInputElement | null, text: string): Promise<void> {
+  if (!field) throw new Error("no field to type into");
+  await act(async () => {
     // React watches the element's own setter to tell a person's typing from its own drawing.
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, text);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await settle(300);
+}
+
+/** Types `text` into the field named `label`, and waits as long as a person's pause. */
+export async function type(container: ParentNode, label: string, text: string): Promise<void> {
+  await enter(container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`), text);
+  await settle(320);
 }
