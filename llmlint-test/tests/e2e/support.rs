@@ -171,6 +171,8 @@ impl Sandbox {
             .env("TEMP", self.tmp())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("HOME", base.join("home"))
+            // The home directory on Windows.
+            .env("USERPROFILE", base.join("home"))
             .env("XDG_CONFIG_HOME", base.join("home/.config"))
             .env("XDG_DATA_HOME", base.join("home/.local/share"))
             .env(env_name("llmlint.bin"), built("llmlint"))
@@ -466,12 +468,13 @@ pub fn case_yaml(sandbox: &Sandbox, name: &str, commit: &str, extra: &str) -> St
     format!("  - name: {name}\n    commit: {commit}\n    base: {base}\n{extra}")
 }
 
-/// A JSON value without its wall-clock fields, which no two runs share.
+/// A JSON value without what no two runs share: its wall-clock fields and the id a
+/// suite run is kept under.
 pub fn without_timings(mut value: Value) -> Value {
     fn strip(value: &mut Value) {
         match value {
             Value::Object(map) => {
-                for key in ["timings", "seconds", "setup_seconds"] {
+                for key in ["timings", "seconds", "setup_seconds", "history_id"] {
                     map.remove(key);
                 }
                 map.values_mut().for_each(strip);

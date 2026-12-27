@@ -1,0 +1,24 @@
+# A history of many suite runs, written through llmlint-test's own store over lint
+# runs llmlint's generator makes: what measures how fast the questions are asks it.
+# Test-only; never published.
+[package]
+name = "llmlint-test-history-scale"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "llmlint-test-history-scale"
+path = "src/main.rs"
+
+[dependencies]
+llmlint-test = { path = "../.." }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

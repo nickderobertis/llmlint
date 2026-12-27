@@ -1,4 +1,4 @@
-# llmlint-test/AGENTS.md — the llmlint-test, llmlint-test-e2e, llmlint-test-live and llmlint-test-packaging projects
+# llmlint-test/AGENTS.md — the llmlint-test, llmlint-test-e2e, llmlint-test-live, llmlint-test-packaging and llmlint-test-history-scale projects
 
 The rule-testing package (lib `llmlint_test`, bin `llmlint-test`). It is its
 **own Cargo workspace** with its own `Cargo.lock`, excluded from the root one, so
@@ -76,9 +76,20 @@ false` entry in `release-plz.toml` here.
 - **A commit's change is read once, in `patch.rs`**, from onevcs's diff: a place
   is held to the lines it shows, so an example always points into its own patch.
   A column counts code points, as `@llmlint/ui` marks them.
+- **History** (`src/history/`): every list reads through `origin.rs`'s `Origin`, which
+  knows nothing of files; `store.rs` alone knows the layout, and `lint_runs.rs` alone
+  asks llmlint about its records. Nothing here reads a file under `lint/` but to weigh
+  it. A suite run shares no file with another, so its disk is its own to count and
+  remove. A layout an older llmlint-test would misread raises `FORM`.
+- **A suite run is removed in three steps**: its record moves to `removing/`, llmlint
+  removes its lint runs, the record goes. Keep that order: stopped anywhere, what is
+  left still has the ids to finish by.
+- **A case is judged in a snapshot with no `origin`**, so its lint run names a throwaway
+  directory. What stands in its place comes from `rules --all` in the real checkout, by
+  the rule's name, which is one rule's in a config.
 - **llmlint's surface is read, not restated**: config file names come from
-  `config --sources`'s `config_names`; `settings.rs`'s `VALUE_FLAGS` and
-  `REFUSED_FLAGS` are held to the built llmlint's `lint --help` by a journey,
+  `config --sources`'s `config_names`; `settings.rs`'s `VALUE_FLAGS`,
+  `REFUSED_FLAGS` and `HISTORY_FLAGS` are held to the built llmlint's `lint --help` by a journey,
   so a new `llmlint lint` option taking a value goes in one of them.
 
 ## Journeys (`tests/e2e/journeys/`)
@@ -91,7 +102,9 @@ own `e1..` judge). SDK/CLI parity is not a suite of its own: `Sandbox::json`/`js
 `register`, `check`, `run` and `examples` through the typed SDK request first, put back
 what it left in the sandbox (refs included), then run the binary and assert the same exit
 code, JSON (timings aside) and repository changes. Use them, not `cmd`, for
-any of those four commands with a JSON result. The coverage target builds llmlint-test in
+any of those four commands with a JSON result. The history journeys
+(`history*.rs`) use `ask`, which holds each answer to its schema, and call `History`
+themselves where they claim parity. The coverage target builds llmlint-test in
 its own target dir and finds llmlint and the mock in `target/debug` through
 `LLMLINT_E2E_BIN_DIR`.
 

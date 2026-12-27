@@ -123,10 +123,12 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
   `real-oneharness` so an installer edit never runs a real binary.
 - `screenshots` (`type:capture`), `bench` (`type:bench`) — informational.
 - `llmlint-test` (`type:app`, `llmlint-test/`), `llmlint-test-e2e` (`type:e2e`),
-  `llmlint-test-live` (`type:live`) and `llmlint-test-packaging`
-  (`type:external`) — the rule-testing package, its binary journeys (which
-  drive the built llmlint and mock harness), its paid tier (`live`, reached by
-  no gate tier) with an offline `test`, and its native packaging journey.
+  `llmlint-test-live` (`type:live`), `llmlint-test-packaging`
+  (`type:external`) and `llmlint-test-history-scale` (`type:bench`) — the
+  rule-testing package, its binary journeys (which drive the built llmlint and
+  mock harness), its paid tier (`live`, reached by no gate tier) with an offline
+  `test`, its native packaging journey, and its seeded generator of a large
+  history of suite runs.
 - `repo-tooling` (`type:tooling`, `scripts/`), `ci-workflows` (`type:tooling`,
   `.github/`), `github-workflows` (`type:tooling`, `.github/tooling/`: the
   routing proofs), `shell-tools` (`type:tooling`, `tools/shell/`).
@@ -161,7 +163,7 @@ Deliberate decisions and deviations (so they aren't re-litigated):
 - **`llmlint-test` is its own Cargo workspace** (`llmlint-test/Cargo.toml`, its
   own `Cargo.lock`; the root lists it under `exclude`): its dependencies can
   never enter the published crate's resolution, lockfile or wheel, and a change
-  to them selects only its three projects. It shares the toolchain and
+  to them selects only its own projects. It shares the toolchain and
   `target/`. It has its own `llmlint-test/release-plz.toml` (release-plz
   rejects overrides for packages outside the workspace it reads), releasing
   it under its own `llmlint-test-v*` tags through `release-llmlint-test.yml`,

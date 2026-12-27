@@ -159,16 +159,17 @@ budgets *flags:
 # that release-plz.yml runs only on Linux (Windows has no pinned build, so
 # there they compile to no test at all), and ui-e2e's journeys, which drive a
 # browser whose pages are the same everywhere: the cross jobs install none of them.
-# history-scale's measurement feeds budgets, which only `check` reads.
+# history-scale's measurement feeds budgets, which only `check` reads, and
+# llmlint-test-history-scale makes the same made-up history on every platform.
 # Same tier flag as `check`.
 [positional-arguments]
 check-portable *flags:
     @tier="$(bash scripts/nx-tier.sh "$@")"; \
     export LLMLINT_COVERAGE=off LLMLINT_SHELL_TOOLS=off; \
     if [ "$tier" = all ]; then \
-      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,ui-e2e; \
+      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,llmlint-test-history-scale,ui-e2e; \
     else \
-      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,ui-e2e; \
+      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,llmlint-test-history-scale,ui-e2e; \
     fi
     @echo "check-portable: ok"
 # llmlint: ignore-end[diagnostics_error_or_absent]

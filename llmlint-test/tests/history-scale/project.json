@@ -1,0 +1,71 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-test-history-scale",
+  "//": "A seeded generator of a large history of suite runs, for whatever measures how fast the questions over one are. Its two edges are the llmlint-test and llmlint binaries. llmlint's own generator is a program it runs, built by its test from tests/history-scale, whose sources are an input and no edge: so an edit there selects this and nothing here selects that. Its own project, so that no other suite pays for making a history.",
+  "projectType": "application",
+  "tags": [
+    "type:bench"
+  ],
+  "implicitDependencies": [
+    "llmlint-test",
+    "llmlint"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rustToolchain"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-history-scale -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-history-scale"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test-history-scale --all-targets --locked -- -D warnings"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo build --manifest-path llmlint-test/Cargo.toml -p llmlint-test-history-scale --bin llmlint-test-history-scale --locked"
+      },
+      "outputs": [
+        "{workspaceRoot}/target/debug/llmlint-test-history-scale",
+        "{workspaceRoot}/target/debug/llmlint-test-history-scale.exe"
+      ],
+      "//": "The generator what measures over a large history runs. It makes one in a tenth of the time when built with --release."
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "llmlint-test:build",
+        "llmlint:build"
+      ],
+      "options": {
+        "commands": [
+          "cargo build -p llmlint-history-scale --bin llmlint-history-scale --locked",
+          "cargo nextest run --manifest-path llmlint-test/Cargo.toml -p llmlint-test-history-scale --locked"
+        ],
+        "parallel": false
+      },
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/tests/history-scale/src/**/*",
+        "{workspaceRoot}/tests/history-scale/Cargo.toml"
+      ],
+      "//": "Makes a small history with the built generator and asks the built llmlint-test about it. The large one is made only by what measures over it."
+    }
+  }
+}

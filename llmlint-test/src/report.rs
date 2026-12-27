@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::at::Range;
 use crate::cases::Ask;
-use crate::documents::{FilePath, Place};
+use crate::documents::{FilePath, Place, SuiteId};
 use crate::llmlint::LintOutcome;
 use crate::names::{CaseName, CommitId, LlmlintVersion, NoticeKey, RuleName, WarningKey};
 use crate::place::{Note, Placement};
@@ -237,6 +237,13 @@ pub struct SuiteReport {
     pub setup_seconds: f64,
     /// Seconds for the whole command.
     pub seconds: f64,
+    /// The id of the suite run `llmlint-test history` keeps; absent when it is not
+    /// kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_id: Option<SuiteId>,
+    /// What went wrong keeping it. It changes no result.
+    #[serde(skip)]
+    pub history_warnings: Vec<String>,
 }
 
 impl SuiteReport {
@@ -271,6 +278,8 @@ impl SuiteReport {
             cases,
             setup_seconds,
             seconds,
+            history_id: None,
+            history_warnings: Vec::new(),
         }
     }
 
@@ -355,6 +364,12 @@ impl SuiteReport {
             s.acknowledged,
             self.seconds
         ));
+        if let Some(id) = &self.history_id {
+            out.push_str(&format!(
+                "history_id {0}: see it with `llmlint-test history suite {0}`\n",
+                id.as_str()
+            ));
+        }
         out
     }
 }

@@ -12,7 +12,7 @@ import { root } from '../workflow-graph.mjs';
 const repo = fileURLToPath(root);
 const nx = (...args) => execFileSync('bash', ['scripts/nx', ...args], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
 const selects = (file) => JSON.parse(nx('show', 'projects', '--affected', `--files=${file}`, '--json')).sort();
-const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-live', 'llmlint-test-packaging'];
+const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-history-scale', 'llmlint-test-live', 'llmlint-test-packaging'];
 
 test('a change only under llmlint-test/ selects exactly its own projects', () => {
   for (const file of ['llmlint-test/src/lib.rs', 'llmlint-test/src/main.rs']) {
@@ -44,7 +44,7 @@ test("llmlint-test's release files select its projects and the release proofs th
 test('a src change selects llmlint and its dependents, the llmlint-test e2e suite among them, but not llmlint-test', () => {
   assert.deepEqual(selects('src/main.rs'), [
     'bench', 'coverage', 'fingerprint-version', 'history-scale', 'live', 'llmlint', 'llmlint-e2e', 'llmlint-e2e-released', 'llmlint-mock-oneharness',
-    'llmlint-test-e2e', 'oneharness-report', 'real-oneharness', 'release-packaging', 'release-targets', 'repo-tooling', 'screenshots', 'sdks-conformance', 'sdks-packaging', 'shell-coverage', 'win-color',
+    'llmlint-test-e2e', 'llmlint-test-history-scale', 'oneharness-report', 'real-oneharness', 'release-packaging', 'release-targets', 'repo-tooling', 'screenshots', 'sdks-conformance', 'sdks-packaging', 'shell-coverage', 'win-color',
   ]);
 });
 
