@@ -226,12 +226,7 @@ pub fn run_suite(
             warnings.extend(kept.warnings);
             (reports, kept.id)
         }
-        (Err(error), recorder) => {
-            if let Some(recorder) = recorder {
-                recorder.abandon();
-            }
-            return Err(error);
-        }
+        (Err(error), _) => return Err(error),
     };
     let report = SuiteReport::new(
         mode,

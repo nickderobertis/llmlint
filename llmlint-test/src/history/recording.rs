@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
@@ -63,8 +62,6 @@ pub(crate) struct Recorder {
     repository: Option<RepositoryId>,
     checkout: Vec<CheckoutRule>,
     linted: Mutex<BTreeMap<CaseName, Linted>>,
-    /// Whether an llmlint was started that may record a lint run.
-    linting: AtomicBool,
     /// Why the record would not be whole.
     problems: Mutex<Vec<String>>,
 }
@@ -105,14 +102,12 @@ impl Recorder {
             repository: checkout.repository,
             checkout: rules,
             linted: Mutex::default(),
-            linting: AtomicBool::new(false),
             problems: Mutex::default(),
         })
     }
 
     /// How the `llmlint lint` about to start for a case is kept.
     pub fn begin_lint(&self) -> Kept {
-        self.linting.store(true, Ordering::SeqCst);
         let directory = self.store.lint_directory();
         let diffs = match self.settings.history.diffs {
             DiffRetention::Kept => "--history-diffs",
@@ -192,17 +187,9 @@ impl Recorder {
             .collect()
     }
 
-    /// End a suite run that failed as a whole: it is not kept, and what its lint runs
-    /// left goes with the next prune that covers it.
-    pub fn abandon(self) {
-        // One no llmlint was started for left nothing, and its file would only wait for
-        // that prune too. Of any other, llmlint alone can say what it left.
-        if !self.linting.load(Ordering::SeqCst) {
-            let _ = self.store.forget(self.running);
-        }
-    }
-
-    /// Keep the suite run of `cases`.
+    /// Keep the suite run of `cases`. One that is not kept, or whose recorder is dropped
+    /// because the suite failed as a whole, leaves its lint runs to the next prune that
+    /// covers it: llmlint alone can say which they are.
     pub fn finish(self, cases: &[Ran]) -> Outcomes {
         let mut outcomes = Outcomes::default();
         let problems = std::mem::take(&mut *self.problems.lock().expect("lock"));
@@ -211,7 +198,6 @@ impl Recorder {
                 "this suite run is not kept: {}",
                 problems.join("; ")
             ));
-            self.abandon();
             return outcomes;
         }
         let record = match self.record(cases) {

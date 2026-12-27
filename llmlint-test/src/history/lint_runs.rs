@@ -162,14 +162,12 @@ impl LintHistory {
     }
 
     fn llmlint(&self) -> Result<&Llmlint> {
-        if self.llmlint.get().is_none() {
-            let (bin, path, _) = locate_llmlint(&self.settings)?;
-            let llmlint = Llmlint::at(&bin.program, path, &self.directory)?;
-            return Ok(self.llmlint.get_or_init(|| llmlint));
+        if let Some(known) = self.llmlint.get() {
+            return Ok(known);
         }
-        self.llmlint.get().ok_or_else(|| {
-            Error::Usage("no llmlint is at hand to ask about its lint runs".to_string())
-        })
+        let (bin, path, _) = locate_llmlint(&self.settings)?;
+        let llmlint = Llmlint::at(&bin.program, path, &self.directory)?;
+        Ok(self.llmlint.get_or_init(|| llmlint))
     }
 
     /// Ask `llmlint history` a question about this directory.
