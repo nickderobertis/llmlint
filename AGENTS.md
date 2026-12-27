@@ -104,6 +104,14 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
 - `sdks-conformance` (`type:e2e`, `tests/sdks/`) — every SDK, the Rust library
   among them, held to the built program's answers. `sdks-packaging`
   (`type:external`, `tests/sdks-packaging/`) — both as packed and installed.
+- `llmlint-ui` (`type:app`, `llmlint-ui/`) — the page over both tools' histories and the
+  API behind it, a crate another server can mount; its suites are `llmlint-ui-api`
+  (`type:e2e`, each route beside both command lines), `llmlint-ui-explorer-e2e` (`type:e2e`,
+  the app in a browser and the time its pages take), `llmlint-ui-packaging`
+  (`type:external`, its three packages as published) and `llmlint-ui-recorded`
+  (`type:fixture`, the machine they ask).
+- `ui-explorer` (`type:ui`, `llmlint-ui/apps/explorer`) — the page itself, which llmlint-ui
+  waits for and never depends on.
 - `ui` (`type:ui`, `llmlint-ui/packages/ui`) — `@llmlint/ui`, React components
   over both tools' documents; it reads the SDKs' types and no crate.
   `ui-fixtures` (`type:fixture`) — made-up histories and a server answering for
@@ -172,6 +180,11 @@ Deliberate decisions and deviations (so they aren't re-litigated):
   it under its own `llmlint-test-v*` tags through `release-llmlint-test.yml`,
   with the PR branch prefix `llmlint-test-release-`, because CI reads
   `release-plz-` as llmlint's own release PR.
+- **`llmlint-ui` is its own Cargo workspace** too, so that installing llmlint brings no web
+  server, and reads llmlint by path. It is released **with** llmlint, at its version, after
+  llmlint's packages and the SDKs, by release.yml; `ui-release-inputs.sha256` stands for its
+  files among the crate's, since Cargo packages nothing below another `Cargo.toml` and
+  release-plz releases only where a packaged file changed.
 - **llmlint holds nothing about testing rules.** llmlint-test may use llmlint's
   shapes, never the reverse, so llmlint stays small for everybody who writes no
   rule test; `tests/release-targets/ownership.rs` holds the line.
@@ -210,8 +223,9 @@ Deliberate decisions and deviations (so they aren't re-litigated):
 - **Coverage bar: 95% lines** for the Rust crate; **50% lines for shell**, below
   `languages/bash.md`'s 95% for the reason under "Shell", and enforced. The
   Rust floor is **per Cargo workspace**: llmlint-test's own 95% is
-  `llmlint-test-e2e:coverage` (profiles in `target/llmlint-test-cov`), so its
-  change never re-runs llmlint's union, nor clears its profiles.
+  `llmlint-test-e2e:coverage` (profiles in `target/llmlint-test-cov`) and
+  llmlint-ui's `llmlint-ui-api:coverage` (`target/llmlint-ui-cov`), so neither's
+  change re-runs llmlint's union, nor clears its profiles.
 - **Mac budgets (`.github/budgets.yaml`)**: jobs-per-run stays a budget beside
   runs-per-change: one run can hold several shared Mac slots within the run
   bound. The pool-maintenance measurement and its tests stay beside the
@@ -235,6 +249,7 @@ with judgment attached:
   (needs the advisory DB), `test-release-targets`, `test-fingerprint-version`,
   `test-oneharness`, `live-claude` (paid), `win-color`, the bench and screenshot
   recipes (informational), `lint-live` (ad hoc).
+- `just ui` builds the page and serves this machine's own history.
 - **LLM-judge tier (dogfood)**: `just lint-llm-validate` (model-free) and `just
   lint-llm-diff <base>` run the released llmlint (`just setup-llmlint`) against
   `llmlint.yml` + `oneharness.toml`. CI's `llmlint` job runs both and fails

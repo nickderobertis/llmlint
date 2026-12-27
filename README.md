@@ -954,6 +954,19 @@ a new wording, and each evaluation names the one it was judged by.
 
 `lint --format json` gives the recorded run's id as `history_id`.
 
+#### In a browser
+
+```sh
+pip install llmlint-ui-cli
+llmlint-ui serve
+```
+
+opens the same history as a page: every rule with its source and how it has fared, every
+run with its diff, and the conversation behind each verdict, across all your repositories.
+It is a package of its own, which llmlint does not bring; its
+[README](llmlint-ui/README.md) also covers mounting its API in your own server and using its
+React components.
+
 #### From TypeScript, Python and Rust
 
 Every question above, and `llmlint rules --all`, is a typed function too:

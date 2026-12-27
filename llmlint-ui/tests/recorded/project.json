@@ -3,16 +3,9 @@
   "name": "llmlint-ui-recorded",
   "//": "A made-up machine whose history the built programs record (record.mjs), which llmlint-ui's API and browser suites both ask. It holds no test of its own: a wrong record fails theirs.",
   "projectType": "library",
-  "tags": [
-    "type:fixture"
-  ],
+  "tags": ["type:fixture"],
   "namedInputs": {
-    "default": [
-      "{projectRoot}/**/*",
-      "{workspaceRoot}/biome.json",
-      "sharedGlobals",
-      "js"
-    ]
+    "default": ["{projectRoot}/**/*", "{workspaceRoot}/biome.json", "sharedGlobals", "js"]
   },
   "targets": {
     "format": {
@@ -32,10 +25,7 @@
         "command": "biome check --error-on-warnings llmlint-ui/tests/recorded"
       },
       "cache": true,
-      "inputs": [
-        "default",
-        "^default"
-      ]
+      "inputs": ["default", "^default"]
     }
   }
 }

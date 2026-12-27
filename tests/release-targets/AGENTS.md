@@ -57,5 +57,6 @@ repositories wait on; its target ids and short names (`crate:llmlint`/`crate`,
 `pypi:llmlint-cli`/`cli`, `crate:llmlint-test`/`test-crate`,
 `pypi:llmlint-test-cli`/`test-cli`, `npm:@llmlint/cli`/`npm`,
 `npm:@llmlint/test`/`test-npm`, `npm:@llmlint/sdk`/`sdk-npm`,
-`pypi:llmlint-sdk`/`sdk-pypi`) are named by consumers' plans, so never rename them
+`pypi:llmlint-sdk`/`sdk-pypi`, `crate:llmlint-ui`/`ui-crate`,
+`pypi:llmlint-ui-cli`/`ui-cli`, `npm:@llmlint/ui`/`ui-npm`) are named by consumers' plans, so never rename them
 unilaterally.

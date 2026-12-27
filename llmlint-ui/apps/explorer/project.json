@@ -3,12 +3,8 @@
   "name": "ui-explorer",
   "//": "The page llmlint-ui serves: @llmlint/ui's explorer with its transcript and its tests' part, over the API beside it.",
   "projectType": "application",
-  "tags": [
-    "type:ui"
-  ],
-  "implicitDependencies": [
-    "ui"
-  ],
+  "tags": ["type:ui"],
+  "implicitDependencies": ["ui"],
   "namedInputs": {
     "default": [
       "{projectRoot}/**/*",
@@ -36,27 +32,17 @@
         "command": "biome check --error-on-warnings llmlint-ui/apps/explorer"
       },
       "cache": true,
-      "inputs": [
-        "default",
-        "^default"
-      ]
+      "inputs": ["default", "^default"]
     },
     "typecheck": {
       "executor": "nx:run-commands",
       "options": {
         "command": "tsc --build llmlint-ui/apps/explorer"
       },
-      "dependsOn": [
-        "^build"
-      ],
+      "dependsOn": ["^build"],
       "cache": true,
-      "inputs": [
-        "default",
-        "^default"
-      ],
-      "outputs": [
-        "{workspaceRoot}/dist/typescript/llmlint-ui-apps-explorer"
-      ]
+      "inputs": ["default", "^default"],
+      "outputs": ["{workspaceRoot}/dist/typescript/llmlint-ui-apps-explorer"]
     },
     "build": {
       "executor": "nx:run-commands",
@@ -64,17 +50,10 @@
         "command": "vite build --logLevel warn",
         "cwd": "llmlint-ui/apps/explorer"
       },
-      "dependsOn": [
-        "^build"
-      ],
+      "dependsOn": ["^build"],
       "cache": true,
-      "inputs": [
-        "default",
-        "^default"
-      ],
-      "outputs": [
-        "{workspaceRoot}/llmlint-ui/page/dist"
-      ],
+      "inputs": ["default", "^default"],
+      "outputs": ["{workspaceRoot}/llmlint-ui/page/dist"],
       "//": "Writes the page where llmlint-ui's build.rs takes it from."
     }
   }

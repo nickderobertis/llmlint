@@ -1,7 +1,7 @@
 {
   "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "name": "ui",
-  "//": "@llmlint/ui: React components over llmlint's documents and, apart from them in ./tests, llmlint-test's. It reads both SDKs' types, which its build writes into its own declarations, and neither crate. Private until the app's task publishes it.",
+  "//": "@llmlint/ui: React components over llmlint's documents and, apart from them in ./tests, llmlint-test's. It reads both SDKs' types, which its build writes into its own declarations, and neither crate. Released with llmlint at its version, which npm/build.mjs stamps.",
   "projectType": "library",
   "tags": ["type:ui"],
   "implicitDependencies": ["sdk-typescript", "llmlint-test-sdk-typescript", "ui-fixtures"],
