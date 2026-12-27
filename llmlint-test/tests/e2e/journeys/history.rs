@@ -828,7 +828,8 @@ pub fn made_up(repository: &str, started: &str, serial: usize, cases: &[(&str, b
     let document = json!({
         "schema_version": 1, "id": suite, "started": started, "finished": null,
         "repository": repository, "directory": "/srv/example/shop", "tool_version": "0.3.0",
-        "llmlint_version": null, "harness_labels": {}, "case_count": cases.len(),
+        "llmlint_version": null, "harness_labels": {"turn": serial.to_string()},
+        "case_count": cases.len(),
         "passed_count": cases.iter().filter(|c| c.1).count(), "discovered_by": "local",
         "cases": cases.iter().map(of_case).collect::<Vec<_>>(),
     });

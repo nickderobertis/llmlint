@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use clap::{Args, ValueEnum};
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::documents::{
     patterned, CaseResult, CaseStatus, Directory, PageCursor, PruneMode, RepositoryId, RuleId,
@@ -512,15 +512,29 @@ pub struct CaseOfSuite {
 
 /// Which lint run to give.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum RunQuery {
     /// The one behind a case.
+    #[serde(deserialize_with = "a_case_alone")]
     Case(CaseOfSuite),
     /// The one a judge's oneharness session belongs to.
     Session {
         /// The session's name, or the id of one of its records.
         session: SessionId,
     },
+}
+
+/// A case and nothing beside it: a session given with one is refused, as on the
+/// command line. `CaseOfSuite` cannot refuse it itself, being flattened elsewhere.
+fn a_case_alone<'de, D: Deserializer<'de>>(given: D) -> std::result::Result<CaseOfSuite, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Alone {
+        suite: SuiteId,
+        case: CaseName,
+    }
+    let Alone { suite, case } = Alone::deserialize(given)?;
+    Ok(CaseOfSuite { suite, case })
 }
 
 /// One conversation of one case's lint run.
@@ -658,6 +672,22 @@ mod tests {
         assert!(!covers("2026-07-05", moment, "2026-07-05T14:22:10.5Z"));
         for text in ["", "yesterday", "2026-02-30", "2026-07-05T14:22:10+01:00"] {
             assert!(text.parse::<Moment>().is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_lint_run_is_asked_for_by_a_case_or_a_session_and_not_by_both() {
+        let read = |text: &str| serde_json::from_str::<RunQuery>(text);
+        let by_case = read(r#"{"suite": "s-1", "case": "split"}"#).unwrap();
+        assert!(matches!(by_case, RunQuery::Case(_)));
+        let by_session = read(r#"{"session": "s"}"#).unwrap();
+        assert!(matches!(by_session, RunQuery::Session { .. }));
+        for refused in [
+            r#"{"suite": "s-1", "case": "split", "session": "s"}"#,
+            r#"{"suite": "s-1", "session": "s"}"#,
+            r#"{"suite": "s-1"}"#,
+        ] {
+            assert!(read(refused).is_err(), "{refused}");
         }
     }
 

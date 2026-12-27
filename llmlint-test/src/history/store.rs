@@ -613,6 +613,10 @@ impl Store {
             match record {
                 Some(record) => {
                     let cases = record.recorded.suite.cases;
+                    // An llmlint that failed may have kept a run its case does not name.
+                    if cases.iter().any(|case| case.lint_run.is_none()) {
+                        runs.extend(lint.of_suite(id)?);
+                    }
                     runs.extend(cases.into_iter().filter_map(|case| case.lint_run));
                 }
                 None => runs.extend(lint.of_suite(id)?),

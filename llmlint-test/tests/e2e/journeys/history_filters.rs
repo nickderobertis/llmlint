@@ -120,6 +120,50 @@ fn a_suite_run_is_as_expected_by_the_cases_its_other_filters_pick() {
     }
 }
 
+/// Each search finds by one thing only: what it names is said nowhere else.
+#[test]
+fn a_search_finds_a_row_by_everything_its_help_names() {
+    let s = two_repositories();
+    let commit = format!("{:040x}", 1);
+    let found = |question: &[&str], search: &str, list: &str, member: &str| -> Vec<String> {
+        let all = ["--since", "2026-01-01", "--search", search];
+        texts(&rows(&ask(&s, &[question, &all].concat()), list), member)
+    };
+    let id = |day: usize| format!("2026030{day}T100000Z-000{day}");
+    for (search, days) in [
+        ("z-0002", vec![2]),
+        ("ACME/WEB", vec![3]),
+        ("srv/example", vec![3, 2, 1]),
+        ("turn=2", vec![2]),
+        ("home", vec![3]),
+        ("change 1", vec![1]),
+        (&commit, vec![1]),
+    ] {
+        let days: Vec<String> = days.into_iter().map(id).collect();
+        assert_eq!(found(&["suites"], search, "rows", "id"), days, "{search}");
+    }
+    for (search, names) in [
+        ("cart", vec!["cart"]),
+        ("ACME/WEB", vec!["home", "menu"]),
+        (&commit, vec!["cart"]),
+    ] {
+        let cases = ["cases", "--sort", "name"];
+        assert_eq!(found(&cases, search, "rows", "name"), names, "{search}");
+    }
+    let rule = format!("{SHOP}/llmlint.yml#small");
+    for (search, names) in [
+        ("cart", vec!["cart"]),
+        ("ACME/SHOP", vec!["menu", "cart", "menu"]),
+        ("change 1", vec!["cart", "menu"]),
+        (&commit, vec!["cart", "menu"]),
+        ("ACME/WEB", vec![]),
+    ] {
+        let judged = ["evaluations", "--rule", &rule];
+        let found = found(&judged, search, "evaluations", "case");
+        assert_eq!(found, names, "{search}");
+    }
+}
+
 #[test]
 fn a_wording_is_dated_by_the_first_and_last_suite_run_that_judged_it() {
     let s = two_repositories();

@@ -551,3 +551,19 @@ fn a_suite_killed_while_it_writes_a_file_leaves_what_the_next_prune_removes() {
         "the whole one is all there is"
     );
 }
+
+/// The run llmlint kept of a lint it then failed is of no case, and goes with the
+/// suite run all the same.
+#[test]
+fn a_lint_run_kept_by_an_llmlint_that_failed_goes_with_its_suite_run() {
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    let whole = id(&suite(&s, &[]));
+    let kept = lint_runs(&s);
+    let out = with_fake(&s, "lint-exit-3", &["run", "--format", "json"]);
+    let failed = id(&parse(&out));
+    assert_eq!(lint_runs(&s).len(), kept.len() + 2, "{out:?}");
+    ask(&s, &["prune", "--suite", &failed, "--yes"]);
+    assert_eq!(suites(&s), [whole]);
+    assert_eq!(lint_runs(&s), kept);
+}
