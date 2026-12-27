@@ -63,7 +63,8 @@
     "test": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "bun tools/python/uv.mjs run pytest -q -c llmlint-test/sdks/python/pyproject.toml --rootdir llmlint-test/sdks/python llmlint-test/sdks/python/tests"
+        "command": "bun ../../../tools/python/uv.mjs run pytest -q",
+        "cwd": "llmlint-test/sdks/python"
       },
       "cache": true,
       "inputs": [

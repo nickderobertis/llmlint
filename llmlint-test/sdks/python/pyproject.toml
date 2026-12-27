@@ -25,7 +25,6 @@ packages = ["llmlint_test_sdk"]
 # Its checks need sdk-tools too, which is synced beside it (tools/python/uv.mjs). It is not
 # named here: from this folder uv takes ../../pyproject.toml, which maturin builds, for the
 # end of its search, never finds the workspace, and refuses a sibling by `workspace = true`.
-# For the same reason uv is always started from the repository's root for this package.
 [dependency-groups]
 dev = ["pytest==9.2.0", "pytest-cov==7.1.0", "ruff==0.17.8", "ty==1.5.0"]
 

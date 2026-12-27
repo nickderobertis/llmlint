@@ -1,0 +1,13 @@
+{
+  "name": "@llmlint/test-sdks-conformance",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Every SDK of llmlint-test's held to its command line, and joined to llmlint's.",
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "@llmlint/sdk": "workspace:*",
+    "@llmlint/test-sdk": "workspace:*",
+    "@llmlint/typescript-tools": "workspace:*"
+  }
+}
