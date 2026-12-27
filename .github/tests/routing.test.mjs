@@ -19,6 +19,8 @@ const repo = fileURLToPath(root);
 const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 const contexts = [...readFileSync(new URL('./workflows.rs', import.meta.url), 'utf8').match(/const PR_CONTEXTS:[\s\S]*?= &\[([\s\S]*?)\];/)[1].matchAll(/"([^"\n]+)"/g)].map((m) => m[1]);
 const GATE_STEP = 'Gate (fmt + shfmt, clippy + shellcheck + boundaries, workflow lint, build, tests + Rust and shell coverage, docs)';
+// The UI's two suites, which drive the built llmlint-test.
+const UI_SUITES = ['llmlint-ui-api', 'llmlint-ui-explorer-e2e'];
 const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-history-scale', 'llmlint-test-live', 'llmlint-test-packaging'];
 
 // Jobs that run on a pull request whatever the change selects, each with why. A
@@ -181,26 +183,27 @@ function assertReportsEveryContext({ rows, scenario }) {
 
 const neverLive = (tasks) => assert.ok(!tasks.includes('llmlint-test-live:live') && !tasks.some((t) => t.endsWith(':live')), `a paid live target is reached: ${tasks}`);
 
-test('an llmlint-test-only change runs its suites, its cross builds, its packaging journey and its audit, and nothing of llmlint', () => {
+test('an llmlint-test-only change runs its suites and the UI\'s over it, its cross builds, its packaging journey and its audit, and nothing of llmlint', () => {
   const paths = change('only-llmlint-test', () => append('llmlint-test/src/lib.rs', '\n// routing probe\n'));
   const s = scenarioFor('only-llmlint-test', paths);
   assertReportsEveryContext(s);
-  assert.deepEqual(JSON.parse(s.scenario.routeSteps.route.projects), [...TEST_PROJECTS].sort());
+  assert.deepEqual(JSON.parse(s.scenario.routeSteps.route.projects), [...TEST_PROJECTS, ...UI_SUITES].sort());
   assert.equal(s.scenario.routeSteps.tier.tier, 'affected', 'no full-gate-tier work');
 
   const gate = nxTasks(s.job('gate'), GATE_STEP);
   assert.ok(gate.calls.every((c) => c[0] === 'affected'), JSON.stringify(gate.calls));
   for (const t of ['llmlint-test:test', 'llmlint-test-e2e:test', 'llmlint-test-live:test', 'llmlint-test:budgets', 'llmlint-test-e2e:coverage']) assert.ok(gate.tasks.includes(t), `gate runs ${t}: ${gate.tasks}`);
-  // The e2e suite drives the built llmlint and mock harness; nothing else of llmlint runs.
-  const foreign = gate.tasks.filter((t) => !TEST_PROJECTS.includes(t.split(':')[0]));
-  assert.deepEqual(foreign, ['llmlint-mock-oneharness:build', 'llmlint:build']);
+  // The suites drive the built llmlint, mock harness, server and page; nothing else of llmlint runs.
+  const foreign = gate.tasks.filter((t) => ![...TEST_PROJECTS, ...UI_SUITES].includes(t.split(':')[0]));
+  for (const t of ['llmlint-mock-oneharness:build', 'llmlint:build', 'llmlint-ui:build']) assert.ok(foreign.includes(t), `gate runs ${t}: ${foreign}`);
+  assert.deepEqual(foreign.filter((t) => !/:(build|typecheck)$/.test(t)), []);
   neverLive(gate.tasks);
 
   for (const [id, step] of [['cross-windows', 'Portable gate (format, clippy + boundaries, tests uninstrumented)'], ['macos', 'Portable gate (format, clippy + boundaries, tests uninstrumented)']]) {
     assert.ok(s.ran(id), `${id} runs`);
     const portable = nxTasks(s.job(id), step);
     assert.ok(portable.tasks.includes('llmlint-test:test') && portable.tasks.includes('llmlint-test-e2e:test'), `${id}: ${portable.tasks}`);
-    assert.ok(portable.tasks.every((t) => TEST_PROJECTS.includes(t.split(':')[0]) || t.endsWith(':build')), `${id}: no llmlint cross work: ${portable.tasks}`);
+    assert.ok(portable.tasks.every((t) => [...TEST_PROJECTS, 'llmlint-ui-api'].includes(t.split(':')[0]) || t.endsWith(':build')), `${id}: no llmlint cross work: ${portable.tasks}`);
     neverLive(portable.tasks);
   }
   // The Mac lane runs the portable gate and llmlint-test's packaging journey,
@@ -215,7 +218,8 @@ test('an llmlint-test-only change runs its suites, its cross builds, its packagi
 
   assert.ok(s.ran('deny'));
   const deny = nxTasks(s.job('deny'), 'Supply chain of the routed Cargo workspaces', { bin: stubDenyTools() });
-  assert.deepEqual(deny.tasks, ['llmlint-test:supply-chain'], 'deny audits the llmlint-test lockfile only');
+  // llmlint-ui's too, a member of whose workspace drives llmlint-test; never llmlint's own.
+  assert.deepEqual(deny.tasks, ['llmlint-test:supply-chain', 'llmlint-ui:supply-chain'], 'deny audits those two lockfiles');
 
   // The judged job reviews only the changed files.
   assert.ok(s.ran('llmlint'));
@@ -306,7 +310,7 @@ test('the full sweep routes every job and never reaches a paid live target', () 
   const portable = nxTasks(s.job('cross-windows'), 'Portable gate (format, clippy + boundaries, tests uninstrumented)');
   neverLive(portable.tasks);
   const deny = nxTasks(s.job('deny'), 'Supply chain of the routed Cargo workspaces', { bin: stubDenyTools() });
-  assert.deepEqual(deny.tasks, ['llmlint-test:supply-chain', 'workspace:supply-chain']);
+  assert.deepEqual(deny.tasks, ['llmlint-test:supply-chain', 'llmlint-ui:supply-chain', 'workspace:supply-chain']);
   // No workflow step anywhere names the paid llmlint-test target.
   for (const [file, doc] of Object.entries(docs)) for (const [id, job] of Object.entries(doc.jobs)) for (const step of job.steps ?? []) assert.doesNotMatch(String(step.run ?? ''), /llmlint-test-live|-t live\b/, `${file}/${id}`);
 });
