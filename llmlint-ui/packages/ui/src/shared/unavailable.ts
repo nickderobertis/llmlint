@@ -1,4 +1,4 @@
-import type { Unavailable } from "@llmlint/sdk";
+import type { Unavailable } from "@llmlint/sdk/types";
 import { sourceText } from "./discovery.tsx";
 
 const WHY: Record<Exclude<Unavailable, "unreachable">, (what: string) => string> = {

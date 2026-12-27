@@ -74,8 +74,9 @@ _sha256_stdin() {
 }
 
 # Fingerprint of the inputs setup depends on: the pinned Rust toolchain, the asdf
-# tool versions (`just`, `bun`, `ruby`), the dev-tool version pins in the
-# justfile, and the locked bashcov (Gemfile.lock). A change to any of these
+# tool versions (`just`, `bun`, `ruby`, `uv`), the dev-tool version pins in the
+# justfile, and the locked bashcov and Python environment
+# (Gemfile.lock, uv.lock). A change to any of these
 # invalidates the stamp so setup re-runs (e.g. after `just upgrade` or a
 # toolchain bump).
 _fingerprint() {
@@ -83,6 +84,7 @@ _fingerprint() {
     [ -f rust-toolchain.toml ] && cat rust-toolchain.toml
     [ -f .tool-versions ] && cat .tool-versions
     [ -f Gemfile.lock ] && cat Gemfile.lock
+    [ -f uv.lock ] && cat uv.lock
     { [ -f justfile ] && grep -E '^[a-z][a-z-]*-version :=' justfile; } || true
   } 2>/dev/null | _sha256_stdin
 }

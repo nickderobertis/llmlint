@@ -45,7 +45,7 @@ commit_parsers = [
   { body = ".*", group = "Other" },
 ]
 
-# The workspace's other members — the mock fixture, the e2e, release-target,
+# The workspace's other members — the mock fixture, the e2e, SDK conformance, release-target,
 # release-packaging, real-oneharness, oneharness-report, fingerprint-version, live, screenshot,
 # tooling and CI-workflow test crates, and the bench suite — are not deliverables: they carry
 # `publish = false`, nothing published depends on them, and a version of their
@@ -64,6 +64,10 @@ release = false
 
 [[package]]
 name = "llmlint-history-scale"
+release = false
+
+[[package]]
+name = "llmlint-sdks-conformance"
 release = false
 
 [[package]]

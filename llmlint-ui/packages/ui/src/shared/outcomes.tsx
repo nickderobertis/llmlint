@@ -1,4 +1,4 @@
-import type { Counts, Outcome } from "@llmlint/sdk";
+import type { Counts, Outcome } from "@llmlint/sdk/types";
 import type { ReactNode } from "react";
 import { formatNumber } from "./format.ts";
 import { Glyph } from "./glyph.tsx";

@@ -26,7 +26,7 @@ import type {
   RunRow,
   Source,
   Violation,
-} from "@llmlint/sdk";
+} from "@llmlint/sdk/types";
 import type { AskOptions, LinkState } from "../shared/questions.ts";
 
 export type {

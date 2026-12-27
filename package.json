@@ -9,7 +9,8 @@
     "llmlint-ui/packages/ui",
     "llmlint-ui/packages/ui-fixtures",
     "llmlint-ui/packages/ui-e2e",
-    "tests/history-scale"
+    "tests/history-scale",
+    "tests/sdks"
   ],
   "devDependencies": {
     "@biomejs/biome": "2.5.10",

@@ -1,0 +1,86 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { type Asked, commandLine, run, sdk, surface, unasked } from "../src/conformance.ts";
+
+const STAND_IN = join(import.meta.dir, "stand-in.ts");
+const DRIVER = join(import.meta.dir, "../src/driver.ts");
+const COMMANDS = { notes_list: [STAND_IN, "notes", "list"], notes_one: [STAND_IN, "notes", "one"] };
+const PROGRAM = process.execPath;
+
+const list = (options: Asked["options"]): Asked => ({ function: "notes_list", operands: [], options });
+const one: Asked = { function: "notes_one", operands: ["a", 0], options: {} };
+
+test("a program's surface is what its help lists, and not what its words mention", async () => {
+  expect(await surface(PROGRAM, [STAND_IN, "notes"])).toEqual({ commands: ["list", "one"], flags: [], operands: 0 });
+  expect(await surface(PROGRAM, COMMANDS.notes_list)).toEqual({
+    commands: [],
+    flags: ["tag", "discovered-by", "verbose"],
+    operands: 0,
+  });
+  expect((await surface(PROGRAM, COMMANDS.notes_one)).operands).toBe(2);
+});
+
+test("a command, a flag and an operand no case asks are each named", async () => {
+  const every = [list({ tag: ["a"], discovered_by: "local" }), list({ verbose: true }), one];
+  const missing = (cases: Asked[], commands: Record<string, string[]> = COMMANDS, apart = {}) =>
+    unasked(PROGRAM, commands, [STAND_IN, "notes"], cases, apart);
+  expect(await missing(every)).toEqual([]);
+  expect(await missing([list({ tag: "a", verbose: false }), one])).toEqual([
+    `${STAND_IN} notes list --discovered-by`,
+    `${STAND_IN} notes list --verbose`,
+  ]);
+  expect(await missing([list({ tag: "a" }), one], COMMANDS, { notes_list: ["--discovered-by", "--verbose"] })).toEqual(
+    [],
+  );
+  expect(await missing([...every, { ...one, operands: ["a"] }].filter((each) => each !== one))).toEqual([
+    `${STAND_IN} notes one with 2 operands`,
+  ]);
+  expect(await missing(every, { notes_list: COMMANDS.notes_list })).toEqual([`${STAND_IN} notes one`]);
+});
+
+test("the command line is asked as a person types it", async () => {
+  const cli = commandLine(PROGRAM, COMMANDS, process.env);
+  const options = { tag: ["a", "b"], discovery: [{ name: "x" }], limit: 2, dir: undefined, yes: true };
+  expect(await cli.ask({ ...one, options })).toEqual({
+    document: {
+      asked: [
+        "notes",
+        "one",
+        "a",
+        "0",
+        "--tag",
+        "a",
+        "--tag",
+        "b",
+        "--discovery",
+        '{"name":"x"}',
+        "--limit",
+        "2",
+      ].concat("--yes", "--format", "json"),
+    },
+  });
+  expect(await cli.ask(list({ discovery: [] }))).toEqual({
+    document: { asked: ["notes", "list", "--no-discovery", "--format", "json"] },
+  });
+  const refusing = commandLine(PROGRAM, COMMANDS, { ...process.env, STAND_IN_SAYS: "refusal" });
+  expect(await refusing.ask(one)).toEqual({ refused: "standin: error: there is no such note", exit_code: 2 });
+  expect(cli.ask({ ...one, function: "notes_all" })).rejects.toThrow("no command answers notes_all");
+  expect(run(join(import.meta.dir, "absent"), [])).rejects.toThrow("ENOENT");
+});
+
+test("a driver's answers come in the order asked, and one that fails or ends is told of at once", async () => {
+  const started = sdk("made-up", [PROGRAM, DRIVER, join(import.meta.dir, "made-up-sdk.ts")], process.env);
+  const answers = await Promise.all([started.ask(one), started.ask(list({ refuse: true })), started.ask(one)]);
+  const document = { operands: ["a", 0], options: {} };
+  expect(answers).toEqual([{ document }, { refused: "no notes", exit_code: 2 }, { document }]);
+  expect(started.ask(list({}))).rejects.toThrow("made-up: Error: it broke");
+  expect(started.ask({ ...one, function: "notes_all" })).rejects.toThrow("it has no function for notes_all");
+  await started.ask(one);
+  started.stop();
+
+  const ending = sdk("ending", [PROGRAM, "-e", "process.exit(4)"], process.env);
+  expect(ending.ask(one)).rejects.toThrow("the ending driver ended with 4");
+  await Bun.sleep(0);
+  await ending.ask(one).catch(() => {});
+  expect(ending.ask(one)).rejects.toThrow("the ending driver ended with 4");
+});

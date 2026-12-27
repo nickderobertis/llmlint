@@ -1,0 +1,54 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "python-tools",
+  "//": "What the Python SDKs share: the generator that writes a package's models from its tool's schema bundle (with the --check that fails on drift), the source that finds and runs the tool, the driver a conformance suite asks an SDK through, the wheel build, and the pinned uv that runs all Python here (uv.mjs). It names no tool: each SDK gives its own bundle and program.",
+  "projectType": "library",
+  "tags": ["type:tooling"],
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*", "sharedGlobals", "python"]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": ["bun tools/python/uv.mjs run ruff format --check tools/python", "biome format tools/python"],
+        "parallel": false
+      },
+      "configurations": {
+        "write": {
+          "commands": ["bun tools/python/uv.mjs run ruff format tools/python", "biome format --write tools/python"]
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "bun tools/python/uv.mjs run ruff check tools/python",
+          "biome check --error-on-warnings tools/python"
+        ],
+        "parallel": false
+      },
+      "cache": true,
+      "inputs": ["default", "^default", "{workspaceRoot}/biome.json", "js"]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bun tools/python/uv.mjs run ty check --error-on-warning --project tools/python"
+      },
+      "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bun uv.mjs run pytest -q",
+        "cwd": "tools/python"
+      },
+      "cache": true,
+      "inputs": ["default", "^default", "js"],
+      "//": "pyproject.toml holds sdk_tools/ to 95% lines, the commands it is started as included."
+    }
+  }
+}

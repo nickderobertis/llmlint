@@ -1,0 +1,4 @@
+/** The documents and the options, as types alone: nothing here runs, so a browser can load it. */
+export type * from "./generated/documents.ts";
+export type * from "./generated/settings.ts";
+export type * from "./questions.ts";

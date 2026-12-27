@@ -8,7 +8,7 @@ import type {
   RuleRow,
   RuleVersion,
   RunRow,
-} from "@llmlint/sdk";
+} from "@llmlint/sdk/types";
 import type { CaseRow, CaseRun, SuiteRow, TestSuite } from "@llmlint/test-sdk";
 import { caseKey, type FixtureHistory, type FixtureTests } from "./history.ts";
 

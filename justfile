@@ -72,6 +72,7 @@ setup-check:
 
 # CI calls this directly after installing the toolchain + tools its own way.
 # Fetch deps, add toolchain components, install the pinned bun + the locked Nx,
+# the pinned uv + the locked Python environment,
 # the pinned shfmt + shellcheck, the locked bashcov (Ruby is a prerequisite), and
 # two released oneharness builds (Python 3 is a prerequisite): the one
 # llmlint-test's judge reader is reconciled with (pinned in
@@ -84,6 +85,7 @@ bootstrap:
     cargo fetch --locked
     bash scripts/bun.sh ensure
     bash scripts/nx --version >/dev/null
+    "$(bash scripts/bun.sh path)" tools/python/uv.mjs ensure
     bash tools/shell/install-shell-tools.sh
     bash tools/coverage/shcov.sh install
     bash pool-maintenance/install-pruner.sh
@@ -339,12 +341,14 @@ deps-check *projects:
     IFS=,; bash scripts/nx run-many -t supply-chain --projects="$*"
 
 # Upgrade dependencies in both Cargo workspaces (the root one and llmlint-test's,
-# which has its own lockfile) and the bun workspace, then re-run the gate as a
+# which has its own lockfile), the bun workspace and the uv workspace, then re-run the gate as a
 # full sweep (an upgrade can reach anything).
 upgrade:
     cargo update
     cargo update --manifest-path llmlint-test/Cargo.toml
     "$(bash scripts/bun.sh path)" update
+    "$(bash scripts/bun.sh path)" tools/python/uv.mjs uv lock --upgrade
+    "$(bash scripts/bun.sh path)" tools/python/uv.mjs ensure
     @just check --all
 
 # Build under the declared MSRV (advisory; needs the 1.85 toolchain installed).
