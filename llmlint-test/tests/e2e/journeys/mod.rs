@@ -7,6 +7,7 @@ mod edges;
 mod examples;
 mod expectations;
 mod history;
+mod history_filters;
 mod history_removal;
 #[cfg(unix)]
 mod history_transcripts;

@@ -114,7 +114,8 @@ pub fn shop(name: &str) -> (Sandbox, String, String) {
     s.write(
         "llmlint.yml",
         "version: 1\nfiles:\n  include: [\"src/**\"]\nplugins: [./rules/shared.yml]\nrules:\n  \
-         - { name: small, description: \"Functions are small.\" }\n",
+         - { name: small, description: \"Functions are small.\" }\n  \
+         - { name: errors_say, override: true, rationale: true }\n",
     )
     .write(
         "rules/shared.yml",
@@ -745,7 +746,7 @@ fn usage_is_the_bytes_on_disk_and_each_repositorys_share_of_them() {
 
 /// A made-up suite run of `repository`, begun at `started`, whose cases and how each
 /// ended are `cases`; rule `small` judged each one.
-fn made_up(repository: &str, started: &str, serial: usize, cases: &[(&str, bool)]) -> MadeUp {
+pub fn made_up(repository: &str, started: &str, serial: usize, cases: &[(&str, bool)]) -> MadeUp {
     let commit = format!("{serial:040x}");
     let rule = json!({
         "id": format!("{repository}/llmlint.yml#small"), "name": "small",
@@ -790,10 +791,10 @@ fn made_up(repository: &str, started: &str, serial: usize, cases: &[(&str, bool)
     }
 }
 
-struct MadeUp {
-    suite: TestSuite,
-    evaluations: Vec<RuleEvaluation>,
-    wordings: Vec<Wording>,
+pub struct MadeUp {
+    pub suite: TestSuite,
+    pub evaluations: Vec<RuleEvaluation>,
+    pub wordings: Vec<Wording>,
 }
 
 /// Every row of a list, page after page, by the command line and by `sdk` alike:
@@ -1218,6 +1219,55 @@ fn nothing_is_kept_when_off_or_checked_and_a_place_that_cannot_be_written_only_w
         error.contains("is not kept") && error.contains("too old"),
         "{error}"
     );
+}
+
+/// The record is written last of all, when the lint runs are already there.
+#[cfg(unix)]
+#[test]
+fn a_record_that_cannot_be_written_at_the_end_warns_and_leaves_a_prune_the_rest() {
+    use std::os::unix::fs::PermissionsExt;
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    let whole = id(&suite(&s, &[]));
+    let records = kept_in(&s).join("suites/records");
+    let mode = |mode| fs::set_permissions(&records, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let out = s.cmd(&["run", "--format", "json"]).output().unwrap();
+    mode(0o700);
+    assert_eq!(code(&out), 1, "{out:?}");
+    assert!(
+        stderr(&out).contains("this suite run is not kept"),
+        "{out:?}"
+    );
+    let report = parse(&out);
+    assert_eq!(report["summary"]["passed"], 1);
+    assert!(report.get("history_id").is_none());
+    assert_eq!(ask(&s, &["suites"])["total"], 1);
+    let pruned = ask(&s, &["prune", "--keep", "0", "--yes"]);
+    assert_eq!((&pruned["suites"], &pruned["runs"]), (&json!(2), &json!(4)));
+    let left = tree_state(&kept_in(&s)).into_keys();
+    let left: Vec<PathBuf> = left
+        .filter(|path| path.display().to_string().contains(&whole[..9]))
+        .collect();
+    assert_eq!(left, Vec::<PathBuf>::new());
+}
+
+#[test]
+fn with_no_directory_set_it_is_in_the_platforms_data_directory() {
+    let s = Sandbox::new();
+    let local = s.base().join("local");
+    let out = s
+        .cmd(&["history", "usage", "--format", "json"])
+        .env_remove("XDG_DATA_HOME")
+        .env("LOCALAPPDATA", &local)
+        .output()
+        .unwrap();
+    let expected = if cfg!(windows) {
+        local.join("llmlint-test").join("data").join("history")
+    } else {
+        s.base().join("home/.local/share/llmlint-test/history")
+    };
+    assert_eq!(parse(&out)["directory"], expected.to_str().unwrap());
 }
 
 /// A suite run that cannot be kept whole is not kept, with a warning and the suite's

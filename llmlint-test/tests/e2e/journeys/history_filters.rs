@@ -1,0 +1,178 @@
+//! Each filter of `history cases` and `history evaluations` keeps the rows it names and
+//! no others, a case shows its newest 20 runs, and a session leads to the newest lint
+//! run judged in it.
+
+use llmlint_test::history::History;
+use serde_json::{json, Value};
+
+use super::history::{ask, id, made_up, rows, shop, suite, texts, two_cases};
+use crate::support::*;
+
+const SHOP: &str = "github.com/acme/shop";
+const WEB: &str = "github.com/acme/web";
+
+/// Suite runs of two repositories, each with a rule `small` of its own.
+fn two_repositories() -> Sandbox {
+    let s = Sandbox::new();
+    let made = [
+        made_up(
+            SHOP,
+            "2026-03-01T10:00:00Z",
+            1,
+            &[("menu", true), ("cart", false)],
+        ),
+        made_up(SHOP, "2026-03-02T10:00:00Z", 2, &[("menu", true)]),
+        made_up(
+            WEB,
+            "2026-03-03T10:00:00Z",
+            3,
+            &[("menu", false), ("home", true)],
+        ),
+    ];
+    s.with_wired_env(&[], || {
+        let history = History::open(&[]).unwrap();
+        for one in &made {
+            history
+                .record(&one.suite, &one.evaluations, &one.wordings)
+                .unwrap();
+        }
+    });
+    s
+}
+
+#[test]
+fn each_filter_of_the_cases_keeps_the_cases_it_names() {
+    let s = two_repositories();
+    let rule = format!("{WEB}/llmlint.yml#small");
+    for (filter, expected) in [
+        (
+            vec!["--repository", SHOP],
+            vec![(SHOP, "cart"), (SHOP, "menu")],
+        ),
+        (vec!["--rule", &rule], vec![(WEB, "home"), (WEB, "menu")]),
+        (
+            vec!["--rule", "small", "--status", "failed"],
+            vec![(SHOP, "cart"), (WEB, "menu")],
+        ),
+        (
+            vec!["--as-expected", "yes"],
+            vec![(SHOP, "menu"), (WEB, "home")],
+        ),
+        (vec!["--search", "CART"], vec![(SHOP, "cart")]),
+        (
+            vec!["--search", "change 3"],
+            vec![(WEB, "home"), (WEB, "menu")],
+        ),
+        (
+            vec![
+                "--repository",
+                SHOP,
+                "--repository",
+                WEB,
+                "--status",
+                "passed",
+            ],
+            vec![(SHOP, "menu"), (WEB, "home")],
+        ),
+        (vec!["--rule", "large"], vec![]),
+    ] {
+        let found = ask(&s, &[&["cases", "--sort", "name"], &filter[..]].concat());
+        let found = rows(&found, "rows");
+        let mut found: Vec<(&str, &str)> = found
+            .iter()
+            .map(|row| {
+                let text = |member: &str| row[member].as_str().unwrap();
+                (text("repository"), text("name"))
+            })
+            .collect();
+        found.sort_unstable();
+        assert_eq!(found, expected, "{filter:?}");
+    }
+}
+
+#[test]
+fn each_filter_of_the_evaluations_keeps_and_counts_the_ones_it_names() {
+    let s = two_repositories();
+    let rule = format!("{SHOP}/llmlint.yml#small");
+    let judged = |filter: &[&str]| -> Vec<(String, String)> {
+        let all = ["evaluations", "--rule", &rule, "--since", "2026-01-01"];
+        let found = ask(&s, &[&all, filter].concat());
+        let list = rows(&found, "evaluations");
+        // The counts are of what is listed.
+        assert_eq!(found["counts"]["fail"], list.len(), "{filter:?}");
+        let commit = |row: &Value| row["commit"].as_str().unwrap()[39..].to_string();
+        let commits: Vec<String> = list.iter().map(commit).collect();
+        texts(&list, "case").into_iter().zip(commits).collect()
+    };
+    let of = |rows: &[(&str, &str)]| -> Vec<(String, String)> {
+        rows.iter()
+            .map(|(c, n)| (c.to_string(), n.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        judged(&[]),
+        of(&[("menu", "2"), ("cart", "1"), ("menu", "1")])
+    );
+    assert_eq!(judged(&["--repository", WEB]), of(&[]));
+    assert_eq!(judged(&["--repository", SHOP]).len(), 3);
+    assert_eq!(judged(&["--status", "failed"]), of(&[("cart", "1")]));
+    let expected = of(&[("menu", "2"), ("menu", "1")]);
+    assert_eq!(judged(&["--as-expected", "yes"]), expected);
+    assert_eq!(judged(&["--search", "reason 2"]), of(&[("menu", "2")]));
+    assert_eq!(
+        judged(&["--until", "2026-03-01"]),
+        of(&[("cart", "1"), ("menu", "1")])
+    );
+}
+
+#[test]
+fn a_case_shows_its_newest_twenty_runs_oldest_first() {
+    let s = Sandbox::new();
+    let started = |n: usize| format!("2026-03-{:02}T10:00:00Z", n + 1);
+    s.with_wired_env(&[], || {
+        let history = History::open(&[]).unwrap();
+        for n in 0..23 {
+            let one = made_up(SHOP, &started(n), n, &[("menu", n % 2 == 0)]);
+            history
+                .record(&one.suite, &one.evaluations, &one.wordings)
+                .unwrap();
+        }
+    });
+    let recent = rows(&ask(&s, &["cases"])["rows"][0], "recent");
+    let expected: Vec<String> = (3..23).map(started).collect();
+    assert_eq!(texts(&recent, "timestamp"), expected);
+}
+
+#[test]
+fn a_session_leads_to_the_newest_lint_run_judged_in_it() {
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    // A harness names its sessions within one store, so two stores repeat a name.
+    let run = |store: &str| -> String {
+        let store = s.base().join(store);
+        let out = s
+            .cmd(&["run", "split", "--format", "json"])
+            .env("LLMLINT_MOCK_HISTORY", store)
+            .output()
+            .unwrap();
+        id(&parse(&out))
+    };
+    let (older, newer) = (run("one"), run("two"));
+    let session = |suite: &str| {
+        let run = ask(&s, &["run", suite, "split"]);
+        run["run"]["conversations"][0]["session"].clone()
+    };
+    let shared = session(&newer);
+    assert_eq!(session(&older), shared);
+    let found = ask(&s, &["run", "--session", shared.as_str().unwrap()]);
+    assert_eq!(
+        (&found["suite"], &found["case"]),
+        (&json!(newer), &json!("split"))
+    );
+    // One no harness kept a session of is found by none.
+    suite(&s, &["split"]);
+    assert_eq!(
+        ask(&s, &["run", "--session", shared.as_str().unwrap()]),
+        found
+    );
+}

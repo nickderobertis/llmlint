@@ -220,6 +220,14 @@ pub(crate) fn suite(origin: &dyn Origin, id: &SuiteId) -> Result<TestSuite> {
     Ok(origin.suite(id)?.ok_or_else(|| no_suite(id))?.suite)
 }
 
+/// Another llmlint-test can prune while this one answers.
+fn removed_meanwhile(id: &SuiteId) -> Error {
+    Error::Usage(format!(
+        "suite run {:?} was removed while it was read; ask again",
+        id.as_str()
+    ))
+}
+
 /// Reads whole suite runs, each once.
 struct Whole<'a> {
     origin: &'a dyn Origin,
@@ -236,12 +244,8 @@ impl<'a> Whole<'a> {
 
     fn suite(&mut self, id: &SuiteId) -> Result<&Recorded> {
         if !self.read.contains_key(id) {
-            let recorded = self.origin.suite(id)?.ok_or_else(|| {
-                Error::Usage(format!(
-                    "suite run {:?} was removed while it was read; ask again",
-                    id.as_str()
-                ))
-            })?;
+            let recorded = self.origin.suite(id)?;
+            let recorded = recorded.ok_or_else(|| removed_meanwhile(id))?;
             self.read.insert(id.clone(), recorded);
         }
         Ok(&self.read[id])
@@ -249,15 +253,8 @@ impl<'a> Whole<'a> {
 
     fn case(&mut self, (suite, at): RunOfCase) -> Result<&CaseRun> {
         let id = &suite.row.id;
-        let recorded = self.suite(id)?;
-        recorded.suite.cases.get(at).ok_or_else(|| {
-            Error::Usage(format!(
-                "the record of suite run {:?} holds fewer cases than its index says; remove it \
-                 with `llmlint-test history prune --suite {} --yes`",
-                id.as_str(),
-                id.as_str()
-            ))
-        })
+        let case = self.suite(id)?.suite.cases.get(at);
+        case.ok_or_else(|| removed_meanwhile(id))
     }
 
     fn evaluation(

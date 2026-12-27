@@ -562,6 +562,30 @@ mod tests {
     use super::*;
     use crate::documents::RuleId;
 
+    /// llmlint drops a place outside the files it judged, and judges no link that
+    /// leads out of its tree, so no journey reaches this: it holds whatever llmlint
+    /// comes to pass on.
+    #[test]
+    fn lines_are_read_inside_the_judged_tree_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let tree = root.path().join("tree");
+        std::fs::create_dir(&tree).unwrap();
+        std::fs::write(tree.join("a.rs"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(root.path().join("outside"), "private\n").unwrap();
+        let read = |path: &str, range: &str| {
+            let (path, range) = (path.try_into().unwrap(), range.try_into().unwrap());
+            lines_at(&tree, &path, range)
+        };
+        assert_eq!(read("a.rs", "2-3"), "two\nthree");
+        assert_eq!(read("a.rs", "9"), "");
+        assert_eq!(read("gone.rs", "1"), "");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.path().join("outside"), tree.join("link")).unwrap();
+            assert_eq!(read("link", "1"), "");
+        }
+    }
+
     #[test]
     fn every_name_a_rule_id_ends_in_is_a_rules_name() {
         for name in ["a", "Z9_", "no_unwrap"] {

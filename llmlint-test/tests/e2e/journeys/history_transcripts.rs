@@ -199,6 +199,13 @@ fn the_whole_way_from_a_case_to_the_conversation_behind_it_is_llmlints_own() {
         format!("{page}/blob/{head}/llmlint.yml?plain=1#L6")
     );
 
+    let changed = given["run"]["rule_set"]["rules"].as_array().unwrap();
+    let changed = changed.iter().find(|rule| rule["name"] == "errors_say");
+    let change = &changed.unwrap()["overrides"][0];
+    let config = format!("{page}/blob/{head}/llmlint.yml");
+    assert_eq!(change["url"], format!("{config}?plain=1#L7"));
+    assert_eq!(change["source"]["url"], config);
+
     let mut diff = document(&["diff", lint_run]);
     diff["diff"]["base"] = json!(base);
     let given = ours(&["diff", &suite, "lenient"]);

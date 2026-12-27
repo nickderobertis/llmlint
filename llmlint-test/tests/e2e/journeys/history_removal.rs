@@ -12,7 +12,9 @@ use std::process::Output;
 use serde_json::{json, Value};
 
 use super::edges::with_fake;
-use super::history::{ask, id, kept_in, read, rows, shop, size_of, suite, texts, two_cases};
+use super::history::{
+    ask, id, kept_in, read, refused, rows, shop, size_of, suite, texts, two_cases,
+};
 use crate::support::*;
 
 /// The ids of every lint run llmlint keeps for the sandbox's suites.
@@ -322,6 +324,17 @@ fn a_damaged_record_is_named_and_removed_by_its_id_and_a_newer_store_is_left_alo
     fs::write(&index, astray.to_string()).unwrap();
     assert_eq!(ask(&s, &["cases", "--rule", "small"]), cases);
     assert_eq!(fs::read_to_string(&index).unwrap(), made);
+    let mut ghost: Value = serde_json::from_str(&made).unwrap();
+    let mut extra = ghost["summary"]["cases"][0].clone();
+    extra["name"] = json!("ghost");
+    ghost["summary"]["cases"]
+        .as_array_mut()
+        .unwrap()
+        .push(extra);
+    fs::write(&index, ghost.to_string()).unwrap();
+    let error = refused(&s, &["case", "ghost"]);
+    assert!(error.contains("no case \"ghost\" was ever run"), "{error}");
+    assert_eq!(fs::read_to_string(&index).unwrap(), made);
     let out = s.cmd(&["history", "suite", &damaged]).output().unwrap();
     assert!(stderr(&out).contains("is damaged"), "{out:?}");
     let usage = ask(&s, &["usage"]);
@@ -333,6 +346,14 @@ fn a_damaged_record_is_named_and_removed_by_its_id_and_a_newer_store_is_left_alo
     assert_eq!((&pruned["suites"], &pruned["runs"]), (&json!(1), &json!(2)));
     assert_eq!(lint_runs(&s), lint_runs_of(&s, &[&whole]));
 
+    fs::write(store.join("form.json"), "torn").unwrap();
+    let state = tree_state(&kept_in(&s));
+    let error = refused(&s, &["suites"]);
+    assert!(
+        error.contains("does not say which llmlint-test wrote"),
+        "{error}"
+    );
+    assert_eq!(tree_state(&kept_in(&s)), state);
     fs::write(
         store.join("form.json"),
         r#"{"form": 9, "llmlint_test": "9.9.9"}"#,

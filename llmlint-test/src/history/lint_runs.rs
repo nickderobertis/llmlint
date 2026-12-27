@@ -187,7 +187,14 @@ impl LintHistory {
         let said = self
             .ask(&question, "json")?
             .map_err(|reason| self.failed(&question, reason))?;
-        self.read(&question, &said)
+        let run: LintRun = self.read(&question, &said)?;
+        match run.id == *id {
+            true => Ok(run),
+            false => Err(self.failed(
+                &question,
+                format!("it answers about lint run {}", run.id.as_str()),
+            )),
+        }
     }
 
     /// Part `what` of `case`'s lint run in `format`, or why there is none to have.

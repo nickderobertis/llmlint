@@ -77,8 +77,11 @@ pub(crate) struct CaseSummary {
 }
 
 impl Recorded {
-    /// Whether every rule its lists name is there.
+    /// Whether every case it counts and every rule its lists name is there.
     fn is_whole(&self) -> bool {
+        if self.suite.cases.len() as u64 != self.suite.row.case_count {
+            return false;
+        }
         let evaluated = self.evaluations.iter().map(|(rule, _)| rule);
         let worded = self.wordings.iter().map(|(rule, ..)| rule);
         evaluated.chain(worded).all(|rule| *rule < self.rules.len())
@@ -91,11 +94,12 @@ impl Recorded {
 }
 
 impl Summary {
-    /// Whether it is suite run `id`, and every rule and wording its cases name is
-    /// there.
+    /// Whether it is suite run `id`, and every case it counts and every rule and
+    /// wording they name is there.
     pub fn is_of(&self, id: &SuiteId) -> bool {
         let rules = |rule: &usize| *rule < self.rules.len();
         self.row.id == *id
+            && self.cases.len() as u64 == self.row.case_count
             && self.cases.iter().all(|case| {
                 case.expects.iter().all(rules)
                     && case.judged.iter().all(|(rule, _, wording)| {

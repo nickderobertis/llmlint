@@ -74,6 +74,24 @@ fn every_suite_run_and_the_lint_runs_behind_it_are_there_to_ask_for() {
         .unwrap()
         .is_empty());
 
+    // The first suite run judged every rule, and the second only what it expects.
+    let rows = suites["rows"].as_array().unwrap();
+    let serial = |n: usize| {
+        let of = |row: &&Value| row["id"].as_str().unwrap().ends_with(&format!("{n:024x}"));
+        rows.iter().find(of).unwrap()["id"].as_str().unwrap()
+    };
+    let judged = |suite: &str| -> bool {
+        let whole = ask(&one, &["suite", suite]);
+        let case = whole["cases"][0]["name"].as_str().unwrap();
+        let run = ask(&one, &["run", suite, case]);
+        // Past the few rules any of its cases expects something of.
+        let rule = run["run"]["rule_set"]["rules"][30]["id"].as_str().unwrap();
+        let args = ["evaluations", "--rule", rule, "--limit", "1000"];
+        let all = ask(&one, &args)["evaluations"].as_array().unwrap().clone();
+        all.iter().any(|evaluation| evaluation["suite"] == suite)
+    };
+    assert_eq!([serial(0), serial(1)].map(judged), [true, false]);
+
     // The same for one seed: how each case came out, in every suite run.
     let results = |directory: &Path| -> Vec<Value> {
         let suites = ask(directory, &["suites", "--limit", "200"]);
