@@ -50,6 +50,10 @@ resolves the oneharness the test put on PATH.
   configs, and local plugins with the config and entry naming them);
   `fingerprint --format json` adds the oneharness config files beside the same
   digest.
+- **A template's booleans and nones reach the judge in lowercase** (`prompt_words.rs`):
+  alone, inside a list and a map, and through `string`, `join` and `tojson`; the built-in
+  template still tells each rule, its files and its scope; and a value `join` cannot take
+  exits 2 with no judge call.
 - All rules hold -> exit 0 (default output is just the `N rules: …` summary);
   a violation -> exit 1.
 - A failing rule reports **every** violation the judge returned, across files —

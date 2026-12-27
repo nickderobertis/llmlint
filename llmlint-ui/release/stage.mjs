@@ -8,7 +8,7 @@
 // version on the package. The crate needs llmlint from crates.io at that version, so it is
 // published once that is there; the wheel is built from this checkout's llmlint, beside
 // llmlint's own. A page that was not built is refused: nothing is released without one.
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 
 import { REPO_ROOT, Refusal, cargoVersion, fail, refuseUsage } from '../../npm/packages.mjs';
@@ -29,8 +29,10 @@ function manifest(kind, version, out) {
   text = replaced(text, /^version = "0\.0\.0"$/m, `version = "${version}"`);
   text = replaced(text, /^publish = false\n/m, '');
   text = replaced(text, /^members = .*$/m, 'members = ["."]');
-  // From the folder it is laid out in, since a container may mount the checkout elsewhere.
-  const checkout = relative(out, REPO_ROOT).split(sep).join('/');
+  // From the folder it is laid out in, since a container may mount the checkout elsewhere;
+  // and between the two as they really are, since cargo resolves a link (a Mac's temporary
+  // folder is behind one) before it counts the steps up.
+  const checkout = relative(realpathSync(out), realpathSync(REPO_ROOT)).split(sep).join('/');
   const path = kind === 'wheel' ? `, path = ${JSON.stringify(checkout)}` : '';
   return replaced(text, /^llmlint = \{ version = "[^"]*", path = "\.\." \}$/m, `llmlint = { version = "${version}"${path} }`);
 }

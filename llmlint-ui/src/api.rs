@@ -118,11 +118,10 @@ impl LlmlintApiBuilder {
 
     /// Fails where no history directory can be determined, or a plugin cannot be one.
     pub fn build(self) -> Asked<LlmlintApi> {
-        // Every repository's history is one, so no repository's own config is read.
-        let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
         let directory = match self.directory {
             Some(directory) => directory,
-            None => History::discover(&home, None)?.directory().to_path_buf(),
+            // Every repository's history is one, so no repository's own config is read.
+            None => History::machine_directory()?,
         };
         let given = self.onevcs;
         let program = self.links.unwrap_or(Box::new(Installed { given }));

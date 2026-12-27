@@ -14,6 +14,7 @@ pub mod diffmodel;
 pub mod diffsplit;
 pub(crate) mod digest;
 pub mod ignore;
+pub(crate) mod jinja;
 pub mod labels;
 pub mod linesplit;
 pub mod plan;

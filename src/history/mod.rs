@@ -59,7 +59,7 @@ use crate::errors::{Error, Result};
 use crate::io::history::local::Local;
 use crate::io::history::registered::{self, ByUserLevelConfig};
 use crate::io::history::store::Store;
-use crate::io::history::{directory, format_timestamp};
+use crate::io::history::{directory, format_timestamp, machine_directory};
 use crate::io::onevcs::Onevcs;
 use crate::io::transcripts::Oneharness;
 use crate::io::{configfs, env, rule_set};
@@ -72,6 +72,14 @@ pub const MIN_ONEVCS: &str = "0.80.0";
 pub struct Answer<T> {
     pub document: T,
     pub links_unavailable: Option<LinksUnavailable>,
+}
+
+fn no_directory() -> Error {
+    Error::History(
+        "no history directory could be determined (set history.dir or \
+         LLMLINT_HISTORY_DIR, or name one)"
+            .to_string(),
+    )
 }
 
 /// One directory's history and what discovery plugins add to it, and the questions
@@ -106,15 +114,19 @@ impl History {
     pub fn discover(cwd: &Path, named: Option<PathBuf>) -> Result<History> {
         let mut config = configfs::load_for_history(cwd)?;
         env::apply_overrides(&mut config)?;
-        let directory = named.or_else(|| directory(&config)).ok_or_else(|| {
-            Error::History(
-                "no history directory could be determined (set history.dir or \
-                 LLMLINT_HISTORY_DIR, or name one)"
-                    .to_string(),
-            )
-        })?;
+        let directory = named
+            .or_else(|| directory(&config))
+            .ok_or_else(no_directory)?;
         Ok(History::open(directory)?
             .with_conversations(Oneharness::new(config.oneharness.bin.as_deref())))
+    }
+
+    /// The directory of this machine's own history, whichever repository is asked about:
+    /// `LLMLINT_HISTORY_DIR`, else `history.dir` in the user-level config, else the
+    /// platform's own place. It reads that one config at most, and looks in no folder
+    /// for another.
+    pub fn machine_directory() -> Result<PathBuf> {
+        machine_directory()?.ok_or_else(no_directory)
     }
 
     /// Resolve addresses with `links`.

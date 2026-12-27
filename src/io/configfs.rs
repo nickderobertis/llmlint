@@ -330,6 +330,35 @@ pub fn user_level_discovery() -> Result<Option<(PathBuf, Vec<DiscoveryPlugin>)>>
     Ok(discovery_entries(&text, &origin)?.map(|plugins| (path, plugins)))
 }
 
+/// The `history.dir` of the user-level config, with no other config looked for and
+/// nothing else in that one judged. One that is no path, or a config nothing can be read
+/// of, is refused.
+pub fn user_level_history_dir() -> Result<Option<String>> {
+    let Some(path) = user_level_config() else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| io_err(format!("reading config {}", path.display()), e))?;
+    history_dir_alone(&text).map_err(|e| parse_error(&text, &path.display().to_string(), &e))
+}
+
+/// `history.dir` of the config `text`, by the names [`Config`] gives it.
+fn history_dir_alone(text: &str) -> std::result::Result<Option<String>, serde_saphyr::Error> {
+    #[derive(Deserialize)]
+    struct DirAlone {
+        #[serde(default)]
+        history: Option<HistoryDir>,
+    }
+    #[derive(Deserialize)]
+    struct HistoryDir {
+        #[serde(default)]
+        dir: Option<String>,
+    }
+    Ok(serde_saphyr::from_str::<Option<DirAlone>>(text)?
+        .and_then(|config| config.history)
+        .and_then(|history| history.dir))
+}
+
 /// The settings of the configs at and around `cwd`, for a command about past runs:
 /// those stay readable where no config, or a broken one, is. Only a mistake over
 /// what history asks is refused.
@@ -1305,6 +1334,24 @@ rules:
         assert_eq!(scope.dir, dir.path());
         // The config is valid (the same check `lint` runs before planning).
         crate::domain::config::validate(&loaded.config).unwrap();
+    }
+
+    #[test]
+    fn the_history_dir_read_alone_is_the_one_a_whole_config_holds() {
+        let mut config = Config::default();
+        config.history.dir = Some("/srv/history".to_string());
+        // JSON is YAML too.
+        let written = serde_json::to_string(&config).unwrap();
+        assert_eq!(history_dir_alone(&written).unwrap(), config.history.dir);
+        assert_eq!(
+            parse(&written, "written").unwrap().history.dir,
+            config.history.dir
+        );
+        // Whatever else is wrong in it is for what reads it whole.
+        let mistaken = "rules: 3\nhistory: { max_runs: few, dir: d }\n";
+        assert_eq!(history_dir_alone(mistaken).unwrap().as_deref(), Some("d"));
+        assert_eq!(history_dir_alone("# nothing\n").unwrap(), None);
+        assert!(history_dir_alone("history: { dir: [a] }\n").is_err());
     }
 
     #[test]

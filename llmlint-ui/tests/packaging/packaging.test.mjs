@@ -54,7 +54,10 @@ test('the wheel, installed alone, serves the page and the API with links, and no
   await uv('venv', '--quiet', tools);
   const [, backend] = readFileSync(join(ROOT, 'llmlint-ui/pyproject.toml'), 'utf8').match(/^requires = \["(maturin[^"]*)"\]$/m);
   await uv('pip', 'install', '--quiet', '--python', join(tools, 'bin/python'), backend);
-  const env = { ...CARGO, PATH: `${join(tools, 'bin')}:${CARGO.PATH}` };
+  // Its temporary folder is reached as a Mac's is, through a link to a deeper one.
+  mkdirSync(join(dir, 'private/var/folders'), { recursive: true });
+  symlinkSync(join(dir, 'private/var/folders'), join(dir, 'var'), 'dir');
+  const env = { ...CARGO, PATH: `${join(tools, 'bin')}:${CARGO.PATH}`, TMPDIR: join(dir, 'var') };
   await run('bash', ['llmlint-ui/release/wheel.sh', join(dir, 'dist')], { env });
   const [wheel, ...others] = readdirSync(join(dir, 'dist')).filter((name) => name.endsWith('.whl'));
   assert.deepEqual([wheel.split('-').slice(0, 2), others], [['llmlint_ui_cli', VERSION], []]);
@@ -126,14 +129,15 @@ test('the packed crate depends on no onevcs, libgit2 or llmlint-test, and mounts
   if (process.env.LLMLINT_UPDATE_HOST_LOCK) copyFileSync(join(host, 'Cargo.lock'), join(ROOT, 'llmlint-ui/tests/packaging/host/Cargo.lock'));
   const linked = JSON.parse(await run('cargo', ['metadata', '--format-version', '1', ...both], { cwd: host }));
   const version = (name) => linked.packages.filter((one) => one.name === name).map((one) => one.version);
+  assert.equal(version('minijinja').length, 1);
   const newest = readFileSync(join(ROOT, 'llmlint-test/Cargo.lock'), 'utf8').match(/name = "libgit2-sys"\nversion = "(.+)"/)[1];
   assert.equal(version('libgit2-sys').length, 1);
   assert.notEqual(version('libgit2-sys')[0], newest, 'it is an older one than the newest onevcs brings');
 
   const server = spawn(join(ROOT, 'target/llmlint-ui-host/debug/llmlint-ui-host'), [join(dir, 'history')], { cwd: ROOT, env: { ...inherited, HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => server.kill());
-  const [address, read, slug] = (await firstLine(server)).split(' ');
-  assert.deepEqual([read, slug], ['true', 'srv-acme-shop'], 'its own onevcs and oneharness work beside it');
+  const [address, read, slug, word] = (await firstLine(server)).split(' ');
+  assert.deepEqual([read, slug, word], ['true', 'srv-acme-shop', 'True'], 'its own onevcs, oneharness and minijinja work beside it');
   const runs = await (await fetch(`http://${address}/quality/llmlint/runs`)).json();
   assert.equal(runs.total, 0);
 });
