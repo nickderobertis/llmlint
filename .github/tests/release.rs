@@ -1202,10 +1202,12 @@ fn llmlint_test_publishes_self_activate_and_are_each_verified() {
         );
     }
 
+    // The SDK's wheel goes by token (`each_sdk_is_published_after_the_program_it_runs…`).
     let pypi_job = publishing_job(&doc, |s| {
-        s["uses"]
-            .as_str()
-            .is_some_and(|u| u.starts_with("pypa/gh-action-pypi-publish"))
+        s["with"].get("password").is_none()
+            && s["uses"]
+                .as_str()
+                .is_some_and(|u| u.starts_with("pypa/gh-action-pypi-publish"))
     });
     assert_eq!(pypi_job, "publish-pypi");
     assert_eq!(
