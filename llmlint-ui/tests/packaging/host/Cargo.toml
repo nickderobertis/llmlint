@@ -1,6 +1,7 @@
 # A server of another product, which links an onevcs of its own on an older libgit2 than
 # the newest onevcs brings, and mounts llmlint-ui's router: cargo refuses a build with two
-# of those, so this builds only while llmlint-ui links none. The rest are the lowest
+# of those, so this builds only while llmlint-ui links none. It renders with a minijinja of
+# its own too, which cargo gives the two one 2.x of. The rest are the lowest
 # versions llmlint-ui says it takes. packaging.test.mjs builds it over the packed crate,
 # which it puts beside a copy of this folder.
 [package]
@@ -16,4 +17,5 @@ axum = "=0.8.0"
 llmlint-ui = "*"
 oneharness-core = "=0.40.0"
 onevcs = "=0.73.6"
+minijinja = "2.24"
 tokio = { version = "=1.40.0", features = ["macros", "net", "rt-multi-thread"] }
