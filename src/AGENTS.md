@@ -128,9 +128,9 @@ environment's chosen oneharness is never shadowed.
 
 ## Contracts
 
-- **A minijinja upgrade changes no prompt.** `domain::jinja` keeps 2.21's rendering over
-  the one linked, through its `unstable_machinery`; what a newer one renders another way
-  is kept there too, with a template in `tests/e2e/prompt_bytes/`.
+- **`{{ }}`, `string` and `join` write `true`, `false` and `none`** whatever minijinja
+  writes (`domain::jinja`), by its public interface alone, never `unstable_machinery`.
+  Anything else a newer minijinja renders another way is taken, and stated in README.md.
 - **`src/domain/` is pure**; all process, filesystem and env I/O is in `src/io/`.
   Never hide I/O in a helper that looks pure.
 - **`llmlint fingerprint`** is the Nx `runtime` input of five repositories' cached

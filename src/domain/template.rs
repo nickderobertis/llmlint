@@ -539,8 +539,8 @@ mod tests {
         assert!(out.contains("src/b.rs:include:only_b"), "out:\n{out}");
     }
 
-    /// What other templates write is held to the released program's bytes in
-    /// `tests/e2e/prompt_bytes.rs`; a part of a diff is easier had here.
+    /// What other templates write is in `tests/e2e/prompt_words.rs`; a part of a diff is
+    /// easier had here.
     #[test]
     fn a_value_written_whole_has_its_keys_sorted_and_its_words_lowercase() {
         let diffs = vec![FileDiff {
@@ -557,8 +557,8 @@ mod tests {
              \"part\": {\"index\": 2, \"of\": 3}, \"rules\": []}"
         );
         assert_eq!(
-            written("{{ rationales }} {{ [relevance, none] }} {{ \"is \" ~ rationales }}").unwrap(),
-            "true [false, none] is true"
+            written("{{ rationales }} {{ [relevance, none] }}").unwrap(),
+            "true [false, none]"
         );
     }
 

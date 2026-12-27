@@ -1,3 +1,0 @@
-{% macro inside(on) %}{{ debug() }}{% endmacro %}{% set mine = [true, none] %}{% for rule in rules %}{% set kept = rule.rationale %}{{ debug() if loop.last }}{% endfor %}
-{{ inside(false) }}
-{{ debug }}
