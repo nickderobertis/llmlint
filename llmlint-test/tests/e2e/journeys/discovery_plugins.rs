@@ -560,6 +560,13 @@ fn a_plugin_that_fails_hides_nothing_and_is_named_with_the_kind_of_failure() {
         );
         assert!(text.contains(LINTED) && text.contains(&own), "{text}");
 
+        let answered = s.with_wired_env(&[], || {
+            let history = History::open(&[]).unwrap();
+            let name = THEIRS.to_string().try_into().unwrap();
+            history.answered_version(&name).unwrap()
+        });
+        assert_eq!(answered, (reason == "unsupported-version").then_some(7));
+
         // What it alone has says that it is not to be had.
         let mut all = vec![text, refresh.to_string()];
         for (part, question) in PARTS {
@@ -1631,4 +1638,42 @@ fn a_history_nobody_may_write_still_answers_and_what_is_registered_is_noted_late
     register(&s, &[]);
     assert_eq!(ask(&s, QUESTIONS[0])["total"], 1);
     assert!(!history.join("discovery").exists());
+}
+
+/// A wording is sent once for a rule, and the suite runs judged by it can have read the
+/// rule's file at other revisions than the wording names.
+#[test]
+fn suite_runs_at_two_revisions_of_a_rule_share_the_wording_given_once() {
+    let (s, _) = shop_with_a_suite_run();
+    let (suite, judged) = linted();
+    let revisions = [("one", "v1", "2026-06-05"), ("two", "v2", "2026-06-06")];
+    let suites: Vec<(Value, Value)> = revisions
+        .iter()
+        .map(|(id, revision, day)| {
+            let (mut suite, mut judged) = (suite.clone(), judged.clone());
+            suite["id"] = json!(id);
+            suite["started"] = json!(format!("{day}T14:00:00Z"));
+            for evaluation in judged["evaluations"].as_array_mut().unwrap() {
+                evaluation["suite"] = json!(id);
+                evaluation["timestamp"] = suite["started"].clone();
+                evaluation["rule"]["source"]["ref"] = json!(revision);
+            }
+            if *id == "two" {
+                judged["wordings"] = json!([]);
+            }
+            (suite, judged)
+        })
+        .collect();
+    register(&s, &[over(&folder(&s, "revisions", &suites), THEIRS, &[])]);
+    let refresh = ask(&s, &["refresh"]);
+    assert_eq!(state(&refresh, THEIRS)["state"], "ok", "{refresh:#}");
+    let asked = ["evaluations", "--rule", "docs_hold", "--since", SINCE];
+    let docs = ask(&s, &asked);
+    assert_eq!(listed(&docs, "evaluations", "suite"), ["two", "one"]);
+    assert_eq!(listed(&docs, "versions", "description"), ["Docs hold."]);
+    let version = &docs["versions"][0];
+    assert_eq!(version["first_seen"], "2026-06-05T14:00:00Z");
+    assert_eq!(version["last_seen"], "2026-06-06T14:00:00Z");
+    // The rule as last judged.
+    assert_eq!(docs["rule"]["source"]["ref"], "v2");
 }
