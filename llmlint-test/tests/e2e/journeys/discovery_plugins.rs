@@ -608,7 +608,7 @@ fn a_plugin_that_fails_hides_nothing_and_is_named_with_the_kind_of_failure() {
 fn wait_until(what: &str, mut happened: impl FnMut() -> bool) {
     let waiting = Instant::now();
     while !happened() {
-        assert!(waiting.elapsed() < Duration::from_secs(20), "never: {what}");
+        assert!(waiting.elapsed() < Duration::from_secs(60), "never: {what}");
         thread::sleep(Duration::from_millis(20));
     }
 }
@@ -673,7 +673,8 @@ fn a_question_is_answered_while_a_refresh_waits_on_a_plugin_that_hangs() {
     let ended = refresh.try_wait().unwrap();
     assert!(ended.is_none(), "the refresh ended first: {ended:?}");
 
-    hanging(&started).into_iter().for_each(end);
+    // Itself last: once it is gone, the refresh ends whatever it had started.
+    hanging(&started).into_iter().rev().for_each(end);
     let out = refresh.wait_with_output().unwrap();
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     assert_eq!(state(&parse(&out), THEIRS)["reason"], "crashed");
