@@ -133,7 +133,6 @@ pub fn generate(
         let whole: WholeRun = serde_json::from_slice(&ask(&["run", &runs[0].id])?)?;
         // The suite runs left over go to the first repositories, one each.
         let own = count / repositories + usize::from(at < count % repositories);
-        let own = own.min(runs.len());
         for n in 0..own {
             let ran = &runs[n * runs.len() / own..(n + 1) * runs.len() / own];
             let all_rules = suites % ALL_RULES_EVERY == 0;

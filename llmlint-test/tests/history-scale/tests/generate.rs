@@ -37,12 +37,12 @@ fn every_suite_run_and_the_lint_runs_behind_it_are_there_to_ask_for() {
             .arg(&directory)
             .arg(built("llmlint"))
             .arg(built("llmlint-history-scale"))
-            .arg("200")
+            .arg("1000")
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
         let said = String::from_utf8(out.stdout).unwrap();
-        assert_eq!(said, "40 suite runs over 200 lint runs\n");
+        assert_eq!(said, "50 suite runs over 1000 lint runs\n");
         directory
     };
     let (one, other) = std::thread::scope(|scope| {
@@ -50,16 +50,23 @@ fn every_suite_run_and_the_lint_runs_behind_it_are_there_to_ask_for() {
         (make("one"), other.join().unwrap())
     });
     let suites = ask(&one, &["suites", "--limit", "200"]);
-    assert_eq!(suites["total"], 40, "all within the days a list covers");
+    assert_eq!(suites["total"], 50, "all within the days a list covers");
     let cases: u64 = suites["rows"]
         .as_array()
         .unwrap()
         .iter()
         .map(|row| row["case_count"].as_u64().unwrap())
         .sum();
-    assert_eq!(cases, 200, "one case for each lint run");
+    assert_eq!(cases, 1000, "one case for each lint run");
     let usage = ask(&one, &["usage"]);
-    assert_eq!(usage["repositories"].as_array().unwrap().len(), 40);
+    let shares = usage["repositories"].as_array().unwrap();
+    let mut of_each: Vec<u64> = shares
+        .iter()
+        .map(|share| share["suites"].as_u64().unwrap())
+        .collect();
+    of_each.sort_unstable();
+    let spread = [vec![1; 30], vec![2; 10]].concat();
+    assert_eq!(of_each, spread, "several of one repository's among them");
 
     let listed = ask(&one, &["cases", "--limit", "1"]);
     let case = &listed["rows"][0];
