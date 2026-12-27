@@ -56,7 +56,15 @@ fn the_address_is_its_flags_then_its_variables_and_one_line_says_it() {
         );
         assert!(words.contains("--bind"), "{words}");
     }
-    for bind in ["nowhere", ":1", "127.0.0.1:70000"] {
+    for bind in [
+        "nowhere",
+        ":1",
+        "127.0.0.1:70000",
+        "::1:80",
+        "[127.0.0.1]:80",
+        "a host:80",
+        "a..b:80",
+    ] {
         for by_variable in [false, true] {
             let words = refused(bind, by_variable);
             let named = if by_variable {

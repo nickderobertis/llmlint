@@ -44,7 +44,7 @@
       "options": {
         "command": "node npm/check-syntax.mjs llmlint-ui/tests/packaging"
       },
-      "//": "host/ is compiled, warnings denied by its build, only over the packed crate it is for."
+      "//": "host/ is compiled only over the packed crate it is for, by `test`."
     },
     "test": {
       "executor": "nx:run-commands",

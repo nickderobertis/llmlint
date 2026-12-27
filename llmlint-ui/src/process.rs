@@ -2,6 +2,7 @@
 //! its time is up, when it says too much, and when this process ends.
 
 use std::io::{self, Read};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -9,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use llmlint::discovery::{end_running, ProgramTree};
+use llmlint::history::documents::ToolVersion;
 
 /// How often a program that has not ended is looked at.
 const LOOK: Duration = Duration::from_millis(2);
@@ -95,6 +97,17 @@ fn run_saying(command: &mut Command, within: Duration, most: u64) -> Result<Said
         output,
         errors: String::from_utf8_lossy(&rest(errors).unwrap_or_default()).into_owned(),
     })
+}
+
+/// The version `program --version` ends with, where it gives one within `within`.
+pub(crate) fn version(program: &Path, within: Duration) -> Option<ToolVersion> {
+    let mut command = Command::new(program);
+    command.arg("--version").stdin(Stdio::null());
+    let said = run(&mut command, within)
+        .ok()
+        .filter(|said| said.succeeded)?;
+    let text = String::from_utf8(said.output).ok()?;
+    ToolVersion::try_from(text.split_whitespace().next_back()?.to_string()).ok()
 }
 
 /// Everything `from` gives, read apart so that a full pipe never stops its program.

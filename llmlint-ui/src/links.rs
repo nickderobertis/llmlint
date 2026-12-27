@@ -3,13 +3,12 @@
 //! batch goes on and is kept for the next ask.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use llmlint::history::documents::Url;
+use llmlint::history::documents::{ToolVersion, Url};
 use llmlint::history::links::{LinkRequest, LinkResolver, LinksUnavailable};
 use llmlint::history::MIN_ONEVCS;
 use llmlint::io::onevcs::Onevcs;
@@ -78,9 +77,9 @@ pub enum Links {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Versions {
     /// The onevcs found.
-    pub found: Option<String>,
+    pub found: Option<ToolVersion>,
     /// The onevcs needed.
-    pub needs: Option<String>,
+    pub needs: Option<ToolVersion>,
 }
 
 impl Links {
@@ -170,21 +169,10 @@ impl LinkResolver for Installed {
 impl Program for Installed {
     fn versions(&self) -> Versions {
         Versions {
-            found: version(&self.program()),
-            needs: Some(MIN_ONEVCS.to_string()),
+            found: process::version(&self.program(), Duration::from_secs(2)),
+            needs: ToolVersion::try_from(MIN_ONEVCS.to_string()).ok(),
         }
     }
-}
-
-/// What `program --version` ends with.
-fn version(program: &Path) -> Option<String> {
-    let mut command = Command::new(program);
-    command.arg("--version").stdin(Stdio::null());
-    let said = process::run(&mut command, Duration::from_secs(2)).ok()?;
-    let text = String::from_utf8(said.output).ok()?;
-    let version = text.split_whitespace().next_back()?;
-    (said.succeeded && version.starts_with(|c: char| c.is_ascii_digit()))
-        .then(|| version.to_string())
 }
 
 /// Every address made so far, and the batches making more.

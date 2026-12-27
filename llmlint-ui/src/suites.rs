@@ -56,13 +56,13 @@ impl Default for TestProgram {
 pub enum TestAvailability {
     Available {
         /// The version it says it is, where it says one.
-        version: Option<String>,
+        version: Option<ToolVersion>,
     },
     Absent,
     /// It is there, and its documents are of a version not read here:
     /// [`MIN_LLMLINT_TEST`] or later is needed.
     Unreadable {
-        version: Option<String>,
+        version: Option<ToolVersion>,
     },
 }
 
@@ -240,7 +240,7 @@ impl TestDocument {
 pub(crate) struct Suites {
     program: TestProgram,
     /// The version of the program last asked for one, and what that program was.
-    version: Mutex<Option<(Stamp, String)>>,
+    version: Mutex<Option<(Stamp, ToolVersion)>>,
 }
 
 /// What tells a program apart from the one an update put in its place.
@@ -369,7 +369,7 @@ impl Suites {
     }
 
     /// The version `program` says it is, asked once for as long as it is the same file.
-    fn version(&self, program: &PathBuf) -> Option<String> {
+    fn version(&self, program: &PathBuf) -> Option<ToolVersion> {
         let about = std::fs::metadata(program).ok()?;
         let stamp = (program.clone(), about.modified().ok(), about.len());
         let mut known = self.version.lock().unwrap_or_else(PoisonError::into_inner);
@@ -378,13 +378,7 @@ impl Suites {
                 return Some(version.clone());
             }
         }
-        let said = Self::run(program, &["--version".to_string()], REQUEST).ok()?;
-        let text = String::from_utf8(said.output).ok()?;
-        let last = said
-            .succeeded
-            .then(|| text.split_whitespace().next_back())??;
-        let version = ToolVersion::try_from(last.to_string()).ok()?;
-        let version = version.as_str().to_string();
+        let version = process::version(program, REQUEST)?;
         *known = Some((stamp, version.clone()));
         Some(version)
     }

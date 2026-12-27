@@ -2,7 +2,7 @@
 //! another site can neither read an answer nor have anything removed.
 
 use std::io::Write;
-use std::net::{IpAddr, SocketAddr, TcpListener, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, ToSocketAddrs};
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -16,17 +16,56 @@ use axum::Router;
 use crate::routes::foreign_origin;
 use crate::{end_programs, page, ApiError, ErrorCode, LlmlintApi};
 
-/// Where to serve: a host, by its number or its name, and a port.
+/// Where to serve.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Bind {
-    host: String,
+    host: Host,
     port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Host {
+    Number(IpAddr),
+    Name(HostName),
+}
+
+/// A name as a resolver takes one: labels of letters, digits, `-` and `_`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HostName(String);
+
+impl HostName {
+    fn new(text: &str) -> Option<HostName> {
+        let label = |label: &str| {
+            let letter = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+            (1..=63).contains(&label.len()) && label.chars().all(letter)
+        };
+        (text.len() <= 253 && text.split('.').all(label)).then(|| HostName(text.to_string()))
+    }
+}
+
+impl FromStr for Host {
+    type Err = ();
+
+    /// An IPv6 number stands in brackets, apart from the port after it.
+    fn from_str(text: &str) -> Result<Self, ()> {
+        let bracketed = text.strip_prefix('[').and_then(|t| t.strip_suffix(']'));
+        if let Some(number) = bracketed {
+            return number
+                .parse()
+                .map(|ip| Host::Number(IpAddr::V6(ip)))
+                .map_err(drop);
+        }
+        match text.parse() {
+            Ok(number) => Ok(Host::Number(IpAddr::V4(number))),
+            Err(_) => HostName::new(text).map(Host::Name).ok_or(()),
+        }
+    }
 }
 
 impl Default for Bind {
     fn default() -> Self {
         Bind {
-            host: "127.0.0.1".to_string(),
+            host: Host::Number(IpAddr::V4(Ipv4Addr::LOCALHOST)),
             port: 8474,
         }
     }
@@ -37,12 +76,8 @@ impl FromStr for Bind {
 
     fn from_str(text: &str) -> Result<Self, String> {
         let (host, port) = text.rsplit_once(':').unwrap_or_default();
-        let bare = host.trim_start_matches('[').trim_end_matches(']');
-        match port.parse() {
-            Ok(port) if !bare.is_empty() => Ok(Bind {
-                host: bare.to_string(),
-                port,
-            }),
+        match (host.parse(), port.parse()) {
+            (Ok(host), Ok(port)) => Ok(Bind { host, port }),
             _ => Err(format!(
                 "{text:?} is no address: give a host and a port, such as 127.0.0.1:8474, or port \
                  0 for any free one"
@@ -53,9 +88,9 @@ impl FromStr for Bind {
 
 impl std::fmt::Display for Bind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.host.contains(':') {
-            true => write!(f, "[{}]:{}", self.host, self.port),
-            false => write!(f, "{}:{}", self.host, self.port),
+        match &self.host {
+            Host::Number(ip) => SocketAddr::new(*ip, self.port).fmt(f),
+            Host::Name(name) => write!(f, "{}:{}", name.0, self.port),
         }
     }
 }
@@ -63,7 +98,7 @@ impl std::fmt::Display for Bind {
 /// The address served, as a request may name it.
 struct Served {
     /// The host asked for by name, where it was.
-    name: Option<String>,
+    name: Option<HostName>,
     address: SocketAddr,
 }
 
@@ -83,7 +118,7 @@ impl Served {
         match name.parse::<IpAddr>() {
             Ok(ip) => ip == served || served.is_unspecified(),
             Err(_) => {
-                self.name.as_deref().is_some_and(named)
+                self.name.as_ref().is_some_and(|name| named(&name.0))
                     || (named("localhost") && (served.is_loopback() || served.is_unspecified()))
             }
         }
@@ -102,14 +137,16 @@ fn refused(bind: &Bind, why: impl std::fmt::Display) -> ApiError {
 
 /// Serve `api` and the page on `bind` until this process is told to end.
 pub(crate) fn serve(api: LlmlintApi, bind: &Bind) -> Result<(), ApiError> {
-    let addresses: Vec<SocketAddr> = (bind.host.as_str(), bind.port)
-        .to_socket_addrs()
-        .map_err(|why| refused(bind, why))?
-        .collect();
+    let (addresses, name) = match &bind.host {
+        Host::Number(ip) => (vec![SocketAddr::new(*ip, bind.port)], None),
+        Host::Name(name) => {
+            let found = (name.0.as_str(), bind.port).to_socket_addrs();
+            let found = found.map_err(|why| refused(bind, why))?;
+            (found.collect(), Some(name.clone()))
+        }
+    };
     let listener = TcpListener::bind(&*addresses).map_err(|why| refused(bind, why))?;
     let address = listener.local_addr().map_err(|why| refused(bind, why))?;
-    let named = bind.host.parse::<IpAddr>().is_err();
-    let name = named.then(|| bind.host.clone());
     let runtime = tokio::runtime::Runtime::new().map_err(|why| refused(bind, why))?;
     let served = Arc::new(Served { name, address });
     let app = app(api, served);
