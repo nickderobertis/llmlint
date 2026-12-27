@@ -2,6 +2,7 @@
   "$schema": "../node_modules/nx/schemas/project-schema.json",
   "name": "llmlint-test",
   "//": "The llmlint-test package: lib llmlint_test + bin llmlint-test, with its unit tests. A Cargo workspace of its own (llmlint-test/Cargo.toml + Cargo.lock, beside the root one; AGENTS.md, Stack and composition), so its sources, manifest and lockfile are this project's alone: an edit to them selects this project and its own suites, never llmlint's. It depends on no project; its e2e suite depends on it and on the llmlint binary it drives. Its inputs are its tree (less the nested e2e, live and sdks projects) and the toolchain and lint configuration the clone shares.",
+  "//suppression": "llmlint: ignore-block[new_command_or_client_gets_its_own_project] `history` asks about what `run` keeps, from the same documents and settings by the same parser (src/cli.rs says so of each command): a project of its own would depend on all of this one, and so be selected by whatever selects it",
   "projectType": "application",
   "tags": [
     "type:app"
@@ -17,6 +18,7 @@
       "rustToolchain"
     ]
   },
+  "//suppression-end": "llmlint: ignore-end[new_command_or_client_gets_its_own_project]",
   "targets": {
     "format": {
       "executor": "nx:run-commands",
