@@ -218,6 +218,8 @@ fn a_session_leads_to_the_newest_lint_run_judged_in_it() {
 #[test]
 fn a_rule_not_judged_is_counted_by_why() {
     let (s, _, _) = shop("shop");
+    // Assembled, so this repository's own directive scan does not read it as one here.
+    let ignored = format!("// llmlint: {}[quiet]", "ignore-file");
     s.write(
         "llmlint.yml",
         "version: 1\nfiles:\n  include: [\"src/**\"]\nrules:\n  \
@@ -227,7 +229,7 @@ fn a_rule_not_judged_is_counted_by_why() {
     )
     .write(
         "src/a.rs",
-        "// llmlint: ignore-file[quiet] it has to say something\nfn a() {}\n",
+        &format!("{ignored} it has to say something\nfn a() {{}}\n"),
     );
     let changed = s.commit("Say something");
     s.cases(&case_yaml(
