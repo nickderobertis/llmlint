@@ -286,6 +286,43 @@ fn a_suite_killed_part_way_leaves_nothing_a_prune_does_not_remove() {
     assert_eq!(fs::read_dir(running).unwrap().count(), 0);
 }
 
+#[test]
+fn a_prune_leaves_a_suite_that_is_still_running_and_what_it_has_recorded() {
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    let done = id(&suite(&s, &[]));
+    // The judge answers once a second one is there, which is this test's to say.
+    let judges = s.base().join("judges");
+    let mut running = s
+        .cmd(&["run", "split", "--format", "json"])
+        .env("LLMLINT_MOCK_BARRIER", &judges)
+        .env("LLMLINT_MOCK_BARRIER_N", "2")
+        .env("LLMLINT_MOCK_BARRIER_MS", "60000")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    while !judges.join("peer-0").exists() {
+        assert!(
+            running.try_wait().unwrap().is_none(),
+            "it waits for a judge"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let pruned = ask(&s, &["prune", "--keep", "0", "--yes"]);
+    assert_eq!(pruned["suites"], 1, "the finished one alone");
+    assert_eq!(files_of(&s, &done), Vec::<String>::new());
+    assert_eq!(ask(&s, &["usage"])["suites"], 1, "the running one is there");
+
+    fs::write(judges.join("peer-1"), "").unwrap();
+    let out = running.wait_with_output().unwrap();
+    assert_eq!(code(&out), 0, "{out:?}");
+    let kept = id(&parse(&out));
+    assert_eq!(suites(&s), std::slice::from_ref(&kept));
+    assert_eq!(lint_runs(&s), lint_runs_of(&s, &[&kept]));
+    let run = ask(&s, &["run", &kept, "split"]);
+    assert_eq!(run["unavailable"], Value::Null);
+}
+
 /// The llmlint a killed suite started can go on and record its lint run after it.
 #[cfg(unix)]
 #[test]
@@ -305,6 +342,29 @@ fn a_lint_run_recorded_after_its_suite_was_killed_is_removed_too() {
     assert_eq!((&pruned["suites"], &pruned["runs"]), (&json!(1), &json!(1)));
     assert!(lint_runs(&s).is_empty());
     assert_eq!(ask(&s, &["usage"])["suites"], 0);
+}
+
+/// A reader who may not write, of a history on a disk mounted so, is answered all the
+/// same.
+#[cfg(unix)]
+#[test]
+fn an_index_that_cannot_be_mended_answers_as_a_whole_one_does() {
+    use std::os::unix::fs::PermissionsExt;
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    let kept = id(&suite(&s, &[]));
+    let questions: [&[&str]; 3] = [&["suites"], &["cases"], &["evaluations", "--rule", "small"]];
+    let before = questions.map(|args| ask(&s, args));
+    let index = kept_in(&s).join("suites/index");
+    fs::remove_file(index.join(format!("{kept}.json"))).unwrap();
+    let mode = |mode| fs::set_permissions(&index, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let state = tree_state(&kept_in(&s));
+    let answers = questions.map(|args| ask(&s, args));
+    let left = tree_state(&kept_in(&s));
+    mode(0o700);
+    assert_eq!(answers, before);
+    assert_eq!(left, state, "and leaves nothing behind");
 }
 
 #[test]

@@ -308,7 +308,11 @@ impl Store {
             .map_err(failed)?;
         file.write_all(bytes).map_err(failed)?;
         drop(file);
-        fs::rename(&partial, path).map_err(failed)
+        fs::rename(&partial, path).map_err(|e| {
+            // Nobody else may write here for long, to clear it away.
+            let _ = fs::remove_file(&partial);
+            failed(e)
+        })
     }
 
     /// Say that a suite run began at `at`, before its first lint run.
@@ -470,10 +474,10 @@ impl Store {
             let Ok(mut file) = private_options().read(true).write(true).open(&path) else {
                 continue;
             };
-            let killed = match file.try_lock() {
-                Ok(()) => true,
+            let holder = match file.try_lock() {
+                Ok(()) => Holder::Gone,
                 // With no locks, nothing says that it ended.
-                Err(TryLockError::WouldBlock | TryLockError::Error(_)) => false,
+                Err(TryLockError::WouldBlock | TryLockError::Error(_)) => Holder::Running,
             };
             let mut text = Vec::new();
             let facts = match file.read_to_end(&mut text) {
@@ -484,7 +488,7 @@ impl Store {
                 id,
                 facts,
                 bytes,
-                killed,
+                holder,
             });
         }
         Ok(unfinished)
@@ -563,7 +567,7 @@ impl Store {
             .collect();
         let mut killed: Vec<Unfinished> = Vec::new();
         for one in self.unfinished()? {
-            if !one.killed || recorded.contains(&one.id) {
+            if one.holder == Holder::Running || recorded.contains(&one.id) {
                 continue;
             }
             let covered = match &one.facts {
@@ -765,7 +769,16 @@ struct Unfinished {
     id: SuiteId,
     facts: Option<Started>,
     bytes: u64,
-    killed: bool,
+    holder: Holder,
+}
+
+/// Whoever runs an unfinished suite run: llmlint-test, or an llmlint that outlived it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Holder {
+    /// It may still record a lint run, so nothing of it is removed.
+    Running,
+    /// It was killed.
+    Gone,
 }
 
 /// `total` divided by `weights`, to the byte.
