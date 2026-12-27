@@ -9,6 +9,12 @@ root `CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.2.5](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.2.4...llmlint-test-v0.2.5) - 2026-12-27
+
+### Added
+
+- *(llmlint-test)* discover suite runs through registered programs ([#384](https://github.com/nickderobertis/llmlint/pull/384))
+
 ## [0.2.4](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.2.3...llmlint-test-v0.2.4) - 2026-12-27
 
 ### Added
