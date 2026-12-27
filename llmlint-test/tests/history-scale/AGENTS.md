@@ -1,7 +1,7 @@
 # llmlint-test/tests/history-scale/AGENTS.md
 
-Writes a made-up history of suite runs: by default 500 of 40 repositories, over 10,000 lint
-runs, or one repository's suite run often. Without arguments it says how it is asked.
+Writes a made-up history of suite runs over a large history of lint runs. The program says
+how it is asked.
 
 - The lint runs are `GENERATOR`'s, the built `llmlint-history-scale`
   (`tests/history-scale`), and the suite runs go through `History::record`, so both
