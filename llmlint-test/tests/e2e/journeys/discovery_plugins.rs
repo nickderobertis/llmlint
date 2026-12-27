@@ -391,10 +391,15 @@ fn by_request(s: &Sandbox, request: Value) -> Value {
     })
 }
 
+/// Take every plugin out of the user-level file, and with them what they gave.
+fn take_out_all(s: &Sandbox) {
+    register(s, &[]);
+    assert_eq!(ask(s, QUESTIONS[0])["total"], 1);
+}
+
 #[test]
 fn a_refresh_asked_for_with_a_question_comes_before_its_answer() {
     let (s, _) = shop_with_a_suite_run();
-    let index = kept_in(&s).join("discovery");
     for question in QUESTIONS {
         register(&s, &[plugin(THEIRS, &[]), plugin("third", &[])]);
         let asked = [question, &["--refresh", "--discovered-by", THEIRS]].concat();
@@ -402,11 +407,9 @@ fn a_refresh_asked_for_with_a_question_comes_before_its_answer() {
         assert_eq!(state(&answer, THEIRS)["state"], "ok");
         // One narrowed to a source asks that one alone.
         assert_eq!(state(&answer, "third")["reason"], "not-yet-reached");
-        assert_eq!(told(ask(&s, &asked[..asked.len() - 3])), {
-            let narrowed = ask(&s, question);
-            told(narrowed)
-        });
-        fs::remove_dir_all(&index).unwrap();
+        let narrowed = [question, &["--discovered-by", THEIRS]].concat();
+        assert_eq!(told(ask(&s, &narrowed)), told(answer));
+        take_out_all(&s);
     }
 
     register(&s, &[plugin(THEIRS, &[])]);
@@ -415,17 +418,20 @@ fn a_refresh_asked_for_with_a_question_comes_before_its_answer() {
         json!({"command": "history", "question": "suites", "refresh": true, "since": SINCE}),
     );
     assert_eq!(suites["total"], 3);
-    fs::remove_dir_all(&index).unwrap();
+    take_out_all(&s);
+    register(&s, &[plugin(THEIRS, &[])]);
     let refresh = by_request(
         &s,
         json!({"command": "history", "question": "refresh", "refresh": true}),
     );
     assert_eq!(state(&refresh, THEIRS)["state"], "ok");
-    fs::remove_dir_all(&index).unwrap();
+    take_out_all(&s);
+    register(&s, &[plugin(THEIRS, &[])]);
     let from_rust = s.with_wired_env(&[], || {
         let history = History::open(&[]).unwrap();
         library_answers(history.refreshed(&only(None)).unwrap(), None)
     });
+    assert_eq!(from_rust[0]["total"], 3);
     let from_rust: Vec<Value> = from_rust.into_iter().map(told).collect();
     assert_eq!(from_rust, all_told(&s));
 }
@@ -1035,7 +1041,7 @@ fn a_suite_run_given_several_ways_is_one_and_an_answer_at_odds_with_itself_is_no
     assert_eq!(ask(&s, &["prune", "--suite", &own])["suites"], 1);
 
     type Spoil = fn(&mut Value, &mut Value);
-    let spoiled: [(&str, Spoil); 6] = [
+    let spoiled: [(&str, Spoil); 7] = [
         ("a count that is not its cases'", |suite, _| {
             suite["passed_count"] = json!(0)
         }),
@@ -1053,6 +1059,9 @@ fn a_suite_run_given_several_ways_is_one_and_an_answer_at_odds_with_itself_is_no
         }),
         ("a rule whose id is of another name", |suite, _| {
             suite["cases"][0]["expectations"][0]["rule"]["id"] = json!(DOCS_HOLD)
+        }),
+        ("a rule whose id is of another file", |suite, _| {
+            suite["cases"][0]["expectations"][0]["rule"]["id"] = json!("local:/srv/a.yml#small")
         }),
     ];
     for (at, (what, spoil)) in spoiled.into_iter().enumerate() {
@@ -1237,7 +1246,7 @@ fn both_sides_keep_to_the_printed_schemas_and_ignore_what_they_do_not_know() {
 
     // With members nobody declared, everywhere, a suite run is read as it is without
     // them, and a document of llmlint's is carried with them.
-    fs::remove_dir_all(kept_in(&s).join("discovery")).unwrap();
+    take_out_all(&s);
     register(&s, &[plugin(THEIRS, &["--grown"])]);
     let grown = read_all();
     assert_eq!(grown[..4], plain[..4]);
@@ -1299,4 +1308,267 @@ fn the_readmes_example_is_the_committed_plugin_and_works_as_written() {
     assert!(suites.contains(LINTED), "{suites}");
     assert!(evaluations.contains("Docs hold."), "{evaluations}");
     assert!(conversation.contains("Judge the change"), "{conversation}");
+}
+
+/// A file of the plugin's own machine can be written in several ways, and is one.
+#[test]
+fn a_file_of_a_plugins_machine_is_one_however_it_is_written() {
+    let (s, _) = shop_with_a_suite_run();
+    let name = format!("{UNREACHED}.json");
+    let mut suite = document(&format!("suites/{name}"));
+    let rule = &mut suite["cases"][0]["expectations"][0]["rule"];
+    rule["id"] = json!("file:///srv/example/notes/llmlint.yml#links_resolve");
+    let judged = document(&format!("judged/{name}"));
+    register(
+        &s,
+        &[over(
+            &folder(&s, "spelled", &[(suite, judged)]),
+            THEIRS,
+            &[],
+        )],
+    );
+    let refresh = ask(&s, &["refresh"]);
+    assert_eq!(state(&refresh, THEIRS)["state"], "ok", "{refresh:#}");
+    let rule = &ask(&s, &["suite", UNREACHED])["cases"][0]["expectations"][0]["rule"];
+    let source = "other-machine:/srv/example/notes/llmlint.yml";
+    assert_eq!(rule["source"]["id"], source);
+    assert_eq!(rule["id"], format!("{source}#links_resolve"));
+}
+
+/// The lint runs a plugin answers with are held to what was asked, each spoiled one
+/// being none, and a reason it gives for having none is given on.
+#[test]
+fn a_lint_run_at_odds_with_what_was_asked_is_none_and_a_plugins_reason_is_given_on() {
+    let (s, _) = shop_with_a_suite_run();
+    let folder = folder(&s, "lints", &[linted()]);
+    register(&s, &[over(&folder, THEIRS, &[])]);
+    ask(&s, &["refresh"]);
+    let give = |part: &str, lint: &Value| {
+        let file = folder.join("lint").join(format!("{part}.json"));
+        fs::write(file, lint.to_string()).unwrap();
+    };
+    for (part, question) in PARTS {
+        give(part, &given(part));
+        assert_eq!(ask(&s, question), given(part), "{part}");
+
+        let mut another = given(part);
+        let id = if part == "run" { "id" } else { "run" };
+        another[part][id] = json!("another");
+        let mut malformed = given(part);
+        malformed[part] = json!({"schema_version": 1});
+        let mut two = given(part);
+        let beside = if part == "run" { "diff" } else { "run" };
+        two[beside] = given(beside)[beside].clone();
+        let mut neither = given(part);
+        neither[part] = Value::Null;
+        let mut both = given(part);
+        both["unavailable"] = json!("missing");
+        for spoiled in [another, malformed, two, neither, both] {
+            give(part, &spoiled);
+            let answer = ask(&s, question);
+            assert_eq!(answer["unavailable"], "unreachable", "{spoiled:#}");
+            assert_eq!(answer[part], Value::Null, "{spoiled:#}");
+        }
+
+        let mut older = given(part);
+        older[part] = Value::Null;
+        older["unavailable"] = json!("older-llmlint");
+        older["needs"] = json!("0.9.1");
+        give(part, &older);
+        assert_eq!(ask(&s, question), older);
+        assert!(read(&s, question).contains("0.9.1"));
+    }
+}
+
+#[test]
+fn a_transcript_shows_every_record_whatever_it_holds() {
+    let (s, _) = shop_with_a_suite_run();
+    let folder = folder(&s, "transcripts", &[linted()]);
+    let mut lint = given("conversation");
+    lint["conversation"]["records"] = json!([
+        {"prompt": "Only asked."},
+        {"text": "Only answered.", "events": [{"tool": "Read", "path": "src/a.rs"}]},
+        {"note": "neither \u{1b}[2Jof them"},
+    ]);
+    fs::write(folder.join("lint/0.json"), lint.to_string()).unwrap();
+    register(&s, &[over(&folder, THEIRS, &[])]);
+    ask(&s, &["refresh"]);
+    let text = read(&s, PARTS[2].1);
+    let places: Vec<Option<usize>> = [
+        "Only asked.",
+        r#"{"tool":"Read","path":"src/a.rs"}"#,
+        "-> Only answered.",
+        r#""note": "neither"#,
+    ]
+    .map(|said| text.find(said))
+    .to_vec();
+    assert!(places.iter().all(Option::is_some), "{places:?}: {text}");
+    assert!(places.is_sorted(), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+}
+
+/// Equal moments are equal however many zeros they are written with, so that a page
+/// neither repeats nor skips a suite run.
+#[test]
+fn moments_written_with_and_without_a_fraction_are_in_one_order_over_every_page() {
+    let (s, _) = shop_with_a_suite_run();
+    let (suite, _) = linted();
+    let started = ["00Z", "00.0Z", "00.00Z", "00.5Z", "00.50Z"];
+    let suites: Vec<(Value, Value)> = started
+        .iter()
+        .zip(["b", "d", "a", "c", "e"])
+        .map(|(second, id)| {
+            let mut suite = suite.clone();
+            suite["id"] = json!(id);
+            suite["started"] = json!(format!("2026-06-05T14:00:{second}"));
+            (suite, json!({"evaluations": [], "wordings": []}))
+        })
+        .collect();
+    register(&s, &[over(&folder(&s, "moments", &suites), THEIRS, &[])]);
+    ask(&s, &["refresh"]);
+    for (sort, expected) in [
+        ("newest", ["e", "c", "d", "b", "a"]),
+        ("oldest", ["a", "b", "d", "c", "e"]),
+    ] {
+        let asked = [QUESTIONS[0], &["--discovered-by", THEIRS, "--sort", sort]].concat();
+        assert_eq!(listed(&ask(&s, &asked), "rows", "id"), expected, "{sort}");
+        let mut paged = Vec::new();
+        let mut cursor: Option<String> = None;
+        while paged.len() < 9 {
+            let mut page = [&asked[..], &["--limit", "1"]].concat();
+            if let Some(cursor) = &cursor {
+                page.extend(["--cursor", cursor]);
+            }
+            let page = ask(&s, &page);
+            paged.extend(listed(&page, "rows", "id"));
+            match page["next_cursor"].as_str() {
+                Some(next) => cursor = Some(next.to_string()),
+                None => break,
+            }
+        }
+        assert_eq!(paged, expected, "{sort}");
+    }
+}
+
+#[test]
+fn a_person_is_told_of_a_variable_that_is_not_set_and_of_more_to_fetch() {
+    let (s, _) = shop_with_a_suite_run();
+    let started = s.base().join("started");
+    let mut entry = plugin(THEIRS, &["--log", started.to_str().unwrap()]);
+    entry["env"] = json!(["ARCHIVE_TOKEN"]);
+    register(&s, &[entry]);
+    let refresh = ask(&s, &["refresh"]);
+    assert_eq!(state(&refresh, THEIRS)["reason"], "config");
+    let missing = &state(&refresh, THEIRS)["missing_env"];
+    assert_eq!(*missing, json!(["ARCHIVE_TOKEN"]));
+    assert!(!started.exists());
+    for question in [&["suites"][..], &["refresh"]] {
+        let text = read(&s, question);
+        assert!(text.contains("not set: ARCHIVE_TOKEN"), "{text}");
+    }
+    let mut refresh = s.cmd(&["history", "refresh"]);
+    let out = refresh
+        .env("ARCHIVE_TOKEN", "a-value-nobody-may-see")
+        .output();
+    let out = out.unwrap();
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let given = &log(&started)[0]["environment"];
+    assert_eq!(given["ARCHIVE_TOKEN"], "a-value-nobody-may-see");
+    let index = kept(&kept_in(&s).join("discovery"));
+    assert!(!index.contains("nobody-may-see") && !format!("{out:?}").contains("nobody-may-see"));
+
+    // It says there is more, and gives no cursor to get it by.
+    register(&s, &[plugin(THEIRS, &["--as", "stuck", "--at-once", "1"])]);
+    let text = read(&s, &["refresh"]);
+    assert!(text.contains("there is more to fetch"), "{text}");
+}
+
+/// A local record that is damaged is in no list, so the plugin that has the suite run
+/// too gives it, and the damaged one can still be removed.
+#[test]
+fn a_plugin_stands_in_for_a_damaged_record_which_is_still_ones_own_to_remove() {
+    let (s, own) = shop_with_a_suite_run();
+    let nothing = json!({"evaluations": [], "wordings": []});
+    let shared = folder(&s, "shared", &[(ask(&s, &["suite", &own]), nothing)]);
+    register(&s, &[over(&shared, THEIRS, &[])]);
+    ask(&s, &["refresh"]);
+    let record = kept_in(&s).join(format!("suites/records/{own}.json.gz"));
+    let bytes = fs::read(&record).unwrap();
+    fs::write(&record, &bytes[..bytes.len() / 2]).unwrap();
+
+    let suites = ask(&s, QUESTIONS[0]);
+    assert_eq!(listed(&suites, "rows", "discovered_by"), [THEIRS]);
+    assert_eq!(ask(&s, &["cases"])["total"], 2);
+    assert_eq!(ask(&s, &["suite", &own])["discovered_by"], THEIRS);
+    let diff = ["diff", &own, "split"];
+    assert_eq!(ask(&s, &diff)["unavailable"], "unreachable");
+    read(&s, &["conversation", &own, "split", "0"]);
+
+    let removed = ask(&s, &["prune", "--suite", &own, "--yes"]);
+    assert_eq!(removed["suites"], 1);
+    assert!(!record.exists());
+    let refusal = refused(&s, &["prune", "--suite", &own, "--yes"]);
+    assert!(refusal.contains("read-only"), "{refusal}");
+}
+
+#[test]
+fn a_damaged_note_of_what_was_registered_is_written_anew() {
+    let (s, _) = shop_with_a_suite_run();
+    register(&s, &[plugin(THEIRS, &[])]);
+    ask(&s, &["refresh"]);
+    let index = kept_in(&s).join("discovery");
+    fs::write(index.join("registered.json"), "[\"other-").unwrap();
+    assert_eq!(ask(&s, QUESTIONS[0])["total"], 3);
+    register(&s, &[]);
+    assert_eq!(ask(&s, QUESTIONS[0])["total"], 1);
+    assert!(!index.exists());
+}
+
+/// Unix's alone, whose modes say who may write a directory.
+#[cfg(unix)]
+#[test]
+fn what_could_not_be_deleted_is_said_and_tried_again_by_the_next_question() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (s, _) = shop_with_a_suite_run();
+    register(&s, &[plugin(THEIRS, &[])]);
+    ask(&s, &["refresh"]);
+    let index = kept_in(&s).join("discovery");
+    let answers_of = index.join(format!("from-{THEIRS}/answers"));
+    let allow = |mode| fs::set_permissions(&answers_of, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    register(&s, &[]);
+    let out = s.cmd(&["history", "suites"]).output().unwrap();
+    allow(0o700);
+    assert_eq!(code(&out), 0, "{out:?}");
+    let said = stderr(&out);
+    assert!(
+        said.contains("warning:") && said.contains("other-machine gave is still kept"),
+        "{said}"
+    );
+    assert!(!String::from_utf8_lossy(&out.stdout).contains(THEIRS));
+    assert!(answers_of.exists());
+    ask(&s, &["suites"]);
+    assert!(!index.exists());
+}
+
+/// The user-level file is one file by whatever path a command comes to it.
+#[cfg(unix)]
+#[test]
+fn the_user_level_file_may_be_reached_through_a_link() {
+    let (s, _) = shop_with_a_suite_run();
+    register(&s, &[plugin(THEIRS, &[])]);
+    let own = user_level_file(&s);
+    s.symlink("llmlint-test.yaml", own.to_str().unwrap());
+    let out = s.cmd(&["check"]).output().unwrap();
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+
+    // And kept elsewhere, linked to from the home directory.
+    s.remove("llmlint-test.yaml");
+    let elsewhere = s.base().join("settings.yaml");
+    fs::rename(&own, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &own).unwrap();
+    assert_eq!(sources(&ask(&s, &["suites"])), ["local", THEIRS]);
+    let out = s.cmd(&["check"]).output().unwrap();
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
 }

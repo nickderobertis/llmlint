@@ -33,12 +33,13 @@ function discover({ cursor }, atOnce) {
   };
 }
 
-// A lint run is large and rarely wanted, so it is given when asked for.
+// A lint run is large and rarely wanted, so it is given when asked for. A document that
+// says why there is no conversation says it of each.
 function readPart({ suite, case: name, what, index }) {
   const parts = files("lint").map((file) => read("lint", file));
   const lint = parts.find(
     (part) =>
-      part.suite === suite && part.case === name && part.what === what && (part.conversation?.index ?? null) === index,
+      part.suite === suite && part.case === name && part.what === what && (part.conversation?.index ?? index) === index,
   );
   return lint ? { lint } : { error: { kind: "unavailable", retry_after_seconds: null } };
 }

@@ -355,7 +355,8 @@ impl History {
     /// the records a discovery plugin gives. `None` where [`History::conversation`]
     /// says why there is none.
     pub fn conversation_text(&self, query: &ConversationQuery) -> Result<Option<String>> {
-        match self.local.store.record(&query.of.suite)? {
+        // A damaged one is a plugin's to give, or an error of the question itself.
+        match self.local.store.record(&query.of.suite).ok().flatten() {
             Some(record) => self.local.transcript(&record, query),
             None => Ok(discovered_text(&self.conversation(query)?)),
         }
@@ -668,7 +669,7 @@ impl HistoryRequest {
         let history = History::open(&self.set)?;
         let transcript = match (&self.question, answer) {
             (HistoryQuestion::Conversation(query), HistoryAnswer::Lint(document)) => {
-                match history.local.store.record(&query.of.suite)? {
+                match history.local.store.record(&query.of.suite).ok().flatten() {
                     Some(record) => history.local.transcript(&record, query)?,
                     // At hand, so its program is not asked for it again.
                     None => discovered_text(document),

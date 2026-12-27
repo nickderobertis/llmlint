@@ -62,6 +62,15 @@ impl<'a> Everywhere<'a> {
         self.found.get(id).map(|(from, _)| from)
     }
 
+    /// Suite run `id` as this machine has it. A damaged record of one a plugin gave too
+    /// is no reason to have neither, as no list has it.
+    fn own(&self, id: &SuiteId) -> Result<Option<Recorded>> {
+        match self.local.suite(id) {
+            Err(_) if self.found.contains_key(id) => Ok(None),
+            own => own,
+        }
+    }
+
     /// Part `what` of `case`'s lint run, from the program of plugin `from`; `None`
     /// where it gives no such thing.
     fn read(
@@ -154,7 +163,7 @@ impl Origin for Everywhere<'_> {
     }
 
     fn suite(&self, id: &SuiteId) -> Result<Option<Recorded>> {
-        Ok(match self.local.suite(id)? {
+        Ok(match self.own(id)? {
             Some(recorded) => Some(recorded),
             None => self.found.get(id).map(|(_, recorded)| recorded.clone()),
         })
@@ -170,7 +179,7 @@ impl Origin for Everywhere<'_> {
         let Some((from, recorded)) = self.found.get(suite) else {
             return self.local.lint(suite, case, what, index);
         };
-        if self.local.suite(suite)?.is_some() {
+        if self.own(suite)?.is_some() {
             return self.local.lint(suite, case, what, index);
         }
         let run = recorded.suite.cases.iter().find(|run| run.name == *case);
