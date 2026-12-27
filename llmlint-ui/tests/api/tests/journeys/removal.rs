@@ -109,8 +109,15 @@ fn nothing_is_removed_for_another_site_a_foreign_host_or_an_api_that_did_not_all
     let api = served.api();
     let all = json!({"keep": 0, "apply": true});
     let text = all.to_string();
+    // Its own address over another scheme is another origin too.
+    let secure = format!("https://{}", served.address);
     for route in ["/prune", "/tests/prune"] {
-        for origin in ["https://evil.example", "http://127.0.0.1:1", "null"] {
+        for origin in [
+            "https://evil.example",
+            "http://127.0.0.1:1",
+            "null",
+            &secure,
+        ] {
             api.post(route, &all, &[("Origin", origin)])
                 .refused(403, "foreign-origin");
         }
@@ -141,10 +148,18 @@ fn nothing_is_removed_for_another_site_a_foreign_host_or_an_api_that_did_not_all
             .client
             .post(route, &all, &[])
             .refused(403, "removal-refused");
-        assert_eq!(
-            mounted.client.post(route, &count, &[]).document()["applied"],
-            false
-        );
+        // From its own page, which a proxy in front of the product may serve over https.
+        let secure = format!("https://{}", mounted.client.address);
+        for own in [vec![], vec![("Origin", secure.as_str())]] {
+            let counted = mounted.client.post(route, &count, &own).document();
+            assert_eq!(counted["applied"], false);
+        }
+        for origin in ["https://evil.example", "ftp://evil.example", "null"] {
+            mounted
+                .client
+                .post(route, &count, &[("Origin", origin)])
+                .refused(403, "foreign-origin");
+        }
     }
     assert_eq!((runs(&machine), suites(&machine)), (4, 2));
 }

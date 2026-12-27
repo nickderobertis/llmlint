@@ -13,6 +13,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
 
+use crate::routes::foreign_origin;
 use crate::{end_programs, page, ApiError, ErrorCode, LlmlintApi};
 
 /// Where to serve: a host, by its number or its name, and a port.
@@ -174,7 +175,11 @@ async fn for_this_host(
 ) -> Response {
     let host = request.headers().get(header::HOST);
     let host = host.and_then(|host| host.to_str().ok()).unwrap_or_default();
+    let own = |origin: &HeaderValue| origin.as_bytes() == format!("http://{host}").as_bytes();
+    let foreign =
+        request.method() == Method::POST && !request.headers().get(header::ORIGIN).is_none_or(own);
     let mut response = match served.is(host) {
+        true if foreign => foreign_origin().into_response(),
         true => next.run(request).await,
         false => ApiError::new(
             ErrorCode::ForeignHost,

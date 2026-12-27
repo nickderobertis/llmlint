@@ -192,17 +192,24 @@ async fn test_prune(
     Ok(send(document.into_bytes(), LinkState::Ready))
 }
 
+pub(crate) fn foreign_origin() -> ApiError {
+    ApiError::new(
+        ErrorCode::ForeignOrigin,
+        "a page of another site may remove nothing here",
+    )
+}
+
 /// The removal a body asks for, from this server's own page or no page at all: a page of
 /// another site can send a request here, but not without its `Origin`, nor JSON unasked.
+/// Either scheme is this server's own as far as a router can tell, since one mounted behind
+/// a proxy is asked over https; `serve`, which knows, holds it to http.
 fn removal(headers: &HeaderMap, body: &[u8]) -> Result<Removal, ApiError> {
     let text = |name: HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
     if let Some(origin) = headers.get(header::ORIGIN) {
         let site = origin.to_str().ok().and_then(|o| o.split_once("://"));
-        if site.map(|(_, host)| host) != text(header::HOST) {
-            return Err(ApiError::new(
-                ErrorCode::ForeignOrigin,
-                "a page of another site may remove nothing here",
-            ));
+        let host = site.filter(|(scheme, _)| matches!(*scheme, "http" | "https"));
+        if host.map(|(_, host)| host) != text(header::HOST) {
+            return Err(foreign_origin());
         }
     }
     let json = text(header::CONTENT_TYPE).is_some_and(|kind| {
