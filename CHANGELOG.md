@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.28](https://github.com/nickderobertis/llmlint/compare/v0.4.27...v0.4.28) - 2026-12-27
+
+### Added
+
+- *(sdk)* publish TypeScript and Python SDKs for rules, runs and rule history ([#381](https://github.com/nickderobertis/llmlint/pull/381))
+
 ## [0.4.27](https://github.com/nickderobertis/llmlint/compare/v0.4.26...v0.4.27) - 2026-12-27
 
 ### Added
