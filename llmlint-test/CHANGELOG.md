@@ -9,6 +9,12 @@ root `CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.2.3](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.2.2...llmlint-test-v0.2.3) - 2026-12-27
+
+### Added
+
+- *(history)* discover runs and rules through registered programs beside this machine's own files ([#378](https://github.com/nickderobertis/llmlint/pull/378))
+
 ## [0.2.2](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.2.1...llmlint-test-v0.2.2) - 2026-12-26
 
 ### Added
