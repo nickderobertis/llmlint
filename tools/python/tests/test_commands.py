@@ -180,7 +180,8 @@ class TestUv:
         self.program("uv")
         (self.bin / "version").write_text("1.2.3", encoding="utf-8")
         assert self.uv("ensure") == (0, "", [self.sync()])
-        assert self.uv("run", "pytest", "-q") == (0, "", ["uv run --no-sync pytest -q"])
+        in_place = f"uv run --no-sync --project {self.root} pytest -q"
+        assert self.uv("run", "pytest", "-q") == (0, "", [in_place])
         assert self.uv("uv", "lock") == (0, "", ["uv lock"])
         assert self.uv("run", "fail")[0] == 7
 

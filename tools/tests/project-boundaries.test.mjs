@@ -256,7 +256,7 @@ test("the root package's project may sit in src/, so it owns only what it compil
 
 // The llmlint-test projects as the repository declares them (name, tags, edges),
 // placed in a scratch workspace beside the root package.
-const LLMLINT_TEST_PROJECTS = ["llmlint-test", "llmlint-test/tests/discovery-plugin", "llmlint-test/tests/e2e", "llmlint-test/tests/live"];
+const LLMLINT_TEST_PROJECTS = ["llmlint-test", "llmlint-test/tests/discovery-plugin", "llmlint-test/tests/e2e", "llmlint-test/tests/live", "llmlint-test/tests/sdks"];
 const declared = (dir) => JSON.parse(readFileSync(join(REPO, dir, "project.json"), "utf8"));
 
 test("the llmlint-test projects carry their tags and are admitted with their edges", () => {
@@ -265,6 +265,7 @@ test("the llmlint-test projects carry their tags and are admitted with their edg
     ["llmlint-test-discovery-plugin", ["type:fixture"]],
     ["llmlint-test-e2e", ["type:e2e"]],
     ["llmlint-test-live", ["type:live"]],
+    ["llmlint-test-sdks-conformance", ["type:e2e"]],
   ]);
   const dir = workspace();
   writeFileSync(join(dir, "e2e/project.json"), JSON.stringify({ name: "llmlint-mock-oneharness", tags: ["type:fixture"], implicitDependencies: ["llmlint"] }));

@@ -52,4 +52,4 @@ bindings = "bin"
 # The Python projects of this repository, which resolve together into uv.lock.
 # Nothing here reaches the wheel, which maturin builds.
 [tool.uv.workspace]
-members = ["sdks/python", "tools/python"]
+members = ["sdks/python", "llmlint-test/sdks/python", "tools/python"]

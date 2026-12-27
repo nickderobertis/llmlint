@@ -12,7 +12,8 @@
     "llmlint-ui/apps/explorer",
     "llmlint-ui/apps/explorer-e2e",
     "tests/history-scale",
-    "tests/sdks"
+    "tests/sdks",
+    "llmlint-test/tests/sdks"
   ],
   "devDependencies": {
     "@biomejs/biome": "2.5.10",

@@ -80,9 +80,9 @@ fi
 # answer about this repository's releases.
 case "$id" in
   crate:llmlint | crate:llmlint-test | crate:llmlint-ui) url="${base%/}/api/v1/crates/$name" ;;
-  pypi:llmlint-cli | pypi:llmlint-sdk | pypi:llmlint-test-cli | pypi:llmlint-ui-cli) url="${base%/}/pypi/$name/json" ;;
+  pypi:llmlint-cli | pypi:llmlint-sdk | pypi:llmlint-test-cli | pypi:llmlint-test-sdk | pypi:llmlint-ui-cli) url="${base%/}/pypi/$name/json" ;;
   # The registry's own spelling of a scoped package path: the slash escaped.
-  npm:@llmlint/cli | npm:@llmlint/sdk | npm:@llmlint/test | npm:@llmlint/ui) url="${base%/}/${name/\//%2f}" ;;
+  npm:@llmlint/cli | npm:@llmlint/sdk | npm:@llmlint/test | npm:@llmlint/test-sdk | npm:@llmlint/ui) url="${base%/}/${name/\//%2f}" ;;
   *) unanswered "unrecognised identifier '$id': not a release target of this repository; pass an id release-targets.toml declares, e.g. crate:llmlint, pypi:llmlint-cli or npm:@llmlint/cli" ;;
 esac
 

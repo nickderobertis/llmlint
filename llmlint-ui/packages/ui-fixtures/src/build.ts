@@ -11,7 +11,7 @@ import type {
   Source,
   Violation,
 } from "@llmlint/sdk/types";
-import type { CaseRun, Expectation, Place, RuleEvaluation, RuleRef, TestSuite, Verdict } from "@llmlint/test-sdk";
+import type { CaseRun, Expectation, Place, RuleEvaluation, RuleRef, TestSuite, Verdict } from "@llmlint/test-sdk/types";
 
 const HOST = "github.example.com";
 

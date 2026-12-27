@@ -17,6 +17,8 @@
       "{workspaceRoot}/llmlint-ui/packages/ui/package.json",
       "{workspaceRoot}/llmlint-ui/packages/ui/README.md",
       "{workspaceRoot}/sdks/typescript/README.md",
+      "{workspaceRoot}/llmlint-test/sdks/typescript/package.json",
+      "{workspaceRoot}/llmlint-test/sdks/typescript/README.md",
       "{workspaceRoot}/Cargo.toml",
       "{workspaceRoot}/pyproject.toml",
       "{workspaceRoot}/llmlint-test/Cargo.toml",

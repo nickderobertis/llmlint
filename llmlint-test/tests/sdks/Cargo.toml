@@ -1,0 +1,19 @@
+# The Rust SDK behind the conformance suite's protocol: a line of JSON for each
+# question, asked of `llmlint_test` as any Rust program asks it. The suite itself is
+# conformance.test.ts beside this. Test-only; never published.
+[package]
+name = "llmlint-test-sdks-conformance"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "llmlint-test-rust-sdk-driver"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+llmlint-test = { path = "../.." }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

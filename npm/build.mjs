@@ -16,11 +16,11 @@
 // version. Each is packed with `npm pack` into --out, and the tarballs' paths
 // are printed, platform packages first. Nothing here publishes (publish.mjs).
 //
-//   node npm/build.mjs sdk --out <dir>
+//   node npm/build.mjs <sdk|test-sdk> --out <dir>
 //
-// packs @llmlint/sdk from what its own build wrote (sdks/typescript/dist, the
-// sdk-typescript project's `build`): its package.json with the version stamped,
-// the exports it publishes, and @llmlint/cli at exactly that version.
+// packs @llmlint/sdk or @llmlint/test-sdk from what its own project's `build` wrote
+// (its `dist`): its package.json with the version stamped, the exports it publishes,
+// and the package of the command it runs at exactly that version.
 //
 //   node npm/build.mjs ui --out <dir>
 //
@@ -38,7 +38,7 @@ import {
 } from './packages.mjs';
 
 const SCRIPT = 'npm-build';
-const USAGE = 'usage: node npm/build.mjs <cli|test> --archives <dir> --out <dir>, or node npm/build.mjs <sdk|ui> --out <dir>';
+const USAGE = 'usage: node npm/build.mjs <cli|test> --archives <dir> --out <dir>, or node npm/build.mjs <sdk|test-sdk|ui> --out <dir>';
 
 // Every file of a zip archive (stored or deflated entries), by name. Every
 // offset and length the archive states is held inside the archive before it is

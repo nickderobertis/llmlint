@@ -120,6 +120,22 @@ covers = [
   "npm:@llmlint/test-win32-x64",
 ]
 
+# llmlint-test's SDKs, released with it at its version once the package each runs is
+# published. Installing llmlint, its SDKs or llmlint-test brings neither.
+[[target]]
+id = "npm:@llmlint/test-sdk"
+name = "test-sdk-npm"
+what = "llmlint-test's suite runs, cases and rule examples as typed TypeScript functions, installed with `npm install @llmlint/test-sdk` (which brings @llmlint/test)."
+published_by = ".github/workflows/release-llmlint-test.yml — the `publish-sdk-npm` job's `node npm/publish.mjs test-sdk` step, from the package npm/build.mjs stamps at llmlint-test/Cargo.toml's version."
+manifest = "llmlint-test/Cargo.toml"
+
+[[target]]
+id = "pypi:llmlint-test-sdk"
+name = "test-sdk-pypi"
+what = "llmlint-test's suite runs, cases and rule examples as typed Python functions, installed with `pip install llmlint-test-sdk` (which brings llmlint-test-cli)."
+published_by = ".github/workflows/release-llmlint-test.yml — the `publish-sdk-pypi` job's `pypa/gh-action-pypi-publish` step, from the wheel llmlint-test-sdk-python's `build` stamps at llmlint-test/Cargo.toml's version."
+manifest = "llmlint-test/sdks/python/pyproject.toml"
+
 # Named artifacts that are deliberately NOT targets of their own, and are not
 # `covers` entries either, because `covers` names registry-qualified identifiers
 # and none of these is one:

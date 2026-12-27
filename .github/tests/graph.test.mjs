@@ -211,18 +211,29 @@ test('npm publishing self-activates on NPM_TOKEN, and verification follows only 
     }
   }
 });
-// Each SDK follows the llmlint it runs onto its registry, and where that was not
-// published, or llmlint-sdk has no token, it is skipped and nothing fails for it.
-test('each SDK is published only after its own llmlint is, llmlint-sdk only with PYPI_TOKEN, and both are always built',()=>{
+// Each SDK follows the program it runs onto its registry, and where that was not
+// published, or the wheel has no token, it is skipped and nothing fails for it.
+test('each SDK is published only after its own program is, a wheel only with PYPI_TOKEN, and both are always built',()=>{
   const docs=workflows();
-  for (const publishNpm of [false,true]) for (const publishPypi of [false,true]) for (const publishSdkPypi of [false,true]) {
-    const id=`sdks/${publishNpm}/${publishPypi}/${publishSdkPypi}`;
-    const rows=graph({id,eventName:'release',event:{action:'published'},paths:[],tag:'v1.0.1',publish:true,publishNpm,npmPublished:publishNpm,publishPypi,publishSdkPypi,macosRequired:false},docs).filter(r=>r.workflow==='release.yml');
-    const results=(job)=>[...new Set(rows.filter(r=>r.job===job).map(r=>r.result))];
-    assert.deepEqual(results('build-sdks'),['success'],id);
-    for (const job of ['publish-sdk-npm','verify-sdk-npm']) assert.deepEqual(results(job),[publishNpm?'success':'skipped'],`${id}: ${job}`);
-    for (const job of ['publish-sdk-pypi','verify-sdk-pypi']) assert.deepEqual(results(job),[publishPypi&&publishSdkPypi?'success':'skipped'],`${id}: ${job}`);
-    assert.ok(rows.every(r=>r.result!=='failure'),id);
+  for (const [tag,workflow] of [['v1.0.1','release.yml'],['llmlint-test-v0.1.1','release-llmlint-test.yml']]) {
+    for (const publishNpm of [false,true]) for (const npmPublished of new Set([false,publishNpm])) for (const publishPypi of [false,true]) for (const publishSdkPypi of [false,true]) {
+      const id=`sdks/${tag}/${publishNpm}/${npmPublished}/${publishPypi}/${publishSdkPypi}`;
+      const rows=graph({id,eventName:'release',event:{action:'published'},paths:[],tag,publish:true,publishNpm,npmPublished,publishPypi,publishSdkPypi,macosRequired:false},docs).filter(r=>r.workflow===workflow);
+      const results=(job)=>[...new Set(rows.filter(r=>r.job===job).map(r=>r.result))];
+      assert.deepEqual(results('build-sdks'),['success'],id);
+      for (const job of ['publish-sdk-npm','verify-sdk-npm']) assert.deepEqual(results(job),[npmPublished?'success':'skipped'],`${id}: ${job}`);
+      for (const job of ['publish-sdk-pypi','verify-sdk-pypi']) assert.deepEqual(results(job),[publishPypi&&publishSdkPypi?'success':'skipped'],`${id}: ${job}`);
+      assert.ok(rows.every(r=>r.result!=='failure'),id);
+    }
+  }
+});
+// Where the program fails to install from its registry, no SDK follows it there.
+test('an SDK is not published after a program that failed its verification',()=>{
+  const docs=workflows();
+  for (const [tag,workflow] of [['v1.0.1','release.yml'],['llmlint-test-v0.1.1','release-llmlint-test.yml']]) for (const kind of ['npm','pypi']) {
+    const conclusions={[workflow]:{[`verify-${kind}`]:'failure'}};
+    const rows=graph({id:`sdks/${tag}/unverified-${kind}`,eventName:'release',event:{action:'published'},paths:[],tag,publish:true,conclusions,macosRequired:false},docs).filter(r=>r.workflow===workflow);
+    assert.deepEqual(rows.filter(r=>r.job===`publish-sdk-${kind}`).map(r=>r.result),['skipped'],`${tag} ${kind}`);
   }
 });
 // The UI's three packages follow everything of llmlint's and the SDKs', so whatever goes

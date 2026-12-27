@@ -14,7 +14,7 @@ const nx = (...args) => execFileSync('bash', ['scripts/nx', ...args], { cwd: rep
 const selects = (file) => JSON.parse(nx('show', 'projects', '--affected', `--files=${file}`, '--json')).sort();
 // Its own, and the UI's two suites, which drive the built llmlint-test.
 const UI_SUITES = ['llmlint-ui-api', 'llmlint-ui-explorer-e2e'];
-const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-history-scale', 'llmlint-test-live', 'llmlint-test-packaging', ...UI_SUITES];
+const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-history-scale', 'llmlint-test-live', 'llmlint-test-packaging', 'llmlint-test-sdks-conformance', 'llmlint-test-sdks-packaging', ...UI_SUITES];
 
 test('a change only under llmlint-test/ selects exactly its own projects and the suites that drive it', () => {
   for (const file of ['llmlint-test/src/lib.rs', 'llmlint-test/src/main.rs']) {
@@ -25,11 +25,12 @@ test('a change only under llmlint-test/ selects exactly its own projects and the
 // llmlint-test's release PR changes the first three of these files. They select its own
 // projects and the release proofs that read its release configuration (with
 // shell-coverage, which merges their shell records, and the npm-packaging projects, whose tooling
-// stamps the npm packages' version and floor from the manifests), never
+// stamps the npm packages' version and floor from the manifests, and its own wheel SDK,
+// which is stamped the same way), never
 // llmlint, its suites or its native packaging: the release PR of one package
 // does not re-test the other.
 const RELEASE_READERS = {
-  'llmlint-test/Cargo.toml': ['ci-workflows', 'npm-packaging', 'npm-packaging-e2e', 'release-plz', 'release-targets', 'shell-coverage'],
+  'llmlint-test/Cargo.toml': ['ci-workflows', 'llmlint-test-sdk-python', 'npm-packaging', 'npm-packaging-e2e', 'release-plz', 'release-targets', 'shell-coverage'],
   'llmlint-test/Cargo.lock': ['release-plz'],
   'llmlint-test/CHANGELOG.md': ['ci-workflows', 'release-plz', 'shell-coverage'],
   'llmlint-test/release-plz.toml': ['ci-workflows', 'release-plz', 'release-targets', 'shell-coverage'],
@@ -46,7 +47,7 @@ test("llmlint-test's release files select its projects and the release proofs th
 test('a src change selects llmlint and its dependents, the llmlint-test e2e suite among them, but not llmlint-test', () => {
   assert.deepEqual(selects('src/main.rs'), [
     'bench', 'coverage', 'fingerprint-version', 'history-scale', 'live', 'llmlint', 'llmlint-e2e', 'llmlint-e2e-released', 'llmlint-mock-oneharness',
-    'llmlint-test-e2e', 'llmlint-test-history-scale', 'llmlint-ui', 'llmlint-ui-api', 'llmlint-ui-explorer-e2e', 'llmlint-ui-packaging', 'oneharness-report', 'real-oneharness', 'release-packaging', 'release-targets', 'repo-tooling', 'screenshots', 'sdks-conformance', 'sdks-packaging', 'shell-coverage', 'win-color',
+    'llmlint-test-e2e', 'llmlint-test-history-scale', 'llmlint-test-sdks-conformance', 'llmlint-test-sdks-packaging', 'llmlint-ui', 'llmlint-ui-api', 'llmlint-ui-explorer-e2e', 'llmlint-ui-packaging', 'oneharness-report', 'real-oneharness', 'release-packaging', 'release-targets', 'repo-tooling', 'screenshots', 'sdks-conformance', 'sdks-packaging', 'shell-coverage', 'win-color',
   ]);
 });
 
@@ -95,12 +96,16 @@ test('npm packaging runs for its tooling, launcher and templates, never for crat
 });
 
 // An SDK is held to the built llmlint, packed, and declared, and never reaches the
-// crate, its suites or llmlint-test. The parts both tools' SDKs would share reach
-// the other's package too.
+// crate, its suites or llmlint-test's; llmlint's reaches the one suite that joins the
+// two tools. The parts both tools' SDKs share reach the other's package too.
 test('an SDK change selects the SDK, the suites that ask and pack it, and nothing of the crate', () => {
-  assert.deepEqual(selects('sdks/python/llmlint_sdk/client.py'), ['release-targets', 'sdk-python', 'sdks-conformance', 'sdks-packaging', 'shell-coverage']);
-  assert.deepEqual(selects('sdks/typescript/src/client.ts'), ['llmlint-ui-explorer-e2e', 'release-targets', 'sdk-typescript', 'sdks-conformance', 'sdks-packaging', 'shell-coverage', 'ui', 'ui-e2e', 'ui-explorer', 'ui-fixtures']);
+  assert.deepEqual(selects('sdks/python/llmlint_sdk/client.py'), ['llmlint-test-sdks-conformance', 'release-targets', 'sdk-python', 'sdks-conformance', 'sdks-packaging', 'shell-coverage']);
+  assert.deepEqual(selects('sdks/typescript/src/client.ts'), ['llmlint-test-sdks-conformance', 'llmlint-ui-explorer-e2e', 'release-targets', 'sdk-typescript', 'sdks-conformance', 'sdks-packaging', 'shell-coverage', 'ui', 'ui-e2e', 'ui-explorer', 'ui-fixtures']);
   assert.deepEqual(selects('tests/sdks/cases.ts'), ['sdks-conformance']);
+  const own=['llmlint-test-sdks-conformance', 'llmlint-test-sdks-packaging'];
+  assert.deepEqual(selects('llmlint-test/sdks/python/llmlint_test_sdk/client.py'), ['llmlint-test-sdk-python', ...own]);
+  assert.deepEqual(selects('llmlint-test/sdks/typescript/src/client.ts'), ['llmlint-test-sdk-typescript', ...own, 'llmlint-ui-explorer-e2e', 'ui', 'ui-e2e', 'ui-explorer', 'ui-fixtures']);
+  assert.deepEqual(selects('llmlint-test/tests/sdks/cases.ts'), ['llmlint-test-sdks-conformance']);
   for (const file of ['sdks/python/llmlint_sdk/client.py', 'sdks/typescript/src/client.ts', 'tools/python/sdk_tools/program.py', 'tools/typescript/src/program.ts', 'uv.lock']) {
     for (const p of ['llmlint', 'llmlint-e2e', 'llmlint-test', 'coverage']) assert.ok(!selects(file).includes(p), `${file} selects ${p}`);
   }

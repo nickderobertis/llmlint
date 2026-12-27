@@ -1,13 +1,14 @@
 {
   "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "name": "llmlint-test-sdk-typescript",
-  "//": "@llmlint/test-sdk: the documents llmlint-test's suite runs, cases and examples are written in, as TypeScript generated from the committed schema bundle, which llmlint-test's own tests hold equal to its Rust types. It reads that bundle and the example documents as inputs, with no edge to the crate, so only a change to a document selects it. Private until it is published.",
+  "//": "@llmlint/test-sdk: llmlint-test's suite runs, cases and rule examples as typed functions, asked of the installed llmlint-test, and apart from them in ./types the documents alone, for component code. Its types are generated from llmlint-test/sdks/documents.json, which llmlint-test's own tests hold equal to its Rust types and to those of the llmlint release it uses, so it has no edge to the crate and only a change to a document selects it; llmlint-test-sdks-conformance asks it of the built one. Private here: npm/build.mjs stamps what is published.",
   "projectType": "library",
   "tags": ["type:sdk"],
   "implicitDependencies": ["typescript-tools"],
   "namedInputs": {
     "default": [
       "{projectRoot}/**/*",
+      "!{projectRoot}/dist/**/*",
       "{workspaceRoot}/tsconfig.base.json",
       "{workspaceRoot}/biome.json",
       "sharedGlobals",
@@ -36,7 +37,7 @@
         "parallel": false
       },
       "cache": true,
-      "inputs": ["default", "^default", "{workspaceRoot}/llmlint-test/schemas/documents/bundle.json"]
+      "inputs": ["default", "^default", "{workspaceRoot}/llmlint-test/sdks/documents.json"]
     },
     "typecheck": {
       "executor": "nx:run-commands",
@@ -48,6 +49,16 @@
       "inputs": ["default", "^default"],
       "outputs": ["{workspaceRoot}/dist/typescript/llmlint-test-sdks-typescript"]
     },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bun run tsdown --fail-on-warn",
+        "cwd": "llmlint-test/sdks/typescript"
+      },
+      "cache": true,
+      "inputs": ["default"],
+      "outputs": ["{projectRoot}/dist"]
+    },
     "test": {
       "executor": "nx:run-commands",
       "cache": true,
@@ -56,7 +67,7 @@
         "cwd": "llmlint-test/sdks/typescript"
       },
       "inputs": ["default", "^default", "{workspaceRoot}/llmlint-test/tests/fixtures/history_documents/**/*"],
-      "//": "Every example document type-checked against the generated types. No coverage floor: the package is types alone, with no line to run."
+      "//": "Every function asked of a compiled stand-in, and every example document type-checked against the generated types. bunfig.toml holds src/ to 95% lines."
     }
   }
 }

@@ -2,7 +2,7 @@
 // Install a just-published package from npm the way a consumer does, and prove
 // it works:
 //
-//   node npm/verify.mjs <cli|test|sdk|ui> <version>
+//   node npm/verify.mjs <cli|test|sdk|test-sdk|ui> <version>
 //
 // Both release workflows' verify-npm jobs run this, on Linux and on Windows.
 // It waits for npm to serve the launcher and the host's platform package at
@@ -18,10 +18,10 @@
 //     `llmlint-test check` in a scratch repository, in which llmlint-test runs
 //     the installed llmlint and that llmlint runs the installed oneharness.
 //
-// @llmlint/sdk has no command: it is installed into a scratch project, where
-// npm/ask-sdk.mjs asks it questions, which the @llmlint/cli installed with it
-// answers. @llmlint/ui has none either: npm/draw-ui.mjs draws one of its components there,
-// with React beside it as a consumer has.
+// An SDK has no command: it is installed into a scratch project, where a script
+// (packages.mjs's `asks`) asks it questions, which the command's package installed
+// with it answers. @llmlint/ui has none either: its script draws one of its
+// components there, with React beside it as a consumer has.
 //
 // Then, unless LLMLINT_NPM_VERIFY_PROVENANCE=0 (a registry that signs nothing,
 // as the test suite's stand-in), it installs the package into a scratch
@@ -43,7 +43,7 @@ import {
 } from './packages.mjs';
 
 const SCRIPT = 'npm-verify';
-const USAGE = 'usage: node npm/verify.mjs <cli|test|sdk|ui> <version>';
+const USAGE = 'usage: node npm/verify.mjs <cli|test|sdk|test-sdk|ui> <version>';
 const windows = process.platform === 'win32';
 
 // The directory holding `program` on PATH, or null.
@@ -148,9 +148,8 @@ function main(argv) {
       if (local.status !== 0) throw new Refusal(`npm install --save-dev failed: ${npmError(local.stderr)}`);
     }
     if (pkg.library) {
-      const script = pkg.key === 'ui' ? 'draw-ui.mjs' : 'ask-sdk.mjs';
-      copyFileSync(join(REPO_ROOT, 'npm', script), join(project, script));
-      const asked = spawnSync(process.execPath, [script], { cwd: project, encoding: 'utf8' });
+      copyFileSync(join(REPO_ROOT, pkg.asks), join(project, 'ask.mjs'));
+      const asked = spawnSync(process.execPath, ['ask.mjs'], { cwd: project, encoding: 'utf8' });
       const said = `${asked.stdout ?? ''}${asked.stderr ?? ''}`.trim();
       if (asked.status !== 0) throw new Refusal(`the installed ${pkg.name} did not answer: ${said}`);
       process.stdout.write(`${said}\n`);

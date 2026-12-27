@@ -204,6 +204,13 @@ fn bad_settings_from_any_layer_are_named() {
             && stderr(&out).contains("LLMLINT_TEST_JUDGE__MODEL"),
         "{out:?}"
     );
+    // The one that names the program an SDK runs may be set for a whole shell.
+    let out = s
+        .cmd(&["history", "usage"])
+        .env("LLMLINT_TEST_BIN", built("llmlint-test"))
+        .output()
+        .unwrap();
+    assert_eq!(code(&out), 0, "{out:?}");
     // A setting's variable that is not UTF-8 is refused, never read as unset.
     #[cfg(unix)]
     {

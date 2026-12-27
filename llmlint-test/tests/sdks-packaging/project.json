@@ -1,0 +1,62 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-test-sdks-packaging",
+  "//": "@llmlint/test-sdk and llmlint-test-sdk as they are published: packed as the release packs them, each installed into an empty environment with the built llmlint-test and llmlint packed as their commands are, and asked (npm/ask-test-sdk.mjs, .github/scripts/ask_test_sdk.py, which the release's own verification runs). Offline: npm installs from a stand-in registry, and uv from what `just bootstrap` fetched. How an SDK is installed is shared with sdks-packaging (tests/npm-packaging/sdks.mjs), an input and no edge.",
+  "projectType": "application",
+  "tags": ["type:external"],
+  "implicitDependencies": ["llmlint-test", "llmlint"],
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*", "sharedGlobals", "js", "python"],
+    "packed": [
+      "{workspaceRoot}/llmlint-test/sdks/**/*",
+      "{workspaceRoot}/tools/python/**/*",
+      "{workspaceRoot}/npm/**/*",
+      "{workspaceRoot}/.github/scripts/ask_test_sdk.py",
+      "{workspaceRoot}/tests/npm-packaging/registry.mjs",
+      "{workspaceRoot}/tests/npm-packaging/helpers.mjs",
+      "{workspaceRoot}/tests/npm-packaging/sdks.mjs"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bun tools/python/uv.mjs run ruff format --check --config llmlint-test/sdks/python/pyproject.toml .github/scripts/ask_test_sdk.py"
+      },
+      "configurations": {
+        "write": {
+          "command": "bun tools/python/uv.mjs run ruff format --config llmlint-test/sdks/python/pyproject.toml .github/scripts/ask_test_sdk.py"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "node npm/check-syntax.mjs llmlint-test/tests/sdks-packaging",
+          "bun tools/python/uv.mjs run ruff check --config llmlint-test/sdks/python/pyproject.toml .github/scripts/ask_test_sdk.py"
+        ],
+        "parallel": false
+      },
+      "cache": true,
+      "inputs": ["default", "packed"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "llmlint-test:build",
+        "llmlint:build",
+        {
+          "projects": ["llmlint-test-sdk-typescript", "llmlint-test-sdk-python"],
+          "target": "build"
+        }
+      ],
+      "cache": false,
+      "options": {
+        "command": "node --test llmlint-test/tests/sdks-packaging/*.test.mjs"
+      },
+      "inputs": ["default", "^default", "packed"],
+      "//": "Uncached: it drives the host's npm CLI, which is not an input. POSIX: the release's verify jobs install both on Windows."
+    }
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-test-sdks-conformance",
+  "//": "Every SDK of llmlint-test's held to its command line: recorded suite runs, every question with every option and setting, asked of the built llmlint-test, @llmlint/test-sdk, llmlint-test-sdk and the Rust library (src/main.rs answers for it), and from one rule's id joined to what llmlint's own SDKs say of it. What it asks is held to the program's own help, so a question or a flag nobody added to the SDKs fails here. Its edges are what it builds and records with; the SDKs of both tools and what they are generated with are named as inputs, llmlint's Rust driver (sdks-conformance:build) among them.",
+  "projectType": "application",
+  "tags": ["type:e2e"],
+  "implicitDependencies": ["llmlint-test", "llmlint", "llmlint-mock-oneharness", "llmlint-test-discovery-plugin"],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/biome.json",
+      "sharedGlobals",
+      "rustToolchain",
+      "js"
+    ],
+    "sdks": [
+      "{workspaceRoot}/llmlint-test/sdks/**/*",
+      "!{workspaceRoot}/llmlint-test/sdks/typescript/dist/**/*",
+      "{workspaceRoot}/sdks/typescript/src/**/*",
+      "{workspaceRoot}/sdks/typescript/scripts/**/*",
+      "{workspaceRoot}/sdks/typescript/package.json",
+      "{workspaceRoot}/sdks/python/**/*",
+      "{workspaceRoot}/tools/typescript/src/**/*",
+      "{workspaceRoot}/tools/python/**/*",
+      "{workspaceRoot}/tests/sdks/src/**/*",
+      "{workspaceRoot}/tests/sdks/Cargo.toml",
+      "python"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-sdks-conformance -- --check",
+          "biome format llmlint-test/tests/sdks"
+        ],
+        "parallel": false
+      },
+      "configurations": {
+        "write": {
+          "commands": [
+            "cargo fmt --manifest-path llmlint-test/Cargo.toml -p llmlint-test-sdks-conformance",
+            "biome format --write llmlint-test/tests/sdks"
+          ]
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test-sdks-conformance --all-targets --locked -- -D warnings",
+          "biome check --error-on-warnings llmlint-test/tests/sdks"
+        ],
+        "parallel": false
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --build llmlint-test/tests/sdks"
+      },
+      "cache": true,
+      "inputs": ["default", "sdks"],
+      "outputs": ["{workspaceRoot}/dist/typescript/llmlint-test-tests-sdks"]
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo build --manifest-path llmlint-test/Cargo.toml -p llmlint-test-sdks-conformance --locked"
+      },
+      "outputs": [
+        "{workspaceRoot}/target/debug/llmlint-test-rust-sdk-driver",
+        "{workspaceRoot}/target/debug/llmlint-test-rust-sdk-driver.exe"
+      ]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "build",
+        "llmlint-test:build",
+        "llmlint:build",
+        "llmlint-mock-oneharness:build",
+        {
+          "projects": ["sdks-conformance"],
+          "target": "build"
+        }
+      ],
+      "options": {
+        "command": "bun test",
+        "cwd": "llmlint-test/tests/sdks"
+      },
+      "cache": true,
+      "inputs": ["default", "^default", "sdks"]
+    }
+  }
+}

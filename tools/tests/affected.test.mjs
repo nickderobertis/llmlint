@@ -75,10 +75,10 @@ test("an edit to the root crate selects it and every project depending on it", (
   expect(got).not.toContain("coverage-driver");
 });
 
-test("a change to one tool's documents selects that tool's SDK, and a source edit neither", () => {
-  const sdks = (file) => selected(file).filter((p) => p.includes("sdk-typescript"));
-  expect(sdks("tests/fixtures/document_schemas/bundle.json")).toEqual(["sdk-typescript"]);
-  expect(sdks("llmlint-test/schemas/documents/bundle.json")).toEqual(["llmlint-test-sdk-typescript"]);
+test("a change to one tool's documents selects that tool's SDKs, and a source edit neither", () => {
+  const sdks = (file) => selected(file).filter((p) => /sdk-(typescript|python)$/.test(p));
+  expect(sdks("tests/fixtures/document_schemas/bundle.json")).toEqual(["sdk-python", "sdk-typescript"]);
+  expect(sdks("llmlint-test/sdks/documents.json")).toEqual(["llmlint-test-sdk-python", "llmlint-test-sdk-typescript"]);
   expect(sdks("src/history/documents.rs")).toEqual([]);
   expect(sdks("llmlint-test/src/documents.rs")).toEqual([]);
 });

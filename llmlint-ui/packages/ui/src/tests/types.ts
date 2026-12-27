@@ -20,7 +20,7 @@ import type {
   TestSuites,
   TestUsage,
   Verdict,
-} from "@llmlint/test-sdk";
+} from "@llmlint/test-sdk/types";
 import type { DatesQuery, PruneQuery } from "../data/types.ts";
 import type { AskOptions } from "../shared/questions.ts";
 

@@ -380,8 +380,8 @@ fn release_workflows() -> BTreeMap<String, Value> {
 /// release-llmlint-test.yml's; an `llmlint-test-v*` release the reverse. No
 /// other workflow runs on a release. A dispatch of release-llmlint-test.yml
 /// for an `llmlint-test-v*` tag (release.yml's npm recovery) runs only its tag
-/// guard and its npm build, publish and verify jobs; release.yml takes no
-/// dispatch.
+/// guard, its npm build, publish and verify jobs, and what builds the SDKs and puts
+/// the npm one there; release.yml takes no dispatch.
 #[test]
 fn each_package_release_runs_only_its_own_release_workflow() {
     let workflows = release_workflows();
@@ -420,7 +420,18 @@ fn each_package_release_runs_only_its_own_release_workflow() {
         );
         assert_eq!(
             runnable(&workflows["release-llmlint-test.yml"], Event::Dispatch(tag)),
-            BTreeSet::from(["guard", "build-npm", "publish-npm", "verify-npm"].map(String::from)),
+            BTreeSet::from(
+                [
+                    "guard",
+                    "build-npm",
+                    "publish-npm",
+                    "verify-npm",
+                    "build-sdks",
+                    "publish-sdk-npm",
+                    "verify-sdk-npm"
+                ]
+                .map(String::from)
+            ),
             "a dispatch for {tag}"
         );
     }
@@ -1194,10 +1205,12 @@ fn llmlint_test_publishes_self_activate_and_are_each_verified() {
         );
     }
 
+    // The SDK's wheel goes by token (`each_sdk_is_published_after_the_program_it_runs…`).
     let pypi_job = publishing_job(&doc, |s| {
-        s["uses"]
-            .as_str()
-            .is_some_and(|u| u.starts_with("pypa/gh-action-pypi-publish"))
+        s["with"].get("password").is_none()
+            && s["uses"]
+                .as_str()
+                .is_some_and(|u| u.starts_with("pypa/gh-action-pypi-publish"))
     });
     assert_eq!(pypi_job, "publish-pypi");
     assert_eq!(
@@ -1315,7 +1328,7 @@ fn each_workflow_builds_and_publishes_only_its_own_npm_packages_from_its_release
         let build = publishing_job(&doc, |s| {
             s["run"]
                 .as_str()
-                .is_some_and(|r| r.contains(&format!("npm/build.mjs {key}")))
+                .is_some_and(|r| r.contains(&format!("npm/build.mjs {key} ")))
         });
         assert_eq!(build, "build-npm", "{name}");
         // The four archives: the upload matrix's targets and the Mac job's.
@@ -1373,7 +1386,7 @@ fn each_workflow_builds_and_publishes_only_its_own_npm_packages_from_its_release
         let publish = publishing_job(&doc, |s| {
             s["run"]
                 .as_str()
-                .is_some_and(|r| r.contains(&format!("npm/publish.mjs {key}")))
+                .is_some_and(|r| r.contains(&format!("npm/publish.mjs {key} ")))
         });
         assert_eq!(publish, "publish-npm");
         assert!(needs(&doc["jobs"]["publish-npm"]).contains(&"build-npm".to_string()));
@@ -1542,138 +1555,211 @@ fn each_npm_verify_runs_the_shared_verifiers_dependency_chain_on_linux_and_windo
     assert!(branch.1.contains("run(['check'], work);"), "{}", branch.1);
 }
 
-/// Both SDKs are built whatever is published, from what one job uploads and the
-/// other downloads; each is published only once the llmlint it runs is on the same
+/// What one release workflow publishes its tool's two SDKs from and as.
+struct Sdks {
+    workflow: &'static str,
+    /// The job `build-sdks` waits for.
+    after: &'static str,
+    build: &'static str,
+    /// The artifact and the npm/packages.mjs key of the npm one.
+    npm: (&'static str, &'static str),
+    /// The artifact and the distribution of the PyPI one.
+    wheel: (&'static str, &'static str),
+    /// When the npm one is published and verified: a release alone reaches llmlint's, a
+    /// recovery dispatch, whose Mac and upload jobs are skipped, llmlint-test's too.
+    published: &'static str,
+    verified: Option<&'static str>,
+    version: &'static str,
+    prefix: &'static str,
+    asks: &'static str,
+}
+
+const SDKS: [Sdks; 2] = [
+    Sdks {
+        workflow: "release.yml",
+        after: "verdict",
+        build: "just build-sdks",
+        npm: ("npm-sdk", "sdk"),
+        wheel: ("sdk-wheel", "llmlint-sdk"),
+        published: "needs.publish-npm.outputs.published == 'true'",
+        verified: None,
+        version: "\"${GITHUB_REF_NAME#v}\"",
+        prefix: "v",
+        asks: "python .github/scripts/ask_sdk.py",
+    },
+    Sdks {
+        workflow: "release-llmlint-test.yml",
+        after: "guard",
+        build: "just build-sdks llmlint-test-sdk-typescript,llmlint-test-sdk-python",
+        npm: ("npm-test-sdk", "test-sdk"),
+        wheel: ("test-sdk-wheel", "llmlint-test-sdk"),
+        published: "!cancelled() && !failure() && needs.publish-npm.outputs.published == 'true' && needs.verify-npm.result == 'success' && needs.build-sdks.result == 'success'",
+        verified: Some("!cancelled() && !failure() && needs.publish-sdk-npm.result == 'success'"),
+        version: "\"$VERSION\"",
+        prefix: "llmlint-test-v",
+        asks: "python .github/scripts/ask_test_sdk.py",
+    },
+];
+
+/// Both SDKs of each tool are built whatever is published, from what one job uploads and
+/// the other downloads; each is published only once the program it runs is on the same
 /// registry and verified, takes a registry that already has it for done, and is then
 /// installed and asked. Without PYPI_TOKEN the wheel's publish is skipped with a
 /// word, and the release goes on.
 #[test]
-fn each_sdk_is_published_after_the_llmlint_it_runs_and_a_re_run_completes_it() {
-    let doc = workflow("release.yml");
-    let build = &doc["jobs"]["build-sdks"];
-    assert!(build.get("if").is_none(), "{build:#}");
-    let uploads: Vec<(&str, &str)> = steps_of(&doc, "build-sdks")
-        .iter()
-        .filter(|s| {
-            s["uses"]
-                .as_str()
-                .is_some_and(|u| u.starts_with("actions/upload-artifact@"))
-        })
-        .map(|s| {
-            (
-                s["with"]["name"].as_str().unwrap(),
-                s["with"]["path"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        uploads,
-        [
-            ("npm-sdk", "npm-sdk-dist/*.tgz"),
-            ("sdk-wheel", "dist/python/llmlint-sdk/*.whl")
-        ]
-    );
-    // What publish-pypi and publish-npm download is never an SDK's.
-    let wheels = step(&doc, "publish-pypi", "actions/download-artifact@");
-    assert_eq!(wheels["with"]["pattern"].as_str(), Some("wheels-*"));
+fn each_sdk_is_published_after_the_program_it_runs_and_a_re_run_completes_it() {
+    for sdks in &SDKS {
+        let doc = workflow(sdks.workflow);
+        let build = &doc["jobs"]["build-sdks"];
+        assert!(build.get("if").is_none(), "{build:#}");
+        assert_eq!(needs(build), [sdks.after]);
+        let ran = step(&doc, "build-sdks", "just build-sdks");
+        assert_eq!(ran["run"].as_str(), Some(sdks.build));
+        let (npm_artifact, key) = sdks.npm;
+        let (wheel_artifact, distribution) = sdks.wheel;
+        let packed = step(&doc, "build-sdks", "npm/build.mjs");
+        assert_eq!(
+            packed["run"].as_str(),
+            Some(format!("node npm/build.mjs {key} --out npm-sdk-dist").as_str())
+        );
+        let uploads: Vec<(&str, &str)> = steps_of(&doc, "build-sdks")
+            .iter()
+            .filter(|s| {
+                s["uses"]
+                    .as_str()
+                    .is_some_and(|u| u.starts_with("actions/upload-artifact@"))
+            })
+            .map(|s| {
+                (
+                    s["with"]["name"].as_str().unwrap(),
+                    s["with"]["path"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        let wheel_path = format!("dist/python/{distribution}/*.whl");
+        assert_eq!(
+            uploads,
+            [
+                (npm_artifact, "npm-sdk-dist/*.tgz"),
+                (wheel_artifact, wheel_path.as_str())
+            ]
+        );
+        // What publish-pypi and publish-npm download is never an SDK's.
+        let wheels = step(&doc, "publish-pypi", "actions/download-artifact@");
+        assert_eq!(wheels["with"]["pattern"].as_str(), Some("wheels-*"));
 
-    for (publish, verify, after) in [
-        (
-            "publish-sdk-npm",
-            "verify-sdk-npm",
-            ["publish-npm", "verify-npm"],
-        ),
-        (
-            "publish-sdk-pypi",
-            "verify-sdk-pypi",
-            ["publish-pypi", "verify-pypi"],
-        ),
-    ] {
-        let waits = needs(&doc["jobs"][publish]);
-        for job in ["build-sdks"].iter().chain(&after) {
-            assert!(
-                waits.contains(&job.to_string()),
-                "{publish} needs {job}: {waits:?}"
+        for (publish, verify, after) in [
+            (
+                "publish-sdk-npm",
+                "verify-sdk-npm",
+                ["publish-npm", "verify-npm"],
+            ),
+            (
+                "publish-sdk-pypi",
+                "verify-sdk-pypi",
+                ["publish-pypi", "verify-pypi"],
+            ),
+        ] {
+            let waits = needs(&doc["jobs"][publish]);
+            for job in ["build-sdks"].iter().chain(&after) {
+                assert!(
+                    waits.contains(&job.to_string()),
+                    "{publish} needs {job}: {waits:?}"
+                );
+            }
+            assert!(needs(&doc["jobs"][verify]).contains(&publish.to_string()));
+            assert_eq!(
+                doc["jobs"][verify]["strategy"]["matrix"]["os"],
+                serde_json::json!(["ubuntu-latest", "windows-latest"])
             );
         }
-        // No status function, so a job that failed or was skipped before it stops it.
-        let condition = doc["jobs"][publish]["if"].as_str().unwrap();
-        assert!(!condition.contains("()"), "{condition}");
-        assert_eq!(needs(&doc["jobs"][verify]), [publish]);
+        // Where no status function stands, a job that failed or was skipped before it
+        // stops it; where one does, each it needs is asked for by name.
+        let condition = |job: &str| doc["jobs"][job]["if"].as_str().map(bare);
+        assert_eq!(condition("publish-sdk-npm"), Some(sdks.published));
+        assert_eq!(condition("verify-sdk-npm"), sdks.verified);
         assert_eq!(
-            doc["jobs"][verify]["strategy"]["matrix"]["os"],
-            serde_json::json!(["ubuntu-latest", "windows-latest"])
+            condition("publish-sdk-pypi"),
+            Some("needs.guard.outputs.sdk-pypi == 'true'")
         );
-    }
+        assert_eq!(condition("verify-sdk-pypi"), None);
 
-    let npm = step(&doc, "publish-sdk-npm", "npm/publish.mjs");
-    assert_eq!(
-        npm["run"].as_str(),
-        Some("node npm/publish.mjs sdk --dist npm-sdk-dist")
-    );
-    assert_eq!(
-        npm["env"]["NODE_AUTH_TOKEN"].as_str(),
-        Some("${{ secrets.NPM_TOKEN }}")
-    );
-    assert_eq!(npm["env"]["NPM_CONFIG_PROVENANCE"].as_str(), Some("true"));
-    let given = |job| step(&doc, job, "actions/download-artifact@")["with"].clone();
-    assert_eq!(
-        given("publish-sdk-npm"),
-        serde_json::json!({"name": "npm-sdk", "path": "npm-sdk-dist"})
-    );
-    assert_eq!(
-        given("publish-sdk-pypi"),
-        serde_json::json!({"name": "sdk-wheel", "path": "sdk-dist"})
-    );
-    let pypi = step(&doc, "publish-sdk-pypi", "pypa/gh-action-pypi-publish@");
-    assert_eq!(
-        pypi["with"],
-        serde_json::json!({
-            "packages-dir": "sdk-dist", "password": "${{ secrets.PYPI_TOKEN }}",
-            "skip-existing": true, "attestations": false,
-        })
-    );
-    assert_eq!(
-        step(&doc, "verify-sdk-npm", "npm/verify.mjs")["run"].as_str(),
-        Some("node npm/verify.mjs sdk \"${GITHUB_REF_NAME#v}\"")
-    );
-    assert_eq!(
-        step(&doc, "verify-sdk-pypi", "pypi-install.sh")["run"].as_str(),
-        Some("bash .github/scripts/pypi-install.sh llmlint-sdk \"${GITHUB_REF_NAME#v}\"")
-    );
-    step(&doc, "verify-sdk-pypi", "python .github/scripts/ask_sdk.py");
+        let npm = step(&doc, "publish-sdk-npm", "npm/publish.mjs");
+        assert_eq!(
+            npm["run"].as_str(),
+            Some(format!("node npm/publish.mjs {key} --dist npm-sdk-dist").as_str())
+        );
+        assert_eq!(
+            npm["env"]["NODE_AUTH_TOKEN"].as_str(),
+            Some("${{ secrets.NPM_TOKEN }}")
+        );
+        assert_eq!(npm["env"]["NPM_CONFIG_PROVENANCE"].as_str(), Some("true"));
+        assert_eq!(
+            doc["jobs"]["publish-sdk-npm"]["permissions"]["id-token"].as_str(),
+            Some("write")
+        );
+        let given = |job| step(&doc, job, "actions/download-artifact@")["with"].clone();
+        assert_eq!(
+            given("publish-sdk-npm"),
+            serde_json::json!({"name": npm_artifact, "path": "npm-sdk-dist"})
+        );
+        assert_eq!(
+            given("publish-sdk-pypi"),
+            serde_json::json!({"name": wheel_artifact, "path": "sdk-dist"})
+        );
+        let pypi = step(&doc, "publish-sdk-pypi", "pypa/gh-action-pypi-publish@");
+        assert_eq!(
+            pypi["with"],
+            serde_json::json!({
+                "packages-dir": "sdk-dist", "password": "${{ secrets.PYPI_TOKEN }}",
+                "skip-existing": true, "attestations": false,
+            })
+        );
+        assert_eq!(
+            step(&doc, "verify-sdk-npm", "npm/verify.mjs")["run"].as_str(),
+            Some(format!("node npm/verify.mjs {key} {}", sdks.version).as_str())
+        );
+        assert_eq!(
+            step(&doc, "verify-sdk-pypi", "pypi-install.sh")["run"].as_str(),
+            Some(
+                format!(
+                    "bash .github/scripts/pypi-install.sh {distribution} \"${{GITHUB_REF_NAME#{}}}\"",
+                    sdks.prefix
+                )
+                .as_str()
+            )
+        );
+        step(&doc, "verify-sdk-pypi", sdks.asks);
 
-    let guard = &doc["jobs"]["guard"];
-    assert_eq!(
-        guard["outputs"]["sdk-pypi"].as_str(),
-        Some("${{ steps.sdk-pypi.outputs.publish }}")
-    );
-    let check = step(&doc, "guard", "skipping the llmlint-sdk publish");
-    assert_eq!(check["id"].as_str(), Some("sdk-pypi"));
-    assert_eq!(
-        check["env"]["TOKEN"].as_str(),
-        Some("${{ secrets.PYPI_TOKEN }}")
-    );
-    let scratch = tempfile::tempdir().unwrap();
-    for (token, publish) in [("", "false"), ("pypi_token", "true")] {
-        let output = scratch.path().join(format!("out-{publish}"));
-        let out = bash()
-            .args(["-eo", "pipefail", "-c", check["run"].as_str().unwrap()])
-            .env("TOKEN", token)
-            .env("GITHUB_OUTPUT", &output)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
+        let guard = &doc["jobs"]["guard"];
         assert_eq!(
-            fs::read_to_string(&output).unwrap(),
-            format!("publish={publish}\n")
+            guard["outputs"]["sdk-pypi"].as_str(),
+            Some("${{ steps.sdk-pypi.outputs.publish }}")
         );
-        let said = String::from_utf8_lossy(&out.stdout);
+        let skipped = format!("skipping the {distribution} publish");
+        let check = step(&doc, "guard", &skipped);
+        assert_eq!(check["id"].as_str(), Some("sdk-pypi"));
         assert_eq!(
-            said.contains("skipping the llmlint-sdk publish"),
-            token.is_empty(),
-            "{said}"
+            check["env"]["TOKEN"].as_str(),
+            Some("${{ secrets.PYPI_TOKEN }}")
         );
+        let scratch = tempfile::tempdir().unwrap();
+        for (token, publish) in [("", "false"), ("pypi_token", "true")] {
+            let output = scratch.path().join(format!("out-{publish}"));
+            let out = bash()
+                .args(["-eo", "pipefail", "-c", check["run"].as_str().unwrap()])
+                .env("TOKEN", token)
+                .env("GITHUB_OUTPUT", &output)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(
+                fs::read_to_string(&output).unwrap(),
+                format!("publish={publish}\n")
+            );
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(said.contains(&skipped), token.is_empty(), "{said}");
+        }
     }
     // The secret is declared, for whoever applies it to the repository.
     let secrets: Value = serde_json::from_str(&read("gh-secrets.json")).unwrap();

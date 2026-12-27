@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Documents } from "@llmlint/sdk/types";
-import type { Documents as TestDocuments } from "@llmlint/test-sdk";
+import type { Documents as TestDocuments } from "@llmlint/test-sdk/types";
 
 type Name<All> = Extract<keyof All, string>;
 /** An example is named for its document, with what sets it apart after a dot. */

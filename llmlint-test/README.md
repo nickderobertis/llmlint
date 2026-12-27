@@ -542,6 +542,28 @@ optional member keeps the version, and any other change raises it. Where a
 document holds one of llmlint's own, its schema carries `x-llmlint-schema`, the
 name `llmlint schema` describes it by.
 
+## From TypeScript and Python
+
+`examples` and every `history` question is a typed function too, in packages that nothing
+else here brings in:
+
+| Question | [`@llmlint/test-sdk`](sdks/typescript/README.md) | [`llmlint-test-sdk`](sdks/python/README.md) |
+| --- | --- | --- |
+| examples from test cases | `ruleExamples` | `rule_examples` |
+| suite runs, one with its cases | `testSuites`, `testSuite` | `test_suites`, `test_suite` |
+| test cases, one case | `testCases`, `testCase` | `test_cases`, `test_case` |
+| every time a test judged a rule | `testEvaluations` | `test_evaluations` |
+| a case's lint run, its diff, a verdict's transcript | `testRun`, `testDiff`, `testConversation` | `test_run`, `test_diff`, `test_conversation` |
+| asking discovery plugins for what is new | `testRefresh` | `test_refresh` |
+| space used, removing suite runs | `testUsage`, `testPrune` | `test_usage`, `test_prune` |
+
+`npm install @llmlint/test-sdk` or `pip install llmlint-test-sdk`. Each function runs the
+installed `llmlint-test` (an explicit `program`, else `LLMLINT_TEST_BIN`, else the one
+installed beside it, else `PATH`), takes the command's flags by name, and gives the
+document `--format json` prints. A rule's id is the same in
+[llmlint's SDKs](../sdks/typescript/README.md), so a rule's tests stand beside its
+history when both are asked with it.
+
 ## Rust SDK
 
 The CLI parses into the SDK's `Request`, so each option means the same in both:

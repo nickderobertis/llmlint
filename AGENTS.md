@@ -52,8 +52,8 @@ ships its documents as an npm package of generated types (`sdks/typescript`,
 `llmlint-test/sdks/typescript`): one bun workspace and root `bun.lock`, Biome
 (`biome.json`) to format and lint, `tsc` (`tsconfig.base.json`, `strict`) as the
 `typecheck` target, and `bun test`, with the 95% line floor in the `bunfig.toml`
-of each project that has lines to run. Python is one because `llmlint-sdk` ships
-(`sdks/python`): one uv workspace, declared in the root `pyproject.toml` with the one
+of each project that has lines to run. Python is one because `llmlint-sdk` and
+`llmlint-test-sdk` ship (`sdks/python`, `llmlint-test/sdks/python`): one uv workspace, declared in the root `pyproject.toml` with the one
 `uv.lock`, the uv `.tool-versions` pins (always through `tools/python/uv.mjs`), ruff,
 `ty` and pytest, with the 95% line floor in each project's `pyproject.toml`. It is
 3.12, not the 3.14 `languages/python.md` asks for, because a user's machine runs it.
@@ -93,17 +93,19 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
 - `release-plz` (`type:external`, `tests/release-plz/`) — the pinned release-plz
   run over each package's release configuration; its inputs are only the release
   files it reads, so no source or other workflow edit runs it.
-- `sdk-typescript` (`type:sdk`, `sdks/typescript`) and
-  `llmlint-test-sdk-typescript` (`type:sdk`, `llmlint-test/sdks/typescript`) —
-  `@llmlint/sdk` and `@llmlint/test-sdk`, each tool's documents as types
-  generated from its committed schema bundle, an input rather than an edge to
-  its crate; the first asks the installed llmlint too, as does `sdk-python`
-  (`type:sdk`, `sdks/python`), `llmlint-sdk`. `typescript-tools` and
+- `sdk-typescript` and `sdk-python` (`type:sdk`, `sdks/`), `@llmlint/sdk` and
+  `llmlint-sdk`, and `llmlint-test-sdk-typescript` and `llmlint-test-sdk-python`
+  (`type:sdk`, `llmlint-test/sdks/`), `@llmlint/test-sdk` and `llmlint-test-sdk` —
+  each asks its installed tool, with types generated from that tool's committed
+  schemas, an input rather than an edge to its crate. `typescript-tools` and
   `python-tools` (`type:tooling`, `tools/typescript`, `tools/python`) — the
   generators, program runners and conformance core any tool's SDKs are made with.
 - `sdks-conformance` (`type:e2e`, `tests/sdks/`) — every SDK, the Rust library
   among them, held to the built program's answers. `sdks-packaging`
   (`type:external`, `tests/sdks-packaging/`) — both as packed and installed.
+  `llmlint-test-sdks-conformance` and `llmlint-test-sdks-packaging` (under
+  `llmlint-test/tests/`) — the same for llmlint-test's, and the two tools joined by a
+  rule's id; apart so that no llmlint-test edit runs llmlint's.
 - `llmlint-ui` (`type:app`, `llmlint-ui/`) — the page over both tools' histories and the
   API behind it, a crate another server can mount; its suites are `llmlint-ui-api`
   (`type:e2e`, each route beside both command lines), `llmlint-ui-explorer-e2e` (`type:e2e`,

@@ -25,7 +25,7 @@ Options:
   -v, --verbose  More of each
   -h, --help     Print help
 `,
-  one: "Usage: standin notes one [OPTIONS] <ID> <INDEX>\n\nOptions:\n  -h, --help  Print help\n",
+  one: "Usage: standin notes one [OPTIONS] --by <NAME> <ID> <INDEX>\n\nOptions:\n  -h, --help  Print help\n",
 };
 
 const said = process.env.STAND_IN_SAYS;

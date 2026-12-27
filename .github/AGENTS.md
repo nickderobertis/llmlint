@@ -110,10 +110,12 @@ retrigger release.yml); the workflow no-ops until the secret exists.
   workflow ever publishes the other's packages. A dispatched run builds from
   its tag's own `npm/`, so the recovery skips any llmlint-test release older
   than `firstNpmRelease` (`npm/packages.mjs`), whose tooling cannot build it.
-- **The SDKs** (`@llmlint/sdk`, `llmlint-sdk`) follow the llmlint each needs onto
-  its registry: `publish-sdk-npm` and `publish-sdk-pypi` wait for that package's
+- **The SDKs** (`@llmlint/sdk` and `llmlint-sdk`, `@llmlint/test-sdk` and
+  `llmlint-test-sdk`) follow the program each needs onto its registry, in that tool's
+  own workflow: `publish-sdk-npm` and `publish-sdk-pypi` wait for that package's
   publish and verification, so a release never leaves an SDK that cannot be
-  installed. `llmlint-sdk` uploads with the `PYPI_TOKEN` secret, because PyPI takes
+  installed. The npm recovery's dispatch publishes `@llmlint/test-sdk` too. The
+  wheels upload with the `PYPI_TOKEN` secret, because PyPI takes
   a trusted publisher only for a project it already has; without it the publish is
   skipped with a notice. Both publishes skip what the registry holds, so re-running
   the release completes a partial one.
