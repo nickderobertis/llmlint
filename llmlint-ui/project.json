@@ -85,12 +85,17 @@
     "test": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "cargo nextest run --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui"
+        "commands": [
+          "cargo nextest run --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui",
+          "cargo test --quiet --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui --doc"
+        ],
+        "parallel": false
       },
       "inputs": [
         "default",
         "^default"
-      ]
+      ],
+      "//": "The second compiles the README's own Rust example, which nextest does not."
     },
     "doc": {
       "executor": "nx:run-commands",

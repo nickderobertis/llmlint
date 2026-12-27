@@ -347,6 +347,10 @@ impl LlmlintApi {
         self.aside(|shared| shared.suites.availability()).await
     }
 
+    pub(crate) fn has_tests(&self) -> bool {
+        self.0.suites.is_installed()
+    }
+
     pub(crate) async fn ask_tests(&self, question: Question) -> Asked<TestDocument> {
         let answer = self.aside(move |shared| shared.suites.ask(&question)).await;
         if self.0.suites.is_installed() {

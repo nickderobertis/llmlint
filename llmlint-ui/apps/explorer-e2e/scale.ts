@@ -16,6 +16,8 @@ import { built, environment, ONEVCS, plugin, run, type Served, start } from "./s
 
 const TELEMETRY = fileURLToPath(new URL("telemetry/explorer-scale.json", import.meta.url));
 const TIMES = 3;
+/** The suite runs, the cases and the case runs of budgets.yaml's workload; its lint history is the generator's own. */
+const ONE_SUITE = ["one-suite", "500", "200", "5000"];
 
 /** What must be drawn: this many at least of what each selector finds. */
 type Needs = readonly (readonly [selector: string, count: number])[];
@@ -179,7 +181,7 @@ try {
   const generator = built("llmlint-history-scale");
   await Promise.all([
     run(generator, ["generate", history], env),
-    run(built("llmlint-test-history-scale"), ["generate", suites, built("llmlint"), generator, "one-suite"], env),
+    run(built("llmlint-test-history-scale"), ["generate", suites, built("llmlint"), generator, ...ONE_SUITE], env),
   ]);
   const hanging = [plugin("llmlint", "--as", "hang"), plugin("llmlint-test", "--as", "hang")];
   const settings = [

@@ -100,13 +100,6 @@ pub enum Shape {
 }
 
 impl Shape {
-    /// What `llmlint-ui-page-ready-seconds` is measured over.
-    pub const ONE_SUITE: Shape = Shape::OneSuite {
-        suite_runs: 500,
-        cases: 200,
-        case_runs: 5_000,
-    };
-
     /// The lint runs behind it, one for each case run.
     pub fn lint_runs(self) -> usize {
         match self {

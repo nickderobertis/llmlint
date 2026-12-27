@@ -16,7 +16,7 @@ use crate::api::{LlmlintApi, WithLinks};
 use crate::error::{ApiError, ErrorCode};
 use crate::links::LinkState;
 use crate::query::{self, Parameters, Removal};
-use crate::suites;
+use crate::suites::{self, TestRoute};
 
 /// How an answer's links stand: `ready`, `pending` or `unavailable`.
 const LINKS: HeaderName = HeaderName::from_static("llmlint-links");
@@ -39,21 +39,10 @@ pub(crate) fn router(api: LlmlintApi) -> Router {
         .route("/prune", post(prune))
         .route("/links", get(links))
         .route("/tests", get(tests));
-    let of_tests = [
-        "suites",
-        "suite",
-        "cases",
-        "case",
-        "evaluations",
-        "run",
-        "diff",
-        "conversation",
-        "usage",
-    ];
-    of_tests
+    TestRoute::ALL
         .into_iter()
-        .fold(answers, |router, name| {
-            router.route(&format!("/tests/{name}"), of_test(name))
+        .fold(answers, |router, route| {
+            router.route(route.path(), of_test(route))
         })
         .route("/tests/prune", post(test_prune))
         .layer(axum::extract::DefaultBodyLimit::max(MOST))
@@ -81,6 +70,10 @@ async fn timed(request: Request, next: Next) -> Response {
 }
 
 async fn no_route(uri: Uri) -> ApiError {
+    no_such_route(&uri)
+}
+
+fn no_such_route(uri: &Uri) -> ApiError {
     ApiError::new(
         ErrorCode::NotFound,
         format!("there is no route {}", uri.path()),
@@ -168,17 +161,24 @@ async fn tests(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answ
     sent(&api.tests().await?, LinkState::Ready)
 }
 
-fn of_test(name: &'static str) -> MethodRouter<LlmlintApi> {
+fn of_test(route: TestRoute) -> MethodRouter<LlmlintApi> {
     get(
         move |State(api): State<LlmlintApi>, uri: Uri, RawQuery(query): RawQuery| async move {
-            let question = suites::question(name, given(query))?;
+            there(&api, &uri)?;
+            let question = suites::question(route, given(query))?;
             // llmlint-test makes the links of its own answers.
-            match api.ask_tests(question).await {
-                Ok(document) => Ok(send(document.into_bytes(), LinkState::Ready)),
-                Err(error) => Err(worded(error, &uri)),
-            }
+            let document = api.ask_tests(question).await?;
+            Ok::<_, ApiError>(send(document.into_bytes(), LinkState::Ready))
         },
     )
+}
+
+/// A route of a tool that is not there is a route there is not, in the same words.
+fn there(api: &LlmlintApi, uri: &Uri) -> Result<(), ApiError> {
+    match api.has_tests() {
+        true => Ok(()),
+        false => Err(no_such_route(uri)),
+    }
 }
 
 async fn test_prune(
@@ -187,18 +187,9 @@ async fn test_prune(
     headers: HeaderMap,
     body: Bytes,
 ) -> Answered {
-    let removal = removal(&headers, &body)?;
-    let pruned = api.test_prune(removal).await;
-    let document = pruned.map_err(|error| worded(error, &uri))?;
+    there(&api, &uri)?;
+    let document = api.test_prune(removal(&headers, &body)?).await?;
     Ok(send(document.into_bytes(), LinkState::Ready))
-}
-
-/// A route of a tool that is not there is a route there is not.
-fn worded(error: ApiError, uri: &Uri) -> ApiError {
-    match error.message == suites::NO_ROUTE {
-        true => ApiError::new(error.code, format!("there is no route {}", uri.path())),
-        false => error,
-    }
 }
 
 /// The removal a body asks for, from this server's own page or no page at all: a page of

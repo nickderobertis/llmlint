@@ -32,10 +32,6 @@ const REFRESH: Duration = Duration::from_secs(150);
 /// The variable naming the llmlint-test to ask.
 pub(crate) const VARIABLE: &str = "LLMLINT_UI_LLMLINT_TEST";
 
-/// What a question of its is answered where it is not installed: that of any route there
-/// is not.
-pub(crate) const NO_ROUTE: &str = "there is no such route";
-
 // llmlint: ignore-block[invalid_states_unrepresentable] `TestProgram` is a contract shared with the servers being written against it, and every other text here is llmlint-test's own vocabulary (its settings, ids, statuses, dates): this crate links none of it, passes each on as one argument, and llmlint-test alone knows and says which are none of its
 /// Where llmlint-test is, and the settings it is asked with (`path=value`, each given it
 /// as its own `--set`).
@@ -308,9 +304,10 @@ impl Suites {
     }
 
     fn answer(&self, question: &Question) -> Result<TestDocument, Refused> {
-        let (program, set) = self
-            .installed()
-            .ok_or_else(|| Refused::Error(ApiError::new(ErrorCode::NotFound, NO_ROUTE)))?;
+        let (program, set) = self.installed().ok_or_else(|| {
+            let why = "llmlint-test is not installed; install it, or say where it is";
+            Refused::Error(ApiError::new(ErrorCode::NotFound, why))
+        })?;
         let arguments = Self::history(question.arguments(), set);
         let said = Self::run(&program, &arguments, REQUEST).map_err(Refused::Error)?;
         if !said.succeeded {
@@ -468,24 +465,66 @@ pub(crate) fn filters(from: &mut Parameters) -> Result<TestQuery, ApiError> {
     })
 }
 
-/// The question the route `name` asks with `from`.
-pub(crate) fn question(name: &str, mut from: Parameters) -> Result<Question, ApiError> {
+/// A route whose question llmlint-test answers, under `/tests`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TestRoute {
+    Suites,
+    Suite,
+    Cases,
+    Case,
+    Evaluations,
+    Run,
+    Diff,
+    Conversation,
+    Usage,
+}
+
+impl TestRoute {
+    pub const ALL: [TestRoute; 9] = [
+        TestRoute::Suites,
+        TestRoute::Suite,
+        TestRoute::Cases,
+        TestRoute::Case,
+        TestRoute::Evaluations,
+        TestRoute::Run,
+        TestRoute::Diff,
+        TestRoute::Conversation,
+        TestRoute::Usage,
+    ];
+
+    pub fn path(self) -> &'static str {
+        match self {
+            TestRoute::Suites => "/tests/suites",
+            TestRoute::Suite => "/tests/suite",
+            TestRoute::Cases => "/tests/cases",
+            TestRoute::Case => "/tests/case",
+            TestRoute::Evaluations => "/tests/evaluations",
+            TestRoute::Run => "/tests/run",
+            TestRoute::Diff => "/tests/diff",
+            TestRoute::Conversation => "/tests/conversation",
+            TestRoute::Usage => "/tests/usage",
+        }
+    }
+}
+
+/// The question `route` asks with `from`.
+pub(crate) fn question(route: TestRoute, mut from: Parameters) -> Result<Question, ApiError> {
     let of = |from: &mut Parameters| {
         Ok::<_, ApiError>(TestRunRef {
             suite: from.needed("suite")?,
             case: from.needed("case")?,
         })
     };
-    let question = match name {
-        "suites" => Question::Suites(filters(&mut from)?),
-        "suite" => Question::Suite(from.needed("id")?),
-        "cases" => Question::Cases(filters(&mut from)?),
-        "case" => Question::Case(from.needed("name")?, filters(&mut from)?),
-        "evaluations" => Question::Evaluations(filters(&mut from)?),
-        "run" => Question::Run(of(&mut from)?),
-        "diff" => Question::Diff(of(&mut from)?),
-        "conversation" => Question::Conversation(of(&mut from)?, index(&mut from)?),
-        _ => Question::Usage,
+    let question = match route {
+        TestRoute::Suites => Question::Suites(filters(&mut from)?),
+        TestRoute::Suite => Question::Suite(from.needed("id")?),
+        TestRoute::Cases => Question::Cases(filters(&mut from)?),
+        TestRoute::Case => Question::Case(from.needed("name")?, filters(&mut from)?),
+        TestRoute::Evaluations => Question::Evaluations(filters(&mut from)?),
+        TestRoute::Run => Question::Run(of(&mut from)?),
+        TestRoute::Diff => Question::Diff(of(&mut from)?),
+        TestRoute::Conversation => Question::Conversation(of(&mut from)?, index(&mut from)?),
+        TestRoute::Usage => Question::Usage,
     };
     from.done()?;
     Ok(question)
