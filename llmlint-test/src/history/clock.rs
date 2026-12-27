@@ -84,9 +84,10 @@ mod tests {
             days_before(at(1_700_000_000), 1).as_str(),
             "2023-11-13T22:13:20Z"
         );
+        // 100 ns is the least that Windows tells apart.
         let ids = [
             new_id(at(10)).unwrap(),
-            new_id(at(10) + Duration::from_nanos(9)).unwrap(),
+            new_id(at(10) + Duration::from_nanos(100)).unwrap(),
             new_id(at(11)).unwrap(),
         ];
         assert!(ids.is_sorted(), "{ids:?}");
