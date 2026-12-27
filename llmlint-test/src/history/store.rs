@@ -384,7 +384,7 @@ impl Store {
         Ok(Running { facts, path, held })
     }
 
-    /// Forget a suite run that recorded no lint run.
+    /// Stop holding a suite run, which is kept by now or recorded no lint run.
     pub fn forget(&self, running: Running) -> Result<()> {
         let Running { path, held, .. } = running;
         // Windows removes no file that is open.

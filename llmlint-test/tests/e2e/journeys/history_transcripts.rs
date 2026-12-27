@@ -289,20 +289,30 @@ fn the_whole_way_from_a_case_to_the_conversation_behind_it_is_llmlints_own() {
     let text = read(&s, &["conversation", &unrecorded, "lenient", "0"]);
     assert!(text.contains("was not recorded"), "{text}");
 
-    // One a person cleared from oneharness's own history says that it is gone.
+    // One whose file is torn is there and cannot be read, and one a person cleared
+    // from oneharness's own history is gone.
     let sessions = judged["history_dir"].as_str().unwrap();
     // Both canonical: a temporary directory may be reached through a link, as macOS's is.
     let [cleared, sandbox] =
         [Path::new(sessions), s.base()].map(|p| dunce::canonicalize(p).unwrap());
     assert!(cleared.starts_with(sandbox), "{sessions}");
+    let says = |unavailable: &str, words: &str| {
+        let conversation = ["conversation", &suite, "lenient", "0"];
+        let given = ours(&conversation);
+        assert_eq!(given["conversation"]["unavailable"], unavailable);
+        let mut text = s.cmd(&["history"]);
+        real(text.args(conversation));
+        let text = String::from_utf8(text.output().unwrap().stdout).unwrap();
+        assert!(text.contains(words), "{text}");
+    };
+    let session = format!("{}.jsonl", judged["session"].as_str().unwrap());
+    let kept = fs::read_dir(sessions)
+        .unwrap()
+        .map(|project| project.unwrap().path().join(&session))
+        .find(|file| file.is_file())
+        .unwrap();
+    fs::write(kept, "torn").unwrap();
+    says("unreadable", "oneharness cannot read it");
     fs::remove_dir_all(sessions).unwrap();
-    let conversation = ["conversation", &suite, "lenient", "0"];
-    assert_eq!(
-        ours(&conversation)["conversation"]["unavailable"],
-        "missing"
-    );
-    let mut text = s.cmd(&["history"]);
-    real(text.args(conversation));
-    let text = String::from_utf8(text.output().unwrap().stdout).unwrap();
-    assert!(text.contains("is gone from the history"), "{text}");
+    says("missing", "is gone from the history");
 }

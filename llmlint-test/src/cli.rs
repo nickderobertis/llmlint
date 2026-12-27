@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
-use crate::documents::SuiteId;
+use crate::documents::{PruneMode, SuiteId};
 use crate::history::query::{
     CaseOfSuite, CaseQuery, CasesQuery, ConversationQuery, EvaluationsQuery, Moment, PruneQuery,
     PruneSuites, RepositorySelector, RunQuery, SessionId, SuiteQuery, SuitesQuery,
@@ -13,7 +13,7 @@ use crate::history::query::{
 use crate::history::{HistoryQuestion, HistoryRequest};
 use crate::names::{CaseName, PullRequest, RuleName};
 
-use clap::builder::PossibleValue;
+use clap::builder::{BoolValueParser, PossibleValue, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::{
@@ -206,8 +206,9 @@ pub struct PruneArgs {
     #[arg(long, value_name = "REPOSITORY")]
     pub repository: Option<RepositorySelector>,
     /// Remove them. Without it nothing is removed.
-    #[arg(long)]
-    pub yes: bool,
+    #[arg(long, action = clap::ArgAction::SetTrue,
+          value_parser = BoolValueParser::new().map(PruneMode::from))]
+    pub yes: PruneMode,
 }
 
 impl Question {
@@ -238,7 +239,7 @@ impl Question {
                     (None, None) => PruneSuites::Suite(args.suite),
                 },
                 repository: args.repository,
-                yes: args.yes.into(),
+                yes: args.yes,
             }),
         }
     }
