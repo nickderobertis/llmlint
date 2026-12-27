@@ -41,7 +41,7 @@ import {
   type TestCase,
 } from "../src/tests/index.ts";
 import { RunConversation } from "../src/transcript/index.ts";
-import { choose, cleanup, happen, press, render, settle, type, words } from "./render.tsx";
+import { appears, choose, cleanup, happen, press, render, type, words } from "./render.tsx";
 import { answering } from "./server.ts";
 
 const MARKUP = '<img src="x" onerror="globalThis.ran = true"><b>bold</b>';
@@ -318,7 +318,7 @@ test("links still being made are asked for again, and fill in", async () => {
   );
   expect(page.querySelectorAll("tbody tr")).toHaveLength(3);
   expect(page.querySelectorAll('a[href^="https:"]')).toHaveLength(0);
-  await settle(1_100);
+  await appears("the links", () => page.querySelectorAll('a[href^="https:"]').length > 0);
   expect(page.querySelectorAll('a[href^="https:"]')).toHaveLength(3);
   expect(asked.map(({ path }) => path)).toEqual(Array(2).fill("/runs?limit=3&label=branch%3Da&label=team%3Db"));
 });
@@ -409,7 +409,7 @@ test("a rule set over a live source reads every page of its rules", async () => 
       <RuleSetView renderRule={(rule) => <q>{rule.name}</q>} />
     </LlmlintDataProvider>,
   );
-  await settle(20);
+  await appears("every page of the rules", () => page.querySelectorAll("q").length >= 114);
   expect(page.querySelectorAll("q")).toHaveLength(114);
   expect(asked).toHaveLength(3);
   const chosen = await render(
@@ -417,7 +417,7 @@ test("a rule set over a live source reads every page of its rules", async () => 
       <RuleSetView rules={["rule_113", "no_such_rule", "rule_002"]} />
     </LlmlintDataProvider>,
   );
-  await settle(20);
+  await appears("the rules chosen", () => chosen.querySelectorAll("article").length >= 2);
   expect([...chosen.querySelectorAll("article")].map((card) => card.getAttribute("aria-label"))).toEqual([
     "rule_113",
     "rule_002",
@@ -648,8 +648,9 @@ test("a diff is coloured where nothing can say what is near, and shows where a f
     const page = await render(
       <DiffView diff={{ schema_version: 1, run: "x", diff: null, patch, unavailable: null }} />,
     );
-    await settle(100);
-    expect([...page.querySelectorAll(".llmlint-code-keyword")].map(words)).toEqual(["const", "const"]);
+    const coloured = () => [...page.querySelectorAll(".llmlint-code-keyword")].map(words);
+    await appears("the colours of the code", () => coloured().length > 0);
+    expect(coloured()).toEqual(["const", "const"]);
     expect(words(page)).toContain("No newline at end of file");
   } finally {
     globalThis.IntersectionObserver = IntersectionObserver;

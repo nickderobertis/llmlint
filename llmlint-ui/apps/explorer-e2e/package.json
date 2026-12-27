@@ -1,0 +1,15 @@
+{
+  "name": "@llmlint/ui-explorer-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Browser journeys over the built llmlint-ui, and the time its pages take over months of history.",
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "@llmlint/sdk": "workspace:*",
+    "@llmlint/test-sdk": "workspace:*",
+    "@onebudgetspec/sdk": "0.3.0",
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.10.1"
+  }
+}

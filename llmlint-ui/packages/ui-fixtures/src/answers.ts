@@ -276,7 +276,12 @@ export function llmlintAnswer(history: FixtureHistory, route: string, parameters
           (!query.outcome || judged.some((each) => each.evaluation.outcome === query.outcome)) &&
           `${definition.name}\n${definition.description}`.toLowerCase().includes(words),
       );
-      held.sort((a, b) => a.definition.id.localeCompare(b.definition.id));
+      const failed = (one: { judged: Judged[] }) =>
+        one.judged.filter((each) => each.evaluation.outcome === "fail").length;
+      held.sort(
+        (a, b) =>
+          (query.sort === "failed" ? failed(b) - failed(a) : 0) || a.definition.id.localeCompare(b.definition.id),
+      );
       const rows = held.map(({ definition, repositories, judged }): RuleRow => {
         const evaluations = judged.map((each) => each.evaluation);
         return {
@@ -505,11 +510,12 @@ export function testAnswer(history: FixtureHistory, route: string, parameters: U
       return { schema_version: 1, discovery, ...facts, runs: rows, ...rest };
     }
     case "/tests/evaluations": {
-      const query = queryOf(parameters, [...TEST_FILTERS, "outcome"], ["rule"]);
+      const query = queryOf(parameters, TEST_FILTERS, ["rule"]);
       const all = newestFirst(tests.evaluations.filter((each) => each.rule.id === query.rule));
       const covered = all.filter((each) => {
         const suite = tests.suites.find((held) => held.id === each.suite);
-        return suite && through(query)(suite) && (!query.outcome || each.outcome === query.outcome);
+        const passed = suite?.cases.find((run) => run.name === each.case)?.passed;
+        return suite && through(query)(suite) && (!query.as_expected || passed === (query.as_expected === "yes"));
       });
       const { rows, ...rest } = page(covered, query, 100);
       const wording = new Map(tests.wordings.map((each) => [each.digest, each.description]));

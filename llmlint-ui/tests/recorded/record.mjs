@@ -194,8 +194,16 @@ const billing = lint("billing", range("HEAD~1", billingSays), {
 const unkept = lint("shared-rules", [], { errors_say: CLEAR, docs_hold: NO_DOCS }, { LLMLINT_MOCK_HISTORY: "" });
 
 const cases = [
-  ["bare_word", shopParse, `[{ rule: errors_say, result: fail }, { rule: errors_say, at: { file: src/total.rs, range: 6 } }, { rule: errors_say, rationale: "says that the word alone tells nobody what to give" }]`],
-  ["names_the_text", shopSays, `[{ rule: errors_say, result: pass }, { rule: errors_say, at: { file: src/total.rs, range: 6 } }]`],
+  [
+    "bare_word",
+    shopParse,
+    `[{ rule: errors_say, result: fail }, { rule: errors_say, at: { file: src/total.rs, range: 6 } }, { rule: errors_say, rationale: "says that the word alone tells nobody what to give" }]`,
+  ],
+  [
+    "names_the_text",
+    shopSays,
+    `[{ rule: errors_say, result: pass }, { rule: errors_say, at: { file: src/total.rs, range: 6 } }]`,
+  ],
   ["floats_say_nothing", shopFloat, "[{ rule: errors_say, result: pass }]"],
   ["no_such_place", shopFloat, "[{ rule: money_is_exact, at: { file: src/other.rs, range: 1 } }]"],
 ];

@@ -1,9 +1,12 @@
 //! The routes: each reads its parameters, asks the one method for them and sends the
 //! document as it is.
 
+use std::time::Instant;
+
 use axum::body::Bytes;
-use axum::extract::{RawQuery, State};
-use axum::http::{header, HeaderMap, HeaderName, Uri};
+use axum::extract::{RawQuery, Request, State};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Uri};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, MethodRouter};
 use axum::Router;
@@ -54,9 +57,27 @@ pub(crate) fn router(api: LlmlintApi) -> Router {
         })
         .route("/tests/prune", post(test_prune))
         .layer(axum::extract::DefaultBodyLimit::max(MOST))
+        .layer(axum::middleware::from_fn(timed))
         .fallback(no_route)
         .method_not_allowed_fallback(other_method)
         .with_state(api)
+}
+
+/// Say in each answer how long it took to make, for a browser's own tools to show:
+/// `llmlint-test` where that was its program's time.
+async fn timed(request: Request, next: Next) -> Response {
+    let by = match request.uri().path().starts_with("/tests") {
+        true => "llmlint-test",
+        false => "llmlint",
+    };
+    let started = Instant::now();
+    let mut response = next.run(request).await;
+    let took = started.elapsed().as_secs_f64() * 1000.0;
+    if let Ok(timing) = HeaderValue::from_str(&format!("{by};dur={took:.1}")) {
+        let name = HeaderName::from_static("server-timing");
+        response.headers_mut().insert(name, timing);
+    }
+    response
 }
 
 async fn no_route(uri: Uri) -> ApiError {

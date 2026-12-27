@@ -2,7 +2,7 @@
 //! asked for in one batch, the answer takes what is there after [`PATIENCE`], and the
 //! batch goes on and is kept for the next ask.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -152,6 +152,11 @@ struct Held {
     known: HashMap<LinkRequest, Option<Url>>,
     /// When the batch making each address began.
     asked: HashMap<LinkRequest, Instant>,
+    /// What waits for the first batch, so that a program that makes no links is found
+    /// out by one start however many answers want some.
+    waiting: HashSet<LinkRequest>,
+    /// The batches being made.
+    running: usize,
     /// Whether any batch was ever answered.
     answered: bool,
     failed: Option<Failed>,
@@ -190,6 +195,7 @@ impl LinkMaker {
     /// Ask for `wanted` in one batch of its own.
     fn begin(self: &Arc<Self>, held: &mut Held, wanted: Vec<LinkRequest>) {
         let now = Instant::now();
+        held.running += 1;
         held.asked
             .extend(wanted.iter().map(|one| (one.clone(), now)));
         let maker = Arc::clone(self);
@@ -207,6 +213,7 @@ impl LinkMaker {
             // Asked before anybody is told, so that they are told all of it at once.
             let made = made.map_err(|reason| (reason, maker.program.versions()));
             let mut held = maker.held();
+            held.running = held.running.saturating_sub(1);
             for one in &wanted {
                 held.asked.remove(one);
             }
@@ -218,8 +225,17 @@ impl LinkMaker {
                     held.known.extend(wanted.into_iter().zip(urls));
                     held.answered = true;
                     held.failed = None;
+                    let waiting = std::mem::take(&mut held.waiting);
+                    let left = waiting
+                        .into_iter()
+                        .filter(|one| !held.known.contains_key(one));
+                    let left: Vec<LinkRequest> = left.collect();
+                    if !left.is_empty() {
+                        maker.begin(&mut held, left);
+                    }
                 }
                 Err((reason, versions)) => {
+                    held.waiting.clear();
                     held.failed = Some(Failed {
                         at: Instant::now(),
                         reason,
@@ -242,8 +258,10 @@ impl LinkMaker {
                 .filter(|one| !held.asked.contains_key(one))
                 .cloned()
                 .collect();
-            if !new.is_empty() {
-                self.begin(&mut held, new);
+            match held.answered || held.running == 0 {
+                _ if new.is_empty() => {}
+                true => self.begin(&mut held, new),
+                false => held.waiting.extend(new),
             }
         }
         let state = loop {
@@ -270,6 +288,8 @@ impl LinkMaker {
         let late = |at: &Instant| at.elapsed() > BATCH + Duration::from_secs(3);
         if held.asked.values().any(late) {
             held.asked.retain(|_, at| !late(at));
+            held.running = 0;
+            held.waiting.clear();
             held.failed = Some(Failed {
                 at: Instant::now(),
                 reason: format!("no links were made within {} seconds", BATCH.as_secs()),
@@ -283,7 +303,7 @@ impl LinkMaker {
         let until = Instant::now() + BATCH;
         let mut held = self.held();
         self.give_up_on_late(&mut held);
-        if held.failure().is_none() && !held.answered && held.asked.is_empty() {
+        if held.failure().is_none() && !held.answered && held.running == 0 {
             self.begin(&mut held, Vec::new());
         }
         while held.failure().is_none() && !held.answered {

@@ -9,7 +9,7 @@ import { checkOf, KEYWORDS, type Schema } from "../src/shared/check.ts";
 import type { Fetch } from "../src/shared/http.ts";
 import { createHttpTestSource } from "../src/tests/index.ts";
 import { RunConversation } from "../src/transcript/index.ts";
-import { cleanup, happen, press, render, settle, words } from "./render.tsx";
+import { appears, cleanup, happen, press, render, settle, words } from "./render.tsx";
 import { answering } from "./server.ts";
 
 const history: FixtureHistory = workshopHistory();
@@ -186,8 +186,7 @@ test("a question nobody waits for any more is withdrawn, and asked anew when nex
   await happen(() => choose(RUN.dozen));
   expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
   await happen(() => choose(RUN.whole));
-  await settle(100);
-  expect(words(page)).toContain("0 of 1 failed");
+  await appears("the run chosen last", () => words(page).includes("0 of 1 failed"));
   expect(page.querySelector('[role="alert"]')).toBeNull();
 });
 
@@ -201,7 +200,8 @@ test("links that cannot be asked for again leave the rows as they are", async ()
       return fetch(input, init);
     }),
   );
-  await settle(1_100);
+  await appears("a second ask", () => asks > 1);
+  await settle(20);
   expect(asks).toBe(2);
   expect(rows(page)).toBe(2);
   expect(page.querySelector('[role="alert"]')).toBeNull();

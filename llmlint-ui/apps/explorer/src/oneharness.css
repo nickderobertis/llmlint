@@ -1,0 +1,8 @@
+/*
+ * @oneharness/ui's stylesheet as published. It names folders to scan that only its own repository
+ * has; source(none) sets those aside, and the lines below name what this page has instead: the
+ * installed package, which Tailwind skips unless told, and the page's own code.
+ */
+@import "@oneharness/ui/styles.css" source(none);
+@source "../node_modules/@oneharness/ui/dist";
+@source "./";

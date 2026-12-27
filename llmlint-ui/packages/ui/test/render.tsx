@@ -8,6 +8,15 @@ export async function settle(ms = 0): Promise<void> {
   await act(() => new Promise((done) => setTimeout(done, ms)));
 }
 
+/** Waits until `there` is, drawing meanwhile, and fails naming `what` where it never comes. */
+export async function appears(what: string, there: () => boolean, withinMs = 20_000): Promise<void> {
+  const until = Date.now() + withinMs;
+  while (!there()) {
+    if (Date.now() > until) throw new Error(`${what} did not appear within ${withinMs / 1000} s`);
+    await settle(10);
+  }
+}
+
 /** Mounts `node` into the document as a page would, and answers its container once it has settled. */
 export async function render(node: ReactNode): Promise<HTMLElement> {
   const container = document.createElement("div");

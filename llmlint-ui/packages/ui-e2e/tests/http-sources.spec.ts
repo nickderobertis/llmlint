@@ -57,7 +57,7 @@ const QUESTIONS = [
   ["createHttpTestSource", "suite", { id: "suite-newest" }, "/tests/suite"],
   ["createHttpTestSource", "cases", tests, "/tests/cases"],
   ["createHttpTestSource", "case", { ...tests, name: "bare_failure_text" }, "/tests/case"],
-  ["createHttpTestSource", "evaluations", { ...tests, outcome: "fail" }, "/tests/evaluations"],
+  ["createHttpTestSource", "evaluations", tests, "/tests/evaluations"],
   ["createHttpTestSource", "run", one, "/tests/run"],
   ["createHttpTestSource", "diff", one, "/tests/diff"],
   ["createHttpTestSource", "conversation", { ...one, index: 0 }, "/tests/conversation"],
