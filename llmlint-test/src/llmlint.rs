@@ -80,11 +80,12 @@ impl TryFrom<String> for Referrer {
 
 /// The first llmlint release with everything llmlint-test reads from it
 /// (`lint --unknown-rule-ignores` and the report's `warnings` array, `config
-/// --sources`, `fingerprint --format json`). Support is still detected by
-/// capability (a workspace-built llmlint passes before its release); this is
-/// the floor stated to users, and the one place it is stated: the
-/// `llmlint-test-cli` wheel's `llmlint-cli` dependency is held to it by a test.
-pub const MIN_LLMLINT: &str = "0.4.15";
+/// --sources`, `fingerprint --format json`, `history prune --run` and
+/// `--no-discovery`). Support is still detected by capability (a workspace-built
+/// llmlint passes before its release); this is the floor stated to users, and the
+/// one place it is stated: the `llmlint-test-cli` wheel's `llmlint-cli` dependency
+/// is held to it by a test.
+pub const MIN_LLMLINT: &str = "0.4.27";
 
 /// The llmlint the settings name, probed for what llmlint-test reads.
 #[derive(Debug, Clone)]

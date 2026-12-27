@@ -17,7 +17,7 @@ commit's own change is applied and llmlint judges that diff.
 
 llmlint-test is released on its own, versioned and tagged `llmlint-test-v*`
 apart from llmlint. It runs two programs: **llmlint** (`llmlint-test` needs
-llmlint 0.4.15 or newer), and **oneharness**, which llmlint judges through and
+llmlint 0.4.27 or newer), and **oneharness**, which llmlint judges through and
 llmlint-test's own judge uses for `rationale` and `at` expectations. Pick one route:
 
 - **pip** (a complete install): `pip install llmlint-test-cli` installs
@@ -58,8 +58,10 @@ With no binary configured (`llmlint.bin`, `judge.oneharness_bin`),
 llmlint-test looks for `llmlint` and `oneharness` on PATH first, so the
 llmlint you have chosen is the one tested, then beside its own binary, where
 a tool environment puts them. A run that finds neither says which is missing
-and how to install it. An llmlint older than 0.4.15 is refused, naming its
-version and what it lacks.
+and how to install it. An llmlint older than 0.4.27 is
+refused, naming its version and what it lacks, where a suite cannot run without that.
+One that lacks only what keeping the [suite run](#history) needs still runs it, with a
+warning that it is not kept.
 
 From a clone, `cargo install --locked --path llmlint-test` builds this tree.
 
