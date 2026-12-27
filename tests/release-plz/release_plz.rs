@@ -310,9 +310,23 @@ fn release_plz_versions_each_package_from_its_own_configuration_and_changes() {
     let out = llmlint(&repo);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(changed(&repo), ["CHANGELOG.md", "Cargo.lock", "Cargo.toml"]);
-    assert_ne!(version_of(&repo, "Cargo.toml"), root_version);
+    let released = version_of(&repo, "Cargo.toml");
+    assert_ne!(released, root_version);
     let changelog = fs::read_to_string(repo.join("CHANGELOG.md")).unwrap();
     assert_eq!(changelog.matches("a UI probe").count(), 1);
+    // The gate's cargo commands then write that version into the UI's lockfile, which the
+    // digest outlives: the release PR changes nothing of the UI's.
+    let lock = repo.join("llmlint-ui/Cargo.lock");
+    let text = fs::read_to_string(&lock).unwrap();
+    let start = text.find("name = \"llmlint\"").unwrap();
+    let (before, own) = text.split_at(start);
+    let mut lines: Vec<String> = own.lines().map(str::to_string).collect();
+    lines[1] = format!("version = \"{released}\"");
+    let moved = format!("{before}{}\n", lines.join("\n"));
+    assert_ne!(moved, text);
+    fs::write(&lock, moved).unwrap();
+    let kept = digest(&["--check"]);
+    assert!(kept.status.success(), "{kept:?}");
     git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
 
     // A change to llmlint's own sources.

@@ -47,7 +47,8 @@
         "{workspaceRoot}/llmlint-test/CHANGELOG.md",
         "{workspaceRoot}/.github/workflows/release-plz.yml",
         "{workspaceRoot}/ui-release-inputs.sha256",
-        "{workspaceRoot}/llmlint-ui/release/inputs.mjs"
+        "{workspaceRoot}/llmlint-ui/release/inputs.mjs",
+        "{workspaceRoot}/llmlint-ui/release/own-version.mjs"
       ],
       "//": "In the gate tiers, as `test`. Cached: its inputs are every file the journeys read or run (the root manifest and lockfile through `rust`); the scratch copy only needs some source to append to, so the sources are not inputs. Not coverage:shell: it runs no shell script, and the shell coverage gate would otherwise run these scratch-checkout journeys for every shell edit."
     }
