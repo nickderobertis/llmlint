@@ -112,11 +112,8 @@ fn every_suite_run_and_the_lint_runs_behind_it_are_there_to_ask_for() {
 fn one_suite_is_run_whole_once_and_one_of_its_cases_every_time() {
     let root = tempfile::tempdir().unwrap();
     let directory = root.path().join("one-suite");
-    let shape = llmlint_test_history_scale::Shape::OneSuite {
-        suite_runs: 20,
-        cases: 30,
-        case_runs: 150,
-    };
+    let one = llmlint_test_history_scale::OneSuite::new(20, 30, 150).unwrap();
+    let shape = llmlint_test_history_scale::Shape::OneSuite(one);
     let [llmlint, generator] = ["llmlint", "llmlint-history-scale"].map(built);
     let made =
         llmlint_test_history_scale::generate(&directory, &llmlint, &generator, shape, 1).unwrap();
@@ -131,4 +128,26 @@ fn one_suite_is_run_whole_once_and_one_of_its_cases_every_time() {
     assert_eq!(cases["total"], 30, "all of one repository");
     let first = cases["rows"][0]["name"].as_str().unwrap();
     assert_eq!(ask(&directory, &["case", first])["total"], 20);
+}
+
+#[test]
+fn numbers_no_suite_could_have_are_refused_before_anything_is_written() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("refused");
+    let [llmlint, generator] = ["llmlint", "llmlint-history-scale"].map(built);
+    // Too few to run each case once and one every time, a case more than once in a run,
+    // and no case at all.
+    for numbers in [["20", "30", "48"], ["1", "2", "3"], ["2", "0", "2"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_llmlint-test-history-scale"))
+            .arg("generate")
+            .args([&directory, &llmlint, &generator])
+            .arg("one-suite")
+            .args(numbers)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{numbers:?}: {out:?}");
+        let said = String::from_utf8(out.stderr).unwrap();
+        assert!(said.contains("SUITE_RUNS CASES CASE_RUNS"), "{said}");
+        assert!(!directory.exists(), "{numbers:?}");
+    }
 }

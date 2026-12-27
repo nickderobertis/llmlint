@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use llmlint_test_history_scale::{generate, Shape};
+use llmlint_test_history_scale::{generate, OneSuite, Shape};
 
 const SEED: u64 = 20_261_226;
 
@@ -12,7 +12,8 @@ const RUNS: usize = 10_000;
 
 const USAGE: &str = "usage: llmlint-test-history-scale generate DIR LLMLINT GENERATOR [RUNS]\n       \
                      llmlint-test-history-scale generate DIR LLMLINT GENERATOR one-suite SUITE_RUNS CASES CASE_RUNS\n\
-                     GENERATOR is the built llmlint-history-scale; each number is a positive one";
+                     GENERATOR is the built llmlint-history-scale; each number is a positive one\n\
+                     CASE_RUNS: one suite run has every case, each other one the first and any others once";
 
 /// The history the arguments after GENERATOR ask for.
 fn shape(asked: &[&str]) -> Option<Shape> {
@@ -22,11 +23,10 @@ fn shape(asked: &[&str]) -> Option<Shape> {
         [runs] => Some(Shape::ManySuites {
             lint_runs: number(runs)?,
         }),
-        ["one-suite", suite_runs, cases, case_runs] => Some(Shape::OneSuite {
-            suite_runs: number(suite_runs)?,
-            cases: number(cases)?,
-            case_runs: number(case_runs)?,
-        }),
+        ["one-suite", suite_runs, cases, case_runs] => {
+            OneSuite::new(number(suite_runs)?, number(cases)?, number(case_runs)?)
+                .map(Shape::OneSuite)
+        }
         _ => None,
     }
 }

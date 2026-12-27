@@ -89,14 +89,34 @@ fn output(program: &Path, args: &[&str]) -> Outcome<Vec<u8>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
     /// Suites of many repositories, about twenty cases a run, over this many lint runs.
-    ManySuites { lint_runs: usize },
-    /// One repository's suite, run often: once whole, else a few of its cases, the
-    /// first of them always.
-    OneSuite {
-        suite_runs: usize,
-        cases: usize,
-        case_runs: usize,
+    ManySuites {
+        lint_runs: usize,
     },
+    OneSuite(OneSuite),
+}
+
+/// One repository's suite, run often: once whole, else a few of its cases, the first of
+/// them always.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OneSuite {
+    suite_runs: usize,
+    cases: usize,
+    case_runs: usize,
+}
+
+impl OneSuite {
+    /// `None` where no such history is: each suite run but the whole one has at least the
+    /// first case, and none has a case twice.
+    pub fn new(suite_runs: usize, cases: usize, case_runs: usize) -> Option<OneSuite> {
+        let least = cases.checked_add(suite_runs.checked_sub(1)?)?;
+        let most = cases.checked_mul(suite_runs)?;
+        let possible = cases > 0 && (least..=most).contains(&case_runs);
+        possible.then_some(OneSuite {
+            suite_runs,
+            cases,
+            case_runs,
+        })
+    }
 }
 
 impl Shape {
@@ -104,7 +124,7 @@ impl Shape {
     pub fn lint_runs(self) -> usize {
         match self {
             Shape::ManySuites { lint_runs } => lint_runs,
-            Shape::OneSuite { case_runs, .. } => case_runs,
+            Shape::OneSuite(one) => one.case_runs,
         }
     }
 }
@@ -123,7 +143,7 @@ pub fn generate(
     std::fs::create_dir_all(lint)?;
     let limit = shape.lint_runs().to_string();
     let mut asked = vec!["generate", lint, &limit];
-    if matches!(shape, Shape::OneSuite { .. }) {
+    if matches!(shape, Shape::OneSuite(_)) {
         asked.push("1");
     }
     output(generator, &asked)?;
@@ -187,9 +207,9 @@ fn suites_of(
             let cases = |n: usize| (n + 1) * runs / own - n * runs / own;
             Ok((0..own).map(|n| (0..cases(n)).collect()).collect())
         }
-        Shape::OneSuite {
+        Shape::OneSuite(OneSuite {
             suite_runs, cases, ..
-        } => {
+        }) => {
             let short = suite_runs - 1;
             let rest = runs.checked_sub(cases + short);
             let rest = rest.ok_or("too few case runs for that many suite runs")?;
