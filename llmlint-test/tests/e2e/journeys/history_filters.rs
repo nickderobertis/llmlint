@@ -7,7 +7,7 @@
 use llmlint_test::history::History;
 use serde_json::{json, Value};
 
-use super::history::{ask, id, kept_in, made_up, rows, shop, suite, texts, two_cases};
+use super::history::{ask, id, kept_in, made_up, rows, shop, suite, texts, two_cases, MadeUp};
 use crate::support::*;
 
 const SHOP: &str = "github.com/acme/shop";
@@ -242,6 +242,18 @@ fn a_suite_run_that_disagrees_with_itself_is_not_recorded() {
     overcounted.suite.row.passed_count = 0;
     let mut stray = good();
     stray.evaluations[0].evaluation.case = "cart".try_into().unwrap();
+    let mut twice = good();
+    twice.evaluations.push(twice.evaluations[0].clone());
+    let namesakes = made_up(
+        SHOP,
+        "2026-03-01T10:00:00Z",
+        1,
+        &[("menu", true), ("menu", true)],
+    );
+    let namesakes = MadeUp {
+        evaluations: Vec::new(),
+        ..namesakes
+    };
     let mut unnamed = good();
     unnamed.suite.row.id = "../outside".to_string().try_into().unwrap();
     unnamed.evaluations.clear();
@@ -251,6 +263,8 @@ fn a_suite_run_that_disagrees_with_itself_is_not_recorded() {
             (miscounted, "does not agree with itself"),
             (overcounted, "does not agree with itself"),
             (stray, "does not agree with itself"),
+            (twice, "does not agree with itself"),
+            (namesakes, "does not agree with itself"),
             (unnamed, "can name its files"),
         ] {
             let refused = history.record(&one.suite, &one.evaluations, &one.wordings);

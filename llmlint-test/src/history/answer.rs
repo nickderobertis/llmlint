@@ -737,3 +737,53 @@ pub(crate) fn lint(
     }
     Ok(document)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::documents::Discovery;
+
+    /// A history whose one suite run is pruned between its list and its record.
+    struct Pruned(Summary);
+
+    impl Origin for Pruned {
+        fn discovery(&self) -> Vec<Discovery> {
+            Vec::new()
+        }
+
+        fn summaries(&self) -> Result<Vec<Summary>> {
+            Ok(vec![self.0.clone()])
+        }
+
+        fn suite(&self, _: &SuiteId) -> Result<Option<Recorded>> {
+            Ok(None)
+        }
+
+        fn lint(
+            &self,
+            _: &SuiteId,
+            _: &CaseName,
+            _: LintPart,
+            _: Option<u32>,
+        ) -> Result<LintAnswer> {
+            Ok(LintAnswer::Unavailable(LintUnavailable::Missing, None))
+        }
+    }
+
+    /// Through the seam, since a journey could not place another process's prune
+    /// inside the milliseconds one answer takes.
+    #[test]
+    fn a_suite_run_pruned_while_it_is_read_is_said_to_be() {
+        let suite: TestSuite = serde_json::from_str(include_str!(
+            "../../tests/fixtures/history_documents/test-suite.json"
+        ))
+        .unwrap();
+        let recorded = Recorded::of(&suite, &[], &[]);
+        let history = Pruned(Summary::of(&recorded, &BTreeMap::new()));
+        let error = cases(&history, &CasesQuery::default()).unwrap_err();
+        assert!(
+            error.to_string().contains("was removed while it was read"),
+            "{error}"
+        );
+    }
+}

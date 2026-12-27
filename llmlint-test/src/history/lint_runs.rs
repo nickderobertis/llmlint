@@ -102,6 +102,24 @@ struct ToldConversation {
     _records: Option<Vec<Map<String, Value>>>,
 }
 
+/// How llmlint prints an answer.
+#[derive(Debug, Clone, Copy)]
+enum Printed {
+    /// Its document.
+    Json,
+    /// Text for a person.
+    Human,
+}
+
+impl Printed {
+    fn as_str(self) -> &'static str {
+        match self {
+            Printed::Json => "json",
+            Printed::Human => "human",
+        }
+    }
+}
+
 /// llmlint's history in one directory.
 pub(crate) struct LintHistory {
     directory: PathBuf,
@@ -155,13 +173,23 @@ impl LintHistory {
     }
 
     /// Ask `llmlint history` a question about this directory.
-    fn ask(&self, question: &[&str], format: &str) -> Result<std::result::Result<String, String>> {
+    fn ask(
+        &self,
+        question: &[&str],
+        printed: Printed,
+    ) -> Result<std::result::Result<String, String>> {
         let directory = self.directory.to_str().ok_or_else(|| Error::Setting {
             setting: "history.dir".to_string(),
             reason: format!("{} is not UTF-8", self.directory.display()),
         })?;
         // From its own directory, so that no project's llmlint config is read.
-        let how = ["--dir", directory, "--no-discovery", "--format", format];
+        let how = [
+            "--dir",
+            directory,
+            "--no-discovery",
+            "--format",
+            printed.as_str(),
+        ];
         self.llmlint()?
             .history(&[question, &how].concat(), &self.directory)
     }
@@ -185,7 +213,7 @@ impl LintHistory {
     pub fn run(&self, id: &RunId) -> Result<LintRun> {
         let question = ["run", id.as_str()];
         let said = self
-            .ask(&question, "json")?
+            .ask(&question, Printed::Json)?
             .map_err(|reason| self.failed(&question, reason))?;
         let run: LintRun = self.read(&question, &said)?;
         match run.id == *id {
@@ -204,7 +232,7 @@ impl LintHistory {
         case: &CaseRun,
         what: LintPart,
         index: Option<u32>,
-        format: &str,
+        printed: Printed,
     ) -> Result<std::result::Result<String, LintAnswer>> {
         let missing = || LintAnswer::Unavailable(LintUnavailable::Missing, None);
         let Some(id) = &case.lint_run else {
@@ -239,7 +267,7 @@ impl LintHistory {
             id.as_str(),
         ];
         question.extend(index.as_deref());
-        match self.ask(&question, format)? {
+        match self.ask(&question, printed)? {
             Ok(said) => Ok(Ok(said)),
             // Whether it is gone, llmlint's list says and its message only words.
             Err(_) if !self.of_suite(&row.id)?.contains(id) => Ok(Err(missing())),
@@ -255,7 +283,7 @@ impl LintHistory {
         what: LintPart,
         index: Option<u32>,
     ) -> Result<LintAnswer> {
-        let said = match self.part(record, case, what, index, "json")? {
+        let said = match self.part(record, case, what, index, Printed::Json)? {
             Ok(said) => said,
             Err(answer) => return Ok(answer),
         };
@@ -292,7 +320,13 @@ impl LintHistory {
         case: &CaseRun,
         index: u32,
     ) -> Result<Option<String>> {
-        let part = self.part(record, case, LintPart::Conversation, Some(index), "human")?;
+        let part = self.part(
+            record,
+            case,
+            LintPart::Conversation,
+            Some(index),
+            Printed::Human,
+        )?;
         Ok(part.ok())
     }
 }
@@ -346,7 +380,7 @@ impl LintRuns for LintHistory {
         let mut question = vec!["runs", "--label", &label, "--since", "1970-01-01"];
         question.extend(["--limit", "1000000"]);
         let said = self
-            .ask(&question, "json")?
+            .ask(&question, Printed::Json)?
             .map_err(|reason| self.failed(&question, reason))?;
         let runs: Runs = self.read(&question, &said)?;
         Ok(runs.rows.into_iter().map(|row| row.id).collect())
@@ -371,7 +405,7 @@ impl LintRuns for LintHistory {
             question.push("--run");
             question.extend(batch);
             let said = self
-                .ask(&question, "json")?
+                .ask(&question, Printed::Json)?
                 .map_err(|reason| self.failed(&question, reason))?;
             let pruned: Pruned = self.read(&question, &said)?;
             removed.runs += pruned.runs;

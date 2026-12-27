@@ -1,6 +1,6 @@
 //! The seam every question reads through, which knows nothing of files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -77,18 +77,29 @@ pub(crate) struct CaseSummary {
 }
 
 impl Recorded {
-    /// Whether it counts its cases as they are, and every suite run, case and rule its
-    /// lists name is there.
+    /// Whether it counts its cases as they are, each named once and judged once by a
+    /// rule, and every suite run, case and rule its lists name is there.
     fn is_whole(&self) -> bool {
         let (row, cases) = (&self.suite.row, &self.suite.cases);
         let passed = cases.iter().filter(|c| c.passed == CaseResult::AsExpected);
         let evaluated = self.evaluations.iter().map(|(rule, _)| rule);
         let worded = self.wordings.iter().map(|(rule, ..)| rule);
-        cases.len() as u64 == row.case_count
+        let names: BTreeSet<&CaseName> = cases.iter().map(|case| &case.name).collect();
+        let judged: BTreeSet<_> = self
+            .evaluations
+            .iter()
+            .filter_map(|(rule, evaluation)| {
+                let rule = self.rules.get(*rule)?;
+                Some((&evaluation.case, &rule.id, &rule.name))
+            })
+            .collect();
+        names.len() == cases.len()
+            && judged.len() == self.evaluations.len()
+            && cases.len() as u64 == row.case_count
             && passed.count() as u64 == row.passed_count
             && evaluated.chain(worded).all(|rule| *rule < self.rules.len())
             && self.evaluations.iter().all(|(_, evaluation)| {
-                evaluation.suite == row.id && cases.iter().any(|c| c.name == evaluation.case)
+                evaluation.suite == row.id && names.contains(&evaluation.case)
             })
     }
 
