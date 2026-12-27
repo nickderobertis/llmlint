@@ -159,6 +159,11 @@ fn nothing_is_removed_for_another_site_a_foreign_host_or_an_api_that_did_not_all
                 .client
                 .post(route, &count, &[("Origin", origin)])
                 .refused(403, "foreign-origin");
+            // Nor where the request names no host to compare it with.
+            mounted
+                .client
+                .post(route, &count, &[("Origin", origin), ("Host", "")])
+                .refused(403, "foreign-origin");
         }
     }
     assert_eq!((runs(&machine), suites(&machine)), (4, 2));

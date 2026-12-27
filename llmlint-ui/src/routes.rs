@@ -207,8 +207,11 @@ fn removal(headers: &HeaderMap, body: &[u8]) -> Result<Removal, ApiError> {
     let text = |name: HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
     if let Some(origin) = headers.get(header::ORIGIN) {
         let site = origin.to_str().ok().and_then(|o| o.split_once("://"));
-        let host = site.filter(|(scheme, _)| matches!(*scheme, "http" | "https"));
-        if host.map(|(_, host)| host) != text(header::HOST) {
+        let site = site.filter(|(scheme, _)| matches!(*scheme, "http" | "https"));
+        // Neither an origin that names no site nor a request that names no host is ours.
+        let own =
+            matches!((site, text(header::HOST)), (Some((_, site)), Some(host)) if site == host);
+        if !own {
             return Err(foreign_origin());
         }
     }

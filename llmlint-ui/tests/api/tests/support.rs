@@ -415,6 +415,7 @@ impl Client {
         self.send("POST", route, &headers, &body.to_string())
     }
 
+    /// With a `Host` of its own unless one is given; one given empty is not sent at all.
     pub fn send(&self, method: &str, route: &str, headers: &[(&str, &str)], body: &str) -> Answer {
         let mut stream = TcpStream::connect(&self.address).unwrap();
         stream
@@ -428,7 +429,9 @@ impl Client {
         if !given("host") {
             request += &format!("Host: {}\r\n", self.address);
         }
-        for (name, value) in headers {
+        let sent =
+            |(name, value): &&(&str, &str)| !name.eq_ignore_ascii_case("host") || !value.is_empty();
+        for (name, value) in headers.iter().filter(sent) {
             request += &format!("{name}: {value}\r\n");
         }
         request += &format!("Content-Length: {}\r\n\r\n{body}", body.len());
