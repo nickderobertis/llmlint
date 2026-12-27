@@ -291,7 +291,10 @@ fn the_whole_way_from_a_case_to_the_conversation_behind_it_is_llmlints_own() {
 
     // One a person cleared from oneharness's own history says that it is gone.
     let sessions = judged["history_dir"].as_str().unwrap();
-    assert!(Path::new(sessions).starts_with(s.base()), "{sessions}");
+    // Both canonical: a temporary directory may be reached through a link, as macOS's is.
+    let [cleared, sandbox] =
+        [Path::new(sessions), s.base()].map(|p| dunce::canonicalize(p).unwrap());
+    assert!(cleared.starts_with(sandbox), "{sessions}");
     fs::remove_dir_all(sessions).unwrap();
     let conversation = ["conversation", &suite, "lenient", "0"];
     assert_eq!(
