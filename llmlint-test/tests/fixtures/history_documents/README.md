@@ -1,7 +1,7 @@
 # Example history documents
 
 Made-up examples of every document `src/documents.rs` declares, which its tests,
-`sdks/typescript` and mock pages read. A file is named for its document, with
+both SDKs under `sdks/` and mock pages read. A file is named for its document, with
 what sets it apart after the first dot (`test-suite.errored.json` is a
 `test-suite`).
 

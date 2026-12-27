@@ -15,7 +15,8 @@ name: Release llmlint-test
 # wheels when the LLMLINT_TEST_PYPI_PUBLISH repository variable is `true`
 # (Trusted Publishing from this workflow file, no environment), and the npm
 # packages (@llmlint/test and its four platform packages) when the NPM_TOKEN
-# secret is set. Until then everything builds and the archives are attached to
+# secret is set. The SDKs follow the package each runs: @llmlint/test-sdk on the
+# same NPM_TOKEN, llmlint-test-sdk on the PYPI_TOKEN secret. Until then everything builds and the archives are attached to
 # the GitHub release, but nothing reaches crates.io, PyPI or npm. There is no sweep `verdict`: an
 # llmlint-test release PR runs the affected tier, which selects llmlint-test's
 # own suites, so its required checks already gated the released tree.
@@ -25,7 +26,8 @@ on:
     types: [published]
   # The npm recovery alone: release.yml dispatches
   # this, once @llmlint/cli is on npm, for the newest llmlint-test release whose
-  # npm publish waited on it. Only `guard` and the npm jobs run for a dispatch.
+  # npm publish waited on it. Only `guard`, the npm jobs and the SDKs' build run for
+  # a dispatch.
   workflow_dispatch:
     inputs:
       tag:
@@ -44,8 +46,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The tag guard, and whether crates.io and npm publishing are active (the
-  # tokens' presence, which a job `if:` cannot read). A dispatch names its tag
+  # The tag guard, and whether crates.io, npm and llmlint-test-sdk publishing are active
+  # (the tokens' presence, which a job `if:` cannot read). A dispatch names its tag
   # as an input, checked here before any job reads it.
   guard:
     if: startsWith(github.event.release.tag_name, 'llmlint-test-v') || (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'llmlint-test-v'))
@@ -53,6 +55,7 @@ jobs:
     outputs:
       publish: ${{ steps.check.outputs.publish }}
       npm: ${{ steps.npm.outputs.publish }}
+      sdk-pypi: ${{ steps.sdk-pypi.outputs.publish }}
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
     steps:
@@ -74,6 +77,16 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             echo "NPM_TOKEN not set; skipping npm publish." >&2
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: sdk-pypi
+        env:
+          TOKEN: ${{ secrets.PYPI_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=llmlint-test-sdk is not published::PYPI_TOKEN not set; skipping the llmlint-test-sdk publish."
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
       - id: tag
@@ -464,3 +477,127 @@ jobs:
         env:
           VERSION: ${{ needs.guard.outputs.version }}
         run: node npm/verify.mjs test "$VERSION"
+
+  # The SDKs, @llmlint/test-sdk (npm) and llmlint-test-sdk (PyPI): built from the
+  # released tree at llmlint-test/Cargo.toml's version, each needing the llmlint-test
+  # package of its registry at that version. Unconditioned, like build-wheels, so that a
+  # packaging break reddens the release before either is published.
+  build-sdks:
+    needs: guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.guard.outputs.tag }}
+      - run: rustup toolchain install
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .tool-versions
+      - uses: extractions/setup-just@v3
+      - name: Build both SDKs
+        run: just build-sdks llmlint-test-sdk-typescript,llmlint-test-sdk-python
+      - name: Pack @llmlint/test-sdk
+        run: node npm/build.mjs test-sdk --out npm-sdk-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-test-sdk
+          path: npm-sdk-dist/*.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-sdk-wheel
+          path: dist/python/llmlint-test-sdk/*.whl
+
+  # Published once the @llmlint/test it runs is on npm and verified, on a release and on
+  # the npm recovery's dispatch alike, with the same token and provenance, and only where
+  # npm lacks this version, so a re-run after a partial publish completes it.
+  publish-sdk-npm:
+    needs: [guard, publish-npm, verify-npm, build-sdks]
+    if: ${{ !cancelled() && !failure() && needs.publish-npm.outputs.published == 'true' && needs.verify-npm.result == 'success' && needs.build-sdks.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.guard.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-test-sdk
+          path: npm-sdk-dist
+      - name: Publish @llmlint/test-sdk to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"
+        run: node npm/publish.mjs test-sdk --dist npm-sdk-dist
+
+  verify-sdk-npm:
+    name: verify-sdk-npm (${{ matrix.os }})
+    needs: [guard, publish-sdk-npm]
+    if: ${{ !cancelled() && !failure() && needs.publish-sdk-npm.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.guard.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Install @llmlint/test-sdk from npm and ask it
+        shell: bash
+        env:
+          VERSION: ${{ needs.guard.outputs.version }}
+        run: node npm/verify.mjs test-sdk "$VERSION"
+
+  # Published once the llmlint-test-cli it runs is on PyPI and verified, which a dispatch
+  # never is. By token: PyPI takes a trusted publisher only for a project it already has.
+  publish-sdk-pypi:
+    needs: [guard, publish-pypi, verify-pypi, build-sdks]
+    if: ${{ needs.guard.outputs.sdk-pypi == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-sdk-wheel
+          path: sdk-dist
+      # skip-existing: a re-run after a successful publish succeeds.
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: sdk-dist
+          password: ${{ secrets.PYPI_TOKEN }}
+          skip-existing: true
+          # They need trusted publishing.
+          attestations: false
+
+  verify-sdk-pypi:
+    name: verify-sdk-pypi (${{ matrix.os }})
+    needs: publish-sdk-pypi
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Wait for pip to resolve the version, and install it
+        shell: bash
+        run: bash .github/scripts/pypi-install.sh llmlint-test-sdk "${GITHUB_REF_NAME#llmlint-test-v}"
+      - name: Ask the installed version
+        run: python .github/scripts/ask_test_sdk.py
