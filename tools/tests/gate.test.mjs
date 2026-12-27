@@ -207,6 +207,7 @@ test("each typecheck declares the directory its tsconfig writes to", () => {
     "llmlint-ui/packages/ui-e2e",
     "llmlint-ui/packages/ui-fixtures",
     "sdks/typescript",
+    "tests/sdks",
     "tools/typescript",
   ]);
 });

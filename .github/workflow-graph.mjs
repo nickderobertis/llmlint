@@ -152,7 +152,7 @@ export function graph(scenario, docs = workflows()) {
         if (id === 'guard' && enabled) {
           // Each guard step runs for real: a secret binding is present or absent
           // as the scenario says, any other env value is resolved from the event.
-          const secrets={CARGO_REGISTRY_TOKEN:scenario.publishCrate??scenario.publish,RELEASE_PLZ_TOKEN:scenario.releaseAutomation??true,NPM_TOKEN:scenario.publishNpm??scenario.publish};
+          const secrets={CARGO_REGISTRY_TOKEN:scenario.publishCrate??scenario.publish,RELEASE_PLZ_TOKEN:scenario.releaseAutomation??true,NPM_TOKEN:scenario.publishNpm??scenario.publish,PYPI_TOKEN:scenario.publishSdkPypi??scenario.publish};
           const check=job.steps.find(s => s.id === 'check');
           const binding=['release.yml','release-llmlint-test.yml'].includes(workflow)?'${{ secrets.CARGO_REGISTRY_TOKEN }}':workflow==='release-plz.yml'?'${{ secrets.RELEASE_PLZ_TOKEN }}':null;
           if(!binding || check?.env?.TOKEN !== binding) throw new Error('unsupported release guard secret binding');

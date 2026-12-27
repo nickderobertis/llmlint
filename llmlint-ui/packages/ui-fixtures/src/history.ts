@@ -1,4 +1,4 @@
-import type { Discovery, HistoryConversation, HistoryDiff, HistoryRun, RuleDefinition } from "@llmlint/sdk";
+import type { Discovery, HistoryConversation, HistoryDiff, HistoryRun, RuleDefinition } from "@llmlint/sdk/types";
 import type { RuleEvaluation, TestSuite, Wording } from "@llmlint/test-sdk";
 
 /** Whether the made-up server's links have been made: `pending` ones are after so many asks. */

@@ -15,13 +15,21 @@ categories = ["command-line-utilities", "development-tools"]
 # published crate small and excludes the CLAUDE.md/AGENTS.md symlink (crates.io
 # rejects symlinks), CI config, scripts, and the test, fixture, and bench crates
 # — separate `publish = false` workspace members that never build in a
-# `cargo install`/`cargo publish` of this package.
+# `cargo install`/`cargo publish` of this package. The sources of the SDKs are the
+# exception: release-plz releases llmlint only where a packaged file changed, and
+# a change to an SDK alone is released too, at llmlint's version.
 include = [
-    "src/**/*.rs",
-    "Cargo.toml",
-    "README.md",
-    "LICENSE",
-    "assets/*",
+    "/src/**/*.rs",
+    "/Cargo.toml",
+    "/README.md",
+    "/LICENSE",
+    "/assets/*",
+    "/sdks/python/llmlint_sdk/**/*.py",
+    "/sdks/python/pyproject.toml",
+    "/sdks/python/README.md",
+    "/sdks/typescript/src/**/*.ts",
+    "/sdks/typescript/package.json",
+    "/sdks/typescript/README.md",
 ]
 # The suites live in their own workspace members (tests/*, benches/), never here.
 autotests = false
@@ -89,6 +97,7 @@ members = [
     "tests/e2e/released",
     "tests/history-scale",
     "tests/fingerprint-version",
+    "tests/sdks",
     "tests/release-targets",
     "tests/release-plz",
     "tests/release-packaging",

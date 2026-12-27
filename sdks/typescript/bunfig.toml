@@ -1,0 +1,6 @@
+[test]
+coverage = true
+coverageThreshold = { lines = 0.95 }
+# tools/typescript tests the one it is a copy of, and the rest is data.
+coveragePathIgnorePatterns = ["src/generated/**", "../../tools/**"]
+coverageSkipTestFiles = true

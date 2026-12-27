@@ -1,0 +1,147 @@
+import { execFile } from "node:child_process";
+
+/**
+ * What a suite holds a tool's SDKs to: each asks the built program the same question the suite asks
+ * it on the command line, and gives the same document. Knows no tool.
+ */
+
+/** A question by the SDKs' names: `history_runs`, and each option as its flag has it. */
+export interface Asked {
+  readonly function: string;
+  readonly operands: readonly (string | number)[];
+  readonly options: Readonly<Record<string, unknown>>;
+}
+
+/** What was answered, or the words and the exit code it was refused with. */
+export type Answer = { document: unknown } | { refused: string; exit_code: number | null };
+
+export interface Asker {
+  readonly language: string;
+  ask(asked: Asked): Promise<Answer>;
+}
+
+type Environment = Readonly<Record<string, string | undefined>>;
+
+/** `asked` as a person types it, each flag apart from its value. */
+export function typed(command: readonly string[], { operands, options }: Asked): string[] {
+  const flags = Object.entries(options).flatMap(([name, value]) => {
+    if (value === undefined || value === false) return [];
+    if (name === "discovery" && Array.isArray(value) && value.length === 0) return ["--no-discovery"];
+    const flag = `--${name.replaceAll("_", "-")}`;
+    if (value === true) return [flag];
+    return [value].flat().flatMap((each) => [flag, typeof each === "object" ? JSON.stringify(each) : String(each)]);
+  });
+  return [...command, ...operands.map(String), ...flags, "--format", "json"];
+}
+
+/** What `program` says and exits with. */
+export function run(program: string, args: readonly string[], env: Environment = process.env, cwd?: string) {
+  return new Promise<{ code: number; stdout: string; stderr: string }>((ended, failed) => {
+    execFile(program, args, { env, cwd, maxBuffer: Number.POSITIVE_INFINITY }, (error, stdout, stderr) => {
+      if (error && typeof error.code !== "number") return failed(error);
+      ended({ code: typeof error?.code === "number" ? error.code : 0, stdout, stderr });
+    });
+  });
+}
+
+/** The command line itself, `commands` naming the command behind each function. */
+export function commandLine(
+  program: string,
+  commands: Readonly<Record<string, readonly string[]>>,
+  env: Environment,
+): Asker {
+  return {
+    language: "command line",
+    async ask(asked) {
+      const command = commands[asked.function];
+      if (!command) throw new Error(`no command answers ${asked.function}`);
+      const { code, stdout, stderr } = await run(program, typed(command, asked), env);
+      return code === 0 ? { document: JSON.parse(stdout) } : { refused: stderr.trim(), exit_code: code };
+    },
+  };
+}
+
+/** An SDK behind a driver that answers one line of JSON with another, in the order asked. */
+export function sdk(language: string, driver: readonly string[], env: Environment): Asker & { stop(): void } {
+  const child = Bun.spawn([...driver], { env, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  const waiting: { answered: (answer: Answer) => void; failed: (why: Error) => void }[] = [];
+  let ended: Error | undefined;
+  const take = (line: string) => {
+    const next = waiting.shift();
+    const answer = JSON.parse(line);
+    if ("failed" in answer) next?.failed(new Error(`${language}: ${answer.failed}`));
+    else next?.answered(answer);
+  };
+  const read = async () => {
+    let text = "";
+    for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
+      const lines = (text + chunk).split("\n");
+      text = lines.pop() ?? "";
+      lines.forEach(take);
+    }
+    ended = new Error(`the ${language} driver ended with ${await child.exited}`);
+    for (const { failed } of waiting.splice(0)) failed(ended);
+  };
+  void read();
+  return {
+    language,
+    ask: ({ function: name, operands, options }) =>
+      new Promise((answered, failed) => {
+        if (ended) return failed(ended);
+        waiting.push({ answered, failed });
+        child.stdin.write(`${JSON.stringify({ function: name, operands, options })}\n`);
+        child.stdin.flush();
+      }),
+    stop: () => void child.stdin.end(),
+  };
+}
+
+/** A command's own subcommands, flags and count of operands, as its help lists them. */
+export async function surface(program: string, command: readonly string[]) {
+  const { stdout } = await run(program, [...command, "--help"]);
+  const section = stdout.split(/^Commands:$/m)[1]?.split(/^\S/m)[0] ?? "";
+  const usage = stdout.match(/^Usage: .*$/m)?.[0] ?? "";
+  return {
+    commands: [...section.matchAll(/^ {2}([a-z][a-z-]*)/gm)].flatMap(([, name]) =>
+      name && name !== "help" ? [name] : [],
+    ),
+    flags: [...stdout.matchAll(/^ {2,6}(?:-\w, )?--([a-z][a-z-]*)/gm)].flatMap(([, name]) =>
+      name && name !== "help" ? [name] : [],
+    ),
+    operands: usage.replace(/\[OPTIONS\]|<--.*$/g, "").match(/<[A-Z]+>/g)?.length ?? 0,
+  };
+}
+
+/**
+ * What of a program's command line no case asks: a command no function answers, a flag no case
+ * gives, and an operand none has. Empty where the cases, and so every SDK that passes them, cover it.
+ */
+export async function unasked(
+  program: string,
+  commands: Readonly<Record<string, readonly string[]>>,
+  group: readonly string[],
+  cases: readonly Asked[],
+  apart: Readonly<Record<string, readonly string[]>> = {},
+): Promise<string[]> {
+  const answered = new Set(Object.values(commands).map((command) => command.join(" ")));
+  const listed = (await surface(program, group)).commands.map((name) => [...group, name].join(" "));
+  const missing = listed.filter((command) => !answered.has(command));
+  for (const [name, command] of Object.entries(commands)) {
+    const asked = cases.filter((each) => each.function === name);
+    const given = new Set(asked.flatMap((each) => typed([], each)).filter((word) => word.startsWith("--")));
+    const { flags, operands } = await surface(
+      program,
+      command.filter((word) => !word.startsWith("--")),
+    );
+    const skipped = new Set([...command, ...(apart[name] ?? [])]);
+    missing.push(
+      ...flags
+        .map((flag) => `--${flag}`)
+        .filter((flag) => !given.has(flag) && !skipped.has(flag))
+        .map((flag) => `${command.join(" ")} ${flag}`),
+    );
+    if (!asked.some((each) => each.operands.length === operands))
+      missing.push(`${command.join(" ")} with ${operands} operands`);
+  }
+  return missing;
+}

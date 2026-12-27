@@ -13,7 +13,7 @@ export default defineConfig({
   clean: true,
   copy: [{ from: "src/styles.css", to: "dist" }],
   // Nobody using this package has the SDKs its types come from, so they are written into its own.
-  deps: { dts: { alwaysBundle: ["@llmlint/sdk", "@llmlint/test-sdk"] } },
+  deps: { dts: { alwaysBundle: ["@llmlint/sdk/types", "@llmlint/test-sdk"] } },
   dts: true,
   // Each entry point can be imported alone; what two share is split into common chunks.
   entry: Object.fromEntries(entries.map((name) => [name, `src/${name}/index.ts`])),

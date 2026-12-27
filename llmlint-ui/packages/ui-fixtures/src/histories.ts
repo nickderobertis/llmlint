@@ -1,4 +1,4 @@
-import type { HistoryConversation, HistoryDiff, HistoryRun, RuleDefinition, RuleSet } from "@llmlint/sdk";
+import type { HistoryConversation, HistoryDiff, HistoryRun, RuleDefinition, RuleSet } from "@llmlint/sdk/types";
 import type { Example, RuleExamples, TestSuite } from "@llmlint/test-sdk";
 import {
   caseRun,

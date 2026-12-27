@@ -89,6 +89,7 @@
           "runtime": "jq --version"
         },
         "{workspaceRoot}/release-plz.toml",
+        "{workspaceRoot}/gh-secrets.json",
         "{workspaceRoot}/Cargo.toml",
         "{workspaceRoot}/CHANGELOG.md",
         "{workspaceRoot}/scripts/install.sh",

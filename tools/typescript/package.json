@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "ajv": "8.20.0",
     "json-schema-to-typescript": "15.0.4",
     "typescript": "5.9.3"
   }

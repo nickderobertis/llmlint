@@ -2,7 +2,7 @@
 // Install a just-published package from npm the way a consumer does, and prove
 // it works:
 //
-//   node npm/verify.mjs <cli|test> <version>
+//   node npm/verify.mjs <cli|test|sdk> <version>
 //
 // Both release workflows' verify-npm jobs run this, on Linux and on Windows.
 // It waits for npm to serve the launcher and the host's platform package at
@@ -18,27 +18,31 @@
 //     `llmlint-test check` in a scratch repository, in which llmlint-test runs
 //     the installed llmlint and that llmlint runs the installed oneharness.
 //
+// @llmlint/sdk has no command: it is installed into a scratch project, where
+// npm/ask-sdk.mjs asks it questions, which the @llmlint/cli installed with it
+// answers.
+//
 // Then, unless LLMLINT_NPM_VERIFY_PROVENANCE=0 (a registry that signs nothing,
-// as the test suite's stand-in), it installs the launcher into a scratch
+// as the test suite's stand-in), it installs the package into a scratch
 // project and requires `npm audit signatures` to verify the registry
-// signatures and provenance attestations of what it installed, the launcher's
-// and its platform package's among them.
+// signatures and provenance attestations of what it installed, its own and
+// its platform package's among them.
 //
 // Any failure exits non-zero naming the package and version. Reads
 // LLMLINT_NPM_VERIFY_ATTEMPTS (default 60) and LLMLINT_NPM_VERIFY_DELAY
 // (seconds, default 10) for the wait; the registry is npm's own configuration.
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
 import {
-  PACKAGES, Refusal, cmdArg, envCount, fail, isVersion, npmError, npm, packageOf, refuseUsage, served, sleep,
+  PACKAGES, REPO_ROOT, Refusal, cmdArg, envCount, fail, isVersion, npmError, npm, packageOf, refuseUsage, served, sleep,
 } from './packages.mjs';
 
 const SCRIPT = 'npm-verify';
-const USAGE = 'usage: node npm/verify.mjs <cli|test> <version>';
+const USAGE = 'usage: node npm/verify.mjs <cli|test|sdk> <version>';
 const windows = process.platform === 'win32';
 
 // The directory holding `program` on PATH, or null.
@@ -71,6 +75,53 @@ function waitFor(specs, attempts, delay) {
   throw new Refusal(`did not appear on npm within ${attempts} attempts (${last})`);
 }
 
+// Install the command globally and run it with only what that install brings.
+function verifyCommand(pkg, version, { scratch, cache }) {
+  const spec = `${pkg.name}@${version}`;
+  const prefix = join(scratch, 'prefix');
+  const installed = npm(['install', '--global', '--prefix', prefix, '--cache', cache, '--prefer-online', '--no-audit', '--no-fund', spec]);
+  if (installed.status !== 0) throw new Refusal(`npm install --global failed: ${npmError(installed.stderr)}`);
+
+  const bin = windows ? prefix : join(prefix, 'bin');
+  const git = onPath('git');
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) if (name.toUpperCase() === 'PATH') delete env[name];
+  env.PATH = [bin, dirname(process.execPath), ...(git ? [git] : [])].join(delimiter);
+  const run = (args, cwd = scratch) => {
+    const command = join(bin, windows ? `${pkg.bin}.cmd` : pkg.bin);
+    // The installed `.cmd` shim runs only through cmd.exe: its path and
+    // arguments are quoted, and refused if cmd.exe would change them.
+    const result = spawnSync(windows ? cmdArg(command) : command, windows ? args.map(cmdArg) : args, {
+      cwd, env, encoding: 'utf8', shell: windows, maxBuffer: 64 << 20,
+    });
+    const said = `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? result.error.message : ''}`.trim();
+    if (result.status !== 0) throw new Refusal(`\`${pkg.bin} ${args.join(' ')}\` exited ${result.status ?? result.signal}: ${said}`);
+    process.stdout.write(`$ ${pkg.bin} ${args.join(' ')}\n${said ? `${said}\n` : ''}`);
+    return (result.stdout ?? '').trim();
+  };
+
+  const reported = run(['--version']);
+  if (reported !== `${pkg.bin} ${version}`) throw new Refusal(`the installed \`${pkg.bin} --version\` printed ${JSON.stringify(reported)}, not "${pkg.bin} ${version}"`);
+  const work = join(scratch, 'work');
+  mkdirSync(work);
+  if (pkg.key === 'cli') {
+    run(['--help']);
+    run(['init'], work);
+    run(['config'], work);
+    run(['doctor'], work);
+  } else {
+    run(['schema', 'config']);
+    // llmlint-test reads the repository's HEAD commit.
+    for (const args of [['init', '-q'], ['-c', 'user.name=npm-verify', '-c', 'user.email=npm-verify@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'start']]) {
+      const step = spawnSync('git', args, { cwd: work, env, encoding: 'utf8', shell: false });
+      if (step.status !== 0) throw new Refusal(`git ${args.join(' ')} failed in the scratch repository: ${step.stderr || step.error?.message}`);
+    }
+    writeFileSync(join(work, 'llmlint.yml'), 'version: 1\nfiles:\n  include: ["**"]\nrules:\n  - { name: small_functions, description: "Functions are small." }\n');
+    writeFileSync(join(work, 'oneharness.llmlint.toml'), 'harnesses = ["claude-code"]\n');
+    run(['check'], work);
+  }
+}
+
 function main(argv) {
   const [key, version, ...extra] = argv;
   if (!key || !version || extra.length) refuseUsage(SCRIPT, USAGE);
@@ -79,59 +130,29 @@ function main(argv) {
   const spec = `${pkg.name}@${version}`;
   const scratch = mkdtempSync(join(tmpdir(), 'llmlint-npm-verify-'));
   try {
-    const host = `${pkg.name}-${process.platform}-${process.arch}`;
+    // What must be served with it: its binary for this machine, or what it runs.
+    const host = pkg.library ? pkg.dependency.npm : `${pkg.name}-${process.platform}-${process.arch}`;
     waitFor([spec, `${host}@${version}`], envCount('LLMLINT_NPM_VERIFY_ATTEMPTS', 60, SCRIPT), envCount('LLMLINT_NPM_VERIFY_DELAY', 10, SCRIPT));
 
-    const prefix = join(scratch, 'prefix');
     const cache = join(scratch, 'cache');
-    const installed = npm(['install', '--global', '--prefix', prefix, '--cache', cache, '--prefer-online', '--no-audit', '--no-fund', spec]);
-    if (installed.status !== 0) throw new Refusal(`npm install --global failed: ${npmError(installed.stderr)}`);
+    if (!pkg.library) verifyCommand(pkg, version, { scratch, cache });
 
-    const bin = windows ? prefix : join(prefix, 'bin');
-    const git = onPath('git');
-    const env = { ...process.env };
-    for (const name of Object.keys(env)) if (name.toUpperCase() === 'PATH') delete env[name];
-    env.PATH = [bin, dirname(process.execPath), ...(git ? [git] : [])].join(delimiter);
-    const run = (args, cwd = scratch) => {
-      const command = join(bin, windows ? `${pkg.bin}.cmd` : pkg.bin);
-      // The installed `.cmd` shim runs only through cmd.exe: its path and
-      // arguments are quoted, and refused if cmd.exe would change them.
-      const result = spawnSync(windows ? cmdArg(command) : command, windows ? args.map(cmdArg) : args, {
-        cwd, env, encoding: 'utf8', shell: windows, maxBuffer: 64 << 20,
-      });
-      const said = `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? result.error.message : ''}`.trim();
-      if (result.status !== 0) throw new Refusal(`\`${pkg.bin} ${args.join(' ')}\` exited ${result.status ?? result.signal}: ${said}`);
-      process.stdout.write(`$ ${pkg.bin} ${args.join(' ')}\n${said ? `${said}\n` : ''}`);
-      return (result.stdout ?? '').trim();
-    };
-
-    const reported = run(['--version']);
-    if (reported !== `${pkg.bin} ${version}`) throw new Refusal(`the installed \`${pkg.bin} --version\` printed ${JSON.stringify(reported)}, not "${pkg.bin} ${version}"`);
-    const work = join(scratch, 'work');
-    mkdirSync(work);
-    if (pkg.key === 'cli') {
-      run(['--help']);
-      run(['init'], work);
-      run(['config'], work);
-      run(['doctor'], work);
-    } else {
-      run(['schema', 'config']);
-      // llmlint-test reads the repository's HEAD commit.
-      for (const args of [['init', '-q'], ['-c', 'user.name=npm-verify', '-c', 'user.email=npm-verify@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'start']]) {
-        const step = spawnSync('git', args, { cwd: work, env, encoding: 'utf8', shell: false });
-        if (step.status !== 0) throw new Refusal(`git ${args.join(' ')} failed in the scratch repository: ${step.stderr || step.error?.message}`);
-      }
-      writeFileSync(join(work, 'llmlint.yml'), 'version: 1\nfiles:\n  include: ["**"]\nrules:\n  - { name: small_functions, description: "Functions are small." }\n');
-      writeFileSync(join(work, 'oneharness.llmlint.toml'), 'harnesses = ["claude-code"]\n');
-      run(['check'], work);
-    }
-
-    if (process.env.LLMLINT_NPM_VERIFY_PROVENANCE !== '0') {
-      const project = join(scratch, 'project');
+    const provenance = process.env.LLMLINT_NPM_VERIFY_PROVENANCE !== '0';
+    const project = join(scratch, 'project');
+    if (pkg.library || provenance) {
       mkdirSync(project);
       writeFileSync(join(project, 'package.json'), '{ "name": "llmlint-npm-verify", "private": true }\n');
       const local = npm(['install', '--save-dev', '--cache', cache, '--no-audit', '--no-fund', spec], { cwd: project });
       if (local.status !== 0) throw new Refusal(`npm install --save-dev failed: ${npmError(local.stderr)}`);
+    }
+    if (pkg.library) {
+      copyFileSync(join(REPO_ROOT, 'npm/ask-sdk.mjs'), join(project, 'ask-sdk.mjs'));
+      const asked = spawnSync(process.execPath, ['ask-sdk.mjs'], { cwd: project, encoding: 'utf8' });
+      const said = `${asked.stdout ?? ''}${asked.stderr ?? ''}`.trim();
+      if (asked.status !== 0) throw new Refusal(`the installed ${pkg.name} did not answer: ${said}`);
+      process.stdout.write(`${said}\n`);
+    }
+    if (provenance) {
       for (const name of [pkg.name, host]) {
         const attested = npm(['view', `${name}@${version}`, 'dist.attestations.provenance.predicateType', '--prefer-online'], { cwd: project });
         if (attested.status !== 0 || !attested.stdout.trim()) throw new Refusal(`npm serves no provenance attestation for ${name}@${version}`);
@@ -140,7 +161,7 @@ function main(argv) {
       process.stdout.write(audit.stdout);
       if (audit.status !== 0) throw new Refusal(`npm audit signatures failed: ${npmError(audit.stderr || audit.stdout)}`);
     }
-    process.stdout.write(`verified ${spec} from npm${pkg.key === 'test' ? ` with ${PACKAGES.cli.name} and oneharness-cli` : ' with oneharness-cli'}\n`);
+    process.stdout.write(`verified ${spec} from npm with ${pkg.key === 'cli' ? '' : `${PACKAGES.cli.name} and `}oneharness-cli\n`);
   } catch (error) {
     if (error instanceof Refusal) fail(SCRIPT, `${spec}: ${error.message}`);
     throw error;

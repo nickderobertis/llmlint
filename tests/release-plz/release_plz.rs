@@ -162,7 +162,7 @@ fn update(
 /// its own workspace and versions only the package a change touches: a change
 /// only under llmlint-test/ gives no new llmlint version (nor changelog
 /// entry) and a new llmlint-test one in llmlint-test/CHANGELOG.md, and a
-/// change to llmlint's sources the reverse. A root configuration naming
+/// change to llmlint's sources, or to an SDK alone, the reverse. A root configuration naming
 /// llmlint-test is refused.
 #[test]
 fn release_plz_versions_each_package_from_its_own_configuration_and_changes() {
@@ -247,6 +247,28 @@ fn release_plz_versions_each_package_from_its_own_configuration_and_changes() {
         .unwrap()
         .contains("a probe"));
     git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+
+    // A change to one SDK alone, which is released with llmlint: a version, and a
+    // changelog entry of its own.
+    for sdk in [
+        "sdks/python/llmlint_sdk/client.py",
+        "sdks/typescript/src/client.ts",
+    ] {
+        let text = fs::read_to_string(repo.join(sdk)).unwrap();
+        fs::write(repo.join(sdk), text + "\n\n").unwrap();
+        git(&repo, &["commit", "-qam", "feat(sdks): an SDK probe"]);
+        let out = llmlint(&repo);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            changed(&repo),
+            ["CHANGELOG.md", "Cargo.lock", "Cargo.toml"],
+            "{sdk}"
+        );
+        assert_ne!(version_of(&repo, "Cargo.toml"), root_version, "{sdk}");
+        let changelog = fs::read_to_string(repo.join("CHANGELOG.md")).unwrap();
+        assert_eq!(changelog.matches("an SDK probe").count(), 1, "{sdk}");
+        git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    }
 
     // A change to llmlint's own sources.
     fs::write(

@@ -32,6 +32,11 @@
       "{workspaceRoot}/package.json",
       "{workspaceRoot}/bun.lock"
     ],
+    "python": [
+      "{workspaceRoot}/pyproject.toml",
+      "{workspaceRoot}/uv.lock",
+      "{workspaceRoot}/.tool-versions"
+    ],
     "shellTools": [
       "{workspaceRoot}/tools/shell/shell.sh",
       {

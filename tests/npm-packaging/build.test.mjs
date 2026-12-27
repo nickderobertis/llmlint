@@ -291,7 +291,7 @@ test('the launcher supports exactly the platforms build.mjs packs, and each temp
   const { PLATFORMS } = createRequire(import.meta.url)('../../npm/launch.js');
   const packed = Object.values(TARGETS).map(({ os, cpu }) => `${os}-${cpu}`);
   assert.deepEqual([...PLATFORMS].sort(), [...packed].sort());
-  for (const pkg of Object.values(PACKAGES)) {
+  for (const pkg of Object.values(PACKAGES).filter(({ library }) => !library)) {
     const template = JSON.parse(readFileSync(new URL(`../../${pkg.template}/package.json`, import.meta.url), 'utf8'));
     assert.deepEqual(Object.keys(template.optionalDependencies).sort(), packed.map((p) => `${pkg.name}-${p}`).sort(), pkg.name);
   }

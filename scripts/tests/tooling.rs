@@ -1831,11 +1831,11 @@ fn on_path(name: &str) -> Option<PathBuf> {
 
 #[cfg(unix)]
 #[test]
-fn setup_check_requires_the_shell_toolchain_and_follows_the_gemfile_lock() {
+fn setup_check_requires_the_shell_toolchain_and_follows_the_lockfiles() {
     // `just check` now runs shfmt, shellcheck and (through Ruby + Bundler)
     // bashcov, so a machine missing any of them is not ready, each named; and the
-    // locked bashcov is part of what a setup stamp vouches for, so a Gemfile.lock
-    // change asks for setup again. PATH is only the base tools the readiness
+    // locked bashcov and Python environment are part of what a setup stamp vouches
+    // for, so a change to either lockfile asks for setup again. PATH is only the base tools the readiness
     // check runs plus stand-ins for the gate tools, so "missing" means missing
     // even on a runner that ships shellcheck or Ruby in /usr/bin.
     let p = Project::new();
@@ -1848,6 +1848,7 @@ fn setup_check_requires_the_shell_toolchain_and_follows_the_gemfile_lock() {
         "justfile",
         "rust-toolchain.toml",
         "Gemfile.lock",
+        "uv.lock",
     ] {
         p.write(file, &fs::read_to_string(root.join(file)).unwrap());
     }
@@ -1919,17 +1920,20 @@ fn setup_check_requires_the_shell_toolchain_and_follows_the_gemfile_lock() {
         fs::rename(p.path().join(tool), bin.join(tool)).unwrap();
     }
 
-    let lock = p.path().join("Gemfile.lock");
-    let mut locked = fs::read_to_string(&lock).unwrap();
-    locked.push('\n');
-    fs::write(&lock, locked).unwrap();
-    let out = run(&["scripts/setup-check.sh"]);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(out.status.code(), Some(1), "{stdout}");
-    assert!(
-        stdout.contains("toolchain or tool versions changed since last setup"),
-        "{stdout}"
-    );
+    for lock in ["Gemfile.lock", "uv.lock"] {
+        let lock = p.path().join(lock);
+        let locked = fs::read_to_string(&lock).unwrap();
+        fs::write(&lock, format!("{locked}\n")).unwrap();
+        let out = run(&["scripts/setup-check.sh"]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{}: {stdout}", lock.display());
+        assert!(
+            stdout.contains("toolchain or tool versions changed since last setup"),
+            "{stdout}"
+        );
+        fs::write(&lock, locked).unwrap();
+    }
+    assert_eq!(run(&["scripts/setup-check.sh"]).status.code(), Some(0));
 }
 
 #[cfg(unix)]

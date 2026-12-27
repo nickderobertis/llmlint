@@ -13,6 +13,8 @@
     ],
     "npmTooling": [
       "{workspaceRoot}/npm/**/*",
+      "{workspaceRoot}/sdks/typescript/package.json",
+      "{workspaceRoot}/sdks/typescript/README.md",
       "{workspaceRoot}/Cargo.toml",
       "{workspaceRoot}/pyproject.toml",
       "{workspaceRoot}/llmlint-test/Cargo.toml",

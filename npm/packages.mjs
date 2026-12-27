@@ -1,8 +1,8 @@
-// The facts every npm script here shares: the two packages this repository
-// publishes to npm, the four release targets each ships a platform package for,
-// and the readers for the manifests they are stamped from. build.mjs,
-// publish.mjs, verify.mjs and pending.mjs import this module, so the two
-// packages are built, published and verified by one set of rules.
+// The facts every npm script here shares: the packages this repository publishes
+// to npm, the four release targets each command ships a platform package for, and
+// the readers for the manifests they are stamped from. build.mjs,
+// publish.mjs, verify.mjs and pending.mjs import this module, so every
+// package is built, published and verified by one set of rules.
 //
 // Nothing here is a second source of a version or a dependency floor: the
 // version is each crate's Cargo.toml [package] version (release-plz drives it),
@@ -40,8 +40,8 @@ export function releaseAssets(pkg, version, target) {
   return { archive: `${stem}.${TARGETS[target].exe ? 'zip' : 'tar.gz'}`, checksum: `${stem}.sha256` };
 }
 
-// The two packages. `dependency` is what the launcher depends on, by its npm
-// name, and the wheel whose floor in `pyproject` it takes.
+// The packages. `dependency` is what one depends on, by its npm name, and for a
+// launcher the wheel whose floor in `pyproject` it takes.
 export const PACKAGES = {
   cli: {
     name: '@llmlint/cli',
@@ -65,9 +65,28 @@ export const PACKAGES = {
     // fail, so pending.mjs never dispatches one.
     firstNpmRelease: '0.1.3',
   },
+  sdk: {
+    name: '@llmlint/sdk',
+    template: 'sdks/typescript',
+    cargo: 'Cargo.toml',
+    dependency: { npm: '@llmlint/cli' },
+    tagPrefix: 'v',
+    // One tarball of what its own build wrote, with no binary: it runs the
+    // command of its dependency, which it needs at exactly its own version.
+    library: true,
+  },
 };
 
 export class Refusal extends Error {}
+
+// Every file a manifest's `exports` give a consumer, as paths in the package: none
+// where it has no `exports`.
+export function exportedFiles(exports) {
+  if (exports === undefined) return [];
+  if (typeof exports === 'string') return [exports.replace(/^\.\//, '')];
+  if (exports === null || typeof exports !== 'object') throw new Refusal(`package.json exports ${JSON.stringify(exports)}, which is no file`);
+  return Object.values(exports).flatMap(exportedFiles);
+}
 
 // Every script here answers with one of three exit statuses, and says why on
 // one stderr line, `<script>: <what is wrong and the next action>`:

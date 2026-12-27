@@ -87,11 +87,14 @@ test("a directory's examples are all read, and an empty one is refused", () => {
 
 test("--check passes on what was written and fails, naming the fix, once either side changes", async () => {
   const bundle = join(directory, "bundle.json");
-  const files = { bundle, types, regenerate: "the generator" };
+  const at = (name: string) => join(directory, `${name}.ts`);
+  const client = { schemas: at("schemas"), program: at("program"), settings: at("settings") };
+  const files = { bundle, types, client, regenerate: "the generator" };
   const said = spyOn(console, "error").mockImplementation(() => {});
   try {
     writeFileSync(bundle, JSON.stringify(BUNDLE));
     expect(await generate(files, [])).toBe(0);
+    expect((await import(client.schemas)).SCHEMAS).toEqual(BUNDLE);
     expect(await generate(files, ["--check"])).toBe(0);
     expect(said).not.toHaveBeenCalled();
 
@@ -101,6 +104,13 @@ test("--check passes on what was written and fails, naming the fix, once either 
     expect(said.mock.lastCall?.[0]).toContain("run the generator and commit it");
 
     writeFileSync(types, written);
+    for (const path of Object.values(client)) {
+      const text = readFileSync(path, "utf8");
+      writeFileSync(path, `${text}// By hand.\n`);
+      expect(await generate(files, ["--check"])).toBe(1);
+      expect(said.mock.lastCall?.[0]).toContain(path);
+      writeFileSync(path, text);
+    }
     writeFileSync(bundle, JSON.stringify(BUNDLE).replaceAll('"text"', '"words"'));
     expect(await generate(files, ["--check"])).toBe(1);
 

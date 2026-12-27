@@ -473,6 +473,52 @@ fn flag_value<'a>(words: &[&'a str], flag: &str) -> Option<&'a str> {
     words.windows(2).find(|w| w[0] == flag).map(|w| w[1])
 }
 
+/// The pyproject.toml of the SDK whose wheel `publisher`, a job publishing to PyPI,
+/// downloads: the one whose Nx `build` writes the folder the artifact of that name
+/// was uploaded from. `None` for a job publishing wheels maturin built.
+fn sdk_wheel(
+    config: &ReleaseConfig,
+    jobs: &serde_json::Map<String, serde_json::Value>,
+    publisher: &serde_json::Value,
+) -> Result<Option<String>, String> {
+    let artifact = |job: &serde_json::Value, action: &str| -> Vec<serde_json::Value> {
+        let steps = job["steps"].as_array().into_iter().flatten();
+        steps
+            .filter(|step| step["uses"].as_str().is_some_and(|u| u.starts_with(action)))
+            .map(|step| step["with"].clone())
+            .collect()
+    };
+    let downloads = artifact(publisher, "actions/download-artifact@");
+    let [download] = &downloads[..] else {
+        return Err("a job publishing to PyPI downloads no one artifact".to_owned());
+    };
+    let Some(name) = download["name"].as_str() else {
+        return Ok(None);
+    };
+    let uploaded = jobs
+        .values()
+        .flat_map(|job| artifact(job, "actions/upload-artifact@"))
+        .find(|with| with["name"] == name)
+        .and_then(|with| with["path"].as_str().map(str::to_owned))
+        .ok_or_else(|| format!("no job uploads the artifact {name:?}"))?;
+    let folder = uploaded.trim_end_matches("/*.whl");
+    let project = "sdks/python";
+    let text = config.file(&format!("{project}/project.json"))?;
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let outputs = json["targets"]["build"]["outputs"].as_array();
+    let written = format!("{{workspaceRoot}}/{folder}");
+    match outputs
+        .into_iter()
+        .flatten()
+        .any(|output| *output == *written)
+    {
+        true => Ok(Some(format!("{project}/pyproject.toml"))),
+        false => Err(format!(
+            "{project}'s build does not write {folder}, which is published"
+        )),
+    }
+}
+
 /// The registry-qualified artifacts the workflows publish, derived from the real
 /// release configuration rather than an inventory transcribed into this test:
 ///
@@ -483,7 +529,9 @@ fn flag_value<'a>(words: &[&'a str], flag: &str) -> Option<&'a str> {
 ///   unless its `--config` (else release-plz.toml) sets `publish = false`.
 /// * PyPI — a `pypa/gh-action-pypi-publish` step publishes the `[project] name`
 ///   of the pyproject.toml its workflow builds wheels from (the directory of
-///   its `PyO3/maturin-action` steps; one per workflow).
+///   its `PyO3/maturin-action` steps; one per workflow), or, where it uploads the
+///   artifact of an SDK's build (`dist/python/<name>`), of the project under
+///   `sdks/` whose `build` writes there.
 /// * npm — a `node npm/publish.mjs <key>` step publishes the package
 ///   npm/packages.mjs's `PACKAGES.<key>` stamps from its `template`'s
 ///   package.json, versioned from its `cargo` manifest, with the platform
@@ -604,6 +652,11 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                     }
                 }
                 if uses.starts_with("pypa/gh-action-pypi-publish") {
+                    if let Some(manifest) = sdk_wheel(config, jobs, body)? {
+                        let id = format!("pypi:{}", field(&manifest, "project", "name")?);
+                        publish(id, manifest, Vec::new());
+                        continue;
+                    }
                     let [wheel_dir] = wheel_dirs.iter().collect::<Vec<_>>()[..] else {
                         return Err(format!(
                             "{path} job `{job}` publishes to PyPI, but the workflow builds \
@@ -885,9 +938,9 @@ fn nothing_of_llmlint_test_ships_in_the_crate_or_the_wheel() {
     assert!(!read(&root.join("pyproject.toml")).contains("llmlint-test"));
 }
 
-/// The document conforms to the canonical schema and names exactly the six
+/// The document conforms to the canonical schema and names exactly the
 /// targets consumers wait on (llmlint's and llmlint-test's crate, wheel and npm
-/// package), by the short names they wait on them by.
+/// package, and llmlint's two SDKs), by the short names they wait on them by.
 #[test]
 fn the_declaration_conforms_to_the_canonical_schema() {
     let declaration = schema::parse(&declaration_text(), "release-targets.toml").unwrap();
@@ -908,6 +961,12 @@ fn the_declaration_conforms_to_the_canonical_schema() {
             ("crate:llmlint", "crate", Some("Cargo.toml")),
             ("pypi:llmlint-cli", "cli", Some("pyproject.toml")),
             ("npm:@llmlint/cli", "npm", Some("Cargo.toml")),
+            ("npm:@llmlint/sdk", "sdk-npm", Some("Cargo.toml")),
+            (
+                "pypi:llmlint-sdk",
+                "sdk-pypi",
+                Some("sdks/python/pyproject.toml")
+            ),
             (
                 "crate:llmlint-test",
                 "test-crate",
@@ -1019,7 +1078,71 @@ fn the_declaration_matches_the_real_release_configuration() {
             covers: platforms("@llmlint/test"),
         }]
     );
-    assert_eq!(published.len(), 6, "{published:#?}");
+    for (id, job, manifest) in [
+        ("npm:@llmlint/sdk", "publish-sdk-npm", "Cargo.toml"),
+        (
+            "pypi:llmlint-sdk",
+            "publish-sdk-pypi",
+            "sdks/python/pyproject.toml",
+        ),
+    ] {
+        assert_eq!(
+            published[id],
+            [Publisher {
+                workflow: ".github/workflows/release.yml".into(),
+                job: job.into(),
+                manifest: manifest.into(),
+                covers: vec![],
+            }]
+        );
+    }
+    assert_eq!(published.len(), 8, "{published:#?}");
+}
+
+/// What installing each package brings in: an SDK its command and what it is written
+/// with, a command its harness, and none of them a UI package or, for a command, an SDK.
+#[test]
+fn no_package_brings_in_a_ui_and_llmlint_brings_in_no_sdk() {
+    let root = repo_root();
+    let json = |path: &str| -> serde_json::Value {
+        serde_json::from_str(&read(&root.join(path))).unwrap()
+    };
+    let names = |manifest: &serde_json::Value| -> BTreeSet<String> {
+        ["dependencies", "optionalDependencies", "peerDependencies"]
+            .iter()
+            .filter_map(|kind| manifest[kind].as_object())
+            .flat_map(|dependencies| dependencies.keys().cloned())
+            .collect()
+    };
+    let wheels = |path: &str| -> BTreeSet<String> {
+        let manifest: toml::Value = toml::from_str(&read(&root.join(path))).unwrap();
+        let dependencies = manifest["project"]["dependencies"].as_array().unwrap();
+        let name = |spec: &toml::Value| {
+            spec.as_str()
+                .unwrap()
+                .split(['>', '=', '<'])
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        dependencies.iter().map(name).collect()
+    };
+    let of = |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| n.to_string()).collect() };
+
+    // Beside these, npm/build.mjs and sdk_tools.wheel stamp the command each SDK
+    // runs, which tests/sdks-packaging installs and lists.
+    let packages = read(&root.join("npm/packages.mjs"));
+    let sdk = packages.split("\n  sdk: {\n").nth(1).unwrap();
+    assert!(sdk.contains("dependency: { npm: '@llmlint/cli' }"), "{sdk}");
+    let project = read(&root.join("sdks/python/project.json"));
+    assert!(project.contains("--program llmlint-cli "), "{project}");
+    assert_eq!(names(&json("sdks/typescript/package.json")), of(&["ajv"]));
+    assert_eq!(wheels("sdks/python/pyproject.toml"), of(&["pydantic"]));
+
+    let mut command = names(&json("npm/cli/package.json"));
+    command.retain(|name| !name.starts_with("@llmlint/cli-"));
+    assert_eq!(command, of(&["oneharness-cli"]));
+    assert_eq!(wheels("pyproject.toml"), of(&["oneharness-cli"]));
 }
 
 /// The drift check fails in both directions, driven over the real release
@@ -1155,6 +1278,31 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
             t.replace("publish = false", "publish = true")
         }),
         ".github/workflows/release-plz.yml job `release-plz`",
+    );
+    // An SDK renamed, its publishing step gone, and its wheel's artifact another's.
+    expect(
+        ReleaseConfig::real().with_file("sdks/python/pyproject.toml", |t| {
+            t.replacen("name = \"llmlint-sdk\"", "name = \"llmlint-py\"", 1)
+        }),
+        "pypi:llmlint-py is published by .github/workflows/release.yml job `publish-sdk-pypi`",
+    );
+    expect(
+        ReleaseConfig::real().with_workflow(release, |t| {
+            t.replace(
+                "        run: node npm/publish.mjs sdk --dist npm-sdk-dist\n",
+                "        run: true\n",
+            )
+        }),
+        "npm:@llmlint/sdk is declared but nothing in the workflows publishes it",
+    );
+    expect(
+        ReleaseConfig::real().with_workflow(release, |t| {
+            t.replace(
+                "path: dist/python/llmlint-sdk/*.whl",
+                "path: dist/python/other/*.whl",
+            )
+        }),
+        "sdks/python's build does not write dist/python/other",
     );
     // The publishing step removed: a declared target nothing publishes.
     expect(
@@ -1635,7 +1783,7 @@ mod probe {
     fn every_declared_target_is_looked_up_at_its_registry() {
         let declaration =
             super::schema::parse(&super::declaration_text(), "release-targets.toml").unwrap();
-        assert_eq!(declaration.targets.len(), 6);
+        assert_eq!(declaration.targets.len(), 8);
         for target in &declaration.targets {
             let (kind, name) = target.id.split_once(':').unwrap();
             let (body, path) = match kind {
@@ -2088,7 +2236,9 @@ fn every_publishing_job_waits_for_the_mac_release_job() {
             "upload-darwin",
             "publish-crate",
             "publish-pypi",
-            "publish-npm"
+            "publish-npm",
+            "publish-sdk-npm",
+            "publish-sdk-pypi"
         ])
     );
     for job in publishing {

@@ -1,7 +1,7 @@
 {
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "name": "typescript-tools",
-  "//": "What the two TypeScript SDKs' checks share: the generator that writes a package's types from its tool's schema bundle (with the --check that fails on drift), and the type check of example documents against them. It reads no bundle and no example of its own: each SDK names its own, so neither tool's documents reach the other's package.",
+  "//": "What the TypeScript SDKs share: the generator that writes a package's types from its tool's schema bundle (with the --check that fails on drift), the source that finds and runs the tool, the type check of example documents, and the conformance core that holds an SDK in any language to its program's command line. It names no tool: each SDK gives its own bundle and program.",
   "projectType": "library",
   "tags": ["type:tooling"],
   "namedInputs": {
@@ -50,7 +50,7 @@
         "cwd": "tools/typescript"
       },
       "inputs": ["default", "^default"],
-      "//": "The generator and the example check over a bundle made up here. bunfig.toml holds src/ to 95% lines."
+      "//": "Each part over a bundle and a program made up here. bunfig.toml holds src/ to 95% lines."
     }
   }
 }

@@ -1,8 +1,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { compile, type JSONSchema } from "json-schema-to-typescript";
 
 /** A tool's schema bundle and the TypeScript generated from it. */
-export type Generated = { bundle: string; types: string; regenerate: string };
+export type Generated = {
+  bundle: string;
+  types: string;
+  /** For a package that asks its tool: where the bundle goes as a module, and the source that runs a program. */
+  client?: { schemas: string; program: string; settings: string };
+  regenerate: string;
+};
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -57,8 +64,29 @@ export async function compileTypes(bundle: string): Promise<string> {
   });
 }
 
+/** Each file of `files`, and what it is to hold. */
+async function written(files: Generated): Promise<[path: string, text: string][]> {
+  const bundle = readFileSync(files.bundle, "utf8");
+  const types: [string, string] = [files.types, await compileTypes(bundle)];
+  if (!files.client) return [types];
+  const note = (from: string) => `/* Generated from ${from}. Do not edit. */\n`;
+  const copied = (name: "program" | "settings", path: string): [string, string] => {
+    const source = readFileSync(fileURLToPath(new URL(`${name}.ts`, import.meta.url)), "utf8");
+    return [path, note(`tools/typescript/src/${name}.ts`) + source];
+  };
+  return [
+    types,
+    [
+      files.client.schemas,
+      `${note("the tool's schema bundle")}export const SCHEMAS: object = ${JSON.stringify(JSON.parse(bundle), null, 1)};\n`,
+    ],
+    copied("program", files.client.program),
+    copied("settings", files.client.settings),
+  ];
+}
+
 /**
- * Write a tool's types, or with `--check` fail where the committed ones are not what would be
+ * Write a tool's generated files, or with `--check` fail where a committed one is not what would be
  * written. Returns the process exit code: 0 done, 1 drifted, 2 a usage error.
  */
 export async function generate(files: Generated, args: readonly string[]): Promise<number> {
@@ -67,29 +95,28 @@ export async function generate(files: Generated, args: readonly string[]): Promi
     console.error(`generate: unexpected arguments ${args.join(" ")}; give none, or --check`);
     return 2;
   }
-  let generated: string;
+  let generated: [string, string][];
   try {
-    generated = await compileTypes(readFileSync(files.bundle, "utf8"));
+    generated = await written(files);
   } catch (error) {
     console.error(
       `generate: ${files.bundle}: ${cause(error)}; restore it from git, or regenerate it from the Rust types`,
     );
     return 1;
   }
-  try {
-    if (!check) {
-      writeFileSync(files.types, generated);
-      return 0;
+  let status = 0;
+  for (const [path, text] of generated) {
+    try {
+      if (!check) {
+        writeFileSync(path, text);
+      } else if (readFileSync(path, "utf8") !== text) {
+        console.error(`generate: ${path} is not what ${files.bundle} generates; run ${files.regenerate} and commit it`);
+        status = 1;
+      }
+    } catch (error) {
+      console.error(`generate: ${path}: ${cause(error)}; make it readable and writable, then run ${files.regenerate}`);
+      return 1;
     }
-    if (readFileSync(files.types, "utf8") === generated) return 0;
-  } catch (error) {
-    console.error(
-      `generate: ${files.types}: ${cause(error)}; make it readable and writable, then run ${files.regenerate}`,
-    );
-    return 1;
   }
-  console.error(
-    `generate: ${files.types} is not what ${files.bundle} generates; run ${files.regenerate} and commit it`,
-  );
-  return 1;
+  return status;
 }

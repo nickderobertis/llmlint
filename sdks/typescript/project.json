@@ -1,13 +1,14 @@
 {
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "name": "sdk-typescript",
-  "//": "@llmlint/sdk: the documents llmlint's rules, runs and rule history are written in, as TypeScript generated from the committed schema bundle, which llmlint's own tests hold equal to its Rust types. It reads that bundle and the example documents as inputs, with no edge to the crate, so only a change to a document selects it. Private until it is published.",
+  "//": "@llmlint/sdk: llmlint's rules, runs and rule history as typed functions, asked of the installed llmlint, and apart from them in ./types the documents alone, for component code. Its types are generated from the committed schema bundle, which llmlint's own tests hold equal to its Rust types, so it has no edge to the crate and only a change to a document selects it; sdks-conformance asks it of the built one. Private here: npm/build.mjs stamps what is published.",
   "projectType": "library",
   "tags": ["type:sdk"],
   "implicitDependencies": ["typescript-tools"],
   "namedInputs": {
     "default": [
       "{projectRoot}/**/*",
+      "!{projectRoot}/dist/**/*",
       "{workspaceRoot}/tsconfig.base.json",
       "{workspaceRoot}/biome.json",
       "sharedGlobals",
@@ -48,6 +49,16 @@
       "inputs": ["default", "^default"],
       "outputs": ["{workspaceRoot}/dist/typescript/sdks-typescript"]
     },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bun run tsdown --fail-on-warn",
+        "cwd": "sdks/typescript"
+      },
+      "cache": true,
+      "inputs": ["default"],
+      "outputs": ["{projectRoot}/dist"]
+    },
     "test": {
       "executor": "nx:run-commands",
       "cache": true,
@@ -56,7 +67,7 @@
         "cwd": "sdks/typescript"
       },
       "inputs": ["default", "^default", "{workspaceRoot}/tests/fixtures/history_documents/**/*"],
-      "//": "Every example document type-checked against the generated types. No coverage floor: the package is types alone, with no line to run."
+      "//": "Every function asked of a compiled stand-in, and every example document type-checked against the generated types. bunfig.toml holds src/ to 95% lines."
     }
   }
 }

@@ -43,7 +43,7 @@ follow-ups (see "After the main task").
 
 - References composed: base.md, project-graph.md, shapes/cli.md,
   shapes/react.md, languages/rust.md, languages/bash.md, languages/typescript.md,
-  intersections/rust-cli.md, ci.md, releasing.md, llmlint.md (`llmlint.yml` pins
+  languages/python.md, intersections/rust-cli.md, ci.md, releasing.md, llmlint.md (`llmlint.yml` pins
   each one's rule fragment).
 
 Bash is a composed language because the scripts carry real logic (target shell,
@@ -52,11 +52,16 @@ ships its documents as an npm package of generated types (`sdks/typescript`,
 `llmlint-test/sdks/typescript`): one bun workspace and root `bun.lock`, Biome
 (`biome.json`) to format and lint, `tsc` (`tsconfig.base.json`, `strict`) as the
 `typecheck` target, and `bun test`, with the 95% line floor in the `bunfig.toml`
-of each project that has lines to run. React is composed for `@llmlint/ui`
-(`llmlint-ui/packages/ui`), the component library. Four other languages are
+of each project that has lines to run. Python is one because `llmlint-sdk` ships
+(`sdks/python`): one uv workspace, declared in the root `pyproject.toml` with the one
+`uv.lock`, the uv `.tool-versions` pins (always through `tools/python/uv.mjs`), ruff,
+`ty` and pytest, with the 95% line floor in each project's `pyproject.toml`. It is
+3.12, not the 3.14 `languages/python.md` asks for, because a user's machine runs it.
+React is composed for `@llmlint/ui`
+(`llmlint-ui/packages/ui`), the component library. Three other languages are
 **supporting tooling** only, neither built nor shipped: **PowerShell**
 (`tests/win-color/win-console-color.ps1`, which must read back a real Windows
-console buffer), **Python** (`screenshots/demo-gif.py`, the README GIF),
+console buffer),
 **JavaScript on bun** (Nx itself, from `package.json` + the one `bun.lock`, bun
 pinned in `.tool-versions`; the `tools/` checks, the CI routing scripts and their
 tests, and the test discovery plugin) and **Ruby** (`tools/coverage/shcov.rb`, driving bashcov from the root
@@ -92,8 +97,13 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
   `llmlint-test-sdk-typescript` (`type:sdk`, `llmlint-test/sdks/typescript`) —
   `@llmlint/sdk` and `@llmlint/test-sdk`, each tool's documents as types
   generated from its committed schema bundle, an input rather than an edge to
-  its crate. `typescript-tools` (`type:tooling`, `tools/typescript`) — the
-  generator and example check both run.
+  its crate; the first asks the installed llmlint too, as does `sdk-python`
+  (`type:sdk`, `sdks/python`), `llmlint-sdk`. `typescript-tools` and
+  `python-tools` (`type:tooling`, `tools/typescript`, `tools/python`) — the
+  generators, program runners and conformance core any tool's SDKs are made with.
+- `sdks-conformance` (`type:e2e`, `tests/sdks/`) — every SDK, the Rust library
+  among them, held to the built program's answers. `sdks-packaging`
+  (`type:external`, `tests/sdks-packaging/`) — both as packed and installed.
 - `ui` (`type:ui`, `llmlint-ui/packages/ui`) — `@llmlint/ui`, React components
   over both tools' documents; it reads the SDKs' types and no crate.
   `ui-fixtures` (`type:fixture`) — made-up histories and a server answering for
