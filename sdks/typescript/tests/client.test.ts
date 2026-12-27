@@ -1,8 +1,11 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as sdk from "../src/index.ts";
+
+// Each test starts programs, which can take over Bun's 5 s default on a macOS runner.
+setDefaultTimeout(60_000);
 
 const EXAMPLES = resolve(import.meta.dir, "../../../tests/fixtures/history_documents");
 

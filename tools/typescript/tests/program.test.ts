@@ -1,10 +1,13 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { asking, ProgramError, type Question } from "../src/program.ts";
 import type { Location, Settings } from "../src/settings.ts";
+
+// Each test starts programs, which can take over Bun's 5 s default on a macOS runner.
+setDefaultTimeout(60_000);
 
 const STAND_IN = join(import.meta.dir, "stand-in.ts");
 

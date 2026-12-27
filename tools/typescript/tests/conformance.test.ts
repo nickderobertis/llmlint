@@ -1,6 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { type Asked, commandLine, run, sdk, surface, unasked } from "../src/conformance.ts";
+
+// Each test starts programs, which can take over Bun's 5 s default on a macOS runner.
+setDefaultTimeout(60_000);
 
 const STAND_IN = join(import.meta.dir, "stand-in.ts");
 const DRIVER = join(import.meta.dir, "../src/driver.ts");

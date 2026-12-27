@@ -73,6 +73,8 @@ def wheel(tmp_path: Path, manifest: str, version: str) -> subprocess.CompletedPr
 
 
 def test_a_wheel_has_its_programs_version_and_needs_it(tmp_path: Path) -> None:
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist/made_up_sdk-1.2.2-py3-none-any.whl").touch()
     built = wheel(tmp_path, MANIFEST, "1.2.3")
     assert built.returncode == 0, built.stderr
     [path] = (tmp_path / "dist").glob("*.whl")

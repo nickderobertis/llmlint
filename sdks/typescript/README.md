@@ -1,7 +1,7 @@
 # @llmlint/sdk
 
-[llmlint](https://github.com/nickderobertis/llmlint)'s rules, runs and rule history as typed functions, for Node 18.17
-and later.
+[llmlint](https://github.com/nickderobertis/llmlint)'s rules, runs and rule history as typed functions, for Node 18 and
+later.
 
 ```console
 npm install @llmlint/sdk

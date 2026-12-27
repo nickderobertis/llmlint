@@ -36,6 +36,9 @@ def build(package: Path, cargo: Path, program: str, out: Path) -> None:
     version = tomllib.loads(cargo.read_text(encoding="utf-8"))["package"]["version"]
     if not isinstance(version, str) or not RELEASE.fullmatch(version):
         raise ValueError(f"{cargo} is at {version!r}, which is no release")
+    for older in out.glob("*.whl"):
+        # Whoever publishes the folder publishes everything in it.
+        older.unlink()
     with tempfile.TemporaryDirectory() as scratch:
         stage = Path(scratch) / package.name
         shutil.copytree(package, stage, ignore=shutil.ignore_patterns("__pycache__", ".*"))

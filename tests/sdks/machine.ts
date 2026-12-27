@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { commandLine, run, sdk } from "@llmlint/typescript-tools";
 
-const ROOT = resolve(import.meta.dir, "../..");
+export const ROOT = resolve(import.meta.dir, "../..");
 const EXE = process.platform === "win32" ? ".exe" : "";
 const built = (name: string) => join(ROOT, "target/debug", name + EXE);
 export const LLMLINT = built("llmlint");
-export const BUNDLE = join(ROOT, "tests/fixtures/document_schemas/bundle.json");
+const BUNDLE = join(ROOT, "tests/fixtures/document_schemas/bundle.json");
 
 /** The command behind each function every SDK has. */
 export const COMMANDS = {

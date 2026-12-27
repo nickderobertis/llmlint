@@ -18,7 +18,6 @@ import { type Answer, type Asked, type Asker, run, unasked } from "@llmlint/type
 import { type Case, cases } from "./cases.ts";
 import {
   askers,
-  BUNDLE,
   COMMANDS,
   committedBundle,
   JUDGED,
@@ -27,6 +26,7 @@ import {
   machine,
   type Name,
   plugin,
+  ROOT,
   SHARED_RULE,
   SINCE,
 } from "./machine.ts";
@@ -228,12 +228,11 @@ test("a failing rule leads to its run, its verdict and the whole transcript behi
 test("the schemas and the types both SDKs are made from are the built program's own", async () => {
   const { stdout } = await run(LLMLINT, ["schema"], here.env);
   expect(JSON.parse(stdout)).toEqual(committedBundle() as object);
-  const root = BUNDLE.slice(0, BUNDLE.indexOf("/tests/fixtures".replaceAll("/", BUNDLE.includes("\\") ? "\\" : "/")));
   const checks = [
     ["sdks/typescript/scripts/generate.ts", "--check"],
     ["tools/python/uv.mjs", "run", "python", "sdks/python/generate.py", "--check"],
   ];
-  const checked = await Promise.all(checks.map((args) => run(process.execPath, args, process.env, root)));
+  const checked = await Promise.all(checks.map((args) => run(process.execPath, args, process.env, ROOT)));
   expect(checked).toEqual(checks.map(() => ({ code: 0, stdout: "", stderr: "" })));
 });
 
