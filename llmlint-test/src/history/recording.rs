@@ -277,6 +277,9 @@ impl Recorder {
             }
             recorded.suite.cases.push(case);
         }
+        let recorded = recorded.held_to(&self.running.facts.id).ok_or_else(|| {
+            Error::Usage("llmlint gave a rule more than one outcome in one lint run".to_string())
+        })?;
         Ok(Record {
             recorded,
             checkout: self.checkout.clone(),

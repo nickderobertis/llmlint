@@ -409,6 +409,10 @@ fn a_damaged_record_is_named_and_removed_by_its_id_and_a_newer_store_is_left_alo
     astray["summary"]["cases"][0]["expects"] = json!([99]);
     fs::write(&index, astray.to_string()).unwrap();
     assert_eq!(ask(&s, &["cases", "--rule", "small"]), cases);
+    let mut miscounted: Value = serde_json::from_str(&made).unwrap();
+    miscounted["summary"]["row"]["passed_count"] = json!(0);
+    fs::write(&index, miscounted.to_string()).unwrap();
+    assert_eq!(ask(&s, &["suites"])["rows"][0]["passed_count"], 1);
     assert_eq!(fs::read_to_string(&index).unwrap(), made);
     let mut ghost: Value = serde_json::from_str(&made).unwrap();
     let mut extra = ghost["summary"]["cases"][0].clone();

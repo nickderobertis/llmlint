@@ -78,12 +78,9 @@ pub(crate) struct CaseSummary {
 
 impl Recorded {
     /// Whether it counts its cases as they are, each named once and judged once by a
-    /// rule, and every suite run, case and rule its lists name is there.
+    /// rule, and every suite run, case, rule and wording its lists name is there.
     fn is_whole(&self) -> bool {
         let (row, cases) = (&self.suite.row, &self.suite.cases);
-        let passed = cases.iter().filter(|c| c.passed == CaseResult::AsExpected);
-        let evaluated = self.evaluations.iter().map(|(rule, _)| rule);
-        let worded = self.wordings.iter().map(|(rule, ..)| rule);
         let names: BTreeSet<&CaseName> = cases.iter().map(|case| &case.name).collect();
         let judged: BTreeSet<_> = self
             .evaluations
@@ -93,13 +90,21 @@ impl Recorded {
                 Some((&evaluation.case, &rule.id, &rule.name))
             })
             .collect();
-        names.len() == cases.len()
+        let worded = |at: usize, wanted: &Digest| {
+            let mut wordings = self.wordings.iter();
+            wordings.any(|(rule, digest, _)| *rule == at && digest == wanted)
+        };
+        counts_agree(row, cases.iter().map(|case| (&case.name, case.passed)))
             && judged.len() == self.evaluations.len()
-            && cases.len() as u64 == row.case_count
-            && passed.count() as u64 == row.passed_count
-            && evaluated.chain(worded).all(|rule| *rule < self.rules.len())
-            && self.evaluations.iter().all(|(_, evaluation)| {
-                evaluation.suite == row.id && names.contains(&evaluation.case)
+            && self
+                .wordings
+                .iter()
+                .all(|(rule, ..)| *rule < self.rules.len())
+            && self.evaluations.iter().all(|(rule, evaluation)| {
+                let digest = evaluation.definition_digest.as_ref();
+                evaluation.suite == row.id
+                    && names.contains(&evaluation.case)
+                    && digest.is_none_or(|digest| worded(*rule, digest))
             })
     }
 
@@ -115,7 +120,7 @@ impl Summary {
     pub fn is_of(&self, id: &SuiteId) -> bool {
         let rules = |rule: &usize| *rule < self.rules.len();
         self.row.id == *id
-            && self.cases.len() as u64 == self.row.case_count
+            && counts_agree(&self.row, self.cases.iter().map(|c| (&c.name, c.passed)))
             && self.cases.iter().all(|case| {
                 case.expects.iter().all(rules)
                     && case.judged.iter().all(|(rule, _, wording)| {
@@ -177,6 +182,18 @@ impl Summary {
             cases,
         }
     }
+}
+
+/// Whether `row` counts `cases` as they are, each of a name of its own.
+fn counts_agree<'a>(
+    row: &SuiteRow,
+    cases: impl Iterator<Item = (&'a CaseName, CaseResult)> + Clone,
+) -> bool {
+    let names: BTreeSet<&CaseName> = cases.clone().map(|(name, _)| name).collect();
+    let passed = cases.clone().filter(|(_, r)| *r == CaseResult::AsExpected);
+    names.len() as u64 == row.case_count
+        && cases.clone().count() == names.len()
+        && passed.count() as u64 == row.passed_count
 }
 
 /// Where in `list` the item `is` finds stands, once `make` has added it if need be.

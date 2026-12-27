@@ -47,7 +47,10 @@
 //! - `history-run-fails`: `history run` exits 2.
 //! - `prune-count-fails`: a `history prune` that only counts exits 2.
 //! - `transcript-fails`: `history conversation` for a person exits 2.
-//! - `history-malformed`: `history run`'s `outcomes` is a string, not a list.
+//! - `history-malformed`: `history run`'s `outcomes`, and the `diff` and `conversation`
+//!   of those questions, are a string.
+//! - `history-other-run`: each of the three answers about a lint run not asked for.
+//! - `history-twice`: `history run` gives its first outcome twice.
 //! - `lint-stops-after` (Unix): the second `lint` kills the llmlint-test that asked
 //!   for it once its run is recorded, counting calls in `LLMLINT_E2E_ARGLOG`.
 //! - `lint-outlives` (Unix): the first `lint` kills that llmlint-test, then lints.
@@ -104,6 +107,8 @@ const MODES: &[&str] = &[
     "prune-count-fails",
     "transcript-fails",
     "history-malformed",
+    "history-other-run",
+    "history-twice",
 ];
 
 /// Kill the llmlint-test that started this process, as a user's `kill -9` does.
@@ -227,7 +232,7 @@ fn main() -> ExitCode {
         "config" => has("--sources"),
         "fingerprint" => has("--format"),
         "rules" => has("--all"),
-        "history" => asks("run"),
+        "history" => ["run", "diff", "conversation"].into_iter().any(asks) && !for_a_person,
         _ => false,
     };
     let first = if reports { first } else { "" };
@@ -245,7 +250,17 @@ fn main() -> ExitCode {
             Some(Value::Array(vec![Value::String("oneharness.toml".into())])),
         )),
         ("no-history-id", "lint") => Some(("history_id", None)),
-        ("history-malformed", "history") => Some(("outcomes", malformed())),
+        ("history-malformed", "history") => Some((
+            match args[1].as_str() {
+                "run" => "outcomes",
+                question => question,
+            },
+            malformed(),
+        )),
+        ("history-other-run", "history") => Some((
+            if asks("run") { "id" } else { "run" },
+            Some(Value::from("20200101T000000Z-other")),
+        )),
         ("warnings", "lint") => Some(("warnings", None)),
         ("warnings-malformed", "lint") => Some(("warnings", malformed())),
         ("rules-malformed", "lint") | ("rules-all-malformed", "rules") => {
@@ -343,6 +358,18 @@ fn main() -> ExitCode {
                 .as_array_mut()
                 .expect("rules is the list first_of read")
                 .push(rule);
+            true
+        });
+    }
+    if lacks == "history-twice" && first == "history" {
+        stdout = edit(&stdout, &|map| {
+            let Some(outcome) = first_of(map, "outcomes") else {
+                return false;
+            };
+            map["outcomes"]
+                .as_array_mut()
+                .expect("outcomes is the list first_of read")
+                .push(outcome);
             true
         });
     }

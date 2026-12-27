@@ -1285,6 +1285,8 @@ fn a_suite_run_that_cannot_be_recorded_whole_warns_and_leaves_nothing_a_prune_do
         ("no-history-id", "llmlint kept no lint run of case"),
         ("history-run-fails", "the disk is read-only"),
         ("history-malformed", "its output is malformed"),
+        ("history-other-run", "it answers about lint run 2020"),
+        ("history-twice", "more than one outcome"),
         ("prune-count-fails", "the disk is read-only"),
     ] {
         let out = with_fake(&s, how, &["run", "--format", "json"]);
@@ -1339,27 +1341,23 @@ fn a_suite_run_that_cannot_be_recorded_whole_warns_and_leaves_nothing_a_prune_do
         (&json!(1), &json!(2))
     );
 
-    // Asked of an llmlint that fails, a question fails too, on stderr alone.
-    for (how, args) in [
-        (
-            "history-malformed",
-            vec!["history", "run", &newest, "split"],
-        ),
-        (
-            "history-run-fails",
-            vec!["history", "run", &newest, "split"],
-        ),
-        (
-            "transcript-fails",
-            vec!["history", "conversation", &newest, "split", "0"],
-        ),
+    // Asked of an llmlint that fails or answers something else, a question fails too,
+    // on stderr alone.
+    let run = vec!["history", "run", &newest, "split"];
+    let diff = vec!["history", "diff", &newest, "split"];
+    let conversation = vec!["history", "conversation", &newest, "split", "0"];
+    for (how, asked) in [
+        ("history-run-fails", vec![&run]),
+        ("transcript-fails", vec![&conversation]),
+        ("history-malformed", vec![&run, &diff, &conversation]),
+        ("history-other-run", vec![&run, &diff, &conversation]),
     ] {
-        let out = with_fake(&s, how, &args);
-        assert_eq!(code(&out), 2, "{how}: {out:?}");
-        assert!(
-            out.stdout.is_empty() && !out.stderr.is_empty(),
-            "{how}: {out:?}"
-        );
+        for args in asked {
+            let out = with_fake(&s, how, args);
+            assert_eq!(code(&out), 2, "{how} {args:?}: {out:?}");
+            assert!(out.stdout.is_empty(), "{how} {args:?}: {out:?}");
+            assert!(!out.stderr.is_empty(), "{how} {args:?}: {out:?}");
+        }
     }
 }
 

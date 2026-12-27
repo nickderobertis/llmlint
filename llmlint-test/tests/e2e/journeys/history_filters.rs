@@ -279,6 +279,8 @@ fn a_suite_run_that_disagrees_with_itself_is_not_recorded() {
     stray.evaluations[0].evaluation.case = "cart".try_into().unwrap();
     let mut twice = good();
     twice.evaluations.push(twice.evaluations[0].clone());
+    let mut unworded = good();
+    unworded.wordings.clear();
     let namesakes = made_up(
         SHOP,
         "2026-03-01T10:00:00Z",
@@ -299,6 +301,7 @@ fn a_suite_run_that_disagrees_with_itself_is_not_recorded() {
             (overcounted, "does not agree with itself"),
             (stray, "does not agree with itself"),
             (twice, "does not agree with itself"),
+            (unworded, "does not agree with itself"),
             (namesakes, "does not agree with itself"),
             (unnamed, "can name its files"),
         ] {

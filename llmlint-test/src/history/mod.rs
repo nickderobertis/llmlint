@@ -126,7 +126,7 @@ impl History {
         let recorded = recorded.held_to(&row.id).ok_or_else(|| {
             Error::Usage(format!(
                 "suite run {:?} does not agree with itself: its counts must be of its own cases, \
-                 and each evaluation of one of them",
+                 and each evaluation of one of them, once, with its wording",
                 row.id.as_str()
             ))
         })?;
