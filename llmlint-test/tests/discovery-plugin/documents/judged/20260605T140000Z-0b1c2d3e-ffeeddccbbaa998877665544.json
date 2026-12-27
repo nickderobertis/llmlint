@@ -1,0 +1,114 @@
+{
+  "evaluations": [
+    {
+      "rule": {
+        "id": "github.com/acme/shop/llmlint.yml#small",
+        "name": "small",
+        "source": {
+          "id": "github.com/acme/shop/llmlint.yml",
+          "kind": "file",
+          "repository": "github.com/acme/shop",
+          "path": "llmlint.yml",
+          "ref": "cccccccccccccccccccccccccccccccccccccccc",
+          "version": null,
+          "pin": null,
+          "url": "https://github.com/acme/shop/blob/cccccccccccccccccccccccccccccccccccccccc/llmlint.yml"
+        },
+        "url": "https://github.com/acme/shop/blob/cccccccccccccccccccccccccccccccccccccccc/llmlint.yml#L5"
+      },
+      "suite": "20260605T140000Z-0b1c2d3e-ffeeddccbbaa998877665544",
+      "case": "split",
+      "timestamp": "2026-06-05T14:00:00Z",
+      "repository": "github.com/acme/shop",
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "url": "https://github.com/acme/shop/commit/cccccccccccccccccccccccccccccccccccccccc",
+      "files": ["README.md", "src/a.rs"],
+      "outcome": "fail",
+      "rationale": "add_b reads the cart and writes it.",
+      "violations": [
+        {
+          "file": "src/a.rs",
+          "line": 2,
+          "end_line": null,
+          "message": "`add_b` reads and writes; split it."
+        }
+      ],
+      "definition_digest": "934f9d3922756ccc933ff7b2bdc1c6f9813632fd992b2116ebe8874c80c9ae4f"
+    },
+    {
+      "rule": {
+        "id": "github.com/acme/shop/rules/shared.yml#docs_hold",
+        "name": "docs_hold",
+        "source": {
+          "id": "github.com/acme/shop/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.com/acme/shop",
+          "path": "rules/shared.yml",
+          "ref": "cccccccccccccccccccccccccccccccccccccccc",
+          "version": "2.1",
+          "pin": null,
+          "url": "https://github.com/acme/shop/blob/cccccccccccccccccccccccccccccccccccccccc/rules/shared.yml"
+        },
+        "url": "https://github.com/acme/shop/blob/cccccccccccccccccccccccccccccccccccccccc/rules/shared.yml#L4"
+      },
+      "suite": "20260605T140000Z-0b1c2d3e-ffeeddccbbaa998877665544",
+      "case": "split",
+      "timestamp": "2026-06-05T14:00:00Z",
+      "repository": "github.com/acme/shop",
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "url": "https://github.com/acme/shop/commit/cccccccccccccccccccccccccccccccccccccccc",
+      "files": ["README.md", "src/a.rs"],
+      "outcome": "fail",
+      "rationale": "The README says there is only `a`, and the change adds `add_b`.",
+      "violations": [
+        {
+          "file": "README.md",
+          "line": 7,
+          "end_line": null,
+          "message": "\"There is only `a`\" is no longer true."
+        }
+      ],
+      "definition_digest": "80f6dd0737c8a34db328e29cf7d0aace2b28ede738959c679b2c321b41c5e9aa"
+    }
+  ],
+  "wordings": [
+    {
+      "rule": {
+        "id": "github.com/acme/shop/llmlint.yml#small",
+        "name": "small",
+        "source": {
+          "id": "github.com/acme/shop/llmlint.yml",
+          "kind": "file",
+          "repository": "github.com/acme/shop",
+          "path": "llmlint.yml",
+          "ref": "cccccccccccccccccccccccccccccccccccccccc",
+          "version": null,
+          "pin": null,
+          "url": "https://github.com/acme/shop/blob/cccccccccccccccccccccccccccccccccccccccc/llmlint.yml"
+        },
+        "url": "https://github.com/acme/shop/blob/cccccccccccccccccccccccccccccccccccccccc/llmlint.yml#L5"
+      },
+      "digest": "934f9d3922756ccc933ff7b2bdc1c6f9813632fd992b2116ebe8874c80c9ae4f",
+      "description": "Functions are small."
+    },
+    {
+      "rule": {
+        "id": "github.com/acme/shop/rules/shared.yml#docs_hold",
+        "name": "docs_hold",
+        "source": {
+          "id": "github.com/acme/shop/rules/shared.yml",
+          "kind": "plugin",
+          "repository": "github.com/acme/shop",
+          "path": "rules/shared.yml",
+          "ref": "cccccccccccccccccccccccccccccccccccccccc",
+          "version": "2.1",
+          "pin": null,
+          "url": "https://github.com/acme/shop/blob/cccccccccccccccccccccccccccccccccccccccc/rules/shared.yml"
+        },
+        "url": "https://github.com/acme/shop/blob/cccccccccccccccccccccccccccccccccccccccc/rules/shared.yml#L4"
+      },
+      "digest": "80f6dd0737c8a34db328e29cf7d0aace2b28ede738959c679b2c321b41c5e9aa",
+      "description": "Docs hold."
+    }
+  ]
+}

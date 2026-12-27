@@ -7,10 +7,11 @@ use std::sync::LazyLock;
 
 use crate::documents::{PruneMode, SuiteId};
 use crate::history::query::{
-    CaseOfSuite, CaseQuery, CasesQuery, ConversationQuery, EvaluationsQuery, Moment, PruneQuery,
-    PruneSuites, RepositorySelector, RunQuery, SessionId, SuiteQuery, SuitesQuery,
+    CaseOfSuite, CaseQuery, CasesQuery, ConversationQuery, DiscoveredByQuery, EvaluationsQuery,
+    Moment, PruneQuery, PruneSuites, RepositorySelector, RunQuery, SessionId, SuiteQuery,
+    SuitesQuery,
 };
-use crate::history::{HistoryQuestion, HistoryRequest};
+use crate::history::{HistoryQuestion, HistoryRequest, RefreshMode};
 use crate::names::{CaseName, PullRequest, RuleName};
 
 use clap::builder::{BoolValueParser, PossibleValue, TypedValueParser};
@@ -139,6 +140,11 @@ pub struct HistoryCommon {
     /// user-level file).
     #[arg(long, global = true, value_name = "PATH=VALUE")]
     pub set: Vec<String>,
+    /// Ask the discovery plugins for what is new before answering, as `history refresh`
+    /// does. Without it an answer is given at once, from what they gave before.
+    #[arg(long, global = true, action = clap::ArgAction::SetTrue,
+          value_parser = BoolValueParser::new().map(RefreshMode::from))]
+    pub refresh: RefreshMode,
     /// How the answer is printed.
     #[arg(long, global = true, value_enum, default_value_t = Format::Human)]
     pub format: Format,
@@ -168,6 +174,9 @@ pub enum Question {
     /// Remove suite runs and their lint runs. Says what it would remove, and removes
     /// nothing, until given `--yes`.
     Prune(PruneArgs),
+    /// Ask every discovery plugin for what is new since it was last asked, all side by
+    /// side, and say how each one stands.
+    Refresh(DiscoveredByQuery),
 }
 
 /// `history run`'s arguments: a case, or a session.
@@ -232,6 +241,7 @@ impl Question {
             Question::Diff(of) => HistoryQuestion::Diff(of),
             Question::Conversation(query) => HistoryQuestion::Conversation(query),
             Question::Usage => HistoryQuestion::Usage,
+            Question::Refresh(query) => HistoryQuestion::Refresh(query),
             Question::Prune(args) => HistoryQuestion::Prune(PruneQuery {
                 suites: match (args.before, args.keep) {
                     (Some(moment), _) => PruneSuites::Before(moment),
@@ -336,6 +346,7 @@ impl Cli {
             Command::History { question, common } => (
                 Request::History(HistoryRequest {
                     set: common.set,
+                    refresh: common.refresh,
                     question: question.into_sdk(),
                 }),
                 common.format,
@@ -458,7 +469,7 @@ mod tests {
     #[test]
     fn every_history_option_is_in_the_sdk_request_it_parses_into() {
         const CASE_FILTERS: &str = "--repository github.example.com/acme/shop --status failed \
-             --as-expected no --since 2026-07-01 --until 2026-07-02T10:00:00Z --cursor c --limit 5";
+             --as-expected no --discovered-by archive --since 2026-07-01 --until 2026-07-02T10:00:00Z --cursor c --limit 5";
         let questions = [
             (
                 "suites",
@@ -482,6 +493,7 @@ mod tests {
                 "20260706T101500Z-a1b2c a-case 1".to_string(),
             ),
             ("usage", String::new()),
+            ("refresh", "--discovered-by archive".to_string()),
             (
                 "prune",
                 "--before 2026-07-01 --repository /srv/shop --yes".to_string(),
@@ -496,13 +508,14 @@ mod tests {
             let line = ["llmlint-test", "history", question]
                 .into_iter()
                 .chain(args.split_whitespace())
-                .chain(["--set", "history.dir=/srv/x"]);
+                .chain(["--set", "history.dir=/srv/x", "--refresh"]);
             let (request, _) = Cli::try_parse_from(line)
                 .unwrap_or_else(|e| panic!("{question} {args}: {e}"))
                 .request();
             let json = serde_json::to_value(&request).expect("JSON");
             assert_eq!(json["command"], "history");
             assert_eq!(json["question"], *question);
+            assert_eq!(json["refresh"], true);
             for member in json.as_object().expect("an object").keys() {
                 reached.insert((question.to_string(), member.clone()));
             }

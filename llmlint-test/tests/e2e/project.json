@@ -9,7 +9,8 @@
   "implicitDependencies": [
     "llmlint-test",
     "llmlint",
-    "llmlint-mock-oneharness"
+    "llmlint-mock-oneharness",
+    "llmlint-test-discovery-plugin"
   ],
   "namedInputs": {
     "default": [

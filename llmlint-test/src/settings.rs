@@ -13,8 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 
+use llmlint::discovery::DiscoveryPlugin;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::documents::flag;
@@ -112,6 +113,31 @@ pub struct HistorySettings {
     /// Whether the text of the tested changes is kept.
     #[serde(default = "default_diffs")]
     pub diffs: DiffRetention,
+    /// Programs that supply suite runs from somewhere other than this machine. Each
+    /// layer's list replaces the one below, and `[]` is this machine alone. A
+    /// settings file may hold it only where it is the user-level one,
+    /// ~/.llmlint-test.yaml: a repository must not name a program to run.
+    #[serde(default, deserialize_with = "plugins")]
+    pub discovery: Vec<DiscoveryPlugin>,
+}
+
+/// The entries of `history.discovery`. No refusal repeats what an entry holds but a
+/// name, since a person may write a credential where a variable's name goes.
+fn plugins<'de, D: Deserializer<'de>>(
+    given: D,
+) -> std::result::Result<Vec<DiscoveryPlugin>, D::Error> {
+    let Value::Array(entries) = Value::deserialize(given)? else {
+        return Err(de::Error::custom(
+            "it is a list of entries, each with a `name` and a `command`; `[]` for this machine \
+             alone",
+        ));
+    };
+    let plugins: Vec<DiscoveryPlugin> = entries
+        .into_iter()
+        .map(|entry| serde_json::from_value(entry).map_err(de::Error::custom))
+        .collect::<std::result::Result<_, _>>()?;
+    crate::history::check_plugins(&plugins).map_err(de::Error::custom)?;
+    Ok(plugins)
 }
 
 /// The llmlint each case runs.
@@ -234,6 +260,7 @@ impl Default for HistorySettings {
             dir: None,
             max_suites: None,
             diffs: default_diffs(),
+            discovery: Vec::new(),
         }
     }
 }
@@ -348,12 +375,20 @@ fn takes_string(node: &Value) -> bool {
 }
 
 /// Parse a layer's text for `path`: JSON, or bare text for a string setting.
-fn parse_value(raw: &str, node: &Value) -> std::result::Result<Value, String> {
+fn parse_value(path: &str, raw: &str, node: &Value) -> std::result::Result<Value, String> {
     let bare = takes_string(node) && raw != "null" && !raw.starts_with('"');
     if bare {
         return Ok(Value::String(raw.to_string()));
     }
-    serde_json::from_str(raw).map_err(|_| format!("needs a JSON value; got `{raw}`"))
+    serde_json::from_str(raw).map_err(|e| match path {
+        // It may hold what no message may repeat.
+        "history" | "history.discovery" => format!(
+            "needs a JSON value; this is none from line {}, column {}",
+            e.line(),
+            e.column()
+        ),
+        _ => format!("needs a JSON value; got `{raw}`"),
+    })
 }
 
 fn merge(target: &mut Value, patch: Value) {
@@ -408,6 +443,31 @@ pub(crate) fn placed(written: &str, base: &Path) -> PathBuf {
     home.unwrap_or_else(|| base.join(written))
 }
 
+/// Where a layer holds `history.discovery`.
+const DISCOVERY: &str = "/history/discovery";
+
+/// Whether the settings file at `path` is the user-level one, as the disk has them:
+/// a home can be reached through a link.
+fn is_user_level(path: &Path) -> bool {
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    let own = user_level_file().and_then(|own| real(&own));
+    own.is_some() && own == real(path)
+}
+
+/// The discovery plugins the user-level file registers.
+pub(crate) fn user_level_discovery() -> Result<Vec<DiscoveryPlugin>> {
+    let Some(path) = user_level_file() else {
+        return Ok(Vec::new());
+    };
+    match file_layer(&path)?.pointer(DISCOVERY) {
+        Some(entries) => plugins(entries).map_err(|e| Error::File {
+            path,
+            reason: format!("history.discovery: {e}"),
+        }),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// What the settings file at `path` sets.
 fn file_layer(path: &Path) -> Result<Value> {
     let failed = |reason: String| Error::File {
@@ -418,7 +478,14 @@ fn file_layer(path: &Path) -> Result<Value> {
     let mut layer: Value = if text.trim().is_empty() {
         json!({})
     } else {
-        serde_saphyr::from_str(&text).map_err(|e| failed(e.to_string()))?
+        serde_saphyr::from_str(&text).map_err(|e| {
+            // The text at fault may be an entry of `history.discovery`, however its key
+            // is spelled.
+            failed(match text.contains("discovery") || text.contains('\\') {
+                true => e.without_snippet().to_string(),
+                false => e.to_string(),
+            })
+        })?
     };
     if layer.is_null() {
         layer = json!({});
@@ -434,6 +501,12 @@ fn file_layer(path: &Path) -> Result<Value> {
                 "schema_version is {version}; only {SCHEMA_VERSION} exists"
             )));
         }
+    }
+    if layer.pointer(DISCOVERY).is_some() && !is_user_level(path) {
+        return Err(failed(format!(
+            "`history.discovery` belongs in the user-level file alone (`{USER_LEVEL_FILE}` in your \
+             home directory): a repository must not name a program to run. Move it there"
+        )));
     }
     // Once the layers are merged, nothing says which file a directory came from.
     if let Some(Value::String(dir)) = layer.pointer_mut("/history/dir") {
@@ -470,7 +543,7 @@ pub fn resolve(
     for (path, node) in &known {
         let name = env_name(path);
         let Some(raw) = env(&name) else { continue };
-        let parsed = parse_value(&raw, node).map_err(|reason| Error::Setting {
+        let parsed = parse_value(path, &raw, node).map_err(|reason| Error::Setting {
             setting: format!("{name} ({path})"),
             reason,
         })?;
@@ -483,7 +556,11 @@ pub fn resolve(
 
     for assignment in set {
         let (path, raw) = assignment.split_once('=').ok_or_else(|| Error::Setting {
-            setting: assignment.clone(),
+            // Its path alone: what follows may be an entry of `history.discovery`.
+            setting: assignment
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.'))
+                .collect(),
             reason: "a --set assignment is `path=value`".to_string(),
         })?;
         let node = known.get(path).ok_or_else(|| Error::Setting {
@@ -493,7 +570,7 @@ pub fn resolve(
                 known.keys().cloned().collect::<Vec<_>>().join(", ")
             ),
         })?;
-        let parsed = parse_value(raw, node).map_err(|reason| Error::Setting {
+        let parsed = parse_value(path, raw, node).map_err(|reason| Error::Setting {
             setting: path.to_string(),
             reason,
         })?;
@@ -769,6 +846,8 @@ mod tests {
             }),
             "history.max_suites" => [json!(7), json!(8), json!(9)],
             "history.diffs" => [json!(false), json!(false), json!(false)],
+            "history.discovery" => ["file", "environment", "cli"]
+                .map(|name| json!([{"name": name.replace("file", "in-file"), "command": ["x"], "env": []}])),
             other => panic!("no test values for the setting `{other}`: add them here"),
         }
     }
@@ -809,6 +888,13 @@ mod tests {
                 assert_ne!(*value, default, "{path}: a test value equals the default");
             }
             let file = write_file(dir.path(), path, &file_value);
+            if path == "history.discovery" {
+                // No file but the user-level one may hold it, whose place among the
+                // layers a journey shows.
+                let refused = resolve(&[&file], &no_env, &[]).unwrap_err().to_string();
+                assert!(refused.contains("user-level file alone"), "{refused}");
+                std::fs::write(&file, "").unwrap();
+            }
             let name = env_name(path);
             let env_text = raw(&env_value);
             let env = |key: &str| (key == name).then(|| env_text.clone());
@@ -817,11 +903,13 @@ mod tests {
             let only_default = resolve(&[], &no_env, &[]).unwrap();
             assert_eq!(read(&only_default, path), default, "{path}: default");
             let with_file = resolve(&[&file], &no_env, &[]).unwrap();
-            assert_eq!(
-                read(&with_file, path),
-                file_value,
-                "{path}: file over default"
-            );
+            if path != "history.discovery" {
+                assert_eq!(
+                    read(&with_file, path),
+                    file_value,
+                    "{path}: file over default"
+                );
+            }
             let with_env = resolve(&[&file], &env, &[]).unwrap();
             assert_eq!(
                 read(&with_env, path),

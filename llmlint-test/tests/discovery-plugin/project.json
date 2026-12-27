@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-test-discovery-plugin",
+  "//": "llmlint-test's test discovery plugin: a program over a folder of made-up suite runs, which its journeys and anybody else's register as a person would, and its README's worked example. A script, so nothing builds it and nothing of llmlint-test is linked: it knows the contract alone. How it misbehaves in general is llmlint's own test plugin's script, an input and no edge. It holds no test of its own; the journeys that run it are llmlint-test-e2e's.",
+  "projectType": "application",
+  "tags": ["type:fixture"],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "{workspaceRoot}/tests/discovery-plugin/misbehave.mjs",
+      "{workspaceRoot}/biome.json",
+      "sharedGlobals",
+      "js"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome format llmlint-test/tests/discovery-plugin"
+      },
+      "configurations": {
+        "write": {
+          "command": "biome format --write llmlint-test/tests/discovery-plugin"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome check --error-on-warnings llmlint-test/tests/discovery-plugin"
+      },
+      "cache": true,
+      "inputs": ["default"]
+    }
+  }
+}

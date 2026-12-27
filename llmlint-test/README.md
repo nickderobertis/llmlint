@@ -349,7 +349,7 @@ judge: { oneharness_bin: null, harness: claude-code, model: null, timeout_secs: 
 max_parallel: 4
 instructions: { names: [AGENTS.md, CLAUDE.md], map: {}, ignore: [] }
 acknowledge: []
-history: { enabled: true, dir: null, max_suites: null, diffs: true }   # see "History"
+history: { enabled: true, dir: null, max_suites: null, diffs: true, discovery: [] }   # see "History"
 ```
 
 Each setting resolves in this order, first match wins:
@@ -426,6 +426,7 @@ llmlint-test history conversation <SUITE> <CASE> <INDEX>   # a judge's whole tra
 llmlint-test history usage                     # the disk it takes, by repository
 llmlint-test history prune --keep 20           # what removing all but the newest 20 would free
 llmlint-test history prune --keep 20 --yes     # and removing them
+llmlint-test history refresh                   # ask other machines' suite runs for what is new
 ```
 
 - **Filters.** The lists take `--repository`, `--rule`, `--status`, `--as-expected
@@ -449,11 +450,78 @@ llmlint-test history prune --keep 20 --yes     # and removing them
 | `history.dir` | Where. A relative directory is under the settings file that names it, or the working directory; `~/` is your home. |
 | `history.max_suites` | How many of its newest suite runs each repository keeps: `null`, no limit. |
 | `history.diffs` | Whether the text of the tested changes is kept: `true`. |
+| `history.discovery` | Programs that supply [suite runs from somewhere else](#suite-runs-from-somewhere-else): `[]`. |
 
 A history question covers every repository, so it reads these from `--set`, the
 environment and `~/.llmlint-test.yaml`, never from a project's file. Set `history.dir`
 in the user-level file, or `run` keeps suite runs where no question looks. llmlint's own
-`history` settings change nothing here, nor these llmlint's.
+`history` `history` settings change nothing here, nor these llmlint's.
+
+### Suite runs from somewhere else
+
+A **discovery plugin** is a program, in any language, that supplies suite runs kept
+somewhere other than this machine: on a build server or a colleague's laptop. With one
+registered, every question above covers this machine's suite runs and the plugin's
+together, each naming its source. With none, nothing changes.
+
+Register it in the user-level settings file, `~/.llmlint-test.yaml`. This one is
+[tests/discovery-plugin](tests/discovery-plugin/plugin.mjs) in this directory, which
+gives the made-up suite runs of a folder:
+
+```yaml
+history:
+  discovery:
+    - name: other-machine
+      command: ["bun", "/path/to/llmlint/llmlint-test/tests/discovery-plugin/plugin.mjs", "/path/to/llmlint/llmlint-test/tests/discovery-plugin/documents"]
+```
+
+```console
+llmlint-test history refresh
+llmlint-test history suites --discovered-by other-machine --since 2026-06-01
+llmlint-test history evaluations --rule docs_hold --since 2026-06-01
+llmlint-test history conversation 20260605T140000Z-0b1c2d3e-ffeeddccbbaa998877665544 split 0
+```
+
+- **The program form is llmlint's own**: how a program is started, what an entry's
+  `name`, `command` and `env` hold, the variables it sees, the limits, `cursor` and
+  `more`. llmlint's README [describes it](../README.md#history-from-somewhere-else).
+  Only the documents differ (below).
+- **A question never waits for a plugin.** It answers from what was indexed when the
+  plugin was last asked, and its text says when that was. `history refresh` asks for
+  what is new, and `--refresh` on any question does so first. `run`, `diff` and
+  `conversation` of a plugin's suite run are the exception: the plugin is asked each
+  time, and one that does not answer is `unreachable`.
+- **`--discovered-by NAME`** keeps a list and its counts to one source; `local` is this
+  machine. A row of `suites` names its source, and a case or an evaluation its suite run.
+- **A plugin that fails** hides nothing. What it gave before still shows, and
+  `discovery` in each list (a line below the text) says what kind of failure it was.
+- **A suite run given twice is one**: this machine's, else the first plugin's
+  registered. Rules keep the ids a plugin gives, so one rule's tests are together
+  wherever they ran; a file of the plugin's own machine is `<plugin name>:<path>` where
+  this machine's is `local:<path>`.
+- **Plugins are only read.** `usage` counts what they gave apart, and `prune` refuses
+  their suite runs. Take an entry out of the file and what was indexed from it is
+  deleted; leaving it out of one call deletes nothing.
+
+`--set history.discovery=JSON` and `LLMLINT_TEST_HISTORY__DISCOVERY` take the same list as
+JSON and replace the one below them; `[]` is this machine alone. In a project's
+`llmlint-test.yaml` it is refused: a repository you clone must not name a program to run.
+llmlint's registrations are not read here, nor these by llmlint. One program can serve
+both: register it in each, with an argument that says which is asking.
+
+**Writing one.** `llmlint-test schema test-discovery-request` and `llmlint-test schema
+test-discovery-answer` print what the two documents hold.
+
+| Request | Answer |
+| --- | --- |
+| `{"schema_version": 1, "request": "discover", "cursor": null}` | `{"schema_version": 1, "suites": […], "evaluations": […], "wordings": […], "cursor": "…", "more": false}`: the suite runs since `cursor`, every rule judged in them, expected or not, and the wording behind each `definition_digest` |
+| `{"schema_version": 1, "request": "read", "suite": "<id>", "case": "<name>", "what": "run", "index": null}`; `what` is `run`, `diff` or `conversation`, the last with an `index` | `{"schema_version": 1, "lint": {…}}`, a `test-lint` |
+| any | `{"schema_version": 1, "error": {"kind": "auth", "retry_after_seconds": null}}` |
+
+An answer is taken whole or refused as `invalid-answer`. Beside its schema, each suite
+run is given once and counts its own cases, each evaluation is of a case it ran and of a
+rule judged there once, and a rule's id is its source's id, `#` and its name. An address
+that is not `http` or `https` is dropped.
 
 ## Documents
 
@@ -464,8 +532,9 @@ Schema (2020-12), `rule-examples`, `test-suite` and `test-case` among them;
 whose `properties` map every document's name to its type. `llmlint-test examples
 --format json` writes `rule-examples`, and `history <question> --format json` the
 others: `test-suites`, `test-suite`, `test-cases`, `test-case`, `test-evaluations`,
-`test-lint`, `test-usage` and `test-prune`. No command writes `test-refresh` or the
-two `test-discovery` documents yet.
+`test-lint`, `test-usage`, `test-prune` and `test-refresh`. The two `test-discovery`
+documents are what llmlint-test and a [discovery
+plugin](#suite-runs-from-somewhere-else) write to each other.
 
 Each is one JSON object with `schema_version: 1`, where a fact that was never
 recorded is `null`. A reader should ignore members it does not know: a new
@@ -509,4 +578,6 @@ fn main() -> Result<(), llmlint_test::Error> {
 }
 ```
 
-`Request::execute` runs any of them.
+`history.refresh` asks discovery plugins for what is new, and
+`history.refreshed(…)?.cases(…)` does so before a question. `Request::execute` runs any
+command.

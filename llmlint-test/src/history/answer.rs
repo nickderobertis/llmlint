@@ -11,10 +11,10 @@ use super::query::{
     SuitesQuery, TimeSort, Window,
 };
 use crate::documents::{
-    CaseResult, CaseRow, CaseRun, CaseRunInSuite, Counts, Digest, LintPart, LintUnavailable,
-    LlmlintConversation, LlmlintDiff, LlmlintRun, Outcome, PageCursor, RecentCase, RuleId, RuleRef,
-    RuleVersion, SchemaVersion, SuiteId, SuiteRow, TestCase, TestCases, TestEvaluation,
-    TestEvaluations, TestLint, TestSuite, TestSuites, Timestamp,
+    sortable, CaseResult, CaseRow, CaseRun, CaseRunInSuite, Counts, Digest, DiscoveredBy, LintPart,
+    LintUnavailable, LlmlintConversation, LlmlintDiff, LlmlintRun, Outcome, PageCursor, RecentCase,
+    RuleId, RuleRef, RuleVersion, SchemaVersion, SuiteId, SuiteRow, TestCase, TestCases,
+    TestEvaluation, TestEvaluations, TestLint, TestSuite, TestSuites, Timestamp,
 };
 use crate::error::{Error, Result};
 use crate::names::{CaseName, RuleName};
@@ -101,7 +101,7 @@ fn directed(text: &str, reversed: bool) -> String {
 fn place(rank: i64, row: &SuiteRow, case: usize, newest_first: bool) -> SortKey {
     SortKey {
         rank,
-        moment: directed(row.started.sortable(), newest_first),
+        moment: directed(sortable(&row.started), newest_first),
         id: directed(&format!("{}~{case:06}", row.id.as_str()), newest_first),
     }
 }
@@ -404,14 +404,21 @@ pub(crate) fn case(origin: &dyn Origin, query: &CaseQuery, since: &Timestamp) ->
             )))
         }
         count => {
-            let homes: Vec<&str> = found
+            let homes: Vec<String> = found
                 .values()
                 .map(|runs| {
                     let row = &runs[0].0.row;
                     let hosted = row.repository.as_ref().map(|r| r.as_str());
-                    hosted
+                    let home = hosted
                         .or(row.directory.as_ref().map(|d| d.as_str()))
-                        .unwrap_or("a repository never recorded")
+                        .unwrap_or("a repository never recorded");
+                    match &row.discovered_by {
+                        // Two machines can have one directory.
+                        DiscoveredBy::Plugin(name) if hosted.is_none() => {
+                            format!("{home} (--discovered-by {})", name.as_str())
+                        }
+                        _ => home.to_string(),
+                    }
                 })
                 .collect();
             return Err(Error::Usage(format!(

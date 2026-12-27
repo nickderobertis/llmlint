@@ -10,8 +10,8 @@ use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::documents::{
-    patterned, CaseResult, CaseStatus, Directory, PageCursor, PruneMode, RepositoryId, RuleId,
-    SuiteId, SuiteRow, Timestamp,
+    patterned, CaseResult, CaseStatus, Directory, DiscoveredBy, PageCursor, PruneMode,
+    RepositoryId, RuleId, SuiteId, SuiteRow, Timestamp,
 };
 use crate::error::{Error, Result};
 use crate::names::{CaseName, RuleName};
@@ -103,7 +103,7 @@ impl Moment {
     fn reaches(&self, at: &Timestamp) -> bool {
         match self {
             Moment::Day(day) => date(at) <= date(day),
-            Moment::Instant(last) => at.sortable() <= last.sortable(),
+            Moment::Instant(last) => at <= last,
         }
     }
 }
@@ -286,6 +286,16 @@ impl Ended {
     }
 }
 
+/// Which source counts, and all of `history refresh`'s question.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Args, Serialize, Deserialize, JsonSchema)]
+pub struct DiscoveredByQuery {
+    /// Only what came through this: `local`, this machine's own suite runs, or the name
+    /// of a discovery plugin.
+    #[arg(long, value_name = "NAME", value_parser = held::<DiscoveredBy>)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovered_by: Option<DiscoveredBy>,
+}
+
 /// Which moments count.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args, Serialize, Deserialize, JsonSchema)]
 pub struct Dates {
@@ -393,6 +403,9 @@ pub struct SuitesQuery {
     pub search: Option<String>,
     #[command(flatten)]
     #[serde(flatten)]
+    pub only: DiscoveredByQuery,
+    #[command(flatten)]
+    #[serde(flatten)]
     pub dates: Dates,
     /// The order of the list.
     #[arg(long, value_enum, default_value_t)]
@@ -434,6 +447,9 @@ pub struct CasesQuery {
     pub search: Option<String>,
     #[command(flatten)]
     #[serde(flatten)]
+    pub only: DiscoveredByQuery,
+    #[command(flatten)]
+    #[serde(flatten)]
     pub dates: Dates,
     /// The order of the list.
     #[arg(long, value_enum, default_value_t)]
@@ -458,6 +474,9 @@ pub struct CaseQuery {
     #[command(flatten)]
     #[serde(flatten)]
     pub ended: Ended,
+    #[command(flatten)]
+    #[serde(flatten)]
+    pub only: DiscoveredByQuery,
     #[command(flatten)]
     #[serde(flatten)]
     pub dates: Dates,
@@ -487,6 +506,9 @@ pub struct EvaluationsQuery {
     #[arg(long, value_name = "TEXT")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<String>,
+    #[command(flatten)]
+    #[serde(flatten)]
+    pub only: DiscoveredByQuery,
     #[command(flatten)]
     #[serde(flatten)]
     pub dates: Dates,
@@ -587,9 +609,7 @@ pub(crate) struct Window {
 
 impl Window {
     pub fn covers(&self, at: &Timestamp) -> bool {
-        self.since
-            .as_ref()
-            .is_none_or(|since| at.sortable() >= since.sortable())
+        self.since.as_ref().is_none_or(|since| at >= since)
             && self.until.as_ref().is_none_or(|until| until.reaches(at))
     }
 }

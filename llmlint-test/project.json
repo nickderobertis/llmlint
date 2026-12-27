@@ -13,6 +13,7 @@
       "!{projectRoot}/tests/e2e/**/*",
       "!{projectRoot}/tests/live/**/*",
       "!{projectRoot}/tests/history-scale/**/*",
+      "!{projectRoot}/tests/discovery-plugin/**/*",
       "!{projectRoot}/sdks/**/*",
       "sharedGlobals",
       "rustToolchain"

@@ -16,60 +16,29 @@
 //! - A whole llmlint document held here ([`LlmlintRun`] and its like) is carried
 //!   as llmlint wrote it: the schema names the `llmlint schema` that describes
 //!   it and copies nothing. The small shapes both tools use ([`Source`],
-//!   [`SourceId`], [`Discovery`], [`Counts`], …) are declared again, and the gate
-//!   holds each, pattern and all, equal to what the built `llmlint schema` prints
-//!   (`every_shape_declared_in_both_tools_is_the_one_the_built_llmlint_prints`, in
-//!   `tests/e2e/journeys/schema.rs`).
+//!   [`Discovery`], [`Counts`], …) are llmlint's own, from its released crate, and
+//!   the gate holds the llmlint built beside this one to them
+//!   (`every_shape_taken_from_the_released_llmlint_is_one_the_built_llmlint_still_prints`,
+//!   in `tests/e2e/journeys/schema.rs`).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use llmlint::history::documents::{
+    Continuation, ConversationState, Counts, DeclaredVersion, Digest, Directory, DiscoveredBy,
+    DiscoveredUsage, Discovery, DiscoveryCursor, DiscoveryError, DiscoveryErrorKind, DiscoveryName,
+    DiscoveryReason, DiscoveryState, FilePath, LabelKey, LabelValue, Outcome, PageCursor,
+    PruneMode, RepositoryId, Revision, RuleId, RuleVersion, RunId, SchemaVersion, Source, SourceId,
+    SourceKind, Timestamp, ToolVersion, Unavailable, Url, VariableName, VersionPin, Violation,
+    SCHEMA_VERSION,
+};
 use schemars::generate::SchemaSettings;
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
-use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use serde::{de, Deserialize, Deserializer, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::cases::Verdict;
 use crate::names::{CaseName, CommitId, ExpectationText, PullRequest, RepoFile, RuleName};
-
-/// The version every document is at.
-pub const SCHEMA_VERSION: u64 = 1;
-
-/// A document's `schema_version`: always [`SCHEMA_VERSION`], so a document of
-/// another version is refused where it is read.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SchemaVersion;
-
-impl Serialize for SchemaVersion {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u64(SCHEMA_VERSION)
-    }
-}
-
-impl<'de> Deserialize<'de> for SchemaVersion {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match u64::deserialize(deserializer)? {
-            SCHEMA_VERSION => Ok(SchemaVersion),
-            other => Err(de::Error::custom(format!(
-                "schema_version is {other}; only {SCHEMA_VERSION} is read here"
-            ))),
-        }
-    }
-}
-
-impl JsonSchema for SchemaVersion {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "SchemaVersion".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({"type": "integer", "const": SCHEMA_VERSION})
-    }
-}
 
 /// Read a key that must be written, `null` included: serde reads a missing
 /// `Option` as `None` unless the field names its own reader.
@@ -186,24 +155,6 @@ macro_rules! flag {
 pub(crate) use flag;
 
 flag!(
-    /// Whether a discovery plugin has more to give.
-    Continuation,
-    true: /// There is more to fetch.
-    More,
-    false: /// Everything there was has been fetched.
-    Complete
-);
-
-flag!(
-    /// Whether a prune was carried out.
-    PruneMode,
-    true: /// What it counts was removed.
-    Applied,
-    false: /// It was only counted.
-    Counted
-);
-
-flag!(
     /// Whether a case answered as expected.
     CaseResult,
     true: /// Every expectation held.
@@ -231,47 +182,6 @@ flag!(
 );
 
 patterned!(
-    /// A moment, as RFC 3339 in UTC (`2026-07-04T15:30:00Z`).
-    Timestamp,
-    concat!(
-        // A day its month has, 29 February only in a leap year.
-        r"^(?:[0-9]{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])",
-        r"|(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|02-(?:0[1-9]|1[0-9]|2[0-8]))",
-        r"|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)",
-        r"T(?:[01][0-9]|2[0-3]):[0-5][0-9]:(?:[0-5][0-9]|60)(?:\.[0-9]+)?Z$"
-    )
-);
-
-impl Timestamp {
-    /// The text by which moments sort: `Z` sorts after a fraction's point.
-    pub(crate) fn sortable(&self) -> &str {
-        self.0.strip_suffix('Z').unwrap_or(&self.0)
-    }
-}
-
-patterned!(
-    /// A rule's id: the id of the source that declares it, `#`, and its name.
-    /// One definition is one rule in every repository that uses it. Nothing
-    /// stands before the `#` where the source was never recorded.
-    RuleId,
-    r"^[^\r\n]*#[A-Za-z][A-Za-z0-9_]*$"
-);
-
-impl RuleId {
-    /// The rule's name.
-    pub fn name(&self) -> &str {
-        self.0.rsplit_once('#').map_or("", |(_, name)| name)
-    }
-}
-
-patterned!(
-    /// The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:
-    /// two evaluations with one digest judged the same wording.
-    Digest,
-    r"^[0-9a-f]{64}$"
-);
-
-patterned!(
     /// llmlint-test's own word for how a case ended (`passed`, `errored`): shown,
     /// never interpreted. A later llmlint-test may use others, which is no change
     /// to this document's shape.
@@ -280,369 +190,18 @@ patterned!(
 );
 
 patterned!(
-    /// The id of a file that declares rules: `host/owner/name/path` where the file
-    /// lives in a hosted repository, whether it was read from a checkout or from a
-    /// plugin address naming that repository; else the plugin address without its
-    /// pin; else `local:` and the absolute path. A file on the machine a discovery
-    /// plugin reads has the name that plugin is registered under in place of `local`.
-    SourceId,
-    concat!(
-        r"^(?:[^/:\s]+(?::[0-9]+)?(?:/[^/\r\n]+){3,}",
-        r"|(?:https?|file)://[^\r\n]+",
-        r"|[a-z0-9-]+:(?:/|[A-Za-z]:[/\\]|\\\\)[^\r\n]*)$"
-    )
-);
-
-patterned!(
-    /// A hosted repository, as `host/owner/name`. An owner may itself be nested
-    /// (`host/group/team/name`).
-    RepositoryId,
-    r"^[^/\s]+(?:/[^/\s]+){2,}$"
-);
-
-patterned!(
-    /// The id of one llmlint run.
-    RunId,
-    r"^\S+$"
-);
-
-patterned!(
-    /// The name a discovery plugin is registered under.
-    DiscoveryName,
-    r"^[^\r\n]+$"
-);
-
-patterned!(
-    /// A web address a person can open.
-    Url,
-    r"^https?://\S+$"
-);
-
-patterned!(
-    /// A file's path as it was recorded: never blank, and otherwise unchecked,
-    /// since a file may have any name and a judge may misname one.
-    FilePath,
-    r"\S"
-);
-
-patterned!(
-    /// A directory's absolute path, on whichever platform recorded it.
-    Directory,
-    r"^(?:/|[A-Za-z]:[/\\]|\\\\)"
-);
-
-patterned!(
-    /// A label's key: 1 to 64 ASCII letters, digits, `.`, `_` or `-`, beginning
-    /// with a letter or digit.
-    LabelKey,
-    r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-);
-
-patterned!(
-    /// A label's value: 1 to 256 characters, none of them a control character.
-    LabelValue,
-    r"^[^\x00-\x1f\x7f-\x9f]{1,256}$"
-);
-
-patterned!(
-    /// What a file was read at: a commit, a branch or a tag.
-    Revision,
-    r"^\S+$"
-);
-
-patterned!(
-    /// The version a rule set declares: 1 to 3 numbers (`2`, `2.1`, `2.1.0`).
-    DeclaredVersion,
-    r"^[0-9]+(?:\.[0-9]+){0,2}$"
-);
-
-patterned!(
-    /// The version of a rule set a config asks for: the leading numbers of the ones
-    /// it takes (the `1` of `…@1`).
-    VersionPin,
-    r"^[0-9]+(?:\.[0-9]+){0,2}$"
-);
-
-patterned!(
-    /// A released tool's version (`0.5.0`).
-    ToolVersion,
-    r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$"
-);
-
-patterned!(
-    /// An environment variable's name.
-    VariableName,
-    r"^[^=\s\x00]+$"
-);
-
-patterned!(
-    /// Where a page starts: given back as it came, and read by nothing else.
-    PageCursor,
-    r"\S"
-);
-
-patterned!(
-    /// How far a discovery plugin has been read: its own word, given back as it
-    /// came.
-    DiscoveryCursor,
-    r"\S"
-);
-
-/// Where a row came from: `local`, this machine's own history, or the name of the
-/// discovery plugin it came through.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub enum DiscoveredBy {
-    /// This machine's own history.
-    Local,
-    /// A discovery plugin.
-    Plugin(DiscoveryName),
-}
-
-const LOCAL: &str = "local";
-
-impl TryFrom<String> for DiscoveredBy {
-    type Error = String;
-
-    fn try_from(text: String) -> Result<Self, String> {
-        if text == LOCAL {
-            Ok(DiscoveredBy::Local)
-        } else {
-            DiscoveryName::try_from(text).map(DiscoveredBy::Plugin)
-        }
-    }
-}
-
-impl From<DiscoveredBy> for String {
-    fn from(origin: DiscoveredBy) -> String {
-        match origin {
-            DiscoveredBy::Local => LOCAL.to_string(),
-            DiscoveredBy::Plugin(name) => name.into(),
-        }
-    }
-}
-
-impl JsonSchema for DiscoveredBy {
-    fn schema_name() -> Cow<'static, str> {
-        "DiscoveredBy".into()
-    }
-
-    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        json_schema!({
-            "description": "Where a row came from: `local`, this machine's own history, or \
-                            the name of the discovery plugin it came through.",
-            "anyOf": [
-                {"type": "string", "const": LOCAL},
-                generator.subschema_for::<DiscoveryName>()
-            ]
-        })
-    }
-}
-
-patterned!(
     /// The id of one suite run.
     SuiteId,
     r"^\S+$"
 );
 
-/// How a rule came out of a run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    /// Judged, and it held.
-    Pass,
-    /// Judged, and it was violated.
-    Fail,
-    /// It does not apply to the change.
-    NotRelevant,
-    /// No file it covers was in the run.
-    Skipped,
-    /// Every file it covers is suppressed by an ignore directive.
-    Ignored,
-    /// No usable verdict came back.
-    Errored,
-}
-
-/// How many times each outcome occurred.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Counts {
-    pub pass: u64,
-    pub fail: u64,
-    pub not_relevant: u64,
-    pub skipped: u64,
-    pub ignored: u64,
-    pub errored: u64,
-}
-
-/// One place a rule was violated, as the judge reported it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Violation {
-    /// The file, relative to the run's directory.
-    #[serde(deserialize_with = "written")]
-    pub file: Option<FilePath>,
-    /// The first line, counted from 1.
-    #[serde(deserialize_with = "written")]
-    pub line: Option<u64>,
-    /// The last line, where the violation spans several.
-    #[serde(deserialize_with = "written")]
-    pub end_line: Option<u64>,
-    /// What is wrong there.
-    #[serde(deserialize_with = "written")]
-    pub message: Option<String>,
-}
-
-/// What kind of file declares a rule.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum SourceKind {
-    /// A shared rule set a config names under `plugins`.
-    Plugin,
-    /// A config file.
-    File,
-}
-
-/// The file that declares a rule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Source {
-    pub id: SourceId,
-    pub kind: SourceKind,
-    /// The hosted repository, as `host/owner/name`.
-    #[serde(deserialize_with = "written")]
-    pub repository: Option<RepositoryId>,
-    /// The file's path: in its repository, else on its machine.
-    #[serde(deserialize_with = "written")]
-    pub path: Option<FilePath>,
-    /// The commit, branch or tag the file was read at.
-    #[serde(deserialize_with = "written")]
-    pub r#ref: Option<Revision>,
-    /// The version the file declares.
-    #[serde(deserialize_with = "written")]
-    pub version: Option<DeclaredVersion>,
-    /// The version the config asked for (the `1` of `…@1`).
-    #[serde(deserialize_with = "written")]
-    pub pin: Option<VersionPin>,
-    /// Where a person can read the file.
-    #[serde(deserialize_with = "written")]
-    pub url: Option<Url>,
-}
-
-/// Whether a discovery plugin answered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum DiscoveryState {
-    Ok,
-    Unavailable,
-}
-
-/// Why a discovery plugin is unavailable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum DiscoveryReason {
-    /// It has not been asked yet.
-    NotYetReached,
-    /// Its program could not be started.
-    NotStarted,
-    /// It ended without answering.
-    Crashed,
-    /// It did not answer in time.
-    TimedOut,
-    /// Its answer was not the document it was asked for.
-    InvalidAnswer,
-    /// It speaks a `schema_version` that is not read here.
-    UnsupportedVersion,
-    /// It answered that its configuration is wrong.
-    Config,
-    /// It answered that it was refused access.
-    Auth,
-    /// It answered that it must wait.
-    RateLimited,
-    /// It answered that what it reads from is unavailable.
-    Unavailable,
-}
-
-/// One registered discovery plugin: a program supplying history from somewhere
-/// other than this machine's files. It never holds the plugin's own error text
-/// or a variable's value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Discovery {
-    /// The name it is registered under.
-    pub name: DiscoveryName,
-    pub state: DiscoveryState,
-    /// Why it is unavailable; `null` when `ok`.
-    #[serde(deserialize_with = "written")]
-    pub reason: Option<DiscoveryReason>,
-    /// How long it asked to be left alone.
-    #[serde(deserialize_with = "written")]
-    pub retry_after_seconds: Option<u64>,
-    /// The names of the variables its entry asks for that are not set.
-    pub missing_env: Vec<VariableName>,
-    /// When it last answered; `null` if never.
-    #[serde(deserialize_with = "written")]
-    pub last_reached: Option<Timestamp>,
-    /// Whether the last refresh stopped with more to fetch.
-    pub more: Continuation,
-}
-
-/// One wording a rule has had.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct RuleVersion {
-    pub digest: Digest,
-    pub description: String,
-    pub first_seen: Timestamp,
-    pub last_seen: Timestamp,
-}
-
-/// Whether the harness kept a conversation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum ConversationState {
-    Recorded,
-    NotRecorded,
-}
-
-/// Why llmlint cannot give a diff or a transcript, as its documents say it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum Unavailable {
-    /// It was never recorded.
-    NotRecorded,
-    /// It was recorded, and is gone.
-    Missing,
-    /// It is there, and cannot be read.
-    Unreadable,
-    /// The discovery plugin that holds it did not answer.
-    Unreachable,
-}
-
-/// The disk what is indexed from one discovery plugin takes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct DiscoveredUsage {
-    /// The discovery plugin's name.
-    pub name: DiscoveryName,
-    pub bytes: u64,
-}
-
-/// What kept a discovery plugin from answering.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum DiscoveryErrorKind {
-    /// Its configuration is wrong.
-    Config,
-    /// It was refused access.
-    Auth,
-    /// It must wait before asking again.
-    RateLimited,
-    /// What it reads from is unavailable.
-    Unavailable,
-}
-
-/// A discovery plugin's failure to answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct DiscoveryError {
-    pub kind: DiscoveryErrorKind,
-    /// How long to leave it alone.
-    #[serde(deserialize_with = "written")]
-    pub retry_after_seconds: Option<u64>,
+/// The text by which moments sort: `10Z` is `10.0Z`, and comes before `10.5Z`.
+pub(crate) fn sortable(at: &Timestamp) -> &str {
+    let text = at.as_str().trim_end_matches('Z');
+    match text.contains('.') {
+        true => text.trim_end_matches('0').trim_end_matches('.'),
+        false => text,
+    }
 }
 
 /// The extension keyword that names, in a schema here, the `llmlint schema` that
@@ -1210,25 +769,8 @@ impl<'de> Deserialize<'de> for TestDiscovered {
             more: Continuation,
         }
         let answer = Answer::deserialize(deserializer)?;
-        let carried: BTreeSet<_> = answer
-            .wordings
-            .iter()
-            .map(|wording| (&wording.rule.id, &wording.rule.name, &wording.digest))
-            .collect();
-        for RuleEvaluation { rule, evaluation } in &answer.evaluations {
-            let Some(digest) = &evaluation.definition_digest else {
-                continue;
-            };
-            if !carried.contains(&(&rule.id, &rule.name, digest)) {
-                return Err(de::Error::custom(format!(
-                    "the evaluation of rule {} by case {:?} names wording {}, which `wordings` \
-                     does not carry",
-                    rule.id.as_ref().map_or(&*rule.name, RuleId::as_str),
-                    &*evaluation.case,
-                    digest.as_str()
-                )));
-            }
-        }
+        every_wording_is_carried(&answer.evaluations, &answer.wordings)
+            .map_err(de::Error::custom)?;
         Ok(TestDiscovered {
             schema_version: answer.schema_version,
             suites: answer.suites,
@@ -1238,6 +780,32 @@ impl<'de> Deserialize<'de> for TestDiscovered {
             more: answer.more,
         })
     }
+}
+
+/// Refuse an evaluation naming a wording that `wordings` does not hold for its rule.
+pub(crate) fn every_wording_is_carried(
+    evaluations: &[RuleEvaluation],
+    wordings: &[Wording],
+) -> Result<(), String> {
+    let carried: BTreeSet<_> = wordings
+        .iter()
+        .map(|wording| (&wording.rule.id, &wording.rule.name, &wording.digest))
+        .collect();
+    for RuleEvaluation { rule, evaluation } in evaluations {
+        let Some(digest) = &evaluation.definition_digest else {
+            continue;
+        };
+        if !carried.contains(&(&rule.id, &rule.name, digest)) {
+            return Err(format!(
+                "the evaluation of rule {} by case {:?} names wording {}, which `wordings` does \
+                 not carry",
+                rule.id.as_ref().map_or(&*rule.name, RuleId::as_str),
+                &*evaluation.case,
+                digest.as_str()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The answer to a `read`.

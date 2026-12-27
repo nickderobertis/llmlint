@@ -71,8 +71,39 @@ fn a_name_that_is_no_schema_is_a_usage_error_listing_the_ones_that_are() {
     );
 }
 
-/// The shapes both bundles declare that do not say the same, and the ones both
-/// must declare that one does not.
+/// `shape` without what may change while its version stays: its words, and the
+/// optional members `known` does not have.
+fn at_its_version(shape: &Value, known: &Value) -> Value {
+    match shape {
+        Value::Object(members) => {
+            let required = members.get("required").and_then(Value::as_array);
+            let is_new = |name: &String| {
+                known["properties"].get(name).is_none()
+                    && required.is_some_and(|required| !required.contains(&json!(name)))
+            };
+            let mut kept = members.clone();
+            kept.retain(|name, member| name != "description" || !member.is_string());
+            if let Some(Value::Object(properties)) = kept.get_mut("properties") {
+                properties.retain(|name, _| !is_new(name));
+            }
+            let kept = kept
+                .iter()
+                .map(|(name, member)| (name.clone(), at_its_version(member, &known[name])));
+            Value::Object(kept.collect())
+        }
+        Value::Array(items) => {
+            let known = |at: usize| known.get(at).unwrap_or(&Value::Null);
+            let items = items.iter().enumerate();
+            items
+                .map(|(at, item)| at_its_version(item, known(at)))
+                .collect()
+        }
+        _ => shape.clone(),
+    }
+}
+
+/// The shapes both bundles hold that do not say the same, and the ones both must hold
+/// that one does not.
 fn disagreements(llmlint: &Value, ours: &Value) -> Vec<String> {
     let (theirs, ours) = (
         llmlint["$defs"].as_object().unwrap(),
@@ -84,19 +115,33 @@ fn disagreements(llmlint: &Value, ours: &Value) -> Vec<String> {
         .map(String::from);
     let differing = ours
         .iter()
-        .filter(|(name, shape)| theirs.get(*name).is_some_and(|theirs| theirs != *shape))
+        .filter(|(name, shape)| {
+            theirs
+                .get(*name)
+                .is_some_and(|theirs| at_its_version(theirs, shape) != at_its_version(shape, shape))
+        })
         .map(|(name, _)| name.clone());
     missing.chain(differing).collect()
 }
 
+/// llmlint-test's come from llmlint's released crate, so the llmlint beside it can be
+/// ahead of them, by what keeps the version and by nothing else.
 #[test]
-fn every_shape_declared_in_both_tools_is_the_one_the_built_llmlint_prints() {
+fn every_shape_taken_from_the_released_llmlint_is_one_the_built_llmlint_still_prints() {
     let theirs = llmlint_schema(&[]);
     let ours = llmlint_test::schema(SchemaTarget::Documents);
     assert_eq!(disagreements(&theirs, &ours), Vec::<String>::new());
 
-    // Each side changed in turn, a shape one of the two only refers to among
-    // them, is a disagreement naming the shape.
+    let mut later = theirs.clone();
+    let source = &mut later["$defs"]["Source"];
+    source["description"] = json!("Said in other words.");
+    source["properties"]["later"] = json!({"type": "string"});
+    assert_eq!(disagreements(&later, &ours), Vec::<String>::new());
+    later["$defs"]["Source"]["required"][0] = json!("later");
+    assert_eq!(disagreements(&later, &ours), ["Source"]);
+
+    // Any other change, of a shape one of the two only refers to among them, is a
+    // disagreement naming the shape.
     for (pointer, value, shape) in [
         (
             "/$defs/Source/properties/pin/anyOf/1/type",
@@ -115,12 +160,9 @@ fn every_shape_declared_in_both_tools_is_the_one_the_built_llmlint_prints() {
             "DiscoveryReason",
         ),
     ] {
-        for ours_changes in [true, false] {
-            let (mut theirs, mut ours) = (theirs.clone(), ours.clone());
-            let changed = if ours_changes { &mut ours } else { &mut theirs };
-            *changed.pointer_mut(pointer).expect(pointer) = value.clone();
-            assert_eq!(disagreements(&theirs, &ours), [shape], "{pointer}");
-        }
+        let mut changed = theirs.clone();
+        *changed.pointer_mut(pointer).expect(pointer) = value;
+        assert_eq!(disagreements(&changed, &ours), [shape], "{pointer}");
     }
     let mut dropped = ours.clone();
     dropped["$defs"].as_object_mut().unwrap().remove("Source");

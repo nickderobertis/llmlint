@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "id": "20260605T140000Z-0b1c2d3e-ffeeddccbbaa998877665544",
+  "started": "2026-06-05T14:00:00Z",
+  "finished": "2026-06-05T14:00:41Z",
+  "repository": "github.com/acme/shop",
+  "directory": "/srv/example/build/shop",
+  "tool_version": "0.3.0",
+  "llmlint_version": "0.4.27",
+  "harness_labels": {
+    "team": "checkout"
+  },
+  "case_count": 1,
+  "passed_count": 1,
+  "discovered_by": "local",
+  "cases": [
+    {
+      "name": "split",
+      "subject": "Add b",
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "pull_request": null,
+      "url": "https://github.com/acme/shop/commit/cccccccccccccccccccccccccccccccccccccccc",
+      "status": "passed",
+      "reason": null,
+      "passed": true,
+      "seconds": 38.2,
+      "lint_run": "20260605T140003Z-0c1d2e3f-112233445566778899aabbcc",
+      "conversations": [
+        {
+          "index": 0,
+          "rules": ["github.com/acme/shop/llmlint.yml#small", "github.com/acme/shop/rules/shared.yml#docs_hold"],
+          "state": "recorded"
+        }
+      ],
+      "expectations": [
+        {
+          "rule": {
+            "id": "github.com/acme/shop/llmlint.yml#small",
+            "name": "small",
+            "source": {
+              "id": "github.com/acme/shop/llmlint.yml",
+              "kind": "file",
+              "repository": "github.com/acme/shop",
+              "path": "llmlint.yml",
+              "ref": "cccccccccccccccccccccccccccccccccccccccc",
+              "version": null,
+              "pin": null,
+              "url": "https://github.com/acme/shop/blob/cccccccccccccccccccccccccccccccccccccccc/llmlint.yml"
+            },
+            "url": "https://github.com/acme/shop/blob/cccccccccccccccccccccccccccccccccccccccc/llmlint.yml#L5"
+          },
+          "kind": "result",
+          "expected": "fail",
+          "met": true,
+          "actual": "fail",
+          "rationale": "add_b reads the cart and writes it.",
+          "violations": [
+            {
+              "file": "src/a.rs",
+              "line": 2,
+              "end_line": null,
+              "message": "`add_b` reads and writes; split it."
+            }
+          ],
+          "reason": null,
+          "cited": []
+        }
+      ]
+    }
+  ]
+}

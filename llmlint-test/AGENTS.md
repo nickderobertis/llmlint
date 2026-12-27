@@ -24,6 +24,8 @@ false` entry in `release-plz.toml` here.
   llmlint and mock harness, whose builds its `test` depends on); `tests/live` is
   the paid tier: its `live` target is reached by no gate tier, and fails, naming
   the variable, without a credential. Its `test` stays offline.
+- `tests/discovery-plugin` is the test plugin and the README's worked example, with an
+  `AGENTS.md` of its own; `journeys/discovery_plugins.rs` drives it.
 - `tests/packaging` (the `packaging` target, CI's macOS lane when affected)
   needs maturin and the network. Its scratch must not sit under a directory
   holding an `llmlint.yml`: llmlint discovers configs upward.
@@ -37,9 +39,9 @@ false` entry in `release-plz.toml` here.
   repository's root, what git ignores, a shallow clone's remedy, how a pull
   request's history is stored and fetched) is onevcs's `history` module's to
   answer. No source starts git, names a git command, the `.git` directory or a
-  ref path, or matches gitignore patterns; the `ignore` crate is no dependency
-  and git2/gix come only through onevcs (all unit-tested in `process.rs`, the
-  one place the package starts a process). Following symlinks and opening directories
+  ref path, or matches gitignore patterns; git2/gix come only through
+  onevcs, and the `ignore` crate only inside llmlint's (all unit-tested in `process.rs`,
+  the one place the package starts a process itself). Following symlinks and opening directories
   (`worktree.rs`) is file-system work and stays here. The suites build their
   fixtures with the git CLI, so a journey can catch a fault in onevcs.
 - **A case names a pull request by number**, never by a ref: where a host keeps
@@ -57,9 +59,10 @@ false` entry in `release-plz.toml` here.
   goldens in `schemas/documents/`: after a change, regenerate those (`…
   documents::tests::committed_schemas`), then `sdks/typescript` (`bun
   llmlint-test/sdks/typescript/scripts/generate.ts`), and bring the examples in
-  `tests/fixtures/history_documents/` along. A shape llmlint declares
-  too changes in both crates at once (`tests/e2e/journeys/schema.rs` compares the
-  built schemas); a whole llmlint document is carried unread, its schema only
+  `tests/fixtures/history_documents/` along. A shape both tools use is llmlint's,
+  taken from its **released** crate (`llmlint` in `Cargo.toml`, an exact version and
+  never a path), so it changes there first and arrives by moving that version;
+  `tests/e2e/journeys/schema.rs` holds the built llmlint to it. A whole llmlint document is carried unread, its schema only
   named. A new document's name also goes in
   `tests/release-targets/llmlint-test-names.toml`.
 - **llmlint support is detected by capability, never by version**
@@ -81,6 +84,15 @@ false` entry in `release-plz.toml` here.
   asks llmlint about its records. Nothing here reads a file under `lint/` but to weigh
   it. A suite run shares no file with another, so its disk is its own to count and
   remove. A layout an older llmlint-test would misread raises `FORM`.
+- **Discovery plugins**: starting one, its environment, limits, errors, cursors and index
+  are `llmlint::discovery`'s. Here is only what a suite run is
+  (`discovered.rs`), the answers over all of them (`everywhere.rs`) and what the
+  user-level file took out (`registered.rs`). What the module lacks is added to llmlint
+  and released, never copied. What a plugin says is data: it opens no path, starts no
+  program and reaches no llmlint. No message repeats what an entry holds but its name.
+- **Interrupting llmlint-test while a plugin hangs can leave that plugin running** on
+  Linux and macOS: the module starts it in a process group of its own, and what ends it
+  with its caller is not public in `llmlint::discovery` yet.
 - **A suite run is removed in three steps**: its record moves to `removing/`, llmlint
   removes its lint runs, the record goes. Keep that order: stopped anywhere, what is
   left still has the ids to finish by.
