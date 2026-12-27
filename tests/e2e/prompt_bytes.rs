@@ -90,7 +90,7 @@ fn a_custom_template_gives_the_bytes_the_released_llmlint_gave() {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|kind| kind == "template"))
         .collect();
-    assert_eq!(templates.len(), 8, "{templates:?}");
+    assert_eq!(templates.len(), 9, "{templates:?}");
     let recorder = recorder().filter(|(_, is_released)| *is_released);
     for path in templates {
         let template = fs::read_to_string(&path).unwrap();

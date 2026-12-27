@@ -1,0 +1,3 @@
+{% set llmlint_nothing = 'X' %}{{ 'a' ~ true }} {{ ['a' ~ true, 'X' in 'true', true in 'true'] }}
+{% for llmlint_nothing in files %}{{ llmlint_nothing ~ true }} {% endfor %}
+{% macro on(x) %}{{ x ~ true }}{{ x in 'a' }}{{ debug() }}{% endmacro %}{{ on('a') }}

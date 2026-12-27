@@ -175,7 +175,7 @@ fn written_as_map(value: &Value) -> bool {
     first.0 == Some('{')
 }
 
-/// `value` as text.
+/// What 2.21's `to_string` gave: minijinja's own would say `True`, `False` and `None`.
 fn text(value: &Value) -> String {
     match value.as_str() {
         Some(text) => text.to_string(),
@@ -435,12 +435,13 @@ fn debug_state(state: &State) -> String {
     format!("{}{held}{}", &whole[..ctx], &whole[env..])
 }
 
-/// A name no template sets, so it writes nothing.
-const NOTHING: &str = "llmlint_nothing";
+/// An expression that writes nothing, and that minijinja works out only as it runs. It
+/// names no variable, since a template can set one of any name.
+const NOTHING: &str = "(''|string)";
 
-/// `template` with a variable that writes nothing beside each `~`, and before each
-/// string `in` looks through, so that minijinja leaves them to run rather than working
-/// out one made of literals alone, in its own words, as it compiles.
+/// `template` with [`NOTHING`] beside each `~`, and before each string `in` looks through,
+/// so that minijinja leaves them to run rather than working out one made of literals
+/// alone, in its own words, as it compiles.
 fn unfolded<'a>(template: &'a str, config: &TemplateConfig) -> Cow<'a, str> {
     let mut source = String::new();
     let mut copied = 0;
