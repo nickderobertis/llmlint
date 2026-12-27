@@ -95,6 +95,45 @@ fn each_filter_of_the_cases_keeps_the_cases_it_names() {
 }
 
 #[test]
+fn a_suite_run_is_as_expected_by_the_cases_its_other_filters_pick() {
+    let s = two_repositories();
+    let shop = format!("{SHOP}/llmlint.yml#small");
+    for (filter, expected) in [
+        (vec!["--as-expected", "yes"], vec!["2"]),
+        (vec!["--as-expected", "no"], vec!["3", "1"]),
+        (
+            vec!["--status", "passed", "--as-expected", "yes"],
+            vec!["3", "2", "1"],
+        ),
+        (vec!["--status", "passed", "--as-expected", "no"], vec![]),
+        (
+            vec!["--status", "failed", "--as-expected", "no"],
+            vec!["3", "1"],
+        ),
+        (vec!["--rule", &shop, "--as-expected", "no"], vec!["1"]),
+    ] {
+        let all = ["suites", "--since", "2026-01-01"];
+        let found = ask(&s, &[&all, &filter[..]].concat());
+        let ids = texts(&rows(&found, "rows"), "id");
+        let serials: Vec<&str> = ids.iter().map(|id| &id[id.len() - 1..]).collect();
+        assert_eq!(serials, expected, "{filter:?}");
+    }
+}
+
+#[test]
+fn a_wording_is_dated_by_the_first_and_last_suite_run_that_judged_it() {
+    let s = two_repositories();
+    let rule = format!("{SHOP}/llmlint.yml#small");
+    let found = ask(
+        &s,
+        &["evaluations", "--rule", &rule, "--since", "2026-01-01"],
+    );
+    let wordings = rows(&found, "versions");
+    assert_eq!(texts(&wordings, "first_seen"), ["2026-03-01T10:00:00Z"]);
+    assert_eq!(texts(&wordings, "last_seen"), ["2026-03-02T10:00:00Z"]);
+}
+
+#[test]
 fn each_filter_of_the_evaluations_keeps_and_counts_the_ones_it_names() {
     let s = two_repositories();
     let rule = format!("{SHOP}/llmlint.yml#small");
