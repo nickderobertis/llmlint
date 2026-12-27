@@ -203,6 +203,8 @@ test("each typecheck declares the directory its tsconfig writes to", () => {
   });
   expect(checked.sort()).toEqual([
     "llmlint-test/sdks/typescript",
+    "llmlint-ui/apps/explorer",
+    "llmlint-ui/apps/explorer-e2e",
     "llmlint-ui/packages/ui",
     "llmlint-ui/packages/ui-e2e",
     "llmlint-ui/packages/ui-fixtures",

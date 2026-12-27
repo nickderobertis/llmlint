@@ -18,17 +18,37 @@
       "!{projectRoot}/page/dist/**/*",
       "sharedGlobals",
       "rustToolchain"
+    ],
+    "released": [
+      "{workspaceRoot}/ui-release-inputs.sha256",
+      "{workspaceRoot}/npm/packages.mjs",
+      "shellTools",
+      "{workspaceRoot}/llmlint-ui/apps/explorer/index.html",
+      "{workspaceRoot}/llmlint-ui/apps/explorer/package.json",
+      "{workspaceRoot}/llmlint-ui/apps/explorer/vite.config.ts",
+      "{workspaceRoot}/llmlint-ui/apps/explorer/src/**/*",
+      "{workspaceRoot}/llmlint-ui/packages/ui/package.json",
+      "{workspaceRoot}/llmlint-ui/packages/ui/README.md",
+      "{workspaceRoot}/llmlint-ui/packages/ui/tsdown.config.ts",
+      "{workspaceRoot}/llmlint-ui/packages/ui/src/**/*"
     ]
   },
   "targets": {
     "format": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "cargo fmt --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui -- --check"
+        "commands": [
+          "cargo fmt --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui -- --check",
+          "bash tools/shell/shell.sh format llmlint-ui/release/*.sh"
+        ],
+        "parallel": false
       },
       "configurations": {
         "write": {
-          "command": "cargo fmt --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui"
+          "commands": [
+            "cargo fmt --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui",
+            "bash tools/shell/shell.sh format --write llmlint-ui/release/*.sh"
+          ]
         }
       }
     },
@@ -39,7 +59,8 @@
           "cargo clippy --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui --all-targets -- -D warnings",
           "node npm/check-syntax.mjs llmlint-ui/release",
           "node llmlint-ui/release/lock.mjs",
-          "node llmlint-ui/release/inputs.mjs --check"
+          "node llmlint-ui/release/inputs.mjs --check",
+          "bash tools/shell/shell.sh lint llmlint-ui/release/*.sh"
         ],
         "parallel": false
       },

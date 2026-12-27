@@ -1,0 +1,71 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-ui-packaging",
+  "//": "llmlint-ui's three packages as they are published: the wheel installed alone, the packed crate's whole dependency tree and a server that mounts it beside an onevcs on an older libgit2 (host/), and @llmlint/ui in a project with React alone. In the gate's `test`, since what it proves is what a release cannot take back. Its own project, so that no other suite pays for its release build. `LLMLINT_UPDATE_HOST_LOCK=1` rewrites host/Cargo.lock.",
+  "projectType": "application",
+  "tags": [
+    "type:external"
+  ],
+  "implicitDependencies": [
+    "llmlint-ui",
+    "llmlint",
+    "npm-tooling"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rustToolchain",
+      "js",
+      "python"
+    ],
+    "page": [
+      "{workspaceRoot}/llmlint-ui/apps/explorer/**/*",
+      "{workspaceRoot}/llmlint-ui/packages/ui/src/**/*",
+      "{workspaceRoot}/llmlint-ui/packages/ui/package.json",
+      "{workspaceRoot}/llmlint-ui/packages/ui/tsdown.config.ts"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt --manifest-path llmlint-ui/tests/packaging/host/Cargo.toml -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt --manifest-path llmlint-ui/tests/packaging/host/Cargo.toml"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "node npm/check-syntax.mjs llmlint-ui/tests/packaging"
+      },
+      "//": "host/ is compiled, warnings denied by its build, only over the packed crate it is for."
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "dependsOn": [
+        {
+          "projects": [
+            "ui-explorer"
+          ],
+          "target": "build"
+        }
+      ],
+      "options": {
+        "command": "node --test llmlint-ui/tests/packaging/*.test.mjs"
+      },
+      "inputs": [
+        "default",
+        "^default",
+        "page",
+        "{workspaceRoot}/.github/scripts/smoke-ui.sh"
+      ],
+      "//": "Uncached: it installs from PyPI and crates.io, which are no inputs. POSIX: the release builds the Windows wheel, which nothing before it does."
+    }
+  }
+}

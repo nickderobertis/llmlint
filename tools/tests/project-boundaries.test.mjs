@@ -287,3 +287,21 @@ test("the llmlint-test projects carry their tags and are admitted with their edg
     expect(bad.stderr).toContain(`llmlint-test (type:app) may not depend on ${target} (${tag})`);
   }
 });
+
+// The program that serves the page waits for the page's build and never depends on it, nor
+// the library or the page on any crate.
+test("llmlint-ui's projects carry their tags, and the program and the page stay apart", () => {
+  const projects = ["llmlint-ui", "llmlint-ui/apps/explorer", "llmlint-ui/packages/ui", "llmlint-ui/tests/api", "llmlint-ui/apps/explorer-e2e", "llmlint-ui/tests/packaging", "llmlint-ui/tests/recorded"].map(declared);
+  expect(projects.map(({ name, tags }) => [name, tags[0]])).toEqual([
+    ["llmlint-ui", "type:app"],
+    ["ui-explorer", "type:ui"],
+    ["ui", "type:ui"],
+    ["llmlint-ui-api", "type:e2e"],
+    ["llmlint-ui-explorer-e2e", "type:e2e"],
+    ["llmlint-ui-packaging", "type:external"],
+    ["llmlint-ui-recorded", "type:fixture"],
+  ]);
+  const edges = Object.fromEntries(projects.map(({ name, implicitDependencies = [] }) => [name, implicitDependencies]));
+  expect(edges["llmlint-ui"]).toEqual(["llmlint"]);
+  expect(edges["ui-explorer"]).toEqual(["ui"]);
+});

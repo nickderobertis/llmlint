@@ -103,7 +103,7 @@ test('release artifact transfers stay on the exact tagged run and wait for their
     const uploads=workflowRows.flatMap(r=>r.artifacts.filter(a=>a.action.startsWith('actions/upload-artifact@')).map(a=>({row:r,artifact:a})));
     for(const row of workflowRows) for(const a of row.artifacts.filter(a=>a.action.startsWith('actions/download-artifact@'))) {
       assert.equal(a['run-id'],undefined,'release artifacts must come from this exact tagged run');
-      const candidates=uploads.filter(u=>u.artifact.name===a.name||(a.pattern==='wheels-*'&&u.artifact.name.startsWith('wheels-')));
+      const candidates=uploads.filter(u=>u.artifact.name===a.name||(/^[\w-]+-\*$/.test(a.pattern??'')&&u.artifact.name.startsWith(a.pattern.slice(0,-1))));
       assert.ok(candidates.length,`no producer for ${a.name??a.pattern}`);
       for(const u of candidates) assert.ok(row.needs.includes(u.row.job),`${row.job} must need ${u.row.job}`);
     }
@@ -224,4 +224,38 @@ test('each SDK is published only after its own llmlint is, llmlint-sdk only with
     for (const job of ['publish-sdk-pypi','verify-sdk-pypi']) assert.deepEqual(results(job),[publishPypi&&publishSdkPypi?'success':'skipped'],`${id}: ${job}`);
     assert.ok(rows.every(r=>r.result!=='failure'),id);
   }
+});
+// The UI's three packages follow everything of llmlint's and the SDKs', so whatever goes
+// wrong with one of them, those are published, the other two still are, and the release is
+// marked failed by a job of its own.
+const UI=['publish-ui-npm','publish-ui-crate','publish-ui-pypi'];
+const LLMLINT=['publish-crate','publish-pypi','publish-npm','publish-sdk-npm','publish-sdk-pypi'];
+function released(id,options={},failed=[]){
+  const conclusions={'release.yml':Object.fromEntries(failed.map(job=>[job,'failure']))};
+  const rows=graph({id:`ui/${id}`,eventName:'release',event:{action:'published'},paths:[],tag:'v1.0.1',publish:true,publishPypi:true,macosRequired:false,conclusions,...options}).filter(r=>r.workflow==='release.yml');
+  return {of:(jobs)=>jobs.map(job=>[...new Set(rows.filter(r=>r.job===job).map(r=>r.result))].join()),failed:rows.some(r=>r.result==='failure'),needs:(job)=>rows.find(r=>r.job===job).needs};
+}
+const all=(result,jobs)=>jobs.map(()=>result);
+test('the UI is published after everything of llmlint\'s, and a failure of one of its packages touches no other',()=>{
+  const whole=released('whole');
+  assert.deepEqual([whole.of(LLMLINT),whole.of(UI),whole.failed],[all('success',LLMLINT),all('success',UI),false]);
+  for(const job of UI) assert.ok(whole.needs(job).includes('llmlint-published'),job);
+  for(const job of [...LLMLINT,'verify-crate','verify-pypi','verify-npm','verify-sdk-npm','verify-sdk-pypi']) assert.ok(whole.needs('llmlint-published').includes(job),job);
+  for(const job of [...LLMLINT,'upload','darwin','upload-darwin']) assert.ok(!whole.needs(job).some(need=>/(^|-)ui(-|$)/.test(need)),`${job} waits for the UI`);
+  for(const lost of UI) {
+    const ran=released(lost,{},[lost]);
+    assert.deepEqual([ran.of(LLMLINT),ran.failed],[all('success',LLMLINT),true],lost);
+    assert.deepEqual(ran.of(UI),UI.map(job=>job===lost?'failure':'success'),lost);
+  }
+  for(const [lost,left] of [['build-ui',all('skipped',UI)],['build-ui-wheels',['success','success','skipped']]]) {
+    const ran=released(lost,{},[lost]);
+    assert.deepEqual([ran.of(LLMLINT),ran.of(UI),ran.failed],[all('success',LLMLINT),left,true],lost);
+  }
+});
+test('the UI waits where anything of llmlint\'s failed, and holds to what is switched on',()=>{
+  for(const lost of [...LLMLINT,'verify-crate','verify-npm','verify-sdk-npm','build-sdks','darwin','verdict']) assert.deepEqual(released(`after-${lost}`,{},[lost]).of(UI),all('skipped',UI),lost);
+  assert.deepEqual(released('no-npm',{publishNpm:false,npmPublished:false}).of(UI),['skipped','success','success']);
+  assert.deepEqual(released('no-crates',{publishCrate:false}).of(UI),['success','skipped','success']);
+  const quiet=released('no-pypi',{publishSdkPypi:false});
+  assert.deepEqual([quiet.of(UI),quiet.failed],[['success','success','skipped'],false],'without PYPI_TOKEN the wheel is skipped, and nothing fails for it');
 });

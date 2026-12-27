@@ -519,17 +519,91 @@ fn sdk_wheel(
     }
 }
 
+type Jobs = serde_json::Map<String, serde_json::Value>;
+
+/// The steps of `job` using `action`, each with what it is given.
+fn using<'a>(
+    job: &'a serde_json::Value,
+    action: &'a str,
+) -> impl Iterator<Item = &'a serde_json::Value> {
+    let steps = job["steps"].as_array().into_iter().flatten();
+    steps
+        .filter(move |step| step["uses"].as_str().is_some_and(|u| u.starts_with(action)))
+        .map(|step| &step["with"])
+}
+
+/// The folder of this repository that a `node <folder>/release/stage.mjs <kind> --out
+/// <out>` step lays out as `out`, or `out` itself where none does.
+fn laid_out_from(jobs: &Jobs, out: &str) -> String {
+    let steps = jobs
+        .values()
+        .flat_map(|job| job["steps"].as_array().into_iter().flatten());
+    for step in steps {
+        let words: Vec<&str> = step["run"]
+            .as_str()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        for run in words.windows(5) {
+            if let ["node", script, _, "--out", to] = run {
+                if let Some(folder) = script.strip_suffix("/release/stage.mjs") {
+                    if *to == out {
+                        return folder.to_owned();
+                    }
+                }
+            }
+        }
+    }
+    out.to_owned()
+}
+
+/// The folder of this repository whose crate `publisher` publishes: the one laid out as
+/// the artifact it downloads, or `dir`, where its step runs, where it downloads none.
+fn crate_folder(jobs: &Jobs, publisher: &serde_json::Value, dir: &str) -> String {
+    let Some(name) = using(publisher, "actions/download-artifact@")
+        .next()
+        .and_then(|with| with["name"].as_str())
+    else {
+        return dir.to_owned();
+    };
+    jobs.values()
+        .flat_map(|job| using(job, "actions/upload-artifact@"))
+        .find(|with| with["name"] == name)
+        .and_then(|with| with["path"].as_str())
+        .map_or(dir.to_owned(), |path| laid_out_from(jobs, path))
+}
+
+/// The folders whose wheels `publisher` publishes: where maturin builds in the jobs that
+/// upload what its download's pattern takes.
+fn wheel_folders(jobs: &Jobs, publisher: &serde_json::Value) -> BTreeSet<String> {
+    let taken: Vec<&str> = using(publisher, "actions/download-artifact@")
+        .filter_map(|with| with["pattern"].as_str()?.strip_suffix('*'))
+        .collect();
+    jobs.values()
+        .filter(|job| {
+            using(job, "actions/upload-artifact@").any(|with| {
+                let name = with["name"].as_str().unwrap_or("");
+                taken.iter().any(|prefix| name.starts_with(prefix))
+            })
+        })
+        .flat_map(|job| using(job, "PyO3/maturin-action"))
+        .map(|with| laid_out_from(jobs, with["working-directory"].as_str().unwrap_or("")))
+        .collect()
+}
+
 /// The registry-qualified artifacts the workflows publish, derived from the real
 /// release configuration rather than an inventory transcribed into this test:
 ///
 /// * crates.io — a `cargo publish` step (not `--dry-run`) publishes the
 ///   `[package] name` of the Cargo.toml in the directory it runs in (its
-///   `working-directory`, else the job's default, else the root); so does a
+///   `working-directory`, else the job's default, else the root), or of the folder
+///   a `stage.mjs` laid out as the artifact its job downloads; so does a
 ///   `release-plz release` step, from its `--manifest-path` (else Cargo.toml),
 ///   unless its `--config` (else release-plz.toml) sets `publish = false`.
 /// * PyPI — a `pypa/gh-action-pypi-publish` step publishes the `[project] name`
-///   of the pyproject.toml its workflow builds wheels from (the directory of
-///   its `PyO3/maturin-action` steps; one per workflow), or, where it uploads the
+///   of the pyproject.toml its wheels are built from (the directory of the
+///   `PyO3/maturin-action` steps whose artifacts it downloads, or the folder laid
+///   out as that), or, where it uploads the
 ///   artifact of an SDK's build (`dist/python/<name>`), of the project under
 ///   `sdks/` whose `build` writes there.
 /// * npm — a `node npm/publish.mjs <key>` step publishes the package
@@ -559,17 +633,6 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned)
         };
-        // The directories this workflow builds wheels in.
-        let wheel_dirs: BTreeSet<String> = jobs
-            .values()
-            .flat_map(|job| job["steps"].as_array().into_iter().flatten())
-            .filter(|step| {
-                step["uses"]
-                    .as_str()
-                    .is_some_and(|u| u.starts_with("PyO3/maturin-action"))
-            })
-            .map(|step| str_at(step, &["with", "working-directory"]).unwrap_or_default())
-            .collect();
         for (job, body) in jobs {
             let job = job.as_str();
             let job_dir = str_at(body, &["defaults", "run", "working-directory"]);
@@ -591,7 +654,10 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                 let ran: Vec<String> = words
                     .windows(2)
                     .filter(|w| w[0] == "bash")
-                    .map(|w| joined(&dir, w[1]))
+                    .map(|w| {
+                        let whole = w[1].trim_matches('"').strip_prefix("$GITHUB_WORKSPACE/");
+                        whole.map_or_else(|| joined(&dir, w[1]), str::to_owned)
+                    })
                     .collect();
                 for script in ran {
                     if let Some((_, text)) = config.scripts.iter().find(|(p, _)| *p == script) {
@@ -608,7 +674,7 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                     });
                 };
                 if has("cargo", "publish") && !words.contains(&"--dry-run") {
-                    let manifest = joined(&dir, "Cargo.toml");
+                    let manifest = joined(&crate_folder(jobs, body, &dir), "Cargo.toml");
                     publish(
                         format!("crate:{}", field(&manifest, "package", "name")?),
                         manifest,
@@ -657,10 +723,11 @@ fn published(config: &ReleaseConfig) -> Result<BTreeMap<String, Vec<Publisher>>,
                         publish(id, manifest, Vec::new());
                         continue;
                     }
+                    let wheel_dirs = wheel_folders(jobs, body);
                     let [wheel_dir] = wheel_dirs.iter().collect::<Vec<_>>()[..] else {
                         return Err(format!(
-                            "{path} job `{job}` publishes to PyPI, but the workflow builds \
-                             wheels in {wheel_dirs:?}, not one directory"
+                            "{path} job `{job}` publishes to PyPI, but its wheels are built \
+                             in {wheel_dirs:?}, not one directory"
                         ));
                     };
                     let manifest = joined(wheel_dir, "pyproject.toml");
@@ -940,7 +1007,7 @@ fn nothing_of_llmlint_test_ships_in_the_crate_or_the_wheel() {
 
 /// The document conforms to the canonical schema and names exactly the
 /// targets consumers wait on (llmlint's and llmlint-test's crate, wheel and npm
-/// package, and llmlint's two SDKs), by the short names they wait on them by.
+/// package, llmlint's two SDKs and the UI's three packages), by the short names they wait on them by.
 #[test]
 fn the_declaration_conforms_to_the_canonical_schema() {
     let declaration = schema::parse(&declaration_text(), "release-targets.toml").unwrap();
@@ -967,6 +1034,17 @@ fn the_declaration_conforms_to_the_canonical_schema() {
                 "sdk-pypi",
                 Some("sdks/python/pyproject.toml")
             ),
+            (
+                "crate:llmlint-ui",
+                "ui-crate",
+                Some("llmlint-ui/Cargo.toml")
+            ),
+            (
+                "pypi:llmlint-ui-cli",
+                "ui-cli",
+                Some("llmlint-ui/pyproject.toml")
+            ),
+            ("npm:@llmlint/ui", "ui-npm", Some("Cargo.toml")),
             (
                 "crate:llmlint-test",
                 "test-crate",
@@ -1085,6 +1163,17 @@ fn the_declaration_matches_the_real_release_configuration() {
             "publish-sdk-pypi",
             "sdks/python/pyproject.toml",
         ),
+        (
+            "crate:llmlint-ui",
+            "publish-ui-crate",
+            "llmlint-ui/Cargo.toml",
+        ),
+        (
+            "pypi:llmlint-ui-cli",
+            "publish-ui-pypi",
+            "llmlint-ui/pyproject.toml",
+        ),
+        ("npm:@llmlint/ui", "publish-ui-npm", "Cargo.toml"),
     ] {
         assert_eq!(
             published[id],
@@ -1096,7 +1185,7 @@ fn the_declaration_matches_the_real_release_configuration() {
             }]
         );
     }
-    assert_eq!(published.len(), 8, "{published:#?}");
+    assert_eq!(published.len(), 11, "{published:#?}");
 }
 
 /// What installing each package brings in: an SDK its command and what it is written
@@ -1303,6 +1392,22 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
             )
         }),
         "sdks/python's build does not write dist/python/other",
+    );
+    // The UI's crate laid out from elsewhere, and its wheels built from nothing laid out.
+    expect(
+        ReleaseConfig::real().with_workflow(release, |t| {
+            t.replace(
+                "node llmlint-ui/release/stage.mjs crate --out ui-crate",
+                "node llmlint-test/release/stage.mjs crate --out ui-crate",
+            )
+        }),
+        "crate:llmlint-ui is declared but nothing in the workflows publishes it",
+    );
+    expect(
+        ReleaseConfig::real().with_file("llmlint-ui/pyproject.toml", |t| {
+            t.replacen("name = \"llmlint-ui-cli\"", "name = \"llmlint-page\"", 1)
+        }),
+        "pypi:llmlint-page is published by .github/workflows/release.yml job `publish-ui-pypi`",
     );
     // The publishing step removed: a declared target nothing publishes.
     expect(
@@ -1783,7 +1888,7 @@ mod probe {
     fn every_declared_target_is_looked_up_at_its_registry() {
         let declaration =
             super::schema::parse(&super::declaration_text(), "release-targets.toml").unwrap();
-        assert_eq!(declaration.targets.len(), 8);
+        assert_eq!(declaration.targets.len(), 11);
         for target in &declaration.targets {
             let (kind, name) = target.id.split_once(':').unwrap();
             let (body, path) = match kind {
@@ -2238,7 +2343,10 @@ fn every_publishing_job_waits_for_the_mac_release_job() {
             "publish-pypi",
             "publish-npm",
             "publish-sdk-npm",
-            "publish-sdk-pypi"
+            "publish-sdk-pypi",
+            "publish-ui-crate",
+            "publish-ui-npm",
+            "publish-ui-pypi"
         ])
     );
     for job in publishing {

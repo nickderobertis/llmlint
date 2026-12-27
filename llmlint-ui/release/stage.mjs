@@ -9,7 +9,7 @@
 // published once that is there; the wheel is built from this checkout's llmlint, beside
 // llmlint's own. A page that was not built is refused: nothing is released without one.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 
 import { REPO_ROOT, Refusal, cargoVersion, fail, refuseUsage } from '../../npm/packages.mjs';
 
@@ -24,12 +24,14 @@ function replaced(text, from, to) {
   return text.replace(from, to);
 }
 
-function manifest(kind, version, root = REPO_ROOT) {
-  let text = readFileSync(join(root, 'llmlint-ui/Cargo.toml'), 'utf8').replaceAll('\r\n', '\n');
+function manifest(kind, version, out) {
+  let text = readFileSync(join(REPO_ROOT, 'llmlint-ui/Cargo.toml'), 'utf8').replaceAll('\r\n', '\n');
   text = replaced(text, /^version = "0\.0\.0"$/m, `version = "${version}"`);
   text = replaced(text, /^publish = false\n/m, '');
   text = replaced(text, /^members = .*$/m, 'members = ["."]');
-  const path = kind === 'wheel' ? `, path = ${JSON.stringify(root)}` : '';
+  // From the folder it is laid out in, since a container may mount the checkout elsewhere.
+  const checkout = relative(out, REPO_ROOT).split(sep).join('/');
+  const path = kind === 'wheel' ? `, path = ${JSON.stringify(checkout)}` : '';
   return replaced(text, /^llmlint = \{ version = "[^"]*", path = "\.\." \}$/m, `llmlint = { version = "${version}"${path} }`);
 }
 
@@ -45,7 +47,7 @@ function stage(kind, out) {
     cpSync(join(from, name), join(out, name), { recursive: true });
   }
   cpSync(join(REPO_ROOT, 'LICENSE'), join(out, 'LICENSE'));
-  writeFileSync(join(out, 'Cargo.toml'), manifest(kind, version));
+  writeFileSync(join(out, 'Cargo.toml'), manifest(kind, version, out));
   process.stdout.write(`llmlint-ui ${version} (${kind}) in ${out}\n`);
 }
 

@@ -820,3 +820,79 @@ fn a_resolved_version_pip_cannot_install_fails_naming_it() {
     assert_eq!(run.ran, "", "nothing was smoke-tested");
 }
 // llmlint: ignore-end[shell_test_tiers_stay_split]
+
+/// The UI's crate is published from the folder build-ui laid out, at the version stamped
+/// there: a rerun of a release that published it does nothing, one that did not completes
+/// it, and what goes wrong fails the job.
+#[test]
+fn the_uis_crate_is_published_once_from_what_was_laid_out() {
+    let steps = release()["jobs"]["publish-ui-crate"]["steps"].clone();
+    let steps = steps.as_array().unwrap();
+    let step = steps
+        .iter()
+        .find(|s| s["env"]["CARGO_REGISTRY_TOKEN"].is_string())
+        .expect("publish-ui-crate has a step given CARGO_REGISTRY_TOKEN");
+    let publish = |status: u16, cargo_exit: u8| {
+        let (url, requests) = registry(status);
+        let dir = TempDir::new().unwrap();
+        let checkout = dir.path().join("checkout");
+        let temp = dir.path().join("temp");
+        let bin = dir.path().join("bin");
+        for folder in [
+            &checkout.join(".github/scripts"),
+            &checkout.join("ui-crate"),
+            &temp,
+            &bin,
+        ] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let script = ".github/scripts/publish-crate.sh";
+        fs::copy(repo_root().join(script), checkout.join(script)).unwrap();
+        fs::write(checkout.join("rust-toolchain.toml"), "").unwrap();
+        let manifest = "[package]\nname = \"llmlint-ui\"\nversion = \"9.9.9\"\n";
+        fs::write(checkout.join("ui-crate/Cargo.toml"), manifest).unwrap();
+        let calls = dir.path().join("cargo-calls");
+        let cargo = format!(
+            "#!/bin/sh\necho \"$1 in $(basename \"$PWD\")\" >> '{}'\n[ \"$1\" = metadata ] || exit {cargo_exit}\n",
+            calls.display()
+        );
+        fs::write(bin.join("cargo"), cargo).unwrap();
+        fs::set_permissions(bin.join("cargo"), fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        let mut command = Command::new("bash");
+        command
+            .args(["-eo", "pipefail", "-c", step["run"].as_str().unwrap()])
+            .current_dir(&checkout)
+            .env_clear()
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .env("HOME", dir.path())
+            .env("GITHUB_WORKSPACE", &checkout)
+            .env("RUNNER_TEMP", &temp)
+            .env("CARGO_REGISTRY_TOKEN", "stand-in-token")
+            .env("CRATES_IO_URL", &url);
+        if let Some(snippet) = std::env::var_os("SHCOV_BASH_ENV") {
+            command.env("BASH_ENV", snippet);
+        }
+        let out = command.output().unwrap();
+        let asked = requests.lock().unwrap().clone();
+        let calls = fs::read_to_string(&calls).unwrap_or_default();
+        (out, calls, asked)
+    };
+    let (lacking, calls, asked) = publish(404, 0);
+    assert!(lacking.status.success(), "{lacking:?}");
+    assert_eq!(calls, "metadata in ui-crate\npublish in ui-crate\n");
+    assert_eq!(asked, ["GET /api/v1/crates/llmlint-ui/9.9.9 HTTP/1.1"]);
+    let (held, calls, _) = publish(200, 0);
+    assert!(held.status.success(), "{held:?}");
+    assert_eq!(
+        calls, "metadata in ui-crate\n",
+        "a rerun publishes nothing again"
+    );
+    for (status, cargo_exit) in [(500, 0), (404, 101)] {
+        let (failed, ..) = publish(status, cargo_exit);
+        assert!(
+            !failed.status.success(),
+            "{status} {cargo_exit}: {failed:?}"
+        );
+    }
+}

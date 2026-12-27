@@ -30,6 +30,7 @@ path = "src/lib.rs"
 name = "llmlint-ui"
 path = "src/main.rs"
 
+# llmlint: ignore[crates_stay_in_one_cargo_workspace] a workspace of its own is what keeps a web server out of llmlint's lockfile and install (AGENTS.md, Stack and composition)
 [workspace]
 members = [".", "tests/api"]
 resolver = "2"

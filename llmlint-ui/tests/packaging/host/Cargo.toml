@@ -1,0 +1,20 @@
+# A server of another product, which links an onevcs of its own on an older libgit2 than
+# the newest onevcs brings, and mounts llmlint-ui's router: cargo refuses a build with two
+# of those, so this builds only while llmlint-ui links none. The rest are the lowest
+# versions llmlint-ui says it takes. packaging.test.mjs builds it over the packed crate,
+# which it puts beside a copy of this folder.
+[package]
+name = "llmlint-ui-host"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# llmlint: ignore[crates_stay_in_one_cargo_workspace] it stands in for another product's server, whose lockfile is never this repository's
+[workspace]
+
+[dependencies]
+axum = "=0.8.0"
+llmlint-ui = "*"
+oneharness-core = "=0.40.0"
+onevcs = "=0.73.6"
+tokio = { version = "=1.40.0", features = ["macros", "net", "rt-multi-thread"] }

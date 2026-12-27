@@ -1032,7 +1032,7 @@ fn every_gate_recipe_takes_the_same_tier() {
         ("budgets", BUDGET_TARGETS),
         (
             "check-portable",
-            "-t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,llmlint-test-history-scale,ui-e2e",
+            "-t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,llmlint-test-history-scale,ui-e2e,llmlint-ui-explorer-e2e,llmlint-ui-packaging",
         ),
     ] {
         let (out, calls) = repo.just(&[recipe], None);
@@ -2175,6 +2175,11 @@ fn upgrade_refreshes_both_cargo_workspaces_before_the_full_sweep() {
     assert!(at("cargo update") < sweep, "{echoed}");
     assert!(
         at("cargo update --manifest-path llmlint-test/Cargo.toml") < sweep,
+        "{echoed}"
+    );
+    let inputs = at("node llmlint-ui/release/inputs.mjs");
+    assert!(
+        at("cargo update --manifest-path llmlint-ui/Cargo.toml") < inputs && inputs < sweep,
         "{echoed}"
     );
 }
