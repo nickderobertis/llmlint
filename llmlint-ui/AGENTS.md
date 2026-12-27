@@ -45,4 +45,5 @@ that digest is what makes a change to the UI alone lead to a release. `MIN_LLMLI
   made to be. Its `coverage` holds `src/` to 95% lines, apart from every other union.
 - `apps/explorer-e2e`: journeys in a real browser, then `scale.ts`, which times each page
   for the budget. Optimized programs in `target/history-scale`, shared with `history-scale`.
-- `tests/packaging`: the three packages as published. It reads PyPI and crates.io.
+- `tests/packaging`: the three packages as published, reading PyPI and crates.io, and offline
+  (`refusals.test.mjs`) what `release/stage.mjs` and `smoke-ui.sh` must refuse.

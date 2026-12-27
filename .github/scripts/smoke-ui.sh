@@ -23,7 +23,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/llmlint-smoke-ui.XXXXXX")" || fail "mktemp fa
 server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; rm -rf "$work"' EXIT
 for ((tries = 0; tries < 100; tries++)); do
-  [ ! -s "$work/said" ] || break
+  if [ -s "$work/said" ] || ! kill -0 "$server" 2>/dev/null; then break; fi
   sleep 0.1
 done
 url="$(sed -n 's|^llmlint-ui: \(http://[^/]*\)/.*|\1|p' "$work/said")"

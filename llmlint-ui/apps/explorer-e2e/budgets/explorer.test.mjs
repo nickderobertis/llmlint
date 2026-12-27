@@ -43,6 +43,10 @@ test("telemetry without a page's time is refused, naming the page and how to rec
     expect(status).not.toBe(0);
     expect(stderr).toContain("rerun llmlint-ui-explorer-e2e:test");
   }
-  expect(run(telemetry({ storage: { ready: 0 } })).stderr).toContain("holds no time for storage");
+  for (const ready of [0, "0.25"]) {
+    expect(run(telemetry({ storage: { ready } })).stderr).toContain("holds no time for storage");
+  }
+  const damaged = run(telemetry({ storage: { ready: 0.25, server: "soon" } }));
+  expect(damaged.stderr).toContain("something other than numbers for storage");
   expect(run(telemetry(), "another").stderr).toContain("usage:");
 });

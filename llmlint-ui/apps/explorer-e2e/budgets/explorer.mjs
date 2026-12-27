@@ -15,8 +15,11 @@ const again = "rerun llmlint-ui-explorer-e2e:test (scripts/nx run llmlint-ui-exp
 const telemetry = JSON.parse(readFileSync(path, "utf8"));
 if (telemetry.schema_version !== 1) throw new Error(`${path} is not telemetry this reads; ${again}`);
 const measured = telemetry.pages ?? {};
-const missing = PAGES.filter((page) => !(measured[page]?.ready > 0));
+const missing = PAGES.filter((page) => !(Number.isFinite(measured[page]?.ready) && measured[page].ready > 0));
 if (missing.length > 0) throw new Error(`${path} holds no time for ${missing.join(", ")}; ${again}`);
+const damaged = Object.keys(measured).filter((page) => !Object.values(measured[page]).every(Number.isFinite));
+if (damaged.length > 0)
+  throw new Error(`${path} holds something other than numbers for ${damaged.join(", ")}; ${again}`);
 
 const round = (value) => Math.round(value * 1000) / 1000;
 const figures = Object.values(measured).map(({ ready }) => ready);
