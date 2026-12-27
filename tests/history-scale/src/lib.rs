@@ -44,6 +44,15 @@ impl Shape {
         // Within the 90 days a question covers by default, whenever it is asked.
         days: 89,
     };
+
+    /// The same history over `runs` runs, the busiest rule still in half of them.
+    pub const fn of_runs(runs: usize) -> Shape {
+        Shape {
+            runs,
+            busiest: runs / 2,
+            ..Shape::BUDGET
+        }
+    }
 }
 
 /// The name of the rule [`Shape::busiest`] counts.

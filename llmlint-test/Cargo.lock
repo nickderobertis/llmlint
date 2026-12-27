@@ -1018,6 +1018,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "llmlint-test-history-scale"
+version = "0.0.0"
+dependencies = [
+ "llmlint-test",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "llmlint-test-live"
 version = "0.0.0"
 dependencies = [

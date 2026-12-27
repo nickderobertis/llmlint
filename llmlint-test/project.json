@@ -11,6 +11,7 @@
       "{projectRoot}/**/*",
       "!{projectRoot}/tests/e2e/**/*",
       "!{projectRoot}/tests/live/**/*",
+      "!{projectRoot}/tests/history-scale/**/*",
       "!{projectRoot}/sdks/**/*",
       "sharedGlobals",
       "rustToolchain"

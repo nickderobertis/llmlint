@@ -132,6 +132,9 @@ fn a_planted_violation_is_caught_by_the_real_judge_and_explained() {
         .args(["run", "--format", "json"])
         .current_dir(repo)
         .env("LLMLINT_TEST_LLMLINT__BIN", built("llmlint"))
+        // The real home, whose credentials it judges with, is also a person's own
+        // history.
+        .env("LLMLINT_TEST_HISTORY__ENABLED", "false")
         .output()
         .expect("llmlint-test runs");
     let report = String::from_utf8_lossy(&out.stdout);

@@ -85,6 +85,10 @@ llmlint-test run --all-rules   # judge every rule, not only the expected ones
 
 # 5. Show a rule by its cases: passing and failing examples, with no model turn.
 llmlint-test examples --rule errors_have_context
+
+# 6. Look back: which cases go wrong, and how a rule has fared since it was reworded.
+llmlint-test history cases
+llmlint-test history evaluations --rule errors_have_context
 ```
 
 Commands:
@@ -95,9 +99,11 @@ Commands:
 | `check [CASES]...`  | Validate and prepare cases; no model turn.                |
 | `run [CASES]...`    | Run cases; exits 1 on a failed expectation or refused case (`--all-rules`). |
 | `examples [CASES]...` | Give each verdict the cases expect as an [example](#examples) of its rule (`--rule`, repeatable); no model turn. |
+| `history <question>` | Ask about [past suite runs](#history); no model turn. |
 | `schema [NAME]`     | Print the JSON Schema of the settings (`config`), a case file (`case`), or a [document](#documents); with no name, of every document in one. |
 
-Every command also takes these options:
+Every command but `history` also takes these options (`history` takes `--set` and
+`--format`):
 
 - `--cwd DIR`: where to run.
 - `--config FILE`: the settings file. The default is `llmlint-test.yaml` in the working directory.
@@ -295,8 +301,13 @@ Warning keys, for `acknowledge`:
 An acknowledged warning is reported and never fails a run.
 
 llmlint runs as `llmlint lint --diff --diff-base HEAD --format json
---unknown-rule-ignores warn`, plus `llmlint.args`. Arguments that would change
-the diff, its base, config discovery or the report format are refused by name.
+--unknown-rule-ignores warn`, plus `llmlint.args` and where [its run is
+kept](#history). Arguments that would change the diff, its base, config discovery or
+the report format are refused by name, and so are `--history`, `--history-dir`,
+`--history-max-runs`, `--history-diffs` and `--no-history-diffs`, naming the setting
+that holds each. Releases before llmlint-test kept a history accepted those five, so a
+settings file that passes one must now drop it. `--no-history` is still accepted, and
+does nothing.
 
 ## Which rules are judged
 
@@ -344,8 +355,9 @@ Each setting resolves in this order, first match wins:
 1. `--set path=value` (CLI) or the SDK's `set`.
 2. The environment, `LLMLINT_TEST_<PATH>`, with each `.` written `__`, for
    example `LLMLINT_TEST_JUDGE__MODEL=opus`.
-3. The settings file.
-4. The default.
+3. The project's settings file.
+4. The user-level settings file, `~/.llmlint-test.yaml`, which takes any setting.
+5. The default.
 
 A value is JSON, except that a string setting takes bare text.
 
@@ -380,6 +392,67 @@ change, is left out and named on standard error, and the exit code is 1.
 
 It needs an llmlint with `rules --all`.
 
+## History
+
+`run` keeps every suite run, so you can see whether a reworded rule got better and
+which case keeps going wrong. The report gives the run's id as `history_id`.
+
+**What is kept.** For each suite run: the repository, the directory and the harness's
+labels (`ONEHARNESS_HISTORY_LABELS`); each case with its commit, status and every
+expectation beside what llmlint said; and how every rule llmlint judged came out,
+expected or not. Behind each case, llmlint keeps its own lint run: the rules, the diff
+and the way to the judge's conversation, whose transcript stays in oneharness's
+history. `check` keeps nothing.
+
+**Where.** In `llmlint-test/history` in your data directory (`~/.local/share`, or
+`$XDG_DATA_HOME`; `%LOCALAPPDATA%\llmlint-test\data\history` on Windows), readable by
+your account only. It is beside llmlint's own history and never inside it, so a test
+never counts as a rule catching something in real work. Nothing is sent anywhere, but
+**the text of the changes you test is in it**: set `history.diffs: false` to keep none
+of that text, or `history.enabled: false` to keep nothing.
+
+```sh
+llmlint-test history suites                    # the suite runs, newest first
+llmlint-test history suite <ID>                # one, with every case it ran
+llmlint-test history cases                     # every case; those last not as expected first
+llmlint-test history case <NAME>               # one case's runs (--repository where two have the name)
+llmlint-test history evaluations --rule <RULE> # every time a test judged a rule, by name or id
+llmlint-test history run <SUITE> <CASE>        # the lint run behind a case
+llmlint-test history run --session <ID>        #   or the one a oneharness session judged
+llmlint-test history diff <SUITE> <CASE>       # the change it judged
+llmlint-test history conversation <SUITE> <CASE> <INDEX>   # a judge's whole transcript
+llmlint-test history usage                     # the disk it takes, by repository
+llmlint-test history prune --keep 20           # what removing all but the newest 20 would free
+llmlint-test history prune --keep 20 --yes     # and removing them
+```
+
+- **Filters.** The lists take `--repository`, `--rule`, `--status`, `--as-expected
+  yes|no`, `--search`, `--since`, `--until`, `--sort`, `--limit` and `--cursor` where
+  they apply (`--help` says). Without dates they cover the last 90 days; `cases` lists
+  every case ever run.
+- **Without an llmlint.** `run`, `diff` and `conversation` ask llmlint about its own
+  records, and need one at least as new as the one that wrote them: an older one is not
+  asked, and the answer names the version needed. The rest reads llmlint-test's own
+  record.
+- **Space.** `history usage` says what is taken. `history prune` removes suite runs with
+  their lint runs, by `--before DATE`, `--keep N` for each repository, or `--suite ID...`,
+  and only with `--yes`. `history.max_suites` does it as you go. A suite killed while it
+  ran is in no list, and the next prune covering its start removes what it left.
+- A suite run that cannot be kept, on a full disk for instance, is a warning: the
+  result and the exit code are the suite's.
+
+| Setting | What it holds |
+| --- | --- |
+| `history.enabled` | Whether suite runs are kept: `true`. |
+| `history.dir` | Where. A relative directory is under the settings file that names it, or the working directory; `~/` is your home. |
+| `history.max_suites` | How many of its newest suite runs each repository keeps: `null`, no limit. |
+| `history.diffs` | Whether the text of the tested changes is kept: `true`. |
+
+A history question covers every repository, so it reads these from `--set`, the
+environment and `~/.llmlint-test.yaml`, never from a project's file. Set `history.dir`
+in the user-level file, or `run` keeps suite runs where no question looks. llmlint's own
+`history` settings change nothing here, nor these llmlint's.
+
 ## Documents
 
 Suite runs, cases, what they say of each rule, and the examples they make have
@@ -387,7 +460,10 @@ one declared JSON shape each. `llmlint-test schema NAME` prints a document's JSO
 Schema (2020-12), `rule-examples`, `test-suite` and `test-case` among them;
 `llmlint-test schema --help` lists them all. With no name it prints one schema
 whose `properties` map every document's name to its type. `llmlint-test examples
---format json` writes `rule-examples`; no command writes the others yet.
+--format json` writes `rule-examples`, and `history <question> --format json` the
+others: `test-suites`, `test-suite`, `test-cases`, `test-case`, `test-evaluations`,
+`test-lint`, `test-usage` and `test-prune`. No command writes `test-refresh` or the
+two `test-discovery` documents yet.
 
 Each is one JSON object with `schema_version: 1`, where a fact that was never
 recorded is `null`. A reader should ignore members it does not know: a new
@@ -415,5 +491,20 @@ fn main() -> Result<(), llmlint_test::Error> {
 ```
 
 `llmlint_test::register`, `check`, `examples` and `schema` mirror the other
-commands.
+commands. `History` answers the history questions, one method each:
+
+```rust
+use llmlint_test::history::query::CasesQuery;
+use llmlint_test::History;
+
+fn main() -> Result<(), llmlint_test::Error> {
+    // The settings of the command line, `set` included.
+    let history = History::open(&[])?;
+    for case in history.cases(&CasesQuery::default())?.rows {
+        println!("{}: {}", &*case.name, case.status.as_str());
+    }
+    Ok(())
+}
+```
+
 `Request::execute` runs any of them.
