@@ -77,13 +77,16 @@ export const PACKAGES = {
   },
 };
 
-// Every file a manifest's `exports` give a consumer, as paths in the package.
-export function exportedFiles(exports) {
-  if (typeof exports === 'string') return [exports.replace(/^\.\//, '')];
-  return exports !== null && typeof exports === 'object' ? Object.values(exports).flatMap(exportedFiles) : [];
-}
-
 export class Refusal extends Error {}
+
+// Every file a manifest's `exports` give a consumer, as paths in the package: none
+// where it has no `exports`.
+export function exportedFiles(exports) {
+  if (exports === undefined) return [];
+  if (typeof exports === 'string') return [exports.replace(/^\.\//, '')];
+  if (exports === null || typeof exports !== 'object') throw new Refusal(`package.json exports ${JSON.stringify(exports)}, which is no file`);
+  return Object.values(exports).flatMap(exportedFiles);
+}
 
 // Every script here answers with one of three exit statuses, and says why on
 // one stderr line, `<script>: <what is wrong and the next action>`:

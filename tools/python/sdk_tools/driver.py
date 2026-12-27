@@ -72,7 +72,7 @@ async def answer(sdk: Sdk, asked: Asked) -> Answered | Refused | Failed:
         return Failed(failed=repr(error))
 
 
-def _entry(sdk: Sdk, members: JsonValue) -> object:
+def _entry(sdk: Sdk, members: object) -> object:
     if not isinstance(members, dict):
         raise TypeError(f"{members!r} is no plugin entry")
     return sdk.DiscoveryPlugin(**members)

@@ -89,6 +89,7 @@ test('it is published once, a re-run completes a failed publish, and only as it 
     [(m) => ({ ...m, optionalDependencies: {} }), /has optionalDependencies \{\}; expected/],
     [(m) => ({ ...m, exports: './src/index.ts' }), /holds no package\/src\/index\.ts/],
     [({ exports: _, ...m }) => m, /holds no module to import/],
+    [(m) => ({ ...m, exports: { ...m.exports, './more': { import: 42 } } }), /exports 42, which is no file/],
     [(m) => ({ ...m, version: '7.8.8' }), /but Cargo\.toml is at 7\.8\.9/],
   ]) {
     const by = join(dir, 'by-hand');
