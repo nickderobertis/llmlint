@@ -470,6 +470,32 @@ pub fn until<T>(what: &str, mut there: impl FnMut() -> Option<T>) -> T {
     }
 }
 
+/// Whether it runs; one that ended and nobody has taken note of does not.
+pub fn is_running(pid: &Value) -> bool {
+    let pid = pid.to_string();
+    let mut command = if cfg!(windows) {
+        let mut command = Command::new("tasklist");
+        command.args(["/NH", "/FI", &format!("PID eq {pid}")]);
+        command
+    } else {
+        let mut command = Command::new("ps");
+        command.args(["-o", "stat=", "-p", &pid]);
+        command
+    };
+    let said = String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned();
+    match cfg!(windows) {
+        true => said.contains(&pid),
+        false => !said.trim().is_empty() && !said.trim().starts_with('Z'),
+    }
+}
+
+/// Wait until none of `processes` runs.
+pub fn all_end(processes: &[Value]) {
+    for process in processes {
+        until("its end", || (!is_running(process)).then_some(()));
+    }
+}
+
 /// An entry registering llmlint's test plugin, told `options`.
 pub fn plugin(name: &str, options: &[&str]) -> Value {
     entry(name, "tests/discovery-plugin", options)

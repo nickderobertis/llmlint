@@ -27,6 +27,7 @@ use crate::errors::{Error, Result};
 use crate::history::declared_rules;
 use crate::io::configfs;
 use crate::io::diff::DiffBackend;
+use crate::io::discovery::end_with_this_process;
 use crate::io::onevcs::Onevcs;
 use crate::io::plugins::PluginResolution;
 use crate::io::{env, files};
@@ -134,6 +135,7 @@ pub fn run(args: RulesArgs) -> Result<i32> {
 /// `--all`: every rule the configs in force declare, as the `rule-set` document.
 fn all(args: &RulesArgs) -> Result<i32> {
     let cwd = lint::resolve_cwd(&args.cwd)?;
+    end_with_this_process();
     let answer = declared_rules(&cwd, &args.config, &Onevcs::default())?;
     match format_of(args) {
         RulesFormat::Json => println!(

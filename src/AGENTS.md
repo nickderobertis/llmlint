@@ -174,7 +174,7 @@ environment's chosen oneharness is never shadowed.
   drops addresses no browser should be sent to. No error over an entry repeats more
   than its name, since a value can stand where a variable's name goes; that is why
   entries are read by hand and a config holding any is reported without its lines.
-- **What starts programs of its own beside llmlint's** (`llmlint-ui`) does so through
+- **What starts programs of its own** (`io::onevcs`, `llmlint-ui`) does so through
   `discovery::ProgramTree`, and calls `discovery::end_running` where it handles its own
   signals: one way of ending a program with everything it started.
 - **An index of a plugin is deleted only for the user-level config**: a list by flag,

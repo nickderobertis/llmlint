@@ -2,7 +2,6 @@
 //! and hanging.
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::Instant;
 
 use llmlint_ui::{LlmlintApi, TestProgram, MIN_LLMLINT_TEST};
@@ -244,25 +243,6 @@ fn one_that_hangs_costs_llmlints_routes_nothing_and_is_ended_after_its_time() {
     }
 }
 
-/// Whether it runs; one that ended and nobody has taken note of does not.
-fn is_running(pid: &Value) -> bool {
-    let pid = pid.to_string();
-    let mut command = if cfg!(windows) {
-        let mut command = Command::new("tasklist");
-        command.args(["/NH", "/FI", &format!("PID eq {pid}")]);
-        command
-    } else {
-        let mut command = Command::new("ps");
-        command.args(["-o", "stat=", "-p", &pid]);
-        command
-    };
-    let said = String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned();
-    match cfg!(windows) {
-        true => said.contains(&pid),
-        false => !said.trim().is_empty() && !said.trim().starts_with('Z'),
-    }
-}
-
 /// A plugin of each tool that hangs, and with it a process of its own.
 struct Hanging {
     own: Value,
@@ -302,12 +282,6 @@ impl Hanging {
         assert_eq!(hanging.len(), 4, "each hangs with a process of its own");
         assert!(hanging.iter().all(is_running));
         hanging
-    }
-}
-
-fn all_end(processes: &[Value]) {
-    for process in processes {
-        until("its end", || (!is_running(process)).then_some(()));
     }
 }
 

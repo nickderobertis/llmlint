@@ -1,7 +1,9 @@
 //! Runs of other machines, through the plugins registered with each tool: asked behind
 //! the answers, kept when they go away, and only read.
 
+use std::fs;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use llmlint_ui::{LlmlintApi, TestProgram};
 use serde_json::{json, Value};
@@ -10,6 +12,8 @@ use crate::support::*;
 
 /// What llmlint's test plugin gives, and llmlint-test's.
 const THEIRS: &str = "20260603T101112Z-0a1b2c3d-00112233445566778899aabb";
+/// The newest of them.
+const LATER: &str = "20260604T070000Z-0b1c2d3e-ffeeddccbbaa998877665544";
 const THEIR_SUITE: &str = "20260605T140000Z-0b1c2d3e-ffeeddccbbaa998877665544";
 const SINCE: &str = "/runs?since=2000-01-01";
 const SUITES_SINCE: &str = "/tests/suites?since=2000-01-01";
@@ -205,6 +209,38 @@ fn runs_of_another_machine_are_there_at_the_next_look_and_stay_once_it_is_out_of
         let said = [&diff["unavailable"], &diff["diff"]["unavailable"]];
         assert!(said.contains(&&json!("unreachable")), "{diff:#}");
     });
+}
+
+#[test]
+fn a_run_another_machine_records_later_is_there_without_a_restart() {
+    let machine = Machine::recorded();
+    let documents = root().join("tests/discovery-plugin/documents");
+    let theirs = machine.at("theirs");
+    for kind in ["runs", "rule-sets", "diffs", "conversations"] {
+        fs::create_dir_all(theirs.join(kind)).unwrap();
+        for file in fs::read_dir(documents.join(kind)).unwrap() {
+            let file = file.unwrap();
+            fs::copy(file.path(), theirs.join(kind).join(file.file_name())).unwrap();
+        }
+    }
+    let later = theirs.join("runs").join(format!("{LATER}.json"));
+    let recorded = fs::read(&later).unwrap();
+    fs::remove_file(&later).unwrap();
+    let mut own = plugin("other-machine", &[]);
+    own["command"][2] = json!(theirs);
+    let served = machine.serve_bare(|command| {
+        command.arg("--dir").arg(machine.at("history"));
+        command.args(["--no-llmlint-test", "--discovery", &own.to_string()]);
+    });
+    let client = served.api();
+    found(&client, SINCE, 6);
+    let looked = Instant::now();
+    fs::write(&later, recorded).unwrap();
+    let runs = found(&client, SINCE, 7);
+    // Not at each look, but once a while has passed since the last time.
+    assert!(looked.elapsed() > Duration::from_secs(5), "{looked:?}");
+    let rows = runs["rows"].as_array().unwrap();
+    assert!(rows.iter().any(|row| row["id"] == LATER), "{runs:#}");
 }
 
 #[test]

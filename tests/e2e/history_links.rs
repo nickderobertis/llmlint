@@ -5,9 +5,12 @@
 
 // llmlint: ignore-file[e2e_not_mocked] the stand-in oneharness doubles the oneharness subprocess, the suite's one external boundary (AGENTS.md); the scripts here are the broken onevcs installs a person can have, which no released one can be made to be
 
+use std::time::{Duration, Instant};
+
 use llmlint::history::MIN_ONEVCS;
 use serde_json::json;
 
+use super::discovery_plugins::{leaving, runs, signal, wait_until};
 use super::history_support::*;
 use super::*;
 
@@ -16,7 +19,7 @@ fn path_with(machine: &Machine, name: &str, onevcs: Option<&str>) -> PathBuf {
     use std::os::unix::fs::{symlink, PermissionsExt};
     let bin = machine.p.path().join(name);
     fs::create_dir_all(&bin).unwrap();
-    for tool in ["git", "sh", "sleep", "cat"] {
+    for tool in ["git", "sh", "sleep", "cat", "mv"] {
         let found = std::env::split_paths(&std::env::var_os("PATH").unwrap())
             .map(|dir| dir.join(tool))
             .find(|path| path.is_file());
@@ -98,8 +101,8 @@ fn an_answer_without_links_is_whole_and_says_why_once() {
             Some("echo '{\"schema_version\":2,\"answers\":[{\"url\":null},{\"url\":null},{\"url\":null}]}'"),
             "something else",
         ),
-        // It ends at once, and leaves something holding its output open.
-        ("lingering", Some("sleep 60 &"), "did not answer within 5 seconds"),
+        // It ends at once, and what it left holding its output open ends with it.
+        ("lingering", Some("sleep 60 &"), "something else"),
         (
             "silent",
             Some("sleep 60"),
@@ -127,11 +130,7 @@ fn an_answer_without_links_is_whole_and_says_why_once() {
                     String::from_utf8(out.stdout).unwrap()
                 };
                 // The text alone is enough of the one that is waited out.
-                let asked = if ["lingering", "silent"].contains(&name) {
-                    0
-                } else {
-                    questions.len()
-                };
+                let asked = if name == "silent" { 0 } else { questions.len() };
                 for (question, expected) in questions.iter().zip(whole).take(asked) {
                     let answer: Value = serde_json::from_str(&ask(question, "json")).unwrap();
                     assert_eq!(&answer, expected, "{name} {question:?}");
@@ -170,5 +169,54 @@ fn an_answer_without_links_is_whole_and_says_why_once() {
             "{}",
             path.display()
         );
+    }
+}
+
+/// A person who stops waiting leaves no onevcs running, whichever command asked it.
+#[test]
+fn an_interrupted_command_ends_the_onevcs_it_waits_for() {
+    let machine = Machine::new();
+    let shop = machine.repository(
+        "shop",
+        "https://github.com/acme/shop.git",
+        &[
+            (
+                "llmlint.yml",
+                &format!(
+                    "version: 1\nrules:\n  - {{ name: errors_say, description: \"{RULE}\" }}\n"
+                ),
+            ),
+            ("src/a.rs", "fn a() {}\n"),
+        ],
+    );
+    shop.write("src/a.rs", "fn b() {}\n");
+    shop.commit();
+    shop.lint(
+        &["--diff", "--diff-base", "HEAD~1"],
+        json!({"errors_say": true}),
+    );
+    // Named once it is whole.
+    let script = "echo $$ > \"$0.new\"; mv \"$0.new\" \"$0.pid\"; exec sleep 600";
+    let path = path_with(&machine, "waiting", Some(script));
+    let noted = path.join("onevcs.pid");
+    let cwd = shop.path.to_str().unwrap();
+    for question in [
+        &["history", "runs", "--cwd", cwd][..],
+        &["rules", "--all", "--cwd", cwd],
+    ] {
+        let mut asking = leaving(&machine, question)
+            .env("PATH", &path)
+            .spawn()
+            .unwrap();
+        wait_until("onevcs is asked", || noted.exists());
+        let onevcs = fs::read_to_string(&noted).unwrap();
+        let onevcs = onevcs.trim().parse().unwrap();
+        let signalled = Instant::now();
+        signal(&asking, "-INT");
+        assert!(asking.wait().unwrap().code().is_none(), "{question:?}");
+        wait_until("its end", || !runs(onevcs));
+        // Its own limit would have ended it later.
+        assert!(signalled.elapsed() < Duration::from_secs(4), "{question:?}");
+        fs::remove_file(&noted).unwrap();
     }
 }

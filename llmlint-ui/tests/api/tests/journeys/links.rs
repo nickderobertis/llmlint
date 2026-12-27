@@ -3,12 +3,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use llmlint::history::documents::Url;
 use llmlint::history::links::{LinkRequest, LinkResolver, LinksUnavailable};
 use llmlint::history::MIN_ONEVCS;
-use llmlint_ui::LlmlintApi;
+use llmlint_ui::{LlmlintApi, TestProgram};
 use serde_json::{json, Value};
 
 use crate::support::*;
@@ -104,6 +104,55 @@ fn a_slow_onevcs_holds_up_no_row_and_its_links_are_there_at_a_later_ask() {
     });
     assert!(!addresses(&linked).is_empty());
     assert_eq!(onevcs.started("link"), 1);
+}
+
+/// The onevcs that `client`'s first rows wait for, running.
+fn asked_by(client: &Client, onevcs: &StandIn) -> [Value; 1] {
+    assert_eq!(client.get("/runs").links(), "pending");
+    let start = until("onevcs is asked", || onevcs.starts().pop());
+    assert!(is_running(&start["pid"]));
+    [start["pid"].clone()]
+}
+
+/// That `asked` ends well before the 5 seconds a batch has would have ended it.
+fn ends_now(asked: &[Value], told: Instant) {
+    all_end(asked);
+    assert!(told.elapsed() < Duration::from_secs(4), "{told:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_told_to_end_ends_the_onevcs_it_waits_for() {
+    let machine = Machine::recorded();
+    let onevcs = machine.stand_in("tools/onevcs", json!({"delay_ms": 600_000}));
+    let served = over(&machine, &onevcs);
+    let asked = asked_by(&served.api(), &onevcs);
+    let told = Instant::now();
+    assert!(served.interrupt().success());
+    ends_now(&asked, told);
+}
+
+#[test]
+fn a_product_about_to_end_ends_the_onevcs_its_mounted_router_waits_for() {
+    let machine = Machine::recorded();
+    let onevcs = machine.stand_in("tools/onevcs", json!({"delay_ms": 600_000}));
+    let api = LlmlintApi::builder()
+        .directory(machine.at("history"))
+        .discovery(Vec::new())
+        .tests(TestProgram::Off)
+        .onevcs(onevcs.program.clone());
+    let mounted = Mounted::new(api.build().unwrap());
+    let asked = asked_by(&mounted.client, &onevcs);
+    let told = Instant::now();
+    llmlint_ui::end_programs();
+    ends_now(&asked, told);
+    // Rows still go out, and no onevcs is started for them.
+    until("an answer that knows", || {
+        let answer = mounted.client.get("/runs");
+        assert_eq!(answer.document()["total"], 4);
+        (answer.links() == "unavailable").then_some(())
+    });
+    assert_eq!(onevcs.starts().len(), 1);
 }
 
 #[test]
