@@ -55,6 +55,10 @@ fn a_question_that_cannot_be_answered_is_refused_in_one_shape() {
     for (route, asked, named) in [
         ("/overview", vec![("colour", "red")], "colour"),
         ("/overview", vec![("cursor", "x")], "cursor"),
+        // Given and left empty is neither left out nor a filter there is.
+        ("/overview", vec![("colour", "")], "colour"),
+        ("/runs", vec![("limit", "")], "limit"),
+        ("/runs", vec![("repository", "")], "repository"),
         ("/runs", vec![("outcome", "maybe")], "outcome"),
         ("/runs", vec![("since", "yesterday")], "since"),
         ("/runs", vec![("limit", "0")], "limit"),

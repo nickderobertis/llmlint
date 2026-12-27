@@ -26,7 +26,6 @@ impl Parameters {
         let pairs = form_urlencoded::parse(query.unwrap_or_default().as_bytes());
         Parameters(
             pairs
-                .filter(|(_, value)| !value.is_empty())
                 .map(|(name, value)| (name.into_owned(), value.into_owned()))
                 .collect(),
         )
@@ -111,7 +110,7 @@ fn filters(from: &mut Parameters) -> Read<Filters> {
         labels: labels::parse_flags(&from.all("label"))
             .map_err(|why| ApiError::query("label", why))?,
         session: from.read("session", TryFrom::try_from)?,
-        search: from.one("search")?,
+        search: from.one("search")?.filter(|text| !text.is_empty()),
         since: from.read("since", parsed::<Moment>)?,
         until: from.read("until", parsed::<Moment>)?,
         discovered_by: from.read("discovered_by", TryFrom::try_from)?,
@@ -213,49 +212,71 @@ pub(crate) fn index(from: &mut Parameters) -> Read<u32> {
     index.map_err(|why| ApiError::query("index", why))
 }
 
-/// The body of a removal, on both prune routes.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// What to remove of one tool's own history, and whether to: both prune routes' question.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removal {
-    /// Everything before this day or UTC moment.
-    pub before: Option<String>,
-    /// All but the newest this many of each repository.
-    pub keep: Option<usize>,
-    /// Only this repository's.
+    pub what: Removed,
+    /// Only this repository's. llmlint-test also takes the directory of one with no
+    /// hosted `origin`, so each tool reads it itself.
     pub repository: Option<String>,
-    /// Remove them; without it they are only counted.
-    pub apply: bool,
+    /// Without [`PruneMode::Applied`] they are only counted.
+    pub mode: PruneMode,
+}
+
+/// Which runs a [`Removal`] takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Removed {
+    /// Everything before this day or UTC moment.
+    Before(Moment),
+    /// All but the newest this many of each repository.
+    AllButNewest(usize),
 }
 
 impl Removal {
+    /// The removal a request's body asks for.
     pub(crate) fn read(body: &[u8]) -> Read<Removal> {
-        let removal: Removal = serde_json::from_slice(body)
-            .map_err(|why| ApiError::new(ErrorCode::BadQuery, format!("the body: {why}")))?;
-        match (&removal.before, removal.keep) {
-            (Some(_), None) | (None, Some(_)) => Ok(removal),
-            _ => Err(ApiError::new(
-                ErrorCode::BadQuery,
-                "give either `before`, a day or UTC moment, or `keep`, how many of the newest \
-                 to keep",
-            )),
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Body {
+            before: Option<String>,
+            keep: Option<usize>,
+            repository: Option<String>,
+            apply: bool,
         }
+        let body: Body = serde_json::from_slice(body)
+            .map_err(|why| ApiError::new(ErrorCode::BadQuery, format!("the body: {why}")))?;
+        let what = match (body.before, body.keep) {
+            (Some(before), None) => {
+                Removed::Before(parsed(before).map_err(|why| ApiError::query("before", why))?)
+            }
+            (None, Some(count)) => Removed::AllButNewest(count),
+            _ => {
+                return Err(ApiError::new(
+                    ErrorCode::BadQuery,
+                    "give either `before`, a day or UTC moment, or `keep`, how many of the \
+                     newest to keep",
+                ))
+            }
+        };
+        Ok(Removal {
+            what,
+            repository: body.repository,
+            mode: PruneMode::from(body.apply),
+        })
     }
 
     /// The question llmlint's own prune asks.
-    pub(crate) fn of_runs(&self) -> Read<PruneQuery> {
-        let runs = match (&self.before, self.keep) {
-            (Some(before), _) => PruneRuns::Before(
-                parsed(before.clone()).map_err(|why| ApiError::query("before", why))?,
-            ),
-            (None, keep) => PruneRuns::KeepNewest(keep.unwrap_or_default()),
-        };
-        let repository = self.repository.clone().map(RepositoryId::try_from);
+    pub(crate) fn of_runs(self) -> Read<PruneQuery> {
+        let repository = self.repository.map(RepositoryId::try_from);
         Ok(PruneQuery {
-            runs,
+            runs: match self.what {
+                Removed::Before(at) => PruneRuns::Before(at),
+                Removed::AllButNewest(count) => PruneRuns::KeepNewest(count),
+            },
             repository: repository
                 .transpose()
                 .map_err(|why| ApiError::query("repository", why))?,
-            mode: PruneMode::from(self.apply),
+            mode: self.mode,
         })
     }
 }

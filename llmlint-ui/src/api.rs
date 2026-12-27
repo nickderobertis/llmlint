@@ -46,7 +46,7 @@ struct Shared {
     discovery: Option<Vec<DiscoveryPlugin>>,
     links: Arc<LinkMaker>,
     suites: Suites,
-    removal: bool,
+    removal: RemovalPolicy,
     refresher: Arc<Refresher>,
     test_refresher: Arc<Refresher>,
 }
@@ -59,7 +59,15 @@ pub struct LlmlintApiBuilder {
     onevcs: Option<PathBuf>,
     links: Option<Box<dyn Program>>,
     tests: TestProgram,
-    removal: bool,
+    removal: RemovalPolicy,
+}
+
+/// What the prune routes may do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum RemovalPolicy {
+    #[default]
+    OnlyCounts,
+    Removes,
 }
 
 impl LlmlintApiBuilder {
@@ -97,9 +105,14 @@ impl LlmlintApiBuilder {
         self
     }
 
+    // llmlint: ignore-block[invalid_states_unrepresentable] this signature is a contract shared with the servers being written against it; it is read into `RemovalPolicy` at once
     /// Whether both prune routes may remove what they count. They may not unless told.
     pub fn removal(mut self, allowed: bool) -> Self {
-        self.removal = allowed;
+        // llmlint: ignore-end[invalid_states_unrepresentable]
+        self.removal = match allowed {
+            true => RemovalPolicy::Removes,
+            false => RemovalPolicy::OnlyCounts,
+        };
         self
     }
 
@@ -150,14 +163,14 @@ impl Shared {
     }
 
     /// Whether `removal` may be made.
-    fn allows(&self, removal: bool) -> Asked<()> {
-        match removal && !self.removal {
-            true => Err(ApiError::new(
+    fn allows(&self, mode: PruneMode) -> Asked<()> {
+        match (mode, self.removal) {
+            (PruneMode::Applied, RemovalPolicy::OnlyCounts) => Err(ApiError::new(
                 ErrorCode::RemovalRefused,
                 "nothing may be removed here; ask without `apply` to count, and remove with the \
                  command line",
             )),
-            false => Ok(()),
+            _ => Ok(()),
         }
     }
 }
@@ -288,7 +301,7 @@ impl LlmlintApi {
     /// Count this machine's runs, or remove them where the API was built to.
     pub async fn prune(&self, query: PruneQuery) -> Asked<HistoryPrune> {
         self.aside(move |shared| {
-            shared.allows(query.mode == PruneMode::from(true))?;
+            shared.allows(query.mode)?;
             Ok(shared.history()?.prune(&query)?)
         })
         .await
@@ -312,7 +325,7 @@ impl LlmlintApi {
             if !shared.suites.is_installed() {
                 return Ok(None);
             }
-            let question = Question::Session(asked.as_str().to_string());
+            let question = Question::Session(asked.clone());
             let answer = match shared.suites.ask(&question) {
                 Err(error) if error.code == ErrorCode::NotFound => return Ok(None),
                 answer => answer?,
@@ -391,7 +404,7 @@ impl LlmlintApi {
 
     /// Count this machine's suite runs, or remove them where the API was built to.
     pub async fn test_prune(&self, removal: Removal) -> Asked<TestDocument> {
-        self.0.allows(removal.apply)?;
+        self.0.allows(removal.mode)?;
         self.ask_tests(Question::Prune(removal)).await
     }
 }

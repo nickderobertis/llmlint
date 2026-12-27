@@ -42,13 +42,18 @@ pub(crate) fn variable(name: &str) -> Option<std::ffi::OsString> {
 
 /// Run `command` to its end, or end it and all it started once `within` is over.
 pub(crate) fn run(command: &mut Command, within: Duration) -> Result<Said, NotRun> {
+    run_saying(command, within, MOST)
+}
+
+/// The same, for a program that may say no more than `most` bytes.
+fn run_saying(command: &mut Command, within: Duration, most: u64) -> Result<Said, NotRun> {
     let deadline = Instant::now() + within;
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let counted = Counted::new();
     let mut tree = ProgramTree::start(command).map_err(NotRun::NotStarted)?;
     let (_, output) = tree.pipes();
-    let output = collect(output);
-    let errors = collect(tree.errors());
+    let output = collect(output, most);
+    let errors = collect(tree.errors(), most);
     let mut said = None;
     while !tree.first_has_ended() {
         let ending = ENDING.load(Ordering::Relaxed);
@@ -65,7 +70,7 @@ pub(crate) fn run(command: &mut Command, within: Duration) -> Result<Said, NotRu
             continue;
         }
         match output.recv_timeout(LOOK) {
-            Ok(text) if text.len() as u64 > MOST => {
+            Ok(text) if text.len() as u64 > most => {
                 end_all_of(tree);
                 return Err(NotRun::Ended);
             }
@@ -82,6 +87,9 @@ pub(crate) fn run(command: &mut Command, within: Duration) -> Result<Said, NotRu
         Some(said) => said,
         None => rest(output).map_err(|_| NotRun::TimedOut)?,
     };
+    if output.len() as u64 > most {
+        return Err(NotRun::Ended);
+    }
     Ok(Said {
         succeeded,
         output,
@@ -90,12 +98,12 @@ pub(crate) fn run(command: &mut Command, within: Duration) -> Result<Said, NotRu
 }
 
 /// Everything `from` gives, read apart so that a full pipe never stops its program.
-fn collect(from: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+fn collect(from: Option<impl Read + Send + 'static>, most: u64) -> Receiver<Vec<u8>> {
     let (send, receive) = mpsc::channel();
     if let Some(from) = from {
         thread::spawn(move || {
             let mut said = Vec::new();
-            let _ = from.take(MOST + 1).read_to_end(&mut said);
+            let _ = from.take(most + 1).read_to_end(&mut said);
             let _ = send.send(said);
         });
     }
@@ -202,3 +210,28 @@ fn started_by(_: u32) -> Vec<u32> {
 
 #[cfg(windows)]
 fn end_each(_: &[u32]) {}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn shell(script: &str, most: u64) -> Result<Said, NotRun> {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]).stdin(Stdio::null());
+        run_saying(&mut command, Duration::from_secs(20), most)
+    }
+
+    #[test]
+    fn a_program_that_says_too_much_is_ended_and_one_that_says_enough_is_heard() {
+        let said = shell("echo out; echo why >&2; exit 3", 100).unwrap();
+        assert!(!said.succeeded);
+        assert_eq!(
+            (said.output, said.errors),
+            (b"out\n".to_vec(), "why\n".to_string())
+        );
+        // Whether it goes on for ever or has already ended.
+        for script in ["yes", "echo a line of more than ten"] {
+            assert!(matches!(shell(script, 10), Err(NotRun::Ended)), "{script}");
+        }
+    }
+}

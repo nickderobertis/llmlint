@@ -3,6 +3,7 @@
 
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr, TcpListener, ToSocketAddrs};
+use std::str::FromStr;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
@@ -13,6 +14,50 @@ use axum::response::{IntoResponse, Response};
 use axum::Router;
 
 use crate::{end_programs, page, ApiError, ErrorCode, LlmlintApi};
+
+/// Where to serve: a host, by its number or its name, and a port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Bind {
+    host: String,
+    port: u16,
+}
+
+impl Default for Bind {
+    fn default() -> Self {
+        Bind {
+            host: "127.0.0.1".to_string(),
+            port: 8474,
+        }
+    }
+}
+
+impl FromStr for Bind {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let (host, port) = text.rsplit_once(':').unwrap_or_default();
+        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        match port.parse() {
+            Ok(port) if !bare.is_empty() => Ok(Bind {
+                host: bare.to_string(),
+                port,
+            }),
+            _ => Err(format!(
+                "{text:?} is no address: give a host and a port, such as 127.0.0.1:8474, or port \
+                 0 for any free one"
+            )),
+        }
+    }
+}
+
+impl std::fmt::Display for Bind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.host.contains(':') {
+            true => write!(f, "[{}]:{}", self.host, self.port),
+            false => write!(f, "{}:{}", self.host, self.port),
+        }
+    }
+}
 
 /// The address served, as a request may name it.
 struct Served {
@@ -44,7 +89,7 @@ impl Served {
     }
 }
 
-fn refused(bind: &str, why: impl std::fmt::Display) -> ApiError {
+fn refused(bind: &Bind, why: impl std::fmt::Display) -> ApiError {
     ApiError::new(
         ErrorCode::Failed,
         format!(
@@ -55,15 +100,15 @@ fn refused(bind: &str, why: impl std::fmt::Display) -> ApiError {
 }
 
 /// Serve `api` and the page on `bind` until this process is told to end.
-pub(crate) fn serve(api: LlmlintApi, bind: &str) -> Result<(), ApiError> {
-    let addresses: Vec<SocketAddr> = bind
+pub(crate) fn serve(api: LlmlintApi, bind: &Bind) -> Result<(), ApiError> {
+    let addresses: Vec<SocketAddr> = (bind.host.as_str(), bind.port)
         .to_socket_addrs()
         .map_err(|why| refused(bind, why))?
         .collect();
     let listener = TcpListener::bind(&*addresses).map_err(|why| refused(bind, why))?;
     let address = listener.local_addr().map_err(|why| refused(bind, why))?;
-    let name = bind.rsplit_once(':').map(|(name, _)| name.to_string());
-    let name = name.filter(|name| name.trim_matches(['[', ']']).parse::<IpAddr>().is_err());
+    let named = bind.host.parse::<IpAddr>().is_err();
+    let name = named.then(|| bind.host.clone());
     let runtime = tokio::runtime::Runtime::new().map_err(|why| refused(bind, why))?;
     let served = Arc::new(Served { name, address });
     let app = app(api, served);

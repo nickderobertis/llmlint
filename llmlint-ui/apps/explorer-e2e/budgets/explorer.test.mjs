@@ -9,9 +9,9 @@ import { join } from "node:path";
 const dir = mkdtempSync(join(tmpdir(), "explorer-budget-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const PAGES = "overview,rules,rule search,one rule,runs,one run,test cases,one case,suite runs,one suite run,storage";
+const PAGES = JSON.parse(readFileSync(join(import.meta.dir, "pages.json"), "utf8"));
 const telemetry = (change = {}) => {
-  const pages = Object.fromEntries(PAGES.split(",").map((name) => [name, { ready: 0.25, server: 0.1 }]));
+  const pages = Object.fromEntries(PAGES.map((name) => [name, { ready: 0.25, server: 0.1 }]));
   return { schema_version: 1, pages: { ...pages, "one rule": { ready: 0.61239, server: 0.3 }, ...change } };
 };
 
@@ -30,7 +30,7 @@ test("the slowest page is the figure, with every page's parts beside it", () => 
   const { result } = run(telemetry());
   expect(result.value).toBe(0.612);
   expect(JSON.parse(result.detail)["one rule"]).toEqual({ ready: 0.612, server: 0.3 });
-  expect(Object.keys(JSON.parse(result.detail))).toHaveLength(11);
+  expect(Object.keys(JSON.parse(result.detail))).toEqual(PAGES);
 });
 
 test("telemetry without a page's time is refused, naming the page and how to record it", () => {

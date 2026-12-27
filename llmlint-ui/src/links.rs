@@ -13,6 +13,7 @@ use llmlint::history::documents::Url;
 use llmlint::history::links::{LinkRequest, LinkResolver, LinksUnavailable};
 use llmlint::history::MIN_ONEVCS;
 use llmlint::io::onevcs::Onevcs;
+use serde::ser::SerializeStruct;
 use serde::Serialize;
 
 use crate::process;
@@ -23,11 +24,19 @@ const PATIENCE: Duration = Duration::from_millis(100);
 /// How long a batch may take in all.
 const BATCH: Duration = Duration::from_secs(5);
 
-/// How long links stay unavailable once they were found to be.
-const REST: Duration = Duration::from_secs(60);
+/// What is kept, and for how long.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    /// How long links stay unavailable once they were found to be.
+    rest: Duration,
+    /// The addresses kept. Past it all are let go, to be asked for again.
+    kept: usize,
+}
 
-/// The addresses kept. Past it all are let go, to be asked for again.
-const MOST_KEPT: usize = 100_000;
+const LIMITS: Limits = Limits {
+    rest: Duration::from_secs(60),
+    kept: 100_000,
+};
 
 /// The variable naming the onevcs to ask.
 pub(crate) const VARIABLE: &str = "LLMLINT_UI_ONEVCS";
@@ -53,21 +62,56 @@ impl LinkState {
 }
 
 /// Whether links can be made, and what would make them where not: `GET /links`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Links {
-    pub state: LinkState,
-    /// Why not, as a sentence for a person.
-    pub reason: Option<String>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Links {
+    Ready,
+    /// No answer has had any yet, and the first are being made.
+    Pending,
+    Unavailable {
+        /// Why, as a sentence for a person.
+        reason: String,
+        versions: Versions,
+    },
+}
+
+/// The version of the program behind the links, where there is one to tell about.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Versions {
     /// The onevcs found.
     pub found: Option<String>,
     /// The onevcs needed.
     pub needs: Option<String>,
 }
 
+impl Links {
+    pub fn state(&self) -> LinkState {
+        match self {
+            Links::Ready => LinkState::Ready,
+            Links::Pending => LinkState::Pending,
+            Links::Unavailable { .. } => LinkState::Unavailable,
+        }
+    }
+}
+
+/// `{state, reason, found, needs}`, every member always there.
+impl Serialize for Links {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (reason, versions) = match self {
+            Links::Unavailable { reason, versions } => (Some(reason), versions.clone()),
+            _ => (None, Versions::default()),
+        };
+        let mut links = serializer.serialize_struct("Links", 4)?;
+        links.serialize_field("state", &self.state())?;
+        links.serialize_field("reason", &reason)?;
+        links.serialize_field("found", &versions.found)?;
+        links.serialize_field("needs", &versions.needs)?;
+        links.end()
+    }
+}
+
 /// What a resolver says of the program behind it, once it gave nothing.
 pub(crate) trait Program: LinkResolver + Send + Sync {
-    /// The version found and the one needed.
-    fn versions(&self) -> (Option<String>, Option<String>);
+    fn versions(&self) -> Versions;
 }
 
 /// A resolver of the caller's own, with no program to tell about.
@@ -80,8 +124,8 @@ impl<R: LinkResolver> LinkResolver for Given<R> {
 }
 
 impl<R: LinkResolver + Send + Sync> Program for Given<R> {
-    fn versions(&self) -> (Option<String>, Option<String>) {
-        (None, None)
+    fn versions(&self) -> Versions {
+        Versions::default()
     }
 }
 
@@ -124,8 +168,11 @@ impl LinkResolver for Installed {
 }
 
 impl Program for Installed {
-    fn versions(&self) -> (Option<String>, Option<String>) {
-        (version(&self.program()), Some(MIN_ONEVCS.to_string()))
+    fn versions(&self) -> Versions {
+        Versions {
+            found: version(&self.program()),
+            needs: Some(MIN_ONEVCS.to_string()),
+        }
     }
 }
 
@@ -145,6 +192,7 @@ pub(crate) struct LinkMaker {
     program: Box<dyn Program>,
     held: Mutex<Held>,
     changed: Condvar,
+    limits: Limits,
 }
 
 #[derive(Default)]
@@ -160,18 +208,22 @@ struct Held {
     /// Whether any batch was ever answered.
     answered: bool,
     failed: Option<Failed>,
+    /// How long that holds.
+    rest: Duration,
 }
 
 struct Failed {
     at: Instant,
     reason: String,
-    versions: (Option<String>, Option<String>),
+    versions: Versions,
 }
 
 impl Held {
     /// Why links are unavailable now.
     fn failure(&self) -> Option<&Failed> {
-        self.failed.as_ref().filter(|why| why.at.elapsed() < REST)
+        self.failed
+            .as_ref()
+            .filter(|why| why.at.elapsed() < self.rest)
     }
 
     fn missing<'a>(&'a self, wanted: &'a [LinkRequest]) -> impl Iterator<Item = &'a LinkRequest> {
@@ -181,10 +233,18 @@ impl Held {
 
 impl LinkMaker {
     pub fn new(program: Box<dyn Program>) -> Arc<Self> {
+        Self::within(program, LIMITS)
+    }
+
+    fn within(program: Box<dyn Program>, limits: Limits) -> Arc<Self> {
         Arc::new(LinkMaker {
             program,
-            held: Mutex::default(),
+            held: Mutex::new(Held {
+                rest: limits.rest,
+                ..Held::default()
+            }),
             changed: Condvar::new(),
+            limits,
         })
     }
 
@@ -219,7 +279,7 @@ impl LinkMaker {
             }
             match made {
                 Ok(urls) => {
-                    if held.known.len() + urls.len() > MOST_KEPT {
+                    if held.known.len() + urls.len() > maker.limits.kept {
                         held.known.clear();
                     }
                     held.known.extend(wanted.into_iter().zip(urls));
@@ -293,7 +353,7 @@ impl LinkMaker {
             held.failed = Some(Failed {
                 at: Instant::now(),
                 reason: format!("no links were made within {} seconds", BATCH.as_secs()),
-                versions: (None, None),
+                versions: Versions::default(),
             });
         }
     }
@@ -315,21 +375,12 @@ impl LinkMaker {
             held = woken.unwrap_or_else(PoisonError::into_inner).0;
         }
         match held.failure() {
-            Some(why) => Links {
-                state: LinkState::Unavailable,
-                reason: Some(why.reason.clone()),
-                found: why.versions.0.clone(),
-                needs: why.versions.1.clone(),
+            Some(why) => Links::Unavailable {
+                reason: why.reason.clone(),
+                versions: why.versions.clone(),
             },
-            None => Links {
-                state: match held.answered {
-                    true => LinkState::Ready,
-                    false => LinkState::Pending,
-                },
-                reason: None,
-                found: None,
-                needs: None,
-            },
+            None if held.answered => Links::Ready,
+            None => Links::Pending,
         }
     }
 }
@@ -345,5 +396,103 @@ impl LinkResolver for Asking {
         let (urls, state) = self.maker.take(requests);
         *self.state.lock().unwrap_or_else(PoisonError::into_inner) = state;
         Ok(urls)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// Makes links but the first `fails` times it is asked.
+    struct Recovering {
+        fails: usize,
+        asked: Arc<AtomicUsize>,
+    }
+
+    impl LinkResolver for Recovering {
+        fn resolve(&self, requests: &[LinkRequest]) -> Result<Vec<Option<Url>>, LinksUnavailable> {
+            match self.asked.fetch_add(1, Ordering::SeqCst) < self.fails {
+                true => Err(LinksUnavailable("not yet".to_string())),
+                false => Ok(vec![
+                    Url::try_from(ADDRESS.to_string()).ok();
+                    requests.len()
+                ]),
+            }
+        }
+    }
+
+    const ADDRESS: &str = "https://code.example.com/x";
+
+    fn commit(digit: char) -> LinkRequest {
+        LinkRequest::Commit {
+            repository: "github.com/acme/shop".to_string().try_into().unwrap(),
+            commit: digit.to_string().repeat(40).try_into().unwrap(),
+        }
+    }
+
+    /// A maker over a resolver that fails `fails` times, and how often that was asked.
+    fn maker(fails: usize, limits: Limits) -> (Arc<LinkMaker>, Arc<AtomicUsize>) {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let recovering = Recovering {
+            fails,
+            asked: Arc::clone(&asked),
+        };
+        (
+            LinkMaker::within(Box::new(Given(recovering)), limits),
+            asked,
+        )
+    }
+
+    fn settled(maker: &Arc<LinkMaker>, wanted: &[LinkRequest]) -> (Vec<Option<Url>>, LinkState) {
+        loop {
+            let taken = maker.take(wanted);
+            if taken.1 != LinkState::Pending {
+                return taken;
+            }
+        }
+    }
+
+    #[test]
+    fn links_are_tried_again_once_their_rest_is_over_and_not_before() {
+        let resting = Limits {
+            rest: Duration::from_secs(3600),
+            ..LIMITS
+        };
+        let (maker, asked) = self::maker(1, resting);
+        for _ in 0..3 {
+            assert_eq!(settled(&maker, &[commit('a')]).1, LinkState::Unavailable);
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+        let over = Limits {
+            rest: Duration::ZERO,
+            ..LIMITS
+        };
+        let (maker, asked) = self::maker(1, over);
+        let made = std::iter::repeat_with(|| settled(&maker, &[commit('a')]))
+            .find(|(_, state)| *state == LinkState::Ready);
+        assert!(made.unwrap().0[0].is_some());
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        assert_eq!(maker.standing(), Links::Ready);
+    }
+
+    #[test]
+    fn addresses_let_go_to_make_room_are_made_again() {
+        let few = Limits { kept: 2, ..LIMITS };
+        let (maker, asked) = self::maker(0, few);
+        for wanted in [['a', 'b'], ['c', 'd'], ['a', 'b']] {
+            let (urls, state) = settled(&maker, &wanted.map(commit));
+            assert_eq!(state, LinkState::Ready);
+            assert!(urls.iter().all(Option::is_some));
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 3, "the first two were let go");
+        settled(&maker, &['a', 'b'].map(commit));
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            3,
+            "what is kept is not asked for"
+        );
     }
 }

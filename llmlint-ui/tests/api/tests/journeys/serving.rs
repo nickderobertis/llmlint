@@ -30,21 +30,40 @@ fn the_address_is_its_flags_then_its_variables_and_one_line_says_it() {
     assert!(flagged.address.starts_with("127.0.0.1:"));
     assert_eq!(flagged.api().get("/runs").status, 200);
 
-    // One that is taken, or is none, is said with what to do.
-    for bind in [&*flagged.address, "nowhere", "256.0.0.1:1"] {
-        let out = serve(&|command| {
-            command.args(["--bind", bind]);
-        })
-        .output()
-        .unwrap();
-        assert_eq!(out.status.code(), Some(2), "{bind}");
-        let words = String::from_utf8_lossy(&out.stderr).into_owned();
+    // One that is taken, there is not, or is none, is said with what to do.
+    let refused = |bind: &str, by_variable: bool| {
+        let mut command = serve(&|_| ());
+        match by_variable {
+            true => command.env("LLMLINT_UI_BIND", bind),
+            false => command.args(["--bind", bind]),
+        };
+        let out = command.output().unwrap();
+        assert_eq!(
+            (out.status.code(), out.stdout.len()),
+            (Some(2), 0),
+            "{bind}"
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    for bind in [&*flagged.address, "256.0.0.1:1"] {
+        let words = refused(bind, false);
         assert!(
             words.contains(&format!("cannot serve on {bind}")),
             "{words}"
         );
         assert!(words.contains("--bind"), "{words}");
-        assert!(out.stdout.is_empty());
+    }
+    for bind in ["nowhere", ":1", "127.0.0.1:70000"] {
+        for by_variable in [false, true] {
+            let words = refused(bind, by_variable);
+            let named = if by_variable {
+                "LLMLINT_UI_BIND"
+            } else {
+                "--bind"
+            };
+            assert!(words.contains(named), "{words}");
+            assert!(words.contains("such as 127.0.0.1:8474"), "{words}");
+        }
     }
 }
 

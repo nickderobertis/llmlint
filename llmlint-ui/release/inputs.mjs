@@ -39,9 +39,14 @@ function digest() {
   return `${all.digest('hex')}\n`;
 }
 
+const [flag, ...extra] = process.argv.slice(2);
+if (extra.length || (flag !== undefined && flag !== '--check')) {
+  process.stderr.write('inputs: usage: node llmlint-ui/release/inputs.mjs [--check]\n');
+  process.exit(2);
+}
 const now = digest();
 const path = join(ROOT, DIGEST);
-if (process.argv[2] !== '--check') writeFileSync(path, now);
+if (!flag) writeFileSync(path, now);
 else if (!existsSync(path) || readFileSync(path, 'utf8').trim() !== now.trim()) {
   process.stderr.write(`inputs: ${DIGEST} is not of the UI as it is, so this change would lead to no release; run \`node llmlint-ui/release/inputs.mjs\` and commit it\n`);
   process.exit(1);

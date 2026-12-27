@@ -6,11 +6,12 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
 use llmlint::cli::DiscoveryArgs;
 
+use crate::serve::Bind;
 use crate::suites::TestProgram;
 use crate::{links, process, serve, suites, ApiError, ErrorCode, LlmlintApi};
 
-/// Where the page is served unless told otherwise.
-pub(crate) const DEFAULT_BIND: &str = "127.0.0.1:8474";
+/// The variable that says where the page is served.
+const BIND: &str = "LLMLINT_UI_BIND";
 
 /// Browse the rules llmlint enforces, what they caught and what each judge said.
 #[derive(Debug, Parser)]
@@ -59,7 +60,7 @@ struct ServeArgs {
     /// The address to serve on; port 0 takes a free one [default: LLMLINT_UI_BIND, else
     /// 127.0.0.1:8474].
     #[arg(long, value_name = "ADDRESS")]
-    bind: Option<String>,
+    bind: Option<Bind>,
 }
 
 impl Cli {
@@ -84,11 +85,15 @@ impl Cli {
             Some(program) => TestProgram::At { program, set },
             None => TestProgram::Found { set },
         });
-        let bind = args.bind.or_else(|| {
-            let bind = process::variable("LLMLINT_UI_BIND")?;
-            Some(bind.to_string_lossy().into_owned())
-        });
-        serve::serve(api.build()?, bind.as_deref().unwrap_or(DEFAULT_BIND))
+        let bind = match (args.bind, process::variable(BIND)) {
+            (Some(bind), _) => bind,
+            (None, Some(bind)) => bind
+                .to_string_lossy()
+                .parse()
+                .map_err(|why| ApiError::query(BIND, why))?,
+            (None, None) => Bind::default(),
+        };
+        serve::serve(api.build()?, &bind)
     }
 }
 

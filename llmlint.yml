@@ -34,7 +34,8 @@ rules:
   # "Stack and composition"): a separate workspace keeps llmlint's releases and
   # dependency updates independent of llmlint-test, so this rule, which asks for
   # one root workspace, cannot hold for any manifest, lockfile or project under
-  # llmlint-test/, and that tree alone leaves its scope. `files`
+  # llmlint-test/. llmlint-ui is one too, by the approved design: nothing it depends
+  # on may reach an install of llmlint. Those two trees alone leave its scope. `files`
   # overrides as a whole, so the include list restates the plugin's unchanged.
   - name: crates_stay_in_one_cargo_workspace
     override: true
@@ -49,3 +50,4 @@ rules:
       # llmlint: ignore-end[contracts_have_one_source_or_a_drift_gate]
       exclude:
         - "llmlint-test/**"
+        - "llmlint-ui/**"

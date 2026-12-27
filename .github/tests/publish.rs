@@ -821,6 +821,7 @@ fn a_resolved_version_pip_cannot_install_fails_naming_it() {
 }
 // llmlint: ignore-end[shell_test_tiers_stay_split]
 
+// llmlint: ignore-block[shell_test_tiers_stay_split] offline as the crate journeys above are: the registry is a stand-in on 127.0.0.1, `cargo` records its call, and the host's own curl is what the step runs; the release tests are this file's by the task's merge-path check
 /// The UI's crate is published from the folder build-ui laid out, at the version stamped
 /// there: a rerun of a release that published it does nothing, one that did not completes
 /// it, and what goes wrong fails the job.
@@ -896,3 +897,4 @@ fn the_uis_crate_is_published_once_from_what_was_laid_out() {
         );
     }
 }
+// llmlint: ignore-end[shell_test_tiers_stay_split]

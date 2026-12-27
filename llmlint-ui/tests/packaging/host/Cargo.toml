@@ -9,7 +9,6 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
-# llmlint: ignore[crates_stay_in_one_cargo_workspace] it stands in for another product's server, whose lockfile is never this repository's
 [workspace]
 
 [dependencies]

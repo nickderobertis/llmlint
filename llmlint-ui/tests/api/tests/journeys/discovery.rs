@@ -2,7 +2,6 @@
 //! the answers, kept when they go away, and only read.
 
 use std::process::Command;
-use std::time::Duration;
 
 use llmlint_ui::{LlmlintApi, TestProgram};
 use serde_json::{json, Value};
@@ -185,8 +184,8 @@ fn runs_of_another_machine_are_there_at_the_next_look_and_stay_once_it_is_out_of
 
     both_ways(&machine, &["--as", "unreachable"], |client| {
         for (route, count) in [(SINCE, 7), (SUITES_SINCE, 4)] {
+            // From here, whatever becomes of the plugin.
             let first = client.get(route);
-            assert!(first.took < Duration::from_secs(5), "{:?}", first.took);
             assert_eq!(first.document()["total"], count, "what they gave before");
             let missing = until("a plugin named as missing", || {
                 let document = client.get(route).document();

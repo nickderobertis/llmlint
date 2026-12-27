@@ -343,7 +343,6 @@ pub struct Answer {
     pub status: u16,
     pub headers: BTreeMap<String, String>,
     pub body: String,
-    pub took: Duration,
 }
 
 impl Answer {
@@ -412,7 +411,6 @@ impl Client {
     }
 
     pub fn send(&self, method: &str, route: &str, headers: &[(&str, &str)], body: &str) -> Answer {
-        let started = Instant::now();
         let mut stream = TcpStream::connect(&self.address).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(60)))
@@ -451,7 +449,6 @@ impl Client {
             status,
             headers,
             body: body.to_string(),
-            took: started.elapsed(),
         }
     }
 }

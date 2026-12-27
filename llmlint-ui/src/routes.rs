@@ -155,7 +155,7 @@ async fn conversation(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) 
 async fn links(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answered {
     given(query).done()?;
     let links = api.links().await?;
-    sent(&links, links.state)
+    sent(&links, links.state())
 }
 
 async fn prune(State(api): State<LlmlintApi>, headers: HeaderMap, body: Bytes) -> Answered {

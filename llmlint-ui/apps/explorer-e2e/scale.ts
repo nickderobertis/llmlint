@@ -55,7 +55,7 @@ const RULE = encodeURIComponent("github.com/example/rules-0/rules/0.yml#rule_0")
 const TESTED = encodeURIComponent("github.com/example/rules-1/rules/1.yml#rule_1");
 const CASE = "case 0 of github.com/example/project-0";
 
-function pages(newest: string, largest: string): Record<string, Page> {
+function pages(failing: string, largest: string): Record<string, Page> {
   return {
     overview: {
       address: "",
@@ -73,7 +73,7 @@ function pages(newest: string, largest: string): Record<string, Page> {
     },
     runs: { address: "/runs", llmlint: [rows(50)], tests: [TAB] },
     "one run": {
-      address: `/runs/${newest}`,
+      address: `/runs/${failing}`,
       llmlint: [
         [`article[aria-label="Run"] ${region("Diff")} code`, 1],
         [`article[aria-label="Run"] ${region("Failures")} li`, 1],
@@ -147,7 +147,8 @@ const peakMb = (pid: number) =>
 
 async function openOnce(browser: Browser, served: Served, { address, search, llmlint, tests }: Page): Promise<Opening> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  await page.addInitScript(watch, [{ llmlint, tests }, search ?? null] as [Record<string, Needs>, string | null]);
+  const watched: Parameters<typeof watch>[0] = [{ llmlint, tests }, search ?? null];
+  await page.addInitScript(watch, watched);
   await page.goto(`${served.url}/#${address}`);
   if (search !== undefined) await page.getByRole("searchbox").fill(search);
   await page.waitForFunction(() => Object.keys((window as { noted?: object }).noted ?? {}).length === 2, null, {
@@ -170,11 +171,7 @@ async function openOnce(browser: Browser, served: Served, { address, search, llm
 }
 
 const folder = mkdtempSync(join(tmpdir(), "llmlint-ui-scale-"));
-const [history, suites, home] = ["history", "suites", "home"].map((name) => join(folder, name)) as [
-  string,
-  string,
-  string,
-];
+const [history, suites, home] = [join(folder, "history"), join(folder, "suites"), join(folder, "home")];
 mkdirSync(home);
 const browser = await chromium.launch();
 try {
@@ -198,14 +195,14 @@ try {
     run(built("llmlint"), ["history", "runs", "--sort", "failed", "--limit", "1", ...over], env),
     run(built("llmlint-test"), ["history", "suites", "--limit", "1000", "--format", "json", ...set], env),
   ]);
-  const newest = (JSON.parse(runs) as HistoryList).rows[0]?.id ?? "";
+  const failing = (JSON.parse(runs) as HistoryList).rows[0]?.id ?? "";
   const { rows: listed } = JSON.parse(ran) as TestSuites;
   const largest = listed.toSorted((a, b) => b.case_count - a.case_count)[0]?.id ?? "";
 
   const args = ["--dir", history, "--discovery", JSON.stringify(hanging[0]), "--onevcs", ONEVCS];
   args.push("--llmlint-test", built("llmlint-test"), ...settings.flatMap((one) => ["--llmlint-test-set", one]));
   const figures: Record<string, Opening> = {};
-  for (const [name, page] of Object.entries(pages(newest, largest))) {
+  for (const [name, page] of Object.entries(pages(failing, largest))) {
     const openings: Opening[] = [];
     for (let time = 0; time < TIMES; time += 1) {
       const served = await start(args, { ...env, PATH: process.env.PATH }, home);
@@ -219,6 +216,10 @@ try {
     }
     const middle = openings.toSorted((a, b) => a.ready - b.ready)[Math.floor(TIMES / 2)];
     if (middle) figures[name] = middle;
+  }
+  const listedPages: unknown = JSON.parse(readFileSync(new URL("budgets/pages.json", import.meta.url), "utf8"));
+  if (JSON.stringify(Object.keys(figures)) !== JSON.stringify(listedPages)) {
+    throw new Error("scale.ts and budgets/pages.json name different pages; bring them together, then rerun");
   }
   const slowest = Math.max(...Object.values(figures).map(({ ready }) => ready));
   mkdirSync(fileURLToPath(new URL("telemetry", import.meta.url)), { recursive: true });

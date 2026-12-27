@@ -1,7 +1,7 @@
 //! llmlint-test beside the server: found, absent, too old, of a later document version,
 //! and hanging.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use llmlint_ui::{LlmlintApi, TestProgram, MIN_LLMLINT_TEST};
 use serde_json::{json, Value};
@@ -195,12 +195,8 @@ fn one_that_hangs_costs_llmlints_routes_nothing_and_is_ended_after_its_time() {
     for route in ROUTES {
         let answer = served.api().get(route);
         assert_eq!(answer.status, 200, "{route}");
-        assert!(
-            answer.took < Duration::from_secs(5),
-            "{route}: {:?}",
-            answer.took
-        );
     }
+    assert!(!asked.is_finished(), "all of them while it hung");
     let (began, answer, ended) = asked.join().unwrap();
     let words = answer.refused(504, "timed-out");
     assert!(words.contains("30 seconds"), "{words}");

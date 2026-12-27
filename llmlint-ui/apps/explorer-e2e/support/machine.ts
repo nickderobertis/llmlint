@@ -1,3 +1,4 @@
+// llmlint: ignore-file[e2e_not_mocked] the runs are judged by the repository's oneharness fixture, the one external boundary its suites stand in (AGENTS.md); llmlint, llmlint-test, the server, onevcs and the oneharness that reads conversations are real
 // The made-up machine of llmlint-ui/tests/recorded, the programs over it, and the server
 // a journey opens.
 import { type ChildProcess, execFile, spawn } from "node:child_process";

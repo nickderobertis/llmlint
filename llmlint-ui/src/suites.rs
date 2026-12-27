@@ -8,12 +8,14 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use llmlint::history::documents::{PruneMode, SessionId};
 use serde::de::DeserializeOwned;
+use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ApiError, ErrorCode};
 use crate::process::{self, NotRun, Said};
-use crate::query::{index, Parameters, Removal};
+use crate::query::{index, Parameters, Removal, Removed};
 
 /// The first llmlint-test whose documents are read here.
 pub const MIN_LLMLINT_TEST: &str = "0.2.4";
@@ -34,6 +36,7 @@ pub(crate) const VARIABLE: &str = "LLMLINT_UI_LLMLINT_TEST";
 /// is not.
 pub(crate) const NO_ROUTE: &str = "there is no such route";
 
+// llmlint: ignore-block[invalid_states_unrepresentable] `TestProgram` is a contract shared with the servers being written against it, and every other text here is llmlint-test's own vocabulary (its settings, ids, statuses, dates): this crate links none of it, passes each on as one argument, and llmlint-test alone knows and says which are none of its
 /// Where llmlint-test is, and the settings it is asked with (`path=value`, each given it
 /// as its own `--set`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,22 +56,36 @@ impl Default for TestProgram {
 }
 
 /// Whether llmlint-test can be asked: `GET /tests`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TestAvailability {
-    pub state: TestState,
-    /// The version found.
-    pub version: Option<String>,
-    /// The version needed, where another is.
-    pub needs: Option<String>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestAvailability {
+    Available {
+        /// The version it says it is, where it says one.
+        version: Option<String>,
+    },
+    Absent,
+    /// It is there, and its documents are of a version not read here:
+    /// [`MIN_LLMLINT_TEST`] or later is needed.
+    Unreadable {
+        version: Option<String>,
+    },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TestState {
-    Available,
-    Absent,
-    /// It is there, and its documents are of a version not read here.
-    Unreadable,
+/// `{state, version, needs}`, every member always there.
+impl Serialize for TestAvailability {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (state, version, needs) = match self {
+            TestAvailability::Available { version } => ("available", version.as_ref(), None),
+            TestAvailability::Absent => ("absent", None, None),
+            TestAvailability::Unreadable { version } => {
+                ("unreadable", version.as_ref(), Some(MIN_LLMLINT_TEST))
+            }
+        };
+        let mut availability = serializer.serialize_struct("TestAvailability", 3)?;
+        availability.serialize_field("state", state)?;
+        availability.serialize_field("version", &version)?;
+        availability.serialize_field("needs", &needs)?;
+        availability.end()
+    }
 }
 
 /// One case of one suite run.
@@ -96,6 +113,8 @@ pub struct TestQuery {
     pub cursor: Option<String>,
     pub limit: Option<NonZeroU32>,
 }
+
+// llmlint: ignore-end[invalid_states_unrepresentable]
 
 impl TestQuery {
     fn flags(&self) -> Vec<String> {
@@ -128,6 +147,7 @@ impl TestQuery {
     }
 }
 
+// llmlint: ignore-block[invalid_states_unrepresentable] the ids and names here are llmlint-test's own, which this crate links none of and which it alone can refuse
 /// A question for llmlint-test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Question {
@@ -137,12 +157,14 @@ pub(crate) enum Question {
     Case(String, TestQuery),
     Evaluations(TestQuery),
     Run(TestRunRef),
-    Session(String),
+    Session(SessionId),
     Diff(TestRunRef),
     Conversation(TestRunRef, u32),
     Usage,
     Prune(Removal),
 }
+
+// llmlint: ignore-end[invalid_states_unrepresentable]
 
 impl Question {
     /// Its arguments, everything of the caller's own behind a flag's `=` or after `--`,
@@ -155,7 +177,11 @@ impl Question {
             Question::Case(name, query) => ("case", query.flags(), vec![name.clone()]),
             Question::Evaluations(query) => ("evaluations", query.flags(), vec![]),
             Question::Run(of) => ("run", vec![], vec![of.suite.clone(), of.case.clone()]),
-            Question::Session(session) => ("run", vec![format!("--session={session}")], vec![]),
+            Question::Session(session) => (
+                "run",
+                vec![format!("--session={}", session.as_str())],
+                vec![],
+            ),
             Question::Diff(of) => ("diff", vec![], vec![of.suite.clone(), of.case.clone()]),
             Question::Conversation(of, index) => (
                 "conversation",
@@ -176,12 +202,15 @@ impl Question {
 }
 
 fn prune_flags(removal: &Removal) -> Vec<String> {
-    let before = removal.before.as_ref().map(|at| format!("--before={at}"));
-    let keep = removal.keep.map(|count| format!("--keep={count}"));
+    let what = match &removal.what {
+        // Before a day is before its first second.
+        Removed::Before(at) => format!("--before={}", at.start().as_str()),
+        Removed::AllButNewest(count) => format!("--keep={count}"),
+    };
     let repository = removal.repository.as_ref();
     let repository = repository.map(|name| format!("--repository={name}"));
-    let yes = removal.apply.then(|| "--yes".to_string());
-    [before, keep, repository, yes]
+    let yes = (removal.mode == PruneMode::Applied).then(|| "--yes".to_string());
+    [Some(what), repository, yes]
         .into_iter()
         .flatten()
         .collect()
@@ -287,6 +316,8 @@ impl Suites {
         if !said.succeeded {
             return Err(refusal(&said.errors));
         }
+        // Its documents are passed on as they are, and the page holds each to
+        // llmlint-test's own schema: here only their version is looked at.
         #[derive(Deserialize)]
         struct Versioned {
             schema_version: u64,
@@ -319,11 +350,7 @@ impl Suites {
 
     pub fn availability(&self) -> Result<TestAvailability, ApiError> {
         let Some((program, _)) = self.installed() else {
-            return Ok(TestAvailability {
-                state: TestState::Absent,
-                version: None,
-                needs: None,
-            });
+            return Ok(TestAvailability::Absent);
         };
         let one = TestQuery {
             limit: NonZeroU32::new(1),
@@ -338,17 +365,9 @@ impl Suites {
         let version = version.unwrap_or_default();
         match answer {
             Err(Refused::Error(error)) if error.code == ErrorCode::TimedOut => Err(error),
-            Err(Refused::Unreadable) => Ok(TestAvailability {
-                state: TestState::Unreadable,
-                version,
-                needs: Some(MIN_LLMLINT_TEST.to_string()),
-            }),
+            Err(Refused::Unreadable) => Ok(TestAvailability::Unreadable { version }),
             // One that refuses this question will say why to each that is asked of it.
-            _ => Ok(TestAvailability {
-                state: TestState::Available,
-                version,
-                needs: None,
-            }),
+            _ => Ok(TestAvailability::Available { version }),
         }
     }
 

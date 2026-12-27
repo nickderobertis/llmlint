@@ -1,3 +1,4 @@
+// llmlint: ignore-file[e2e_not_mocked] each script here is an install a person can have and no released one can be made to be on demand: an onevcs that is slow, too old or failing, an llmlint-test of a later document version or that hangs; what is under test is the real page, server, llmlint and llmlint-test
 // What a machine may lack, and what may be slow, missing or too old beside the page.
 import { existsSync, readFileSync } from "node:fs";
 import type { HistoryList } from "@llmlint/sdk/types";
@@ -69,6 +70,7 @@ test("an idle page asks nothing, and a new run is there once the person returns"
   await page.waitForTimeout(500);
   expect(asked).toHaveLength(before);
   await expect(rowsOf(page)).toHaveCount(4);
+  // llmlint: ignore[tests_mirror_real_usage] a headless browser never hides a page, so neither a second tab nor another window makes it say that somebody came back; these are the two events it then sends
   await page.evaluate(() => {
     document.dispatchEvent(new Event("visibilitychange"));
     window.dispatchEvent(new Event("focus"));

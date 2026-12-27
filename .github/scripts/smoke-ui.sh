@@ -22,19 +22,24 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/llmlint-smoke-ui.XXXXXX")" || fail "mktemp fa
 "$program" serve --bind 127.0.0.1:0 --dir "$work/history" --no-discovery >"$work/said" 2>"$work/errors" &
 server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; rm -rf "$work"' EXIT
-for _ in $(seq 1 100); do
+for ((tries = 0; tries < 100; tries++)); do
   [ ! -s "$work/said" ] || break
   sleep 0.1
 done
 url="$(sed -n 's|^llmlint-ui: \(http://[^/]*\)/.*|\1|p' "$work/said")"
-[ -n "$url" ] || fail "it printed no address within 10 s; it said: $(cat "$work/errors")"
+if [ -z "$url" ]; then
+  kill -0 "$server" 2>/dev/null && state="is still starting" || state="has ended"
+  fail "it $state and printed no address within 10 s; it said '$(cat "$work/errors")': run \`$program serve --bind 127.0.0.1:0\` by hand to see why it does not start"
+fi
 
 ask() { curl -q --silent --show-error --fail --noproxy '*' --max-time 40 "$url$1"; }
-ask / >"$work/page" || fail "its page was not served"
+ask / >"$work/page" || fail "its page was not served (curl's message above); see what \`$program serve\` prints"
 grep -q '<title>llmlint</title>' "$work/page" || fail "it was built without its page; build ui-explorer before it"
 script="$(sed -n 's|.*src="\(/assets/[^"]*\.js\)".*|\1|p' "$work/page")"
-[ -n "$script" ] && ask "$script" >"$work/script" && [ -s "$work/script" ] || fail "its page names a script that is not served"
-ask /api/runs >"$work/runs" || fail "its API did not answer"
-grep -q '"rows":\[\]' "$work/runs" || fail "an empty history answered $(head -c 200 "$work/runs")"
-ask /api/links >"$work/links" || fail "its API did not say whether links can be made"
+[ -n "$script" ] || fail "its page names no script; ui-explorer's build wrote no whole page, so build it again before the program"
+ask "$script" >"$work/script" || fail "its page names $script, which it does not serve; build.rs left it out, so rebuild the program after the page"
+[ -s "$work/script" ] || fail "it serves $script empty; build ui-explorer again, then the program"
+ask /api/runs >"$work/runs" || fail "its API did not answer (curl's message above); see what \`$program serve\` prints"
+grep -q '"rows":\[\]' "$work/runs" || fail "a new history listed something other than no runs: $(head -c 200 "$work/runs"); compare it with \`llmlint history runs --dir DIR --format json\` over an empty DIR"
+ask /api/links >"$work/links" || fail "/api/links did not answer (curl's message above); see what \`$program serve\` prints"
 printf 'smoke test passed for %s: links %s\n' "$said" "$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' "$work/links")"

@@ -9,19 +9,8 @@ if (telemetryFlag !== "--telemetry" || !path || metricFlag !== "--metric" || met
   throw new Error(USAGE);
 }
 
-const PAGES = [
-  "overview",
-  "rules",
-  "rule search",
-  "one rule",
-  "runs",
-  "one run",
-  "test cases",
-  "one case",
-  "suite runs",
-  "one suite run",
-  "storage",
-];
+// The pages scale.ts opens, which refuses to record any other list.
+const PAGES = JSON.parse(readFileSync(new URL("pages.json", import.meta.url), "utf8"));
 const again = "rerun llmlint-ui-explorer-e2e:test (scripts/nx run llmlint-ui-explorer-e2e:test)";
 const telemetry = JSON.parse(readFileSync(path, "utf8"));
 if (telemetry.schema_version !== 1) throw new Error(`${path} is not telemetry this reads; ${again}`);
