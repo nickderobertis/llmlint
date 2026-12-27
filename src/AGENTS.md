@@ -142,8 +142,8 @@ environment's chosen oneharness is never shadowed.
   llmlint-test declares too (`Source`, `Discovery`, `Outcome`, …) must change in
   both crates at once: a llmlint-test journey compares the two built schemas,
   descriptions included. After a change, regenerate the goldens
-  (`tests/fixtures/document_schemas/`), then `sdks/typescript`
-  (`bun sdks/typescript/scripts/generate.ts`), and bring the examples
+  (`tests/fixtures/document_schemas/`), then both SDKs
+  (`sdks/AGENTS.md` has the commands), and bring the examples
   (`tests/fixtures/history_documents/`, whose README tells their one story) along.
 - **llmlint holds nothing about testing rules**: a command, flag, setting,
   document or SDK function for that belongs to llmlint-test, and

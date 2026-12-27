@@ -2,7 +2,7 @@
 //! declaration of each, whose JSON Schema `llmlint schema` prints, the goldens
 //! under `tests/fixtures/document_schemas/` pin (regenerate with
 //! `LLMLINT_UPDATE_SCHEMA=1 cargo test -p llmlint history::documents`), and
-//! `sdks/typescript` generates its types from.
+//! both SDKs under `sdks/` generate their types from.
 //!
 //! What holds for all of them:
 //!
