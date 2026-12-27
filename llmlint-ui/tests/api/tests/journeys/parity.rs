@@ -8,6 +8,8 @@ use llmlint_ui::{LlmlintApi, TestProgram, TestQuery, TestRunRef};
 
 const ERRORS_SAY: &str = "github.com/acme/shared-rules/rules/shared.yml#errors_say";
 const SHOP: &str = "github.com/acme/shop";
+/// Before anything was recorded.
+const LONG_AGO: &str = "2020-01-01";
 
 fn mounted(machine: &Machine) -> Mounted {
     let api = LlmlintApi::builder()
@@ -56,7 +58,9 @@ fn every_question_of_llmlints_has_one_answer_with_every_filter_its_command_takes
     let shared = "github.com/acme/shared-rules/rules/shared.yml";
     let first = machine.llmlint(&["runs", "--limit", "1"]);
     let next = first["next_cursor"].as_str().unwrap();
-    // What each route calls the command's positions, then the command.
+    // What each route calls the command's positions, then the command. One whose answer has
+    // a `next_cursor` says from when: a cursor holds that moment, which is otherwise 90 days
+    // before the second each program was asked in.
     let questions: Vec<(&[&str], Vec<&str>)> = vec![
         (&[], vec!["overview"]),
         (
@@ -64,15 +68,15 @@ fn every_question_of_llmlints_has_one_answer_with_every_filter_its_command_takes
             vec!["overview", "--repository", SHOP, "--outcome", "fail"],
         ),
         (&[], vec!["runs"]),
-        (&[], vec!["runs", "--limit", "1"]),
+        (&[], vec!["runs", "--limit", "1", "--since", LONG_AGO]),
         (&[], vec!["runs", "--cursor", next]),
         (&[], vec!["runs", "--label", "turn=2", "--sort", "oldest"]),
         (&[], vec!["runs", "--session", session]),
         (
             &[],
-            vec!["runs", "--search", "BILLING", "--since", "2020-01-01"],
+            vec!["runs", "--search", "BILLING", "--since", LONG_AGO],
         ),
-        (&[], vec!["runs", "--until", "2020-01-01"]),
+        (&[], vec!["runs", "--until", LONG_AGO]),
         (
             &[],
             vec!["runs", "--discovered-by", "local", "--rule", ERRORS_SAY],
@@ -94,6 +98,8 @@ fn every_question_of_llmlints_has_one_answer_with_every_filter_its_command_takes
                 "failed",
                 "--limit",
                 "1",
+                "--since",
+                LONG_AGO,
             ],
         ),
         (&["id"], vec!["rule", ERRORS_SAY]),
@@ -109,6 +115,8 @@ fn every_question_of_llmlints_has_one_answer_with_every_filter_its_command_takes
                 "oldest",
                 "--limit",
                 "1",
+                "--since",
+                LONG_AGO,
             ],
         ),
         (&[], vec!["usage"]),
@@ -250,7 +258,7 @@ fn every_question_of_llmlint_tests_is_passed_on_as_it_answered() {
         ),
         (&["id"], vec!["suite", second]),
         (&[], vec!["cases"]),
-        (&[], vec!["cases", "--limit", "1"]),
+        (&[], vec!["cases", "--limit", "1", "--since", LONG_AGO]),
         (&[], vec!["cases", "--cursor", next]),
         (
             &[],
@@ -265,7 +273,7 @@ fn every_question_of_llmlint_tests_is_passed_on_as_it_answered() {
                 "--repository",
                 SHOP,
                 "--since",
-                "2020-01-01",
+                LONG_AGO,
             ],
         ),
         (
@@ -279,10 +287,7 @@ fn every_question_of_llmlint_tests_is_passed_on_as_it_answered() {
                 "oldest",
             ],
         ),
-        (
-            &["name"],
-            vec!["case", "bare_word", "--until", "2020-01-01"],
-        ),
+        (&["name"], vec!["case", "bare_word", "--until", LONG_AGO]),
         (&[], vec!["evaluations", "--rule", ERRORS_SAY]),
         (
             &[],

@@ -31,17 +31,18 @@ test("an older llmlint's runs are listed with their outcomes and say what was no
   journey,
 }) => {
   const { machine } = journey;
-  const older = released("llmlint", "older-llmlint-cli-version");
   // The older one judges by no path outside its own repository, and keeps its records its own way.
-  await machine.lint("billing", older);
+  await machine.lint("billing", released("llmlint", "older-llmlint-cli-version"));
   const { rows } = await machine.llmlint<HistoryList>("runs");
-  expect(rows[0]?.recorded).toBe("outcomes-only");
+  // By what it is: a run of the same second may stand before it.
+  const older = rows.filter(({ recorded }) => recorded === "outcomes-only");
+  expect(older).toHaveLength(1);
   await journey.open("/runs");
   await expect(rowsOf(page)).toHaveCount(5);
-  const first = rowsOf(page).first();
-  await expect(first).toContainText("0 of 3 failed");
-  await expect(first).toContainText("Not recorded");
-  await first.getByRole("link", { name: /^Today/ }).click();
+  const row = rowsOf(page).filter({ has: page.locator(`a[href="#/runs/${older[0]?.id}"]`) });
+  await expect(row).toContainText("0 of 3 failed");
+  await expect(row).toContainText("Not recorded");
+  await row.getByRole("link", { name: /^Today/ }).click();
   const run = page.getByRole("article", { name: "Run" });
   await expect(run).toContainText("0 of 3 failed");
   await expect(run).toContainText(/not recorded/i);

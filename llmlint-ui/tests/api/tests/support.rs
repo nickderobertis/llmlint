@@ -66,6 +66,14 @@ pub fn onevcs() -> PathBuf {
     released("onevcs", "onevcs-cli-version")
 }
 
+/// The variable the llmlint behind llmlint-test finds oneharness by.
+const ONEHARNESS_BIN: &str = "LLMLINT_ONEHARNESS_BIN";
+
+/// The oneharness that reads the recorded conversations.
+fn oneharness() -> PathBuf {
+    released("oneharness", "oneharness-cli-report-version")
+}
+
 fn bun() -> &'static str {
     static BUN: OnceLock<String> = OnceLock::new();
     BUN.get_or_init(|| {
@@ -137,10 +145,7 @@ impl Machine {
             .env("USERPROFILE", &home)
             // A folder of its own, first where a program is looked for by name.
             .env("PATH", self.path())
-            .env(
-                "LLMLINT_ONEHARNESS_BIN",
-                released("oneharness", "oneharness-cli-report-version"),
-            );
+            .env(ONEHARNESS_BIN, oneharness());
         command
     }
 
@@ -492,6 +497,9 @@ pub struct Mounted {
 
 impl Mounted {
     pub fn new(api: llmlint_ui::LlmlintApi) -> Mounted {
+        // The llmlint-test it starts has this process's environment, as in any product's
+        // server, and a machine need not have a oneharness on PATH.
+        std::env::set_var(ONEHARNESS_BIN, oneharness());
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let app = axum::Router::new()
             .route("/", axum::routing::get(|| async { "another product" }))

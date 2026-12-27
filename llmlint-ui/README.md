@@ -92,6 +92,9 @@ Each route takes its command's filters as parameters, with `_` for `-`
 `{"error": {"code", "message"}}`. Rows never wait for links: the `Llmlint-Links` header
 says `ready`, `pending` (ask again in a moment) or `unavailable`.
 
+A test's conversation is read through llmlint-test, with the oneharness your server's
+`LLMLINT_ONEHARNESS_BIN` names, else the one on its `PATH` or beside llmlint-test.
+
 It links neither onevcs nor llmlint-test, so it brings no libgit2 into your build.
 
 ## Use the components
