@@ -99,9 +99,10 @@ workspace-tools:
     bash scripts/nx --version >/dev/null
     "$(bash scripts/bun.sh path)" tools/python/uv.mjs ensure
 
-# Build both SDKs as the release publishes them, on a machine nothing is bootstrapped on.
-build-sdks: workspace-tools
-    bash scripts/nx run-many -t build --projects=sdk-typescript,sdk-python
+# A release calls it on a machine nothing is bootstrapped on.
+# Build both SDKs of one tool as its release publishes them (llmlint's by default).
+build-sdks projects="sdk-typescript,sdk-python": workspace-tools
+    bash scripts/nx run-many -t build --projects="{{projects}}"
 
 # Remove superseded cargo builds older than 2 days from every target dir, keeping
 # each unit's newest build and every build from the last 2 days: the pass

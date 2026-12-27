@@ -1,0 +1,20 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "../../../dist/typescript/llmlint-test-tests-sdks",
+    "types": ["bun"]
+  },
+  "include": ["*.ts"],
+  "references": [
+    {
+      "path": "../../../sdks/typescript"
+    },
+    {
+      "path": "../../sdks/typescript"
+    },
+    {
+      "path": "../../../tools/typescript"
+    }
+  ]
+}

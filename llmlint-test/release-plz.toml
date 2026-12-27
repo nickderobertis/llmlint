@@ -52,7 +52,7 @@ commit_parsers = [
 [[package]]
 name = "llmlint-test"
 
-# The workspace's other members are its test suites, budget measurer and history generator:
+# The workspace's other members are its test suites, SDK conformance, budget measurer and history generator:
 # `publish = false`, never versioned.
 [[package]]
 name = "llmlint-test-e2e"
@@ -60,6 +60,10 @@ release = false
 
 [[package]]
 name = "llmlint-test-history-scale"
+release = false
+
+[[package]]
+name = "llmlint-test-sdks-conformance"
 release = false
 
 [[package]]

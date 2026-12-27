@@ -1,7 +1,7 @@
 // Runs the uv `.tool-versions` pins, in the uv workspace the root pyproject.toml declares:
 //
 //   bun tools/python/uv.mjs ensure      install that uv, and the locked environment (.venv)
-//   bun tools/python/uv.mjs run <...>   `uv run` in that environment, as it is
+//   bun tools/python/uv.mjs run <...>   `uv run` in that environment, as it is, from any folder
 //   bun tools/python/uv.mjs uv <...>    uv itself, for the lock and the builds
 //
 // A uv on PATH is used only at the pinned version; `ensure` otherwise installs the pin from PyPI
@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const WINDOWS = process.platform === "win32";
-const MEMBERS = ["llmlint-sdk", "sdk-tools"];
+const MEMBERS = ["llmlint-sdk", "llmlint-test-sdk", "sdk-tools"];
 
 function stop(message, code = 1) {
   console.error(`uv.mjs: ${message}`);
@@ -59,4 +59,4 @@ if ((mode !== "run" && mode !== "uv") || args.length === 0) {
 }
 const uv = installed();
 if (!uv) stop(`uv ${pin} (pinned in .tool-versions) is not installed; run just bootstrap`);
-process.exit(must(uv, mode === "run" ? ["run", "--no-sync", ...args] : args, "run just bootstrap"));
+process.exit(must(uv, mode === "run" ? ["run", "--no-sync", "--project", ROOT, ...args] : args, "run just bootstrap"));

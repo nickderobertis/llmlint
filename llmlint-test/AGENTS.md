@@ -1,4 +1,4 @@
-# llmlint-test/AGENTS.md — the llmlint-test, llmlint-test-e2e, llmlint-test-live, llmlint-test-packaging and llmlint-test-history-scale projects
+# llmlint-test/AGENTS.md — the llmlint-test, llmlint-test-e2e, llmlint-test-live, llmlint-test-packaging, llmlint-test-history-scale and llmlint-test-sdk* projects
 
 The rule-testing package (lib `llmlint_test`, bin `llmlint-test`). It is its
 **own Cargo workspace** with its own `Cargo.lock`, excluded from the root one, so
@@ -57,14 +57,23 @@ false` entry in `release-plz.toml` here.
 - **Documents** (`src/documents.rs`; its head states what holds for all of
   them) are the shapes suite runs, cases and examples are written in, with their
   goldens in `schemas/documents/`: after a change, regenerate those (`…
-  documents::tests::committed_schemas`), then `sdks/typescript` (`bun
-  llmlint-test/sdks/typescript/scripts/generate.ts`), and bring the examples in
+  documents::tests::committed_schemas`), then both SDKs (below), and bring the examples in
   `tests/fixtures/history_documents/` along. A shape both tools use is llmlint's,
   taken from its **released** crate (`llmlint` in `Cargo.toml`, an exact version and
   never a path), so it changes there first and arrives by moving that version;
   `tests/e2e/journeys/schema.rs` holds the built llmlint to it. A whole llmlint document is carried unread, its schema only
   named. A new document's name also goes in
   `tests/release-targets/llmlint-test-names.toml`.
+- **The SDKs in other languages** (`sdks/`) hold to `../sdks/AGENTS.md`, as llmlint's
+  do. What differs: they are generated from `sdks/documents.json`, `llmlint-test
+  schema` with llmlint's own documents described inside it by the release in
+  `Cargo.toml`, which the schema test above writes with the others (`bun
+  llmlint-test/sdks/typescript/scripts/generate.ts`, `bun tools/python/uv.mjs run python
+  llmlint-test/sdks/python/generate.py`); and `dir`, `discovery` and the `cases` of
+  examples have no flag, so each client spells them, `dir` and `discovery` last among
+  `--set`, where they win. A question or a flag added to the command fails
+  `tests/sdks` until both SDKs, its `src/main.rs` and a case have it. A case there that
+  every asker is refused proves nothing, unless the refusal is the point.
 - **llmlint support is detected by capability, never by version**
   (`llmlint.rs`): a workspace-built llmlint passes before its release. What
   llmlint reports is read into closed types and refused when malformed; a

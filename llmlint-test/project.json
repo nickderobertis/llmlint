@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/nx/schemas/project-schema.json",
   "name": "llmlint-test",
-  "//": "The llmlint-test package: lib llmlint_test + bin llmlint-test, with its unit tests. A Cargo workspace of its own (llmlint-test/Cargo.toml + Cargo.lock, beside the root one; AGENTS.md, Stack and composition), so its sources, manifest and lockfile are this project's alone: an edit to them selects this project and its own suites, never llmlint's. It depends on no project; its e2e suite depends on it and on the llmlint binary it drives. Its inputs are its tree (less the nested e2e, live and sdks projects) and the toolchain and lint configuration the clone shares.",
+  "//": "The llmlint-test package: lib llmlint_test + bin llmlint-test, with its unit tests. A Cargo workspace of its own (llmlint-test/Cargo.toml + Cargo.lock, beside the root one; AGENTS.md, Stack and composition), so its sources, manifest and lockfile are this project's alone: an edit to them selects this project and its own suites, never llmlint's. It depends on no project; its e2e suite depends on it and on the llmlint binary it drives. Its inputs are its tree (less the nested suites' and SDKs' projects) and the toolchain and lint configuration the clone shares.",
   "//suppression": "llmlint: ignore-block[new_command_or_client_gets_its_own_project] `history` asks about what `run` keeps, from the same documents and settings by the same parser (src/cli.rs says so of each command): a project of its own would depend on all of this one, and so be selected by whatever selects it",
   "projectType": "application",
   "tags": [
@@ -14,6 +14,8 @@
       "!{projectRoot}/tests/live/**/*",
       "!{projectRoot}/tests/history-scale/**/*",
       "!{projectRoot}/tests/discovery-plugin/**/*",
+      "!{projectRoot}/tests/sdks/**/*",
+      "!{projectRoot}/tests/sdks-packaging/**/*",
       "!{projectRoot}/sdks/**/*",
       "sharedGlobals",
       "rustToolchain"
@@ -66,7 +68,8 @@
       "inputs": [
         "default",
         "{workspaceRoot}/assets/llmlint.schema.json",
-        "{projectRoot}/tests/live/live.rs"
+        "{projectRoot}/tests/live/live.rs",
+        "{projectRoot}/sdks/documents.json"
       ],
       "executor": "nx:run-commands",
       "options": {
@@ -76,7 +79,7 @@
         ],
         "parallel": false
       },
-      "//": "The second command is the budget measurer's own test (budgets/tests), built with --ignore-rust-version as its lint is. Reads llmlint's published config schema (assets/llmlint.schema.json): a unit test holds llmlint-test's rule-name grammar to the one llmlint owns, so an edit there re-runs it. It reads the live tier's live.rs too, to hold the setting variables it writes to the settings."
+      "//": "The second command is the budget measurer's own test (budgets/tests), built with --ignore-rust-version as its lint is. Reads llmlint's published config schema (assets/llmlint.schema.json): a unit test holds llmlint-test's rule-name grammar to the one llmlint owns, so an edit there re-runs it. It reads the live tier's live.rs too, to hold the setting variables it writes to the settings, and sdks/documents.json, which both SDKs are generated from, to hold it to the types."
     },
     "doc": {
       "executor": "nx:run-commands",

@@ -109,6 +109,10 @@ impl Options {
     }
 }
 
+/// Names the llmlint-test an SDK runs (`sdks/`). It is no setting, and whoever sets it
+/// for a whole shell runs llmlint-test there too.
+const SDK_PROGRAM: &str = "LLMLINT_TEST_BIN";
+
 /// Refuse what the environment holds under the settings' prefix that no setting
 /// reads: a variable naming none is a misspelling, refused as `--set` refuses one,
 /// and one that is not UTF-8 is never read as unset.
@@ -120,7 +124,8 @@ fn check_environment() -> Result<()> {
         .collect();
     for (name, _) in std::env::vars_os() {
         let name = name.to_string_lossy();
-        if name.starts_with(settings::ENV_PREFIX) && !names.contains_key(name.as_ref()) {
+        let known = names.contains_key(name.as_ref()) || name == SDK_PROGRAM;
+        if name.starts_with(settings::ENV_PREFIX) && !known {
             return Err(Error::Setting {
                 setting: name.into_owned(),
                 reason: format!(

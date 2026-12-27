@@ -2,13 +2,45 @@
   "name": "@llmlint/test-sdk",
   "version": "0.0.0",
   "private": true,
-  "description": "The documents llmlint-test's suite runs, cases and examples are written in, as TypeScript types.",
+  "description": "llmlint-test's suite runs, cases and rule examples as typed functions, asked of the installed llmlint-test.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nickderobertis/llmlint.git",
+    "directory": "llmlint-test/sdks/typescript"
+  },
   "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.mts",
+        "import": "./dist/index.mjs"
+      },
+      "./types": {
+        "types": "./dist/types.d.mts",
+        "import": "./dist/types.mjs"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0"
   },
   "devDependencies": {
-    "@llmlint/typescript-tools": "workspace:*"
+    "@llmlint/typescript-tools": "workspace:*",
+    "tsdown": "0.23.11"
   }
 }

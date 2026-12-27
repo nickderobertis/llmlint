@@ -1,5 +1,3 @@
-import { execFile } from "node:child_process";
-
 /**
  * What a suite holds a tool's SDKs to: each asks the built program the same question the suite asks
  * it on the command line, and gives the same document. Knows no tool.
@@ -34,14 +32,49 @@ export function typed(command: readonly string[], { operands, options }: Asked):
   return [...command, ...operands.map(String), ...flags, "--format", "json"];
 }
 
-/** What `program` says and exits with. */
-export function run(program: string, args: readonly string[], env: Environment = process.env, cwd?: string) {
-  return new Promise<{ code: number; stdout: string; stderr: string }>((ended, failed) => {
-    execFile(program, args, { env, cwd, maxBuffer: Number.POSITIVE_INFINITY }, (error, stdout, stderr) => {
-      if (error && typeof error.code !== "number") return failed(error);
-      ended({ code: typeof error?.code === "number" ? error.code : 0, stdout, stderr });
-    });
+/** Shorter than the time any suite gives a test, so that what hung is named and not the test. */
+const LIMIT_MS = 45_000;
+
+/** What `program` says and exits with. One that cannot start, is ended by a signal or outlasts `limit` rejects. */
+export async function run(
+  program: string,
+  args: readonly string[],
+  env: Environment = process.env,
+  cwd = process.cwd(),
+  limit = LIMIT_MS,
+) {
+  const child = started(program, args, env, cwd);
+  const printed = { stdout: "", stderr: "" };
+  const failure = (what: string) =>
+    new Error(`${[program, ...args].join(" ")} ${what}, having printed:\n${printed.stdout}${printed.stderr}`);
+  const read = async (stream: keyof typeof printed) => {
+    for await (const text of child[stream].pipeThrough(new TextDecoderStream())) printed[stream] += text;
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Raced, as a child of its own may hold the outputs open after the program is ended.
+  const late = new Promise<never>((_, failed) => {
+    timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      failed(failure(`did not end within ${limit} ms`));
+    }, limit);
   });
+  try {
+    const [code] = await Promise.race([late, Promise.all([child.exited, read("stdout"), read("stderr")])]);
+    if (child.signalCode) throw failure(`was ended by ${child.signalCode}`);
+    return { code, ...printed };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function started(program: string, args: readonly string[], env: Environment, cwd: string) {
+  try {
+    // Not node:child_process: under `bun test` on macOS it can lose the exit of a child that ends at
+    // once, and the caller waits for ever. https://github.com/oven-sh/bun/issues/45483
+    return Bun.spawn([program, ...args], { env, cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  } catch (cause) {
+    throw new Error(`could not start ${program}: ${cause instanceof Error ? cause.message : cause}`, { cause });
+  }
 }
 
 /** The command line itself, `commands` naming the command behind each function. */
@@ -108,7 +141,7 @@ export async function surface(program: string, command: readonly string[]) {
     flags: [...stdout.matchAll(/^ {2,6}(?:-\w, )?--([a-z][a-z-]*)/gm)].flatMap(([, name]) =>
       name && name !== "help" ? [name] : [],
     ),
-    operands: usage.replace(/\[OPTIONS\]|<--.*$/g, "").match(/<[A-Z]+>/g)?.length ?? 0,
+    operands: usage.replace(/\[OPTIONS\]|<--.*$|--[a-z-]+ <[A-Z]+>/g, "").match(/<[A-Z]+>/g)?.length ?? 0,
   };
 }
 
@@ -144,4 +177,64 @@ export async function unasked(
       missing.push(`${command.join(" ")} with ${operands} operands`);
   }
   return missing;
+}
+
+/** A question every SDK is asked, and the command line beside them. */
+export interface Case extends Asked {
+  /** Options that give another answer, so that one an SDK drops cannot pass; `null` where nothing in the document can tell. */
+  readonly unlike: Asked["options"] | null;
+  /** It changes the history its `dir` names, so each asker has a copy of its own. */
+  readonly changes?: boolean;
+}
+
+/** Whether an SDK said what the command did. A library's own words are the command's without its name. */
+export function agree(printed: Answer, given: Answer, language: string): boolean {
+  if (language === "Rust" && "refused" in printed && "refused" in given) {
+    return printed.refused.includes(given.refused) && printed.exit_code === given.exit_code;
+  }
+  return Bun.deepEquals(printed, given, true);
+}
+
+/** `answer` without what is each asker's own: its copy of the history, and when it asked. */
+function shared(answer: Answer, folder?: string): Answer {
+  const text = JSON.stringify(answer).replace(/"last_reached":"[^"]+"/g, '"last_reached":"then"');
+  return JSON.parse(folder ? text.replaceAll(JSON.stringify(folder).slice(1, -1), "its copy") : text);
+}
+
+/**
+ * Where an SDK answers one of `cases` with something else than the command line does, and each case
+ * answered the same without its option. `copy` gives a new copy of the history.
+ */
+export async function disagreements(
+  cases: readonly Case[],
+  cli: Asker,
+  sdks: readonly Asker[],
+  copy: () => string,
+  agrees = agree,
+): Promise<string[]> {
+  const answered = async (asker: Asker, each: Case, options = each.options) => {
+    const folder = each.changes ? copy() : undefined;
+    return shared(await asker.ask({ ...each, options: folder ? { ...options, dir: folder } : options }), folder);
+  };
+  const wrong: string[] = [];
+  const compare = async (one: Case) => {
+    const question = `${one.function}(${JSON.stringify([...one.operands, one.options])})`;
+    const [printed, unlike, ...given] = await Promise.all([
+      answered(cli, one),
+      one.unlike && answered(cli, one, one.unlike),
+      ...sdks.map(async (asker) => ({ language: asker.language, answer: await answered(asker, one) })),
+    ]);
+    if (Bun.deepEquals(printed, unlike)) wrong.push(`${question} is answered the same without its option`);
+    for (const { language, answer } of given) {
+      if (agrees(printed, answer, language)) continue;
+      wrong.push(`${language}: ${question}\n  ${JSON.stringify(answer)}\n  not ${JSON.stringify(printed)}`);
+    }
+  };
+  // A few at a time: each is a program for every asker.
+  const left = [...cases];
+  const some = Array.from({ length: 6 }, async () => {
+    for (let one = left.shift(); one !== undefined; one = left.shift()) await compare(one);
+  });
+  await Promise.all(some);
+  return wrong;
 }

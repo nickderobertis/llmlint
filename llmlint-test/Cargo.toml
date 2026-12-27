@@ -25,8 +25,22 @@ categories = ["command-line-utilities", "development-tools::testing"]
 # Its suites live in their own workspace members (tests/e2e, tests/live).
 autotests = false
 # What the crate ships: the sources and the files they read, never the repo
-# plumbing beside them (project.json, budgets, release config).
-include = ["src/**/*.rs", "schemas/*.json", "oneharness-version", "README.md", "CHANGELOG.md"]
+# plumbing beside them (project.json, budgets, release config). The sources of the
+# SDKs are the exception: release-plz releases llmlint-test only where a packaged
+# file changed, and a change to an SDK alone is released too, at this version.
+include = [
+    "/src/**/*.rs",
+    "/schemas/*.json",
+    "/oneharness-version",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/sdks/python/llmlint_test_sdk/**/*.py",
+    "/sdks/python/pyproject.toml",
+    "/sdks/python/README.md",
+    "/sdks/typescript/src/**/*.ts",
+    "/sdks/typescript/package.json",
+    "/sdks/typescript/README.md",
+]
 
 [lib]
 name = "llmlint_test"
@@ -37,7 +51,7 @@ name = "llmlint-test"
 path = "src/main.rs"
 
 [workspace]
-members = [".", "tests/e2e", "tests/history-scale", "tests/live", "tests/packaging", "budgets"]
+members = [".", "tests/e2e", "tests/history-scale", "tests/live", "tests/packaging", "tests/sdks", "budgets"]
 resolver = "2"
 
 [workspace.package]

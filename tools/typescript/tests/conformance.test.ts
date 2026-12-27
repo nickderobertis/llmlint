@@ -1,6 +1,17 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
-import { type Asked, commandLine, run, sdk, surface, unasked } from "../src/conformance.ts";
+import {
+  type Answer,
+  type Asked,
+  type Asker,
+  type Case,
+  commandLine,
+  disagreements,
+  run,
+  sdk,
+  surface,
+  unasked,
+} from "../src/conformance.ts";
 
 // Each test starts programs, which can take over Bun's 5 s default on a macOS runner.
 setDefaultTimeout(60_000);
@@ -14,7 +25,7 @@ const PROGRAM = process.execPath;
 const why = (answer: Promise<unknown>) =>
   answer.then(
     (given) => expect.unreachable(`it gave ${JSON.stringify(given)}`),
-    (error: Error & { code?: string }) => error,
+    (error: Error) => error,
   );
 
 const list = (options: Asked["options"]): Asked => ({ function: "notes_list", operands: [], options });
@@ -75,7 +86,32 @@ test("the command line is asked as a person types it", async () => {
   const refusing = commandLine(PROGRAM, COMMANDS, { ...process.env, STAND_IN_SAYS: "refusal" });
   expect(await refusing.ask(one)).toEqual({ refused: "standin: error: there is no such note", exit_code: 2 });
   expect((await why(cli.ask({ ...one, function: "notes_all" }))).message).toBe("no command answers notes_all");
-  expect((await why(run(join(import.meta.dir, "absent"), []))).code).toBe("ENOENT");
+});
+
+test("a program is run to its end, whatever it exits with, and is given no input", async () => {
+  const script = `
+    const typed = await Bun.stdin.text();
+    process.stdout.write("é".repeat(300_000));
+    process.stderr.write(JSON.stringify({ typed, set: process.env.SET, cwd: process.cwd() }));
+    process.exitCode = 3;`;
+  const { code, stdout, stderr } = await run(PROGRAM, ["-e", script], { ...process.env, SET: "yes" }, import.meta.dir);
+  expect({ code, whole: stdout === "é".repeat(300_000) }).toEqual({ code: 3, whole: true });
+  expect(JSON.parse(stderr)).toEqual({ typed: "", set: "yes", cwd: import.meta.dir });
+});
+
+test("a program that cannot start or does not end is named, with what it had printed", async () => {
+  const absent = join(import.meta.dir, "absent");
+  expect((await why(run(absent, []))).message).toStartWith(`could not start ${absent}: `);
+
+  const waiting = 'process.stdout.write("so far"); process.stderr.write(", so good"); setInterval(() => {}, 1000);';
+  const late = await why(run(PROGRAM, ["-e", waiting], process.env, undefined, 5_000));
+  expect(late.message).toBe(`${PROGRAM} -e ${waiting} did not end within 5000 ms, having printed:\nso far, so good`);
+});
+
+// Windows has no signals: a program ended there exits with a code.
+test.skipIf(process.platform === "win32")("a program ended by a signal is named with it", async () => {
+  const ended = await why(run(PROGRAM, [STAND_IN], { ...process.env, STAND_IN_SAYS: "signal" }));
+  expect(ended.message).toBe(`${PROGRAM} ${STAND_IN} was ended by SIGKILL, having printed:\n`);
 });
 
 test("a driver's answers come in the order asked, and one that fails or ends is told of at once", async () => {
@@ -93,4 +129,38 @@ test("a driver's answers come in the order asked, and one that fails or ends is 
   const ended = "the ending driver ended with 4";
   expect((await why(ending.ask(one))).message).toBe(ended);
   expect((await why(ending.ask(one))).message).toBe(ended);
+});
+
+test("an SDK that answers otherwise, and an option whose loss nobody would see, are each named", async () => {
+  const asker = (language: string, answer: (asked: Asked) => Answer): Asker => ({
+    language,
+    ask: async (asked) => answer(asked),
+  });
+  const given = ({ options: { tag, dir } }: Asked): Answer =>
+    dir ? { document: { tag, at: `${dir}/notes`, last_reached: String(dir) } } : { document: { tag } };
+  const cli = asker("command line", given);
+  const cases: Case[] = [
+    { ...list({ tag: "a" }), unlike: {} },
+    { ...list({ tag: "b" }), unlike: null, changes: true },
+  ];
+  let copies = 0;
+  const copy = () => `copy-${++copies}`;
+  expect(await disagreements(cases, cli, [asker("TypeScript", given)], copy)).toEqual([]);
+  expect(copies).toBe(2);
+
+  const dropping = asker("Python", ({ options, ...asked }) => given({ ...asked, options: { ...options, tag: null } }));
+  expect(await disagreements(cases.slice(0, 1), cli, [asker("TypeScript", given), dropping], copy)).toEqual([
+    'Python: notes_list([{"tag":"a"}])\n  {"document":{"tag":null}}\n  not {"document":{"tag":"a"}}',
+  ]);
+  expect(await disagreements([{ ...list({ tag: "a" }), unlike: { tag: "a" } }], cli, [], copy)).toEqual([
+    'notes_list([{"tag":"a"}]) is answered the same without its option',
+  ]);
+
+  // Only a library speaks without the command's name before its words.
+  const refusing = (words: string) => () => ({ refused: words, exit_code: 2 });
+  const refused = asker("command line", refusing("standin: error: no such note"));
+  const said = ["Rust", "Python"].map((language) => asker(language, refusing("no such note")));
+  const [wrong, ...rest] = await disagreements([{ ...one, unlike: null }], refused, said, copy);
+  expect(wrong).toStartWith("Python: notes_one");
+  expect(rest).toEqual([]);
 });

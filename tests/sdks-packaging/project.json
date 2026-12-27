@@ -13,7 +13,8 @@
       "{workspaceRoot}/npm/**/*",
       "{workspaceRoot}/.github/scripts/ask_sdk.py",
       "{workspaceRoot}/tests/npm-packaging/registry.mjs",
-      "{workspaceRoot}/tests/npm-packaging/helpers.mjs"
+      "{workspaceRoot}/tests/npm-packaging/helpers.mjs",
+      "{workspaceRoot}/tests/npm-packaging/sdks.mjs"
     ]
   },
   "targets": {

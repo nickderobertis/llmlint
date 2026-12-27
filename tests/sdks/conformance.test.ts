@@ -15,7 +15,7 @@ import type {
   HistoryUsage,
   RuleSet,
 } from "@llmlint/sdk/types";
-import { type Answer, type Asked, type Asker, run, unasked } from "@llmlint/typescript-tools";
+import { type Asked, type Asker, agree, disagreements, run, unasked } from "@llmlint/typescript-tools";
 import { type Case, cases } from "./cases.ts";
 import {
   askers,
@@ -94,29 +94,6 @@ afterAll(() => {
   here?.remove();
 });
 
-/** `answer` without what is each asker's own: its copy of the history, and when it asked. */
-function shared(answer: Answer, folder?: string): Answer {
-  const text = JSON.stringify(answer).replace(/"last_reached":"[^"]+"/g, '"last_reached":"then"');
-  return JSON.parse(folder ? text.replaceAll(JSON.stringify(folder).slice(1, -1), "its copy") : text);
-}
-
-/** Asks a case, of the history or of a copy of it. */
-async function answered(asker: Asker, each: Case, options = each.options): Promise<Answer> {
-  const folder = each.changes ? here.copy() : undefined;
-  const answer = await asker.ask({ ...each, options: folder ? { ...options, dir: folder } : options });
-  return shared(answer, folder);
-}
-
-/** `does` for each of `items`, a few at a time. */
-async function each<T>(items: readonly T[], does: (item: T) => Promise<void>): Promise<void> {
-  const left = [...items];
-  await Promise.all(
-    Array.from({ length: 6 }, async () => {
-      for (let item = left.shift(); item !== undefined; item = left.shift()) await does(item);
-    }),
-  );
-}
-
 /** Every order @llmlint/sdk's types name, all of them and no other, or this does not compile. */
 const SORTS = {
   history_runs: { newest: true, oldest: true, failed: true } satisfies Orders<HistoryRunsOptions>,
@@ -147,23 +124,7 @@ describe("every question and option", () => {
   });
 
   test("gives in each language the document the command prints, and an option that is dropped is seen", async () => {
-    const wrong: string[] = [];
-    await each(asked, async (one) => {
-      const question = `${one.function}(${JSON.stringify([...one.operands, one.options])})`;
-      const [printed, unlike, ...given] = await Promise.all([
-        answered(all.cli, one),
-        one.unlike && answered(all.cli, one, one.unlike),
-        ...all.sdks.map((sdk) => answered(sdk, one)),
-      ]);
-      if (Bun.deepEquals(printed, unlike)) wrong.push(`${question} is answered the same without its option`);
-      for (const [index, answer] of given.entries()) {
-        if (agree(printed, answer, all.sdks[index]?.language)) continue;
-        wrong.push(
-          `${all.sdks[index]?.language}: ${question}\n  ${JSON.stringify(answer)}\n  not ${JSON.stringify(printed)}`,
-        );
-      }
-    });
-    expect(wrong).toEqual([]);
+    expect(await disagreements(asked, all.cli, all.sdks, () => here.copy())).toEqual([]);
   });
 
   test("covers every history question, filter and setting the command line has", async () => {
@@ -179,14 +140,6 @@ describe("every question and option", () => {
     expect(await unasked(LLMLINT, commands, ["history"], asked, { ...formats, ...apart })).toEqual(["history usage"]);
   });
 });
-
-/** Whether an SDK said what the command did. The library's own words are the command's without its name. */
-function agree(printed: Answer, given: Answer, language?: string): boolean {
-  if (language === "Rust" && "refused" in printed && "refused" in given) {
-    return printed.refused.includes(given.refused) && printed.exit_code === given.exit_code;
-  }
-  return Bun.deepEquals(printed, given, true);
-}
 
 test("a refusal carries the command's own words and exit code", async () => {
   const own = { dir: here.history, discovery: [] };

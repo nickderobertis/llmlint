@@ -414,6 +414,7 @@ fn npm_package_field(source: &str, key: &str, field: &str) -> Result<String, Str
     let origin = "npm/packages.mjs";
     let start = source
         .find(&format!("\n  {key}: {{\n"))
+        .or_else(|| source.find(&format!("\n  '{key}': {{\n")))
         .ok_or_else(|| format!("{origin} declares no package `{key}` in PACKAGES"))?;
     let entry = &source[start + 1..];
     let entry = &entry[..entry.find("\n  },").unwrap_or(entry.len())];
@@ -502,21 +503,18 @@ fn sdk_wheel(
         .and_then(|with| with["path"].as_str().map(str::to_owned))
         .ok_or_else(|| format!("no job uploads the artifact {name:?}"))?;
     let folder = uploaded.trim_end_matches("/*.whl");
-    let project = "sdks/python";
-    let text = config.file(&format!("{project}/project.json"))?;
-    let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let outputs = json["targets"]["build"]["outputs"].as_array();
     let written = format!("{{workspaceRoot}}/{folder}");
-    match outputs
-        .into_iter()
-        .flatten()
-        .any(|output| *output == *written)
-    {
-        true => Ok(Some(format!("{project}/pyproject.toml"))),
-        false => Err(format!(
-            "{project}'s build does not write {folder}, which is published"
-        )),
+    for project in ["sdks/python", "llmlint-test/sdks/python"] {
+        let text = config.file(&format!("{project}/project.json"))?;
+        let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let mut outputs = json["targets"]["build"]["outputs"].as_array().into_iter();
+        if outputs.any(|outputs| outputs.contains(&written.as_str().into())) {
+            return Ok(Some(format!("{project}/pyproject.toml")));
+        }
     }
+    Err(format!(
+        "no Python SDK's build writes {folder}, which is published"
+    ))
 }
 
 /// The registry-qualified artifacts the workflows publish, derived from the real
@@ -530,8 +528,8 @@ fn sdk_wheel(
 /// * PyPI — a `pypa/gh-action-pypi-publish` step publishes the `[project] name`
 ///   of the pyproject.toml its workflow builds wheels from (the directory of
 ///   its `PyO3/maturin-action` steps; one per workflow), or, where it uploads the
-///   artifact of an SDK's build (`dist/python/<name>`), of the project under
-///   `sdks/` whose `build` writes there.
+///   artifact of an SDK's build (`dist/python/<name>`), of the `sdks/python` project
+///   whose `build` writes there.
 /// * npm — a `node npm/publish.mjs <key>` step publishes the package
 ///   npm/packages.mjs's `PACKAGES.<key>` stamps from its `template`'s
 ///   package.json, versioned from its `cargo` manifest, with the platform
@@ -935,12 +933,17 @@ fn nothing_of_llmlint_test_ships_in_the_crate_or_the_wheel() {
             "maturin's {key} widens the wheel's inputs: {maturin:?}"
         );
     }
-    assert!(!read(&root.join("pyproject.toml")).contains("llmlint-test"));
+    // All of it but the uv workspace, which lists every Python project here and which
+    // maturin does not read.
+    let mut built = pyproject.clone();
+    built["tool"].as_table_mut().unwrap().remove("uv");
+    let built = toml::to_string(&built).unwrap();
+    assert!(!built.contains("llmlint-test"), "{built}");
 }
 
 /// The document conforms to the canonical schema and names exactly the
 /// targets consumers wait on (llmlint's and llmlint-test's crate, wheel and npm
-/// package, and llmlint's two SDKs), by the short names they wait on them by.
+/// package, and each tool's two SDKs), by the short names they wait on them by.
 #[test]
 fn the_declaration_conforms_to_the_canonical_schema() {
     let declaration = schema::parse(&declaration_text(), "release-targets.toml").unwrap();
@@ -981,6 +984,16 @@ fn the_declaration_conforms_to_the_canonical_schema() {
                 "npm:@llmlint/test",
                 "test-npm",
                 Some("llmlint-test/Cargo.toml")
+            ),
+            (
+                "npm:@llmlint/test-sdk",
+                "test-sdk-npm",
+                Some("llmlint-test/Cargo.toml")
+            ),
+            (
+                "pypi:llmlint-test-sdk",
+                "test-sdk-pypi",
+                Some("llmlint-test/sdks/python/pyproject.toml")
             ),
         ]
     );
@@ -1078,29 +1091,43 @@ fn the_declaration_matches_the_real_release_configuration() {
             covers: platforms("@llmlint/test"),
         }]
     );
-    for (id, job, manifest) in [
-        ("npm:@llmlint/sdk", "publish-sdk-npm", "Cargo.toml"),
+    let release = ".github/workflows/release.yml";
+    for (id, workflow, job, manifest) in [
+        ("npm:@llmlint/sdk", release, "publish-sdk-npm", "Cargo.toml"),
         (
             "pypi:llmlint-sdk",
+            release,
             "publish-sdk-pypi",
             "sdks/python/pyproject.toml",
+        ),
+        (
+            "npm:@llmlint/test-sdk",
+            test_release,
+            "publish-sdk-npm",
+            "llmlint-test/Cargo.toml",
+        ),
+        (
+            "pypi:llmlint-test-sdk",
+            test_release,
+            "publish-sdk-pypi",
+            "llmlint-test/sdks/python/pyproject.toml",
         ),
     ] {
         assert_eq!(
             published[id],
             [Publisher {
-                workflow: ".github/workflows/release.yml".into(),
+                workflow: workflow.into(),
                 job: job.into(),
                 manifest: manifest.into(),
                 covers: vec![],
             }]
         );
     }
-    assert_eq!(published.len(), 8, "{published:#?}");
+    assert_eq!(published.len(), 10, "{published:#?}");
 }
 
 /// What installing each package brings in: an SDK its command and what it is written
-/// with, a command its harness, and none of them a UI package or, for a command, an SDK.
+/// with, a command what it runs, and none of them a UI package or, for a command, an SDK.
 #[test]
 fn no_package_brings_in_a_ui_and_llmlint_brings_in_no_sdk() {
     let root = repo_root();
@@ -1130,19 +1157,43 @@ fn no_package_brings_in_a_ui_and_llmlint_brings_in_no_sdk() {
     let of = |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| n.to_string()).collect() };
 
     // Beside these, npm/build.mjs and sdk_tools.wheel stamp the command each SDK
-    // runs, which tests/sdks-packaging installs and lists.
+    // runs, which tests/sdks-packaging and llmlint-test/tests/sdks-packaging install
+    // and list.
     let packages = read(&root.join("npm/packages.mjs"));
-    let sdk = packages.split("\n  sdk: {\n").nth(1).unwrap();
-    assert!(sdk.contains("dependency: { npm: '@llmlint/cli' }"), "{sdk}");
-    let project = read(&root.join("sdks/python/project.json"));
-    assert!(project.contains("--program llmlint-cli "), "{project}");
-    assert_eq!(names(&json("sdks/typescript/package.json")), of(&["ajv"]));
-    assert_eq!(wheels("sdks/python/pyproject.toml"), of(&["pydantic"]));
+    for (key, at, npm, pypi) in [
+        ("sdk", "sdks", "@llmlint/cli", "llmlint-cli"),
+        (
+            "'test-sdk'",
+            "llmlint-test/sdks",
+            "@llmlint/test",
+            "llmlint-test-cli",
+        ),
+    ] {
+        let sdk = packages.split(&format!("\n  {key}: {{\n")).nth(1).unwrap();
+        let sdk = sdk.split("\n  },").next().unwrap();
+        assert!(
+            sdk.contains(&format!("dependency: {{ npm: '{npm}' }}")),
+            "{sdk}"
+        );
+        let project = read(&root.join(at).join("python/project.json"));
+        assert!(project.contains(&format!("--program {pypi} ")), "{project}");
+        assert_eq!(
+            names(&json(&format!("{at}/typescript/package.json"))),
+            of(&["ajv"])
+        );
+        assert_eq!(
+            wheels(&format!("{at}/python/pyproject.toml")),
+            of(&["pydantic"])
+        );
+    }
 
-    let mut command = names(&json("npm/cli/package.json"));
-    command.retain(|name| !name.starts_with("@llmlint/cli-"));
-    assert_eq!(command, of(&["oneharness-cli"]));
+    for (name, brings) in [("cli", "oneharness-cli"), ("test", "@llmlint/cli")] {
+        let mut command = names(&json(&format!("npm/{name}/package.json")));
+        command.retain(|each| !each.starts_with(&format!("@llmlint/{name}-")));
+        assert_eq!(command, of(&[brings]));
+    }
     assert_eq!(wheels("pyproject.toml"), of(&["oneharness-cli"]));
+    assert_eq!(wheels("llmlint-test/pyproject.toml"), of(&["llmlint-cli"]));
 }
 
 /// The drift check fails in both directions, driven over the real release
@@ -1302,7 +1353,7 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
                 "path: dist/python/other/*.whl",
             )
         }),
-        "sdks/python's build does not write dist/python/other",
+        "no Python SDK's build writes dist/python/other",
     );
     // The publishing step removed: a declared target nothing publishes.
     expect(
@@ -1357,6 +1408,25 @@ fn the_drift_check_fails_a_declaration_that_disagrees_with_release_yml() {
             t.replace("\n  publish-npm:\n", "\n  ship-npm:\n")
         }),
         "does not name its publisher: .github/workflows/release-llmlint-test.yml job `ship-npm`",
+    );
+    // Its SDKs: one's publishing step gone, the other's wheel built elsewhere.
+    expect(
+        ReleaseConfig::real().with_workflow(test_release, |t| {
+            t.replace(
+                "        run: node npm/publish.mjs test-sdk --dist npm-sdk-dist\n",
+                "        run: true\n",
+            )
+        }),
+        "npm:@llmlint/test-sdk is declared but nothing in the workflows publishes it",
+    );
+    expect(
+        ReleaseConfig::real().with_workflow(test_release, |t| {
+            t.replace(
+                "path: dist/python/llmlint-test-sdk/*.whl",
+                "path: dist/python/llmlint-sdk/*.whl",
+            )
+        }),
+        "pypi:llmlint-test-sdk is declared but nothing in the workflows publishes it",
     );
     // llmlint-test's release-plz configuration turned into a crate publisher.
     expect(
@@ -1783,7 +1853,7 @@ mod probe {
     fn every_declared_target_is_looked_up_at_its_registry() {
         let declaration =
             super::schema::parse(&super::declaration_text(), "release-targets.toml").unwrap();
-        assert_eq!(declaration.targets.len(), 8);
+        assert_eq!(declaration.targets.len(), 10);
         for target in &declaration.targets {
             let (kind, name) = target.id.split_once(':').unwrap();
             let (body, path) = match kind {

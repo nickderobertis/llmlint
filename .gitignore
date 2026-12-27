@@ -2,6 +2,7 @@
 /target
 /dist
 /sdks/typescript/dist
+/llmlint-test/sdks/typescript/dist
 
 # Budget reports `onebudgetspec check --save-results` writes for CI to upload
 /budget-reports

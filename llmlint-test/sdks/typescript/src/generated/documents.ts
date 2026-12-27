@@ -255,6 +255,80 @@ export type Digest = string;
  */
 export type LintPart = "run" | "diff" | "conversation";
 /**
+ * llmlint's own `history-run` document, as llmlint wrote it; `llmlint schema history-run` describes it.
+ */
+export type LlmlintRun = HistoryRun;
+/**
+ * The llmlint command that ran, as typed (`lint`, `lint-config`). A later
+ * llmlint may record others, which is no change to this document's shape.
+ */
+export type CommandName = string;
+/**
+ * A commit's full id, as git writes it: 40 (SHA-1) or 64 (SHA-256)
+ * lowercase hexadecimal digits.
+ */
+export type CommitId = string;
+/**
+ * How much of a run was recorded.
+ */
+export type Recorded = "full" | "outcomes-only";
+/**
+ * A pattern that selects files by path.
+ */
+export type Glob = string;
+/**
+ * When a rule should be evaluated. Mirrors the `description`/verdict split: a
+ * boolean is resolved deterministically by llmlint, a string is a
+ * natural-language condition the judge decides about the change first.
+ */
+export type Relevance = boolean | string;
+/**
+ * The name of a rule's field, as a config spells it (`judges`). A later
+ * llmlint may give a rule others, which is no change to this document's
+ * shape.
+ */
+export type FieldName = string;
+/**
+ * What one judge found, in the words `Outcome` has for it.
+ */
+export type JudgeOutcome = "pass" | "fail" | "not_relevant";
+/**
+ * Why no judge was asked about a rule.
+ */
+export type SkipReason = "no-files" | "all-files-ignored" | "never-relevant";
+/**
+ * A harness's name, as oneharness spells it (`claude-code`).
+ */
+export type HarnessName = string;
+/**
+ * A model's name, as its harness spells it.
+ */
+export type ModelName = string;
+/**
+ * The harness's own id of a session.
+ */
+export type SessionId = string;
+/**
+ * The project the harness's history files a session under.
+ */
+export type ProjectId = string;
+/**
+ * The id of one record in the harness's history.
+ */
+export type HistoryRecordId = string;
+/**
+ * llmlint's own `history-diff` document, as llmlint wrote it; `llmlint schema history-diff` describes it.
+ */
+export type LlmlintDiff = HistoryDiff;
+/**
+ * Why something a run points to cannot be given.
+ */
+export type Unavailable = "not-recorded" | "missing" | "unreadable" | "unreachable";
+/**
+ * llmlint's own `history-conversation` document, as llmlint wrote it; `llmlint schema history-conversation` describes it.
+ */
+export type LlmlintConversation = HistoryConversation;
+/**
  * Why llmlint could not be asked about a case's lint run.
  */
 export type LintUnavailable = "no-lint-run" | "missing" | "older-llmlint" | "unreachable";
@@ -972,22 +1046,340 @@ export interface TestLint {
   needs: ToolVersion | null;
 }
 /**
- * llmlint's own `history-run` document, as llmlint wrote it; `llmlint schema history-run` describes it.
+ * One run, with everything recorded about it.
  */
-export interface LlmlintRun {
-  [k: string]: unknown;
+export interface HistoryRun {
+  schema_version: 1;
+  id: RunId;
+  timestamp: Timestamp;
+  command: CommandName;
+  llmlint_version: ToolVersion | null;
+  exit_code: number | null;
+  /**
+   * The repository, as `host/owner/name`.
+   */
+  repository: RepositoryId | null;
+  /**
+   * The directory it ran in.
+   */
+  directory: Directory | null;
+  counts: Counts;
+  /**
+   * The change it judged; `null` when it judged whole files, or when that was
+   * never recorded (`recorded` tells the two apart).
+   */
+  diff: DiffFacts | null;
+  /**
+   * The labels the caller gave the run.
+   */
+  labels: {
+    [k: string]: LabelValue;
+  };
+  /**
+   * The labels the harness's own history holds for it.
+   */
+  harness_labels: {
+    [k: string]: LabelValue;
+  };
+  recorded: Recorded;
+  /**
+   * The discovery plugin it came through, `local` being this machine's own
+   * history. llmlint writes the registered name over whatever a
+   * `discovery-answer` gives.
+   */
+  discovered_by: DiscoveredBy;
+  /**
+   * The rules it ran with.
+   */
+  rule_set: RuleSet | null;
+  outcomes: RuleOutcome[];
+  /**
+   * What kept judges from answering.
+   */
+  errors: string[];
+  conversations: Conversation[];
 }
 /**
- * llmlint's own `history-diff` document, as llmlint wrote it; `llmlint schema history-diff` describes it.
+ * The change a run judged.
  */
-export interface LlmlintDiff {
-  [k: string]: unknown;
+export interface DiffFacts {
+  /**
+   * The commit the change is taken from.
+   */
+  base: CommitId | null;
+  /**
+   * The commit judged; `null` when the working tree was.
+   */
+  head: CommitId | null;
+  base_url: Url | null;
+  head_url: Url | null;
+  /**
+   * Where a person can read the change.
+   */
+  compare_url: Url | null;
+  files: DiffFile[];
+  /**
+   * Whether the diff's text is kept (`history-diff` gives it).
+   */
+  patch: boolean;
 }
 /**
- * llmlint's own `history-conversation` document, as llmlint wrote it; `llmlint schema history-conversation` describes it.
+ * One file of a judged diff.
  */
-export interface LlmlintConversation {
-  [k: string]: unknown;
+export interface DiffFile {
+  path: FilePath;
+  /**
+   * Lines added; `null` where lines are not counted (a binary file).
+   */
+  added: number | null;
+  /**
+   * Lines removed; `null` where lines are not counted (a binary file).
+   */
+  removed: number | null;
+}
+/**
+ * The rules one repository is judged by, complete on its own.
+ */
+export interface RuleSet {
+  schema_version: 1;
+  /**
+   * The repository, as `host/owner/name`.
+   */
+  repository: RepositoryId | null;
+  /**
+   * Every file that declares or overrides one of the rules.
+   */
+  sources: Source[];
+  agents: Agent[];
+  /**
+   * The rules, in config order.
+   */
+  rules: RuleDefinition[];
+}
+/**
+ * An agent that judges rules.
+ */
+export interface Agent {
+  /**
+   * The agent's name, `default` for the one a rule naming none gets.
+   */
+  name: string;
+  /**
+   * The reviewer context its prompt gives it, empty when it sets none.
+   */
+  framing: string;
+}
+/**
+ * One rule, as the judge is given it.
+ */
+export interface RuleDefinition {
+  id: RuleId;
+  /**
+   * The rule's name.
+   */
+  name: string;
+  /**
+   * The invariant the judge evaluates.
+   */
+  description: string;
+  /**
+   * The name of the agent that judges it.
+   */
+  agent: string;
+  /**
+   * How many independent judges vote on it.
+   */
+  judges: number;
+  /**
+   * The files it covers.
+   */
+  files: RuleFiles;
+  /**
+   * `true` when it is always judged, `false` when never, else the condition
+   * the judge decides first.
+   */
+  relevance: Relevance;
+  /**
+   * Whether the judge must give its reasoning.
+   */
+  rationale: boolean;
+  /**
+   * Whether every violation must name a file and a line.
+   */
+  require_line_attribution: boolean;
+  /**
+   * The file that declares it.
+   */
+  source: Source;
+  /**
+   * Where in that file, counted from 1.
+   */
+  line: number | null;
+  /**
+   * Where a person can read that line.
+   */
+  url: Url | null;
+  /**
+   * The fields other configs changed, in the order they were applied.
+   */
+  overrides: RuleOverride[];
+  digest: Digest;
+}
+/**
+ * The globs that say which files a rule covers.
+ */
+export interface RuleFiles {
+  include: Glob[];
+  /**
+   * Taken from what `include` selects.
+   */
+  exclude: Glob[];
+}
+/**
+ * One field of a rule that a config changed from what the rule's source says.
+ */
+export interface RuleOverride {
+  /**
+   * The field's name, as a config spells it.
+   */
+  field: FieldName;
+  /**
+   * The file that changed it.
+   */
+  source: Source;
+  /**
+   * Where in that file, counted from 1.
+   */
+  line: number | null;
+  /**
+   * Where a person can read that line.
+   */
+  url: Url | null;
+}
+/**
+ * How one rule came out of one run.
+ */
+export interface RuleOutcome {
+  rule_id: RuleId;
+  outcome: Outcome;
+  rationale: string | null;
+  /**
+   * `null` when no judge was asked.
+   */
+  votes: Votes | null;
+  /**
+   * Each judge's answer, empty where only the vote was kept.
+   */
+  judges: Judge[];
+  violations: Violation[];
+  /**
+   * Why no judge was asked.
+   */
+  skip_reason: SkipReason | null;
+  /**
+   * Where it was judged: indexes, from 0, into the run's `conversations`.
+   */
+  conversations: number[];
+}
+/**
+ * How the judges voted.
+ */
+export interface Votes {
+  /**
+   * How many voted.
+   */
+  total: number;
+  /**
+   * How many found that the rule held.
+   */
+  hold: number;
+}
+/**
+ * One judge's answer.
+ */
+export interface Judge {
+  outcome: JudgeOutcome;
+  rationale: string | null;
+  /**
+   * What this judge reported, empty where only the rule's own were kept.
+   */
+  violations: Violation[];
+}
+/**
+ * One session a judge held with a model.
+ */
+export interface Conversation {
+  /**
+   * The rules judged in it.
+   */
+  rules: RuleId[];
+  harness: HarnessName | null;
+  model: ModelName | null;
+  /**
+   * The harness's session id.
+   */
+  session: SessionId | null;
+  /**
+   * The project the harness's history files it under.
+   */
+  project: ProjectId | null;
+  /**
+   * The directory of that history.
+   */
+  history_dir: Directory | null;
+  /**
+   * The records that history holds for it.
+   */
+  history_ids: HistoryRecordId[];
+  state: ConversationState;
+}
+/**
+ * The change one run judged, with its text.
+ */
+export interface HistoryDiff {
+  schema_version: 1;
+  /**
+   * The run's id.
+   */
+  run: RunId;
+  /**
+   * The change; `null` when the run judged no diff.
+   */
+  diff: DiffFacts | null;
+  /**
+   * The diff's text.
+   */
+  patch: string | null;
+  /**
+   * Why there is no `patch`: `not-recorded` when there was a diff and its text
+   * was not kept. `null` when there is a `patch`, and when the run judged no
+   * diff at all, since then nothing is missing.
+   */
+  unavailable: Unavailable | null;
+}
+/**
+ * One conversation of one run, with its transcript.
+ */
+export interface HistoryConversation {
+  schema_version: 1;
+  /**
+   * The run's id.
+   */
+  run: RunId;
+  /**
+   * Which of the run's `conversations`, from 0.
+   */
+  index: number;
+  conversation: Conversation;
+  /**
+   * The session's records in file order, exactly as `oneharness history show
+   * --format json` prints them.
+   */
+  records: unknown[] | null;
+  /**
+   * Why there are no `records`; `null` when there are.
+   */
+  unavailable: Unavailable | null;
 }
 /**
  * The disk suite runs take: this machine's own, and apart from it what is

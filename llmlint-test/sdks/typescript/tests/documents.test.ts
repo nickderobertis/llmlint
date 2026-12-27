@@ -19,13 +19,22 @@ test("a renamed member, a member of the wrong type and an unknown word are each 
     "test-suites": example("test-suites").replace('"case_count"', '"cases"'),
     "test-prune": example("test-prune").replace(/"applied": \w+/, '"applied": "yes"'),
     "rule-examples": example("rule-examples").replace('"verdict": "fail"', '"verdict": "bad"'),
+    // In llmlint's own document, inside.
+    "test-lint": example("test-lint").replace('"outcome": "pass"', '"outcome": "fine"'),
   };
   const errors = exampleTypeErrors(TYPES, new Map(Object.entries(altered)));
   for (const [name, member] of Object.entries({
     "test-suites": '"cases"',
     "test-prune": "'string'",
     "rule-examples": '"bad"',
+    "test-lint": '"fine"',
   })) {
     expect(errors.some((error) => error.startsWith(`${name}: `) && error.includes(member))).toBe(true);
   }
+});
+
+test("the types entry has nothing to run, so a browser can load it", async () => {
+  const built = await Bun.build({ entrypoints: [resolve(import.meta.dir, "../src/types.ts")], target: "browser" });
+  expect(built.logs).toEqual([]);
+  expect((await built.outputs[0]?.text())?.replace(/\/\/.*|\s/g, "")).toBe("");
 });
