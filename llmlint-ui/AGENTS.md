@@ -37,13 +37,5 @@ that digest is what makes a change to the UI alone lead to a release. `MIN_LLMLI
 
 ## Suites
 
-- `tests/recorded/record.mjs` records one made-up machine with the built programs, for both
-  suites below. It must not sit under a directory holding an `llmlint.yml`: llmlint
-  discovers configs upward.
-- `tests/api`: every route, the mounted router and the library beside both command lines,
-  and what a machine can lack. Its `stand-in` is any onevcs or llmlint-test no release can be
-  made to be. Its `coverage` holds `src/` to 95% lines, apart from every other union.
-- `apps/explorer-e2e`: journeys in a real browser, then `scale.ts`, which times each page
-  for the budget. Optimized programs in `target/history-scale`, shared with `history-scale`.
-- `tests/packaging`: the three packages as published. It reads PyPI and crates.io; what
-  `release/stage.mjs` refuses is beside it, offline.
+What each suite holds is said in its own `project.json`. `tests/recorded/record.mjs` must not
+write under a directory holding an `llmlint.yml`: llmlint discovers configs upward.
