@@ -1,7 +1,9 @@
 # llmlint-test/tests/history-scale/AGENTS.md
 
-`llmlint-test-history-scale generate DIR LLMLINT GENERATOR [RUNS]` writes a made-up
-history of suite runs into `DIR`: by default 500, over 10,000 lint runs.
+`llmlint-test-history-scale generate DIR LLMLINT GENERATOR [RUNS|one-suite]` writes a
+made-up history of suite runs into `DIR`: by default 500 of 40 repositories, over 10,000
+lint runs; with `one-suite`, 500 runs of one repository's 200 cases, 5,000 case runs in
+all, one run being the whole suite and one case being in every run.
 
 - The lint runs are `GENERATOR`'s, the built `llmlint-history-scale`
   (`tests/history-scale`), and the suite runs go through `History::record`, so both

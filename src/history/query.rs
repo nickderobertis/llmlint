@@ -197,6 +197,12 @@ pub struct Page {
 }
 
 impl Page {
+    /// Refuse a cursor that no list gave, before anything is asked with it.
+    pub fn check(&self) -> Result<()> {
+        self.cursor.as_ref().map(Cursor::decode).transpose()?;
+        Ok(())
+    }
+
     pub(crate) fn limit(&self) -> usize {
         self.limit.map_or(DEFAULT_LIMIT, NonZeroUsize::get)
     }
@@ -404,6 +410,11 @@ mod tests {
         for text in ["nope", "x~~0~a~b", "~~many~a~b"] {
             let cursor = PageCursor::try_from(text.to_string()).unwrap();
             assert!(Cursor::decode(&cursor).is_err(), "{text}");
+            let page = Page {
+                cursor: Some(cursor),
+                limit: None,
+            };
+            assert!(page.check().is_err(), "{text}");
         }
     }
 

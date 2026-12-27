@@ -293,12 +293,13 @@ fn a_run_is_found_by_the_labels_and_the_session_it_was_judged_under() {
     assert_eq!(conversation["state"], "recorded");
     assert_eq!(conversation["history_ids"], json!([]));
     assert_eq!(conversation["project"], shop.path.to_str().unwrap());
-    let file = format!(
-        "project/{}.jsonl",
-        conversation["session"].as_str().unwrap()
-    );
+    let file = format!("{}.jsonl", conversation["session"].as_str().unwrap());
     let kept_in = Path::new(conversation["history_dir"].as_str().unwrap());
-    assert!(kept_in.join(file).is_file(), "{conversation:#}");
+    let mut projects = fs::read_dir(kept_in).unwrap();
+    assert!(
+        projects.any(|project| project.unwrap().path().join(&file).is_file()),
+        "{conversation:#}"
+    );
 
     let other = machine.ask(&["history", "run", &nobodys]);
     assert_ne!(other["conversations"][0]["session"], session);

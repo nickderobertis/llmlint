@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { HistoryRun } from "@llmlint/sdk/types";
@@ -139,7 +139,8 @@ export async function machine() {
   const [judged] = (answer.document as HistoryRun).conversations;
   if (!judged) throw new Error(`the lint ${lost} kept no conversation`);
   // As a person deleting the harness's own record of it does.
-  rmSync(join(sessions, "project", `${judged.session}.jsonl`));
+  const kept = readdirSync(sessions, { recursive: true, encoding: "utf8" });
+  rmSync(join(sessions, kept.find((file) => file.endsWith(`${judged.session}.jsonl`)) ?? ""));
 
   let copies = 0;
   return {

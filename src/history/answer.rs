@@ -688,11 +688,11 @@ fn resolve_rule<'a>(
     let found: Vec<&RuleId> = found.into_iter().collect();
     match found.as_slice() {
         [one] => Ok(one),
-        [] if undefined => Err(Error::History(format!(
+        [] if undefined => Err(Error::NotRecorded(format!(
             "rule `{asked}` is only in runs an older llmlint recorded, which kept its outcomes and \
              not its definition; list those runs with `llmlint history runs --rule {asked}`"
         ))),
-        [] => Err(Error::History(format!(
+        [] => Err(Error::NotRecorded(format!(
             "no recorded rule is named `{asked}`; list them with `llmlint history rules`"
         ))),
         several => Err(Error::History(format!(

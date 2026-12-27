@@ -107,3 +107,28 @@ fn every_suite_run_and_the_lint_runs_behind_it_are_there_to_ask_for() {
     };
     assert_eq!(results(&one), results(&other));
 }
+
+#[test]
+fn one_suite_is_run_whole_once_and_one_of_its_cases_every_time() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("one-suite");
+    let shape = llmlint_test_history_scale::Shape::OneSuite {
+        suite_runs: 20,
+        cases: 30,
+        case_runs: 150,
+    };
+    let [llmlint, generator] = ["llmlint", "llmlint-history-scale"].map(built);
+    let made =
+        llmlint_test_history_scale::generate(&directory, &llmlint, &generator, shape, 1).unwrap();
+    assert_eq!(made, 20);
+    let suites = ask(&directory, &["suites"]);
+    let sizes = suites["rows"].as_array().unwrap().iter();
+    let mut sizes: Vec<u64> = sizes.map(|r| r["case_count"].as_u64().unwrap()).collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes.iter().sum::<u64>(), 150);
+    assert_eq!(sizes[18..], [7, 30], "one run holds every case");
+    let cases = ask(&directory, &["cases", "--sort", "name"]);
+    assert_eq!(cases["total"], 30, "all of one repository");
+    let first = cases["rows"][0]["name"].as_str().unwrap();
+    assert_eq!(ask(&directory, &["case", first])["total"], 20);
+}

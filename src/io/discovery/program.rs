@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::tree::Tree;
+use super::tree::ProgramTree;
 use crate::discovery::{
     starting_directory, DiscoveryPlugin, DiscoveryReason, Unread, VariableName,
 };
@@ -112,7 +112,7 @@ pub(crate) fn ask(
         .stdout(Stdio::piped())
         // It may hold a credential, so nobody is shown it.
         .stderr(Stdio::null());
-    let mut tree = Tree::start(&mut command).map_err(|_| DiscoveryReason::NotStarted)?;
+    let mut tree = ProgramTree::start(&mut command).map_err(|_| DiscoveryReason::NotStarted)?;
     let (stdin, stdout) = tree.pipes();
 
     // Neither thread is joined: a process that escaped the tree can hold a pipe open.

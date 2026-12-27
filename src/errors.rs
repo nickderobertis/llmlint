@@ -149,6 +149,10 @@ pub enum Error {
     #[error("{0}")]
     History(String),
 
+    /// History holds no such run, conversation or rule.
+    #[error("{0}")]
+    NotRecorded(String),
+
     /// An entry registering a discovery plugin that cannot be one. It repeats
     /// nothing the entry holds but a plugin's name, and says where it came from.
     #[error("invalid discovery plugin: {0}")]
