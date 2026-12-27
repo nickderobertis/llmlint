@@ -1,6 +1,7 @@
 """A question asked of a real program, the stand-in (`sdk_tools.stand_in`)."""
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -168,25 +169,26 @@ def test_the_program_is_named_or_the_variables_or_installed_or_on_path(
     assert ask(program=None).text == "It is said."
 
 
-def test_a_question_nobody_waits_for_ends_its_program(
-    asked: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_question_nobody_waits_for_ends_its_program(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("STAND_IN_ANSWER")
-    alive = asked.with_suffix(".alive")
 
     async def give_up() -> None:
-        question = asyncio.create_task(PROGRAM.ask(NOTE, {"program": SCRIPT}))
-        while not alive.exists():
-            await asyncio.sleep(0.01)
-        question.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            # The stand-in waits longer than this unless it is ended.
-            async with asyncio.timeout(30):
-                await question
-        # Ended, it adds nothing more; running, it would for longer than this.
+        called: asyncio.Future[asyncio.StreamReader] = asyncio.get_running_loop().create_future()
+        server = await asyncio.start_server(
+            lambda reader, _writer: called.set_result(reader), "127.0.0.1"
+        )
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setenv("STAND_IN_CALLS", str(port))
+        # The stand-in waits longer than this unless it is ended.
         async with asyncio.timeout(30):
-            before = -1
-            while before != (before := alive.stat().st_size):
-                await asyncio.sleep(1)
+            question = asyncio.create_task(PROGRAM.ask(NOTE, {"program": SCRIPT}))
+            line = await called
+            question.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await question
+            # The line closes when the program is gone: at its end, or cut off on Windows.
+            with contextlib.suppress(ConnectionError):
+                assert await line.read() == b""
+        server.close()
 
     asyncio.run(give_up())
