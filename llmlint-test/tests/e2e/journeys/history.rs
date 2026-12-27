@@ -1421,6 +1421,7 @@ fn a_suite_run_that_cannot_be_recorded_whole_warns_and_leaves_nothing_a_prune_do
         ("history-malformed", vec![&run, &diff, &conversation]),
         ("history-notes-malformed", vec![&run, &diff, &conversation]),
         ("history-notes-missing", vec![&run, &diff, &conversation]),
+        ("history-reason-unknown", vec![&diff, &conversation]),
         ("history-other-run", vec![&run, &diff, &conversation]),
     ] {
         for args in asked {

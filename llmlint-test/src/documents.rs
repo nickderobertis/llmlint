@@ -600,6 +600,20 @@ pub enum ConversationState {
     NotRecorded,
 }
 
+/// Why llmlint cannot give a diff or a transcript, as its documents say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unavailable {
+    /// It was never recorded.
+    NotRecorded,
+    /// It was recorded, and is gone.
+    Missing,
+    /// It is there, and cannot be read.
+    Unreadable,
+    /// The discovery plugin that holds it did not answer.
+    Unreachable,
+}
+
 /// The disk what is indexed from one discovery plugin takes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DiscoveredUsage {

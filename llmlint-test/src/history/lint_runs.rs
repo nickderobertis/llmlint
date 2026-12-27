@@ -13,7 +13,7 @@ use super::origin::LintAnswer;
 use super::store::{CheckoutRule, LintRuns, Record, Removed};
 use crate::documents::{
     written, CaseRun, ConversationState, Digest, LintPart, LintUnavailable, Outcome, PruneMode,
-    RepositoryId, RuleId, RunId, SchemaVersion, SuiteId, ToolVersion, Violation,
+    RepositoryId, RuleId, RunId, SchemaVersion, SuiteId, ToolVersion, Unavailable, Violation,
 };
 use crate::error::{Error, Program, Result};
 use crate::links;
@@ -94,6 +94,8 @@ struct ToldDiff {
     _diff: Option<ToldChange>,
     #[serde(rename = "patch", deserialize_with = "written")]
     _patch: Option<String>,
+    #[serde(rename = "unavailable", deserialize_with = "written")]
+    _unavailable: Option<Unavailable>,
 }
 
 /// llmlint's `history-conversation`, as far as it is read.
@@ -107,7 +109,7 @@ struct ToldConversation {
     #[serde(rename = "records", deserialize_with = "written")]
     _records: Option<Vec<Map<String, Value>>>,
     #[serde(rename = "unavailable", deserialize_with = "written")]
-    _unavailable: Option<String>,
+    _unavailable: Option<Unavailable>,
 }
 
 /// How llmlint prints an answer.

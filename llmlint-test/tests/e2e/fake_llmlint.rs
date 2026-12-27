@@ -52,6 +52,8 @@
 //! - `history-notes-malformed`, `history-notes-missing`: what those answers say beside
 //!   it, a run's `errors`, a diff's `patch` and a conversation's `unavailable`, is a
 //!   number, or is not there.
+//! - `history-reason-unknown`: a diff's or a conversation's `unavailable` is a word
+//!   llmlint has none of.
 //! - `history-other-run`: each of the three answers about a lint run not asked for.
 //! - `history-twice`: `history run` gives its first outcome twice.
 //! - `lint-stops-after` (Unix): the second `lint` kills the llmlint-test that asked
@@ -112,6 +114,7 @@ const MODES: &[&str] = &[
     "history-malformed",
     "history-notes-malformed",
     "history-notes-missing",
+    "history-reason-unknown",
     "history-other-run",
     "history-twice",
 ];
@@ -270,6 +273,7 @@ fn main() -> ExitCode {
             },
             (lacks == "history-notes-malformed").then(|| Value::from(7)),
         )),
+        ("history-reason-unknown", "history") => Some(("unavailable", Some(Value::from("away")))),
         ("history-other-run", "history") => Some((
             if asks("run") { "id" } else { "run" },
             Some(Value::from("20200101T000000Z-other")),

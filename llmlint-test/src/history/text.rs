@@ -1,6 +1,7 @@
 //! What the answers about past suite runs look like to a person. Pure: each
 //! function turns one document into text.
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::HistoryAnswer;
@@ -8,7 +9,7 @@ use crate::documents::{
     CaseResult, CaseRun, CaseStatus, ConversationState, Counts, Expectation, ExpectationResult,
     Expected, LintPart, LintUnavailable, Outcome, PruneMode, RepositoryId, RuleRef, SuiteRow,
     TestCase, TestCases, TestEvaluations, TestLint, TestPrune, TestSuite, TestSuites, TestUsage,
-    Timestamp, Url, Violation,
+    Timestamp, Unavailable, Url, Violation,
 };
 use crate::report::quoted;
 
@@ -413,14 +414,21 @@ fn lint(document: &TestLint, transcript: Option<&str>) -> String {
         }
         LintPart::Conversation => {
             let told = document.conversation.as_ref();
-            let why = told.and_then(|c| c.0.get("unavailable")?.as_str());
-            out.push_str(&match (transcript, why) {
-                (_, Some("not-recorded")) => {
+            let why = told.and_then(|c| Unavailable::deserialize(c.0.get("unavailable")?).ok());
+            out.push_str(match why {
+                None => transcript.unwrap_or_default(),
+                Some(Unavailable::NotRecorded) => {
                     "This conversation was not recorded: oneharness kept no history then.\n"
-                        .to_string()
                 }
-                (_, Some(why)) => format!("This conversation cannot be given: {why}.\n"),
-                (text, None) => text.unwrap_or_default().to_string(),
+                Some(Unavailable::Missing) => {
+                    "This conversation is gone from the history oneharness kept it in.\n"
+                }
+                Some(Unavailable::Unreadable) => {
+                    "This conversation is there, and oneharness cannot read it.\n"
+                }
+                Some(Unavailable::Unreachable) => {
+                    "The discovery plugin that holds this conversation did not answer.\n"
+                }
             });
         }
     }
