@@ -62,6 +62,7 @@ const USER_MACHINE_JOBS = new Map([
   ['ci.yml/install-ubuntu', 'stands in for a user installing on Linux'],
   ['ci.yml/install-windows', 'stands in for a user installing on Windows'],
   ['release.yml/verify-crate', 'installs the published crate as a user would'],
+  ['release.yml/verify-ui-crate', 'installs the published llmlint-ui crate as a user would'],
   ['release-llmlint-test.yml/verify-crate', 'installs the published llmlint-test crate as a user would'],
 ]);
 const pinnedChannel = () => {

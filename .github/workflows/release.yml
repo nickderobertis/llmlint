@@ -709,6 +709,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: rustup toolchain install
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
@@ -869,6 +870,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Stock stable, as in verify-crate: this job stands in for a user's own machine.
       - uses: dtolnay/rust-toolchain@stable
       - name: Install from crates.io and ask it
         run: |
