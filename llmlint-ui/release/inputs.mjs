@@ -7,11 +7,13 @@
 // The UI's packages are released with llmlint, at its version, and release-plz releases
 // llmlint only where a file its crate packages changed. Cargo packages nothing below
 // another Cargo.toml, so the UI's own files can never be among those; this one digest of
-// every file whose bytes reach a published UI package is.
+// every file whose bytes reach a published UI package is. It leaves out llmlint's own version
+// in the lockfile, so that the release it leads to does not make it out of date.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withoutOwnVersion } from './own-version.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const DIGEST = 'ui-release-inputs.sha256';
@@ -33,7 +35,8 @@ function digest() {
   const all = createHash('sha256');
   for (const path of INPUTS.flatMap(files).sort()) {
     // As git stores it, on a checkout with another end of line too.
-    const text = readFileSync(join(ROOT, path), 'utf8').replaceAll('\r\n', '\n');
+    const stored = readFileSync(join(ROOT, path), 'utf8').replaceAll('\r\n', '\n');
+    const text = path.endsWith('/Cargo.lock') ? withoutOwnVersion(stored) : stored;
     all.update(`${path}\0${createHash('sha256').update(text).digest('hex')}\n`);
   }
   return `${all.digest('hex')}\n`;

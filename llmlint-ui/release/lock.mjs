@@ -5,10 +5,10 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { withoutOwnVersion } from './own-version.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const lock = fileURLToPath(new URL('../Cargo.lock', import.meta.url));
-const but = (text) => text.replace(/(name = "llmlint"\r?\nversion = )"[^"]*"/, '$1"any"');
 
 const before = readFileSync(lock, 'utf8');
 const args = ['metadata', '--manifest-path', 'llmlint-ui/Cargo.toml', '--format-version', '1'];
@@ -19,7 +19,7 @@ if (status !== 0) {
 }
 const after = readFileSync(lock, 'utf8');
 if (before !== after) writeFileSync(lock, before);
-if (but(before) !== but(after)) {
+if (withoutOwnVersion(before) !== withoutOwnVersion(after)) {
   process.stderr.write('lock: llmlint-ui/Cargo.lock is not of its manifests; run `cargo metadata --manifest-path llmlint-ui/Cargo.toml` and commit it\n');
   process.exit(1);
 }
