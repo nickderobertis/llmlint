@@ -978,6 +978,8 @@ version = "0.2.2"
 dependencies = [
  "clap",
  "dunce",
+ "flate2",
+ "getrandom 0.4.4",
  "globset",
  "jsonschema",
  "onevcs",

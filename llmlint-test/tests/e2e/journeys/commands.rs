@@ -790,7 +790,7 @@ fn an_ignore_naming_a_rule_no_config_declares_warns_until_acknowledged() {
 /// refused as unknown.
 #[test]
 fn the_llmlint_args_option_lists_match_the_built_llmlints_lint_help() {
-    use llmlint_test::settings::{FLAG_OPTIONS, REFUSED_FLAGS, VALUE_FLAGS};
+    use llmlint_test::settings::{FLAG_OPTIONS, HISTORY_FLAGS, REFUSED_FLAGS, VALUE_FLAGS};
     use std::collections::BTreeSet;
 
     let out = std::process::Command::new(built("llmlint"))
@@ -827,7 +827,8 @@ fn the_llmlint_args_option_lists_match_the_built_llmlints_lint_help() {
             }
         }
     }
-    let refused: BTreeSet<String> = REFUSED_FLAGS.iter().map(|(f, _)| f.to_string()).collect();
+    let refused = REFUSED_FLAGS.iter().chain(HISTORY_FLAGS);
+    let refused: BTreeSet<String> = refused.map(|(f, _)| f.to_string()).collect();
     let listed: BTreeSet<String> = VALUE_FLAGS.iter().map(|f| f.to_string()).collect();
     let flags: BTreeSet<String> = FLAG_OPTIONS.iter().map(|f| f.to_string()).collect();
     let unlisted: Vec<&String> = options
@@ -836,7 +837,7 @@ fn the_llmlint_args_option_lists_match_the_built_llmlints_lint_help() {
         .collect();
     assert!(
         unlisted.is_empty(),
-        "llmlint lint options llmlint-test's VALUE_FLAGS, FLAG_OPTIONS and REFUSED_FLAGS \
+        "llmlint lint options llmlint-test's VALUE_FLAGS, FLAG_OPTIONS, REFUSED_FLAGS and HISTORY_FLAGS \
          lack: {unlisted:?}"
     );
     let gone: Vec<&String> = listed

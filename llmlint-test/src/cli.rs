@@ -5,6 +5,12 @@
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
+use crate::documents::SuiteId;
+use crate::history::query::{
+    CaseOfSuite, CaseQuery, CasesQuery, ConversationQuery, EvaluationsQuery, Moment, PruneQuery,
+    PruneSuites, RepositorySelector, RunQuery, SessionId, SuiteQuery, SuitesQuery,
+};
+use crate::history::{HistoryQuestion, HistoryRequest};
 use crate::names::{CaseName, PullRequest, RuleName};
 
 use clap::builder::PossibleValue;
@@ -104,6 +110,15 @@ pub enum Command {
         #[command(flatten)]
         common: Common,
     },
+    // llmlint: ignore[new_command_or_client_gets_its_own_project] the questions about what `run` keeps, read from the same documents and settings by the same parser: a project of its own would depend on all of llmlint-test, and so be selected by whatever selects it
+    /// Ask about past suite runs: what each case answered, every time a rule was
+    /// judged, and the lint run, diff and conversation behind a verdict.
+    History {
+        #[command(subcommand)]
+        question: Question,
+        #[command(flatten)]
+        common: HistoryCommon,
+    },
     /// Print the JSON Schema of the settings file, a case file, or a document
     /// llmlint-test's suite runs, cases and examples are written in.
     Schema {
@@ -114,6 +129,119 @@ pub enum Command {
         #[command(flatten)]
         common: Common,
     },
+}
+
+/// What every history question takes. It covers every repository, so it has no
+/// working directory and reads no project's settings file.
+#[derive(Debug, Args)]
+pub struct HistoryCommon {
+    /// Set a setting, `path=value` (repeatable; over the environment and the
+    /// user-level file).
+    #[arg(long, global = true, value_name = "PATH=VALUE")]
+    pub set: Vec<String>,
+    /// How the answer is printed.
+    #[arg(long, global = true, value_enum, default_value_t = Format::Human)]
+    pub format: Format,
+}
+
+/// `history`'s questions.
+#[derive(Debug, Subcommand)]
+pub enum Question {
+    /// The suite runs, newest first.
+    Suites(SuitesQuery),
+    /// One suite run, with every case it ran.
+    Suite(SuiteQuery),
+    /// Every case, those whose newest run was not as expected first.
+    Cases(CasesQuery),
+    /// One case and its runs.
+    Case(CaseQuery),
+    /// Every time a test judged one rule.
+    Evaluations(EvaluationsQuery),
+    /// The lint run behind a case, or the one a judge's oneharness session belongs to.
+    Run(RunArgs),
+    /// The change a case's lint run judged, with its text.
+    Diff(CaseOfSuite),
+    /// One whole transcript of a case's lint run.
+    Conversation(ConversationQuery),
+    /// How much disk suite runs take, and whose they are.
+    Usage,
+    /// Remove suite runs and their lint runs. Says what it would remove, and removes
+    /// nothing, until given `--yes`.
+    Prune(PruneArgs),
+}
+
+/// `history run`'s arguments: a case, or a session.
+#[derive(Debug, Args)]
+pub struct RunArgs {
+    /// The suite run's id.
+    #[arg(value_name = "SUITE", required_unless_present = "session", requires = "case",
+          value_parser = |id: &str| SuiteId::try_from(id.to_string()))]
+    pub suite: Option<SuiteId>,
+    /// The case's name.
+    #[arg(value_name = "CASE", value_parser = |name: &str| CaseName::try_from(name))]
+    pub case: Option<CaseName>,
+    /// The oneharness session a judge answered in, by its name or by the id of one
+    /// of its records.
+    #[arg(long, value_name = "ID", conflicts_with_all = ["suite", "case"],
+          value_parser = |id: &str| SessionId::try_from(id.to_string()))]
+    pub session: Option<SessionId>,
+}
+
+/// `history prune`'s arguments.
+#[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("which").required(true).args(["before", "keep", "suite"])))]
+pub struct PruneArgs {
+    /// Suite runs before this day or UTC moment.
+    #[arg(long, value_name = "DATE")]
+    pub before: Option<Moment>,
+    /// All but the newest N suite runs of each repository.
+    #[arg(long, value_name = "N")]
+    pub keep: Option<usize>,
+    /// These suite runs, by id. One that is not there counts as removed.
+    #[arg(long, value_name = "ID", num_args = 1..,
+          value_parser = |id: &str| SuiteId::try_from(id.to_string()))]
+    pub suite: Vec<SuiteId>,
+    /// Only this repository's: `host/owner/name`, or its absolute directory where it
+    /// has no hosted `origin`.
+    #[arg(long, value_name = "REPOSITORY")]
+    pub repository: Option<RepositorySelector>,
+    /// Remove them. Without it nothing is removed.
+    #[arg(long)]
+    pub yes: bool,
+}
+
+impl Question {
+    fn into_sdk(self) -> HistoryQuestion {
+        match self {
+            Question::Suites(query) => HistoryQuestion::Suites(query),
+            Question::Suite(query) => HistoryQuestion::Suite(query),
+            Question::Cases(query) => HistoryQuestion::Cases(query),
+            Question::Case(query) => HistoryQuestion::Case(query),
+            Question::Evaluations(query) => HistoryQuestion::Evaluations(query),
+            Question::Run(args) => HistoryQuestion::Run(match args {
+                RunArgs {
+                    session: Some(session),
+                    ..
+                } => RunQuery::Session { session },
+                RunArgs { suite, case, .. } => RunQuery::Case(CaseOfSuite {
+                    suite: suite.expect("clap requires a suite run without --session"),
+                    case: case.expect("clap requires a case beside a suite run"),
+                }),
+            }),
+            Question::Diff(of) => HistoryQuestion::Diff(of),
+            Question::Conversation(query) => HistoryQuestion::Conversation(query),
+            Question::Usage => HistoryQuestion::Usage,
+            Question::Prune(args) => HistoryQuestion::Prune(PruneQuery {
+                suites: match (args.before, args.keep) {
+                    (Some(moment), _) => PruneSuites::Before(moment),
+                    (None, Some(count)) => PruneSuites::Keep(count),
+                    (None, None) => PruneSuites::Suite(args.suite),
+                },
+                repository: args.repository,
+                yes: args.yes.into(),
+            }),
+        }
+    }
 }
 
 /// `check`'s and `run`'s arguments.
@@ -201,6 +329,13 @@ impl Cli {
                     options: common.options(),
                     cases,
                     rule,
+                }),
+                common.format,
+            ),
+            Command::History { question, common } => (
+                Request::History(HistoryRequest {
+                    set: common.set,
+                    question: question.into_sdk(),
                 }),
                 common.format,
             ),
@@ -303,7 +438,8 @@ mod tests {
 
     #[test]
     fn every_cli_option_is_an_sdk_field_and_every_sdk_field_a_cli_option() {
-        for name in &cli_commands() {
+        // `history`'s options are each question's own, held below.
+        for name in cli_commands().iter().filter(|name| *name != "history") {
             let name = name.as_str();
             let cli = cli_fields(name);
             let mut sdk = sdk_fields(name);
@@ -313,6 +449,71 @@ mod tests {
                 sdk.extend(["cwd", "config", "set"].map(String::from));
             }
             assert_eq!(cli, sdk, "`{name}`: CLI options vs SDK request fields");
+        }
+    }
+
+    /// Every question with every option it takes, each of which reaches the SDK's
+    /// request under its own name, and comes back from the request's JSON.
+    #[test]
+    fn every_history_option_is_in_the_sdk_request_it_parses_into() {
+        const CASE_FILTERS: &str = "--repository github.example.com/acme/shop --status failed \
+             --as-expected no --since 2026-07-01 --until 2026-07-02T10:00:00Z --cursor c --limit 5";
+        let questions = [
+            (
+                "suites",
+                format!("{CASE_FILTERS} --rule r --search x --sort oldest"),
+            ),
+            ("suite", "20260706T101500Z-a1b2c".to_string()),
+            (
+                "cases",
+                format!("{CASE_FILTERS} --rule r --search x --sort name"),
+            ),
+            ("case", format!("a-case {CASE_FILTERS} --sort oldest")),
+            (
+                "evaluations",
+                format!("{CASE_FILTERS} --rule local:/a.yml#r --search x --sort oldest"),
+            ),
+            ("run", "20260706T101500Z-a1b2c a-case".to_string()),
+            ("run", "--session judge-1".to_string()),
+            ("diff", "20260706T101500Z-a1b2c a-case".to_string()),
+            (
+                "conversation",
+                "20260706T101500Z-a1b2c a-case 1".to_string(),
+            ),
+            ("usage", String::new()),
+            (
+                "prune",
+                "--before 2026-07-01 --repository /srv/shop --yes".to_string(),
+            ),
+            ("prune", "--keep 3".to_string()),
+            ("prune", "--suite a b".to_string()),
+        ];
+        let cli = Cli::command();
+        let history = cli.find_subcommand("history").expect("subcommand");
+        let mut reached: BTreeSet<(String, String)> = BTreeSet::new();
+        for (question, args) in &questions {
+            let line = ["llmlint-test", "history", question]
+                .into_iter()
+                .chain(args.split_whitespace())
+                .chain(["--set", "history.dir=/srv/x"]);
+            let (request, _) = Cli::try_parse_from(line)
+                .unwrap_or_else(|e| panic!("{question} {args}: {e}"))
+                .request();
+            let json = serde_json::to_value(&request).expect("JSON");
+            assert_eq!(json["command"], "history");
+            assert_eq!(json["question"], *question);
+            for member in json.as_object().expect("an object").keys() {
+                reached.insert((question.to_string(), member.clone()));
+            }
+            let parsed: Request = serde_json::from_value(json).expect("round-trips");
+            assert_eq!(parsed, request, "{question} {args}");
+        }
+        for question in history.get_subcommands().filter(|q| q.get_name() != "help") {
+            let options = question.get_arguments().map(|arg| arg.get_id().as_str());
+            for option in options.filter(|id| !["help", "version"].contains(id)) {
+                let place = (question.get_name().to_string(), option.to_string());
+                assert!(reached.contains(&place), "{place:?} reaches no request");
+            }
         }
     }
 

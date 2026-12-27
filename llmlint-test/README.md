@@ -336,6 +336,7 @@ judge: { oneharness_bin: null, harness: claude-code, model: null, timeout_secs: 
 max_parallel: 4
 instructions: { names: [AGENTS.md, CLAUDE.md], map: {}, ignore: [] }
 acknowledge: []
+history: { enabled: true, dir: null, max_suites: null, diffs: true }   # see "History"
 ```
 
 Each setting resolves in this order, first match wins:

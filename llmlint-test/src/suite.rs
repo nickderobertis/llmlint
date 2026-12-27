@@ -7,17 +7,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use onevcs::history::{Commit, Snapshot};
 
 use crate::carry::{self, CarrySet};
 use crate::cases::{self, Ask, Case, Loaded, Verdict};
-use crate::error::Program;
 use crate::error::{Error, Result};
+use crate::examples;
+use crate::history::lint_runs::locate_llmlint;
+use crate::history::recording::{Ran, Recorder};
 use crate::judge;
 use crate::llmlint::{LintOutcome, LintReport, Llmlint, ReportWarning, RuleResult, Today};
-use crate::locate::{self, Located};
+use crate::locate::Located;
 use crate::names::{
     self, CaseName, CommitId, ExpectationId, Glob, NonBlank, PullRequest, RuleName, WarningKey,
 };
@@ -28,7 +30,7 @@ use crate::report::{
     CaseReport, Cited, Ending, ExpectationReport, Mode, Outcome, ShownPath, SuiteReport, Timings,
     Warning,
 };
-use crate::settings::{self, Settings, DEFAULT_FILE};
+use crate::settings::{self, Settings, SuiteRetention, DEFAULT_FILE};
 use crate::validate::{self, Asker, PullRequests, Refusal, RefusalKind};
 
 /// The default case file `register` appends to, relative to the settings
@@ -85,7 +87,12 @@ impl Context {
             }
             None => Some(cwd.join(DEFAULT_FILE)).filter(|path| path.is_file()),
         };
-        let settings = settings::resolve(file.as_deref(), env, set)?;
+        let user_level = settings::user_level_file();
+        let files: Vec<&Path> = [&user_level, &file]
+            .into_iter()
+            .filter_map(Option::as_deref)
+            .collect();
+        let settings = settings::resolve(&files, env, set)?;
         let cases_root = file
             .as_deref()
             .and_then(Path::parent)
@@ -143,6 +150,8 @@ struct Shared<'a> {
     today: Today,
     carry: CarrySet,
     mode: Mode,
+    /// What keeps the suite run, when it is kept.
+    recorder: Option<Recorder>,
 }
 
 /// Run `check` or `run` over the cases `filters` select.
@@ -152,6 +161,7 @@ pub fn run_suite(
     filters: &[String],
     deny_warnings: bool,
 ) -> Result<SuiteReport> {
+    let began = SystemTime::now();
     let started = Instant::now();
     let repo = Repo::open(&ctx.cwd)?;
     let loaded = select(
@@ -169,6 +179,15 @@ pub fn run_suite(
     )?;
     let workers = ctx.settings.max_parallel.get();
     prefetch_history(&repo, &pull_requests, &loaded, workers)?;
+    let mut warnings = Vec::new();
+    let keeps = ctx.settings.history.enabled == SuiteRetention::Kept;
+    let recorder = if mode == Mode::Run && keeps {
+        Recorder::begin(&ctx.settings, &ctx.cwd, &repo.root, &llmlint, began)
+            .map_err(|error| warnings.push(format!("this suite run is not kept: {error}")))
+            .ok()
+    } else {
+        None
+    };
     let shared = Shared {
         ctx,
         repo,
@@ -178,6 +197,7 @@ pub fn run_suite(
         today,
         carry,
         mode,
+        recorder,
     };
     let setup_seconds = started.elapsed().as_secs_f64();
 
@@ -187,15 +207,60 @@ pub fn run_suite(
         execute(&shared, &loaded.case, prepared)
     })
     .into_iter()
-    .collect::<Result<Vec<_>>>()?;
-    Ok(SuiteReport::new(
+    .collect::<Result<Vec<_>>>();
+    let Shared {
+        repo,
+        llmlint,
+        recorder,
+        ..
+    } = shared;
+    let (reports, history_id) = match (reports, recorder) {
+        (Ok(reports), None) => (reports, None),
+        (Ok(reports), Some(recorder)) => {
+            let ran: Vec<Ran> = cases
+                .iter()
+                .zip(&reports)
+                .map(|((loaded, prepared), report)| ran(&repo, &loaded.case, prepared, report))
+                .collect();
+            let kept = recorder.finish(&ran);
+            warnings.extend(kept.warnings);
+            (reports, kept.id)
+        }
+        (Err(error), recorder) => {
+            if let Some(recorder) = recorder {
+                recorder.abandon();
+            }
+            return Err(error);
+        }
+    };
+    let report = SuiteReport::new(
         mode,
-        shared.llmlint.version.clone(),
+        llmlint.version.clone(),
         reports,
         deny_warnings,
         setup_seconds,
         started.elapsed().as_secs_f64(),
-    ))
+    );
+    Ok(SuiteReport {
+        history_id,
+        history_warnings: warnings,
+        ..report
+    })
+}
+
+/// What a case is recorded from.
+fn ran<'a>(repo: &Repo, case: &'a Case, prepared: &Prepared, report: &'a CaseReport) -> Ran<'a> {
+    let commit = prepared.work.as_ref().map(|work| &work.commit);
+    let subject = commit.map(|commit| commit.summary.clone());
+    Ran {
+        case,
+        report,
+        subject: subject.filter(|s| !s.trim().is_empty()),
+        // Read already, to lay the case out.
+        files: commit
+            .and_then(|commit| examples::files(repo, commit).ok())
+            .unwrap_or_default(),
+    }
 }
 
 /// `work` over every item, at most `workers` at a time, the results in the
@@ -235,21 +300,13 @@ fn locate_programs(
     loaded: &[Loaded],
     root: &Path,
 ) -> Result<(Llmlint, Option<Located>)> {
-    let bin = locate::locate(Program::Llmlint, ctx.settings.llmlint.bin.as_ref())?;
-    let oneharness = locate::locate(
-        Program::Oneharness,
-        ctx.settings.judge.oneharness_bin.as_ref(),
-    );
+    let (bin, path, oneharness) = locate_llmlint(&ctx.settings)?;
     let may_judge = loaded.iter().any(|l| {
         l.case
             .expect
             .iter()
             .any(|e| matches!(e.ask, Ask::Rationale(_) | Ask::At(_)))
     });
-    let path = match oneharness.as_ref().ok().and_then(Located::beside_dir) {
-        Some(dir) => Some(locate::path_with(std::env::var_os("PATH").as_deref(), dir)?),
-        None => None,
-    };
     let oneharness = if may_judge {
         Some(oneharness?)
     } else {
@@ -583,9 +640,10 @@ fn in_snapshot(
     }
     let linted = Instant::now();
     let settings = &shared.ctx.settings;
-    let mut args = settings.llmlint.args.clone();
+    let mut args = settings.lint_args();
     args.extend(settings.rule_args(case.expect.iter().map(|e| &*e.rule)));
-    let lint = shared.llmlint.lint(snapshot.path(), &args)?;
+    let kept = shared.recorder.as_ref().map(Recorder::kept);
+    let lint = shared.llmlint.lint(snapshot.path(), &args, kept)?;
     report.timings.lint = linted.elapsed().as_secs_f64();
     let lint = match lint {
         Ok(lint) => lint,
@@ -610,16 +668,21 @@ fn in_snapshot(
             ),
         })
         .collect();
-    if !lint.errors.is_empty() {
+    let decided = if lint.errors.is_empty() {
+        let judged = Instant::now();
+        let decided = decide(shared, case, &work.spots, &lint, snapshot.path(), report);
+        report.timings.judge = judged.elapsed().as_secs_f64();
+        decided
+    } else {
         report.ending = Ending::Errored {
             error: format!("llmlint's judge failed: {}", lint.errors.join("; ")),
         };
-        return Ok(warnings);
+        Ok(())
+    };
+    if let Some(recorder) = &shared.recorder {
+        recorder.note(snapshot.path(), report, &lint);
     }
-    let judged = Instant::now();
-    decide(shared, case, &work.spots, &lint, snapshot.path(), report)?;
-    report.timings.judge = judged.elapsed().as_secs_f64();
-    Ok(warnings)
+    decided.map(|()| warnings)
 }
 
 /// Decide every expectation from the lint report, those only a rationale can

@@ -84,7 +84,7 @@ fn written<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 macro_rules! patterned {
     ($(#[doc = $doc:literal])+ $name:ident, $pattern:expr) => {
         $(#[doc = $doc])+
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
         #[serde(try_from = "String", into = "String")]
         pub struct $name(String);
 
@@ -98,7 +98,7 @@ macro_rules! patterned {
         impl TryFrom<String> for $name {
             type Error = String;
 
-            fn try_from(text: String) -> Result<Self, String> {
+            fn try_from(text: String) -> std::result::Result<Self, String> {
                 static PATTERN: std::sync::LazyLock<regex::Regex> =
                     std::sync::LazyLock::new(|| {
                         regex::Regex::new($pattern).expect("the pattern is a constant")
@@ -121,13 +121,13 @@ macro_rules! patterned {
             }
         }
 
-        impl JsonSchema for $name {
-            fn schema_name() -> Cow<'static, str> {
+        impl schemars::JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
                 stringify!($name).into()
             }
 
-            fn json_schema(_: &mut SchemaGenerator) -> Schema {
-                json_schema!({
+            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({
                     "description": concat!($($doc, "\n"),+).trim().replace("\n ", "\n"),
                     "type": "string",
                     "pattern": $pattern
@@ -136,6 +136,7 @@ macro_rules! patterned {
         }
     };
 }
+pub(crate) use patterned;
 
 /// A fact with two sides, each named here and written as the JSON boolean the
 /// documents give it.
@@ -146,7 +147,7 @@ macro_rules! flag {
         false: $(#[doc = $no_doc:literal])+ $no:ident
     ) => {
         $(#[doc = $doc])+
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
         #[serde(from = "bool", into = "bool")]
         pub enum $name {
             $(#[doc = $yes_doc])+
@@ -167,21 +168,22 @@ macro_rules! flag {
             }
         }
 
-        impl JsonSchema for $name {
+        impl schemars::JsonSchema for $name {
             fn inline_schema() -> bool {
                 true
             }
 
-            fn schema_name() -> Cow<'static, str> {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
                 stringify!($name).into()
             }
 
-            fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-                bool::json_schema(generator)
+            fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                <bool as schemars::JsonSchema>::json_schema(generator)
             }
         }
     };
 }
+pub(crate) use flag;
 
 flag!(
     /// Whether a discovery plugin has more to give.
@@ -240,6 +242,13 @@ patterned!(
     )
 );
 
+impl Timestamp {
+    /// The text by which moments sort: `Z` sorts after a fraction's point.
+    pub(crate) fn sortable(&self) -> &str {
+        self.0.strip_suffix('Z').unwrap_or(&self.0)
+    }
+}
+
 patterned!(
     /// A rule's id: the id of the source that declares it, `#`, and its name.
     /// One definition is one rule in every repository that uses it. Nothing
@@ -247,6 +256,13 @@ patterned!(
     RuleId,
     r"^[^\r\n]*#[A-Za-z][A-Za-z0-9_]*$"
 );
+
+impl RuleId {
+    /// The rule's name.
+    pub fn name(&self) -> &str {
+        self.0.rsplit_once('#').map_or("", |(_, name)| name)
+    }
+}
 
 patterned!(
     /// The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:

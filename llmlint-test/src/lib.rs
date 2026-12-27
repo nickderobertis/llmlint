@@ -10,7 +10,8 @@
 //! The SDK is the CLI: every command is a [`Request`] (the CLI parses its
 //! arguments into one) and every option means the same in both. Settings
 //! resolve CLI/SDK (`set`) over the environment (`LLMLINT_TEST_*`) over the
-//! settings file over the default.
+//! settings file over the user-level one over the default. [`History`] asks about
+//! past suite runs.
 //!
 //! ```no_run
 //! use llmlint_test::{Options, SuiteRequest};
@@ -31,7 +32,9 @@ pub mod cli;
 pub mod documents;
 mod error;
 pub mod examples;
+pub mod history;
 pub mod judge;
+mod links;
 pub mod llmlint;
 pub mod locate;
 pub mod names;
@@ -55,6 +58,7 @@ use serde_json::Value;
 pub use documents::DocumentName;
 pub use error::{Error, IoAction, Program, Result};
 pub use examples::Examples;
+pub use history::{History, HistoryAnswer, HistoryRequest};
 use names::{CaseName, PullRequest, RuleName};
 pub use report::SuiteReport;
 pub use suite::Registered;
@@ -95,35 +99,7 @@ impl Options {
             None => std::env::current_dir()
                 .map_err(|e| Error::io(crate::error::IoAction::Read, ".", e))?,
         };
-        // The prefix is the settings' alone: a variable under it naming no
-        // setting is a misspelling, refused as `--set` refuses one, never
-        // ignored. A setting's variable that is set but not UTF-8 is refused,
-        // naming it, never read as unset.
-        let known = settings::paths();
-        let names: BTreeMap<String, &String> = known
-            .keys()
-            .map(|path| (settings::env_name(path), path))
-            .collect();
-        for (name, _) in std::env::vars_os() {
-            let name = name.to_string_lossy();
-            if name.starts_with(settings::ENV_PREFIX) && !names.contains_key(name.as_ref()) {
-                return Err(Error::Setting {
-                    setting: name.into_owned(),
-                    reason: format!(
-                        "no such setting; the variables are {}",
-                        names.keys().cloned().collect::<Vec<_>>().join(", ")
-                    ),
-                });
-            }
-        }
-        for (name, path) in &names {
-            if let Err(std::env::VarError::NotUnicode(_)) = std::env::var(name) {
-                return Err(Error::Setting {
-                    setting: format!("{name} ({path})"),
-                    reason: "its value is not UTF-8".to_string(),
-                });
-            }
-        }
+        check_environment()?;
         suite::Context::load(
             &cwd,
             self.config.as_deref(),
@@ -131,6 +107,38 @@ impl Options {
             &self.set,
         )
     }
+}
+
+/// Refuse what the environment holds under the settings' prefix that no setting
+/// reads: a variable naming none is a misspelling, refused as `--set` refuses one,
+/// and one that is not UTF-8 is never read as unset.
+fn check_environment() -> Result<()> {
+    let known = settings::paths();
+    let names: BTreeMap<String, &String> = known
+        .keys()
+        .map(|path| (settings::env_name(path), path))
+        .collect();
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy();
+        if name.starts_with(settings::ENV_PREFIX) && !names.contains_key(name.as_ref()) {
+            return Err(Error::Setting {
+                setting: name.into_owned(),
+                reason: format!(
+                    "no such setting; the variables are {}",
+                    names.keys().cloned().collect::<Vec<_>>().join(", ")
+                ),
+            });
+        }
+    }
+    for (name, path) in &names {
+        if let Err(std::env::VarError::NotUnicode(_)) = std::env::var(name) {
+            return Err(Error::Setting {
+                setting: format!("{name} ({path})"),
+                reason: "its value is not UTF-8".to_string(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// `register <commit>`: add a case for a commit, refused as a case on it
@@ -232,6 +240,8 @@ pub enum Request {
     Run(SuiteRequest),
     /// Give the suite's cases as examples of their rules.
     Examples(ExamplesRequest),
+    /// Ask about past suite runs.
+    History(HistoryRequest),
     /// Print a JSON Schema.
     Schema(SchemaRequest),
 }
@@ -246,6 +256,8 @@ pub enum Response {
     Report(SuiteReport),
     /// `examples`' document, and the cases left out of it.
     Examples(Examples),
+    /// The document that answers `history`'s question.
+    History(HistoryAnswer),
     /// `schema`'s schema.
     Schema(Value),
 }
@@ -257,7 +269,7 @@ impl Response {
         match self {
             Response::Report(report) => report.exit_code(),
             Response::Examples(examples) => examples.exit_code(),
-            Response::Registered(_) | Response::Schema(_) => 0,
+            Response::Registered(_) | Response::History(_) | Response::Schema(_) => 0,
         }
     }
 }
@@ -270,6 +282,7 @@ impl Request {
             Request::Check(request) => Response::Report(check(request)?),
             Request::Run(request) => Response::Report(run(request)?),
             Request::Examples(request) => Response::Examples(examples(request)?),
+            Request::History(request) => Response::History(request.ask()?),
             Request::Schema(request) => Response::Schema(schema(request.target)),
         })
     }

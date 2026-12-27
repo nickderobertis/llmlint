@@ -8,7 +8,8 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use llmlint_test::cli::{Cli, Format};
-use llmlint_test::{Error, Response};
+use llmlint_test::history::{text, HistoryQuestion};
+use llmlint_test::{Error, History, HistoryRequest, Request, Response};
 
 fn main() -> ExitCode {
     let (request, format) = Cli::parse().request();
@@ -16,7 +17,7 @@ fn main() -> ExitCode {
     // What stdout carries: the result, or under JSON a refusal's own record.
     let rendered = match (&outcome, format) {
         (Ok(response), Format::Json) => serde_json::to_string_pretty(response).map(|j| j + "\n"),
-        (Ok(response), Format::Human) => human(response),
+        (Ok(response), Format::Human) => human(&request, response),
         (Err(Error::Refused(refusal)), Format::Json) => {
             serde_json::to_string_pretty(&BTreeMap::from([("refusal", refusal)])).map(|j| j + "\n")
         }
@@ -34,6 +35,11 @@ fn main() -> ExitCode {
                     eprintln!("llmlint-test: {case}");
                 }
             }
+            if let Response::Report(report) = &response {
+                for warning in &report.history_warnings {
+                    eprintln!("llmlint-test: warning: {warning}");
+                }
+            }
             ExitCode::from(response.exit_code())
         }
         Err(error) => {
@@ -43,8 +49,27 @@ fn main() -> ExitCode {
     }
 }
 
-fn human(response: &Response) -> serde_json::Result<String> {
+/// The text of the conversation `request` asked for, which its document holds as
+/// records alone.
+fn transcript(request: &Request) -> Option<String> {
+    let Request::History(HistoryRequest {
+        set,
+        question: HistoryQuestion::Conversation(query),
+    }) = request
+    else {
+        return None;
+    };
+    History::open(set)
+        .and_then(|history| history.conversation_text(query))
+        .unwrap_or_else(|error| {
+            eprintln!("llmlint-test: {error}");
+            None
+        })
+}
+
+fn human(request: &Request, response: &Response) -> serde_json::Result<String> {
     Ok(match response {
+        Response::History(answer) => text::human(answer, transcript(request).as_deref()),
         Response::Report(report) => report.to_human(),
         Response::Registered(registered) => {
             let mut out = format!(
