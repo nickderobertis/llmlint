@@ -170,3 +170,18 @@ for (const [name, { script, reason, found }] of Object.entries(CANNOT)) {
     expect(asked.filter((word) => word === "link")).toHaveLength(script ? 1 : 0);
   });
 }
+
+test("the page is asked for again at each visit, and the files it names are kept", async ({ request, journey }) => {
+  const { url } = await journey.open();
+  const page = await request.get(url);
+  expect(page.headers()["cache-control"]).toBe("no-cache");
+  const [, script] = /src="\.?(\/assets\/[^"]+\.js)"/.exec(await page.text()) ?? [];
+  const file = await request.get(`${url}${script}`);
+  expect(file.status()).toBe(200);
+  expect(file.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
+  // What only looks whether it is there is told the same, without it.
+  const looked = await request.head(url);
+  expect(looked.status()).toBe(200);
+  expect(looked.headers()["cache-control"]).toBe("no-cache");
+  expect((await looked.body()).length).toBe(0);
+});

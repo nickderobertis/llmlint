@@ -14,6 +14,13 @@ import type { TestSuites } from "@llmlint/test-sdk";
 import { type Browser, chromium } from "@playwright/test";
 import { built, environment, ONEVCS, plugin, run, type Served, start } from "./support/machine.ts";
 
+declare global {
+  interface Window {
+    /** The moment each part of the page was drawn, as `watch` notes it. */
+    noted?: Record<string, number>;
+  }
+}
+
 const TELEMETRY = fileURLToPath(new URL("telemetry/explorer-scale.json", import.meta.url));
 const TIMES = 3;
 /** The suite runs, the cases and the case runs of budgets.yaml's workload; its lint history is the generator's own. */
@@ -109,7 +116,7 @@ function pages(failing: string, largest: string): Record<string, Page> {
 /** Runs in the page: notes the moment each part is drawn, looking once for every frame. */
 function watch([parts, searched]: [Record<string, Needs>, string | null]) {
   const noted: Record<string, number> = {};
-  Object.assign(window, { noted });
+  window.noted = noted;
   let from = 0;
   const drawn = (needs: Needs) =>
     needs.every(([selector, count]) => document.querySelectorAll(selector).length >= count) &&
@@ -153,10 +160,10 @@ async function openOnce(browser: Browser, served: Served, { address, search, llm
   await page.addInitScript(watch, watched);
   await page.goto(`${served.url}/#${address}`);
   if (search !== undefined) await page.getByRole("searchbox").fill(search);
-  await page.waitForFunction(() => Object.keys((window as { noted?: object }).noted ?? {}).length === 2, null, {
+  await page.waitForFunction(() => Object.keys(window.noted ?? {}).length === 2, null, {
     timeout: 20_000,
   });
-  const noted = await page.evaluate(() => (window as unknown as { noted: Record<string, number> }).noted);
+  const noted = await page.evaluate(() => window.noted ?? {});
   const { last, ...took } = await page.evaluate(requested);
   await page.close();
   const ready = Math.max(noted.llmlint ?? Number.NaN, noted.tests ?? Number.NaN);

@@ -126,6 +126,20 @@ fn only_the_address_it_serves_is_answered_and_a_page_can_be_put_in_no_other() {
 }
 
 #[test]
+fn an_ipv6_address_is_served_and_answers_to_its_own_number_alone() {
+    let machine = Machine::recorded();
+    let served = machine.serve(|command| {
+        command.args(["--no-discovery", "--bind", "[::1]:0"]);
+    });
+    let port = served.address.strip_prefix("[::1]:").unwrap();
+    assert_eq!(served.api().get("/runs").document()["total"], 4);
+    for foreign in [format!("[::2]:{port}"), format!("evil.example:{port}")] {
+        let answer = served.api().send("GET", "/runs", &[("Host", &foreign)], "");
+        answer.refused(421, "foreign-host");
+    }
+}
+
+#[test]
 fn the_history_directory_is_the_flags_then_the_environments_then_the_user_level_configs() {
     let machine = Machine::recorded();
     let total = |more: &dyn Fn(&mut Command)| {
