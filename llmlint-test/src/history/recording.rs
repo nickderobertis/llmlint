@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use super::lint_runs::{LintHistory, LintRun, SUITE_LABEL};
 use super::origin::Recorded;
 use super::query::{PruneSuites, RepositorySelector, SessionId};
-use super::store::{CheckoutRule, LintRuns, Record, Running, Started, Store};
+use super::store::{CheckoutRule, LintRuns, Record, Running, Store};
 use super::{clock, directory};
 use crate::at::{At, Range};
 use crate::cases::{Ask, Case};
@@ -88,12 +88,11 @@ impl Recorder {
             });
         }
         rules.iter_mut().for_each(link);
-        let running = store.begin(Started {
-            id: clock::new_id(started)?,
-            started: clock::timestamp(started),
-            repository: checkout.repository.clone(),
-            directory: Directory::try_from(cwd.display().to_string()).ok(),
-        })?;
+        let running = store.begin(
+            started,
+            checkout.repository.clone(),
+            Directory::try_from(cwd.display().to_string()).ok(),
+        )?;
         Ok(Recorder {
             lint: LintHistory::through(store.lint_directory(), settings.clone(), llmlint.clone()),
             store,

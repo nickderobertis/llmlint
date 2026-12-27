@@ -6,6 +6,10 @@ mod diff;
 mod edges;
 mod examples;
 mod expectations;
+mod history;
+mod history_removal;
+#[cfg(unix)]
+mod history_transcripts;
 mod install;
 mod placement;
 mod pull_requests;
@@ -13,4 +17,5 @@ mod rebase;
 mod schema;
 mod sdk;
 mod selection;
+mod settings;
 mod snapshot;

@@ -4,6 +4,7 @@
 //! lint/                     llmlint's own history of the lint runs
 //! suites/form.json          the layout's number, and the llmlint-test that reads it
 //! suites/lock               held by whoever writes
+//! suites/latest             the last moment a suite run was stamped with
 //! suites/partial/           files being written, each moved into place whole
 //! suites/running/ID.json    a suite run not finished yet, held by whoever runs it
 //! suites/records/ID.json.gz one suite run whole
@@ -20,9 +21,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
+use super::clock;
 use super::origin::{Home, Recorded, Summary};
 use super::private_files::{
     files_in, pack, private_directory, private_options, remove, tree_size, unpack,
@@ -33,6 +36,10 @@ use crate::documents::{
 };
 use crate::error::{Error, IoAction, Result};
 use crate::names::{CaseName, RuleName};
+
+/// How far back a clock may step (a host correcting it does) and suite runs still be
+/// stamped in the order they began.
+const CLOCK_STEP: Duration = Duration::from_secs(5);
 
 /// The number of the layout this llmlint-test reads and writes.
 const FORM: u64 = 1;
@@ -297,9 +304,59 @@ impl Store {
         fs::rename(&partial, path).map_err(failed)
     }
 
-    /// Say that suite run `facts` has begun, before its first lint run.
-    pub fn begin(&self, facts: Started) -> Result<Running> {
+    /// Say that a suite run began at `at`, before its first lint run.
+    pub fn begin(
+        &self,
+        at: SystemTime,
+        repository: Option<RepositoryId>,
+        directory: Option<Directory>,
+    ) -> Result<Running> {
         let _lock = self.prepare()?;
+        let at = self.stamp(at)?;
+        self.hold(Started {
+            id: clock::new_id(at)?,
+            started: clock::timestamp(at),
+            repository,
+            directory,
+        })
+    }
+
+    /// Say that the suite run `facts` describe has begun, which was run elsewhere.
+    pub fn begin_as(&self, facts: Started) -> Result<Running> {
+        if !is_file_name(&facts.id) {
+            return Err(Error::Usage(format!(
+                "a suite run cannot be kept under the id {:?}: only letters, digits, `-`, `_` and \
+                 `.`, not first, can name its files",
+                facts.id.as_str()
+            )));
+        }
+        let _lock = self.prepare()?;
+        self.hold(facts)
+    }
+
+    /// The moment to give a suite run that began at `at`: just after the last one
+    /// stamped where the clock stepped back since, so that a limit never takes the
+    /// newest for an older one.
+    fn stamp(&self, at: SystemTime) -> Result<SystemTime> {
+        let path = self.at("latest");
+        let last = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .and_then(|nanos| SystemTime::UNIX_EPOCH.checked_add(Duration::from_nanos(nanos)));
+        let at = match last {
+            Some(last) if last.duration_since(at).is_ok_and(|by| by < CLOCK_STEP) => {
+                last + Duration::from_micros(1)
+            }
+            _ => at,
+        };
+        let since = at
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        self.write(&path, since.as_nanos().to_string().as_bytes())?;
+        Ok(at)
+    }
+
+    fn hold(&self, facts: Started) -> Result<Running> {
         let path = self.file("running", &facts.id, PLAIN);
         let failed = |e| Error::io(IoAction::Write, &path, e);
         let mut held = private_options()

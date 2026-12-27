@@ -116,7 +116,7 @@ impl History {
         wordings: &[Wording],
     ) -> Result<()> {
         let row = &suite.row;
-        let running = self.store.begin(Started {
+        let running = self.store.begin_as(Started {
             id: row.id.clone(),
             started: row.started.clone(),
             repository: row.repository.clone(),

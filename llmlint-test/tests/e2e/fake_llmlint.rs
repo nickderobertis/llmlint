@@ -36,6 +36,14 @@
 //! - `record-lint-args`: nothing is taken away; each `lint --diff` call's
 //!   arguments are appended to `LLMLINT_E2E_ARGLOG`, one JSON array a line, so
 //!   a journey reads the rule selection llmlint-test passed.
+//! - `older`: `--version` says `llmlint 0.1.0`.
+//! - `history-prune`: `history prune --help` has neither `--run` nor `--no-discovery`.
+//! - `prune-fails`: a `history prune` that removes exits 2, having removed nothing.
+//! - `prune-stops-before`, `prune-stops-after` (Unix): that prune kills the
+//!   llmlint-test that asked for it, before or after removing.
+//! - `lint-stops-after` (Unix): the second `lint` kills the llmlint-test that asked
+//!   for it once its run is recorded, counting calls in `LLMLINT_E2E_ARGLOG`.
+//! - `lint-outlives` (Unix): the first `lint` kills that llmlint-test, then lints.
 //!
 //! An unset or unknown mode is a broken journey: the stand-in exits 99 rather
 //! than pass the real llmlint's output through as if it were the broken one.
@@ -76,7 +84,39 @@ const MODES: &[&str] = &[
     "rules-all",
     "rules-all-malformed",
     "rules-all-duplicate",
+    "older",
+    "history-prune",
+    "prune-fails",
+    "prune-stops-before",
+    "prune-stops-after",
+    "lint-stops-after",
+    "lint-outlives",
 ];
+
+/// Kill the llmlint-test that started this process, as a user's `kill -9` does.
+#[cfg(unix)]
+fn stop_caller() {
+    let caller = std::os::unix::process::parent_id().to_string();
+    let killed = Command::new("kill").args(["-9", &caller]).status();
+    assert!(killed.expect("kill runs").success(), "killed {caller}");
+}
+#[cfg(not(unix))]
+fn stop_caller() {
+    panic!("no journey stops llmlint-test here");
+}
+
+/// Add a call to the argument log, and return how many it holds.
+fn log_call(args: &[String]) -> usize {
+    let log = std::env::var("LLMLINT_E2E_ARGLOG").expect("LLMLINT_E2E_ARGLOG names the log");
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)
+        .expect("open the argument log");
+    writeln!(file, "{}", Value::from(args.to_vec())).expect("append to the argument log");
+    let logged = std::fs::read_to_string(&log).expect("read the argument log");
+    logged.lines().count()
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -94,6 +134,14 @@ fn main() -> ExitCode {
     };
     match (lacks.as_str(), first) {
         ("version-fails", "--version") => return fail(1, "llmlint: broken install"),
+        ("older", "--version") => {
+            println!("llmlint 0.1.0");
+            return ExitCode::SUCCESS;
+        }
+        ("history-prune", "history") => {
+            println!("Usage: llmlint history [ID]");
+            return ExitCode::SUCCESS;
+        }
         ("config-fails", "config") => return fail(2, "llmlint: bad config"),
         ("fingerprint-format", "fingerprint") if args.iter().any(|a| a == "--format") => {
             return fail(2, "error: unexpected argument '--format' found");
@@ -116,20 +164,32 @@ fn main() -> ExitCode {
         }
         _ => {}
     }
-    if lacks == "record-lint-args" && first == "lint" && args.iter().any(|a| a == "--diff") {
-        let log = std::env::var("LLMLINT_E2E_ARGLOG").expect("LLMLINT_E2E_ARGLOG names the log");
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log)
-            .expect("open the argument log");
-        writeln!(file, "{}", Value::from(args.clone())).expect("append to the argument log");
+    let lints = first == "lint" && args.iter().any(|a| a == "--diff");
+    let prunes =
+        args.starts_with(&["history".into(), "prune".into()]) && args.iter().any(|a| a == "--yes");
+    let mut stops_after = lacks == "prune-stops-after" && prunes;
+    if lints && ["record-lint-args", "lint-stops-after", "lint-outlives"].contains(&&*lacks) {
+        let calls = log_call(&args);
+        stops_after = lacks == "lint-stops-after" && calls == 2;
+        if lacks == "lint-outlives" && calls == 1 {
+            stop_caller();
+        }
+    }
+    if lacks == "prune-stops-before" && prunes {
+        stop_caller();
+        return ExitCode::from(2);
+    }
+    if lacks == "prune-fails" && prunes {
+        return fail(2, "llmlint: error: the disk is read-only");
     }
     let real = std::env::var("LLMLINT_E2E_REAL").expect("LLMLINT_E2E_REAL names the real llmlint");
     let out = Command::new(real)
         .args(&args)
         .output()
         .expect("the real llmlint runs");
+    if stops_after {
+        stop_caller();
+    }
     // Only a call that prints the report a journey breaks is edited: a lint
     // run, `config --sources`, `fingerprint --format`, `rules --all`. Others (`lint --help`,
     // say) pass through as the real llmlint printed them.
