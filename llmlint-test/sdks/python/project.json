@@ -1,0 +1,92 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-test-sdk-python",
+  "//": "llmlint-test-sdk: llmlint-test's suite runs, cases and rule examples as typed Python functions, asked of the installed llmlint-test. Its models are generated from llmlint-test/sdks/documents.json, which llmlint-test's own tests hold equal to its Rust types and to those of the llmlint release it uses, so it has no edge to the crate; llmlint-test-sdks-conformance asks it of the built one.",
+  "projectType": "library",
+  "tags": [
+    "type:sdk"
+  ],
+  "implicitDependencies": [
+    "python-tools"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "python"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "bun tools/python/uv.mjs run ruff format --check llmlint-test/sdks/python"
+        ],
+        "parallel": false
+      },
+      "configurations": {
+        "write": {
+          "commands": [
+            "bun tools/python/uv.mjs run ruff format llmlint-test/sdks/python"
+          ]
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "bun tools/python/uv.mjs run ruff check llmlint-test/sdks/python",
+          "bun tools/python/uv.mjs run python llmlint-test/sdks/python/generate.py --check"
+        ],
+        "parallel": false
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/llmlint-test/sdks/documents.json"
+      ]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bun tools/python/uv.mjs run ty check --error-on-warning --project llmlint-test/sdks/python"
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default"
+      ]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bun tools/python/uv.mjs run pytest -q -c llmlint-test/sdks/python/pyproject.toml --rootdir llmlint-test/sdks/python llmlint-test/sdks/python/tests"
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/llmlint-test/tests/fixtures/history_documents/**/*"
+      ]
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bun tools/python/uv.mjs run python -m sdk_tools.wheel llmlint-test/sdks/python --cargo llmlint-test/Cargo.toml --program llmlint-test-cli --out dist/python/llmlint-test-sdk"
+      },
+      "cache": true,
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/llmlint-test/Cargo.toml"
+      ],
+      "outputs": [
+        "{workspaceRoot}/dist/python/llmlint-test-sdk"
+      ],
+      "//": "The wheel the release publishes, at the crate's version and needing the llmlint-test-cli of that version."
+    }
+  }
+}

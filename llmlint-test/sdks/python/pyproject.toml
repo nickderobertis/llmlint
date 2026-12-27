@@ -1,0 +1,43 @@
+[project]
+name = "llmlint-test-sdk"
+# The release stamps llmlint-test's version, and the llmlint-test-cli of that version among
+# the dependencies (tools/python/sdk_tools/wheel.py).
+version = "0"
+description = "llmlint-test's suite runs, cases and rule examples as typed functions, asked of the installed llmlint-test."
+readme = "README.md"
+# Below the 3.14 this repository would otherwise take: a script asking about
+# its rules' tests runs on whatever Python its machine has. Every check runs on 3.12.
+requires-python = ">=3.12"
+license = "MIT"
+classifiers = ["Development Status :: 4 - Beta", "Intended Audience :: Developers", "Typing :: Typed"]
+dependencies = ["pydantic>=2.11"]
+
+[project.urls]
+Repository = "https://github.com/nickderobertis/llmlint"
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["llmlint_test_sdk"]
+
+# Its checks need sdk-tools too, which is synced beside it (tools/python/uv.mjs). It is not
+# named here: from this folder uv takes ../../pyproject.toml, which maturin builds, for the
+# end of its search, never finds the workspace, and refuses a sibling by `workspace = true`.
+# For the same reason uv is always started from the repository's root for this package.
+[dependency-groups]
+dev = ["pytest==9.2.0", "pytest-cov==7.1.0", "ruff==0.17.8", "ty==1.5.0"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["llmlint_test_sdk/_generated"]
+
+[tool.ruff.lint]
+select = ["ANN", "B", "D", "E", "F", "I", "SIM", "UP"]
+pydocstyle.convention = "google"
+per-file-ignores = { "tests/*" = ["D"] }
+
+[tool.pytest.ini_options]
+addopts = "--cov=llmlint_test_sdk --cov-report=term-missing:skip-covered --cov-fail-under=95"
+testpaths = ["tests"]

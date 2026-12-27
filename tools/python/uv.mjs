@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const WINDOWS = process.platform === "win32";
-const MEMBERS = ["llmlint-sdk", "sdk-tools"];
+const MEMBERS = ["llmlint-sdk", "llmlint-test-sdk", "sdk-tools"];
 
 function stop(message, code = 1) {
   console.error(`uv.mjs: ${message}`);

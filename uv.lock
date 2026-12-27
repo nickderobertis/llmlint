@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 members = [
     "llmlint-cli",
     "llmlint-sdk",
+    "llmlint-test-sdk",
     "sdk-tools",
 ]
 
@@ -183,6 +184,33 @@ dev = [
     { name = "pytest-cov", specifier = "==7.1.0" },
     { name = "ruff", specifier = "==0.17.8" },
     { name = "sdk-tools", editable = "tools/python" },
+    { name = "ty", specifier = "==1.5.0" },
+]
+
+[[package]]
+name = "llmlint-test-sdk"
+version = "0"
+source = { editable = "llmlint-test/sdks/python" }
+dependencies = [
+    { name = "pydantic" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "ty" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pydantic", specifier = ">=2.11" }]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = "==9.2.0" },
+    { name = "pytest-cov", specifier = "==7.1.0" },
+    { name = "ruff", specifier = "==0.17.8" },
     { name = "ty", specifier = "==1.5.0" },
 ]
 

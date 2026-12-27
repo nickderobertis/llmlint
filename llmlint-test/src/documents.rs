@@ -2,8 +2,8 @@
 //! the one declaration of each, whose JSON Schema `llmlint-test schema` prints,
 //! the goldens under `schemas/documents/` pin (regenerate with
 //! `LLMLINT_UPDATE_SCHEMA=1 cargo test --manifest-path llmlint-test/Cargo.toml
-//! -p llmlint-test --lib documents`), and `sdks/typescript` generates its types
-//! from.
+//! -p llmlint-test --lib documents`). `sdks/documents.json`, which both SDKs are
+//! generated from, is written with them.
 //!
 //! What holds for all of them:
 //!
@@ -1141,12 +1141,59 @@ mod tests {
         check::<DiscoveredBy>(&["local", "build-server"], &["", "two\nlines"]);
     }
 
+    /// [`bundle`], where each llmlint document it only names is described too, as the
+    /// llmlint release this crate uses describes it.
+    fn bundle_whole() -> Value {
+        const DEFINED: &str = "#/$defs/";
+        fn references(schema: &Value, found: &mut Vec<String>) {
+            match schema {
+                Value::Object(members) => {
+                    let reference = members.get("$ref").and_then(Value::as_str);
+                    found.extend(reference.map(|r| r.replacen(DEFINED, "", 1)));
+                    members.values().for_each(|each| references(each, found));
+                }
+                Value::Array(items) => items.iter().for_each(|each| references(each, found)),
+                _ => {}
+            }
+        }
+
+        let theirs = llmlint::history::documents::bundle();
+        let mut whole = bundle();
+        let ours = whole["$defs"].as_object_mut().unwrap();
+        let mut wanted = Vec::new();
+        for shape in ours.values_mut() {
+            if let Some(name) = shape.get(LLMLINT_SCHEMA_KEYWORD).and_then(Value::as_str) {
+                let described = &theirs["properties"][name];
+                references(described, &mut wanted);
+                *shape = json!({"description": shape["description"], "$ref": described["$ref"]});
+            }
+        }
+        while let Some(name) = wanted.pop() {
+            let shape = &theirs["$defs"][&name];
+            match ours.get(&name) {
+                Some(held) => assert_eq!(held, shape, "both tools have another {name}"),
+                None => {
+                    references(shape, &mut wanted);
+                    ours.insert(name, shape.clone());
+                }
+            }
+        }
+        whole
+    }
+
     #[test]
     fn committed_schemas_match_the_types() {
-        let mut schemas = vec![("bundle", bundle())];
-        schemas.extend(DocumentName::ALL.iter().map(|n| (n.as_str(), schema(*n))));
-        for (name, schema) in schemas {
-            let path = at(SCHEMAS).join(format!("{name}.json"));
+        let of = |name: &str| at(SCHEMAS).join(format!("{name}.json"));
+        let mut schemas = vec![
+            (of("bundle"), bundle()),
+            (at("sdks/documents.json"), bundle_whole()),
+        ];
+        schemas.extend(
+            DocumentName::ALL
+                .iter()
+                .map(|n| (of(n.as_str()), schema(*n))),
+        );
+        for (path, schema) in schemas {
             let generated = format!("{}\n", serde_json::to_string_pretty(&schema).unwrap());
             if std::env::var_os("LLMLINT_UPDATE_SCHEMA").is_some() {
                 std::fs::write(&path, &generated).unwrap();

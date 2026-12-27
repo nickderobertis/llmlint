@@ -9,7 +9,7 @@ import type {
   RuleVersion,
   RunRow,
 } from "@llmlint/sdk/types";
-import type { CaseRow, CaseRun, SuiteRow, TestSuite } from "@llmlint/test-sdk";
+import type { CaseRow, CaseRun, SuiteRow, TestSuite } from "@llmlint/test-sdk/types";
 import { caseKey, type FixtureHistory, type FixtureTests } from "./history.ts";
 
 /** A question refused, as the server words it. */

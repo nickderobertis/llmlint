@@ -1,5 +1,5 @@
 import type { Discovery, HistoryConversation, HistoryDiff, HistoryRun, RuleDefinition } from "@llmlint/sdk/types";
-import type { RuleEvaluation, TestSuite, Wording } from "@llmlint/test-sdk";
+import type { RuleEvaluation, TestSuite, Wording } from "@llmlint/test-sdk/types";
 
 /** Whether the made-up server's links have been made: `pending` ones are after so many asks. */
 export type LinkMaking = "ready" | "unavailable" | { pendingFor: number };
