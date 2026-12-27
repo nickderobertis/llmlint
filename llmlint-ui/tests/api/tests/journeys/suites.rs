@@ -184,6 +184,36 @@ fn one_whose_documents_cannot_be_read_is_named_with_the_version_that_can() {
 }
 
 #[test]
+fn its_version_is_asked_once_for_each_program_and_given_only_where_it_says_one() {
+    let machine = Machine::recorded();
+    let of = |version: &str| json!({"version": format!("llmlint-test {version}"), "stdout": "{\"schema_version\": 1}"});
+    let llmlint_test = machine.stand_in("tools/llmlint-test", of("3.1.0"));
+    let served = over(&machine, &llmlint_test);
+    let version = || {
+        let tests = served.api().get("/tests").document();
+        assert_eq!(tests["state"], "available");
+        tests["version"].clone()
+    };
+    assert_eq!([version(), version()], ["3.1.0", "3.1.0"]);
+    assert_eq!(llmlint_test.started("--version"), 1);
+
+    // Another put in its place, as an update does.
+    let llmlint_test = machine.stand_in("tools/llmlint-test", of("3.2.0"));
+    assert_eq!([version(), version()], ["3.2.0", "3.2.0"]);
+    assert_eq!(llmlint_test.started("--version"), 2);
+
+    // One that fails or says something else has none to give, and is asked again.
+    let mut failing = of("3.3.0");
+    failing["version_code"] = json!(1);
+    let llmlint_test = machine.stand_in("tools/llmlint-test", failing);
+    assert_eq!([version(), version()], [Value::Null, Value::Null]);
+    llmlint_test.be(of("is broken"));
+    assert_eq!(version(), Value::Null);
+    llmlint_test.be(of("3.3.0"));
+    assert_eq!(version(), "3.3.0");
+}
+
+#[test]
 fn one_that_hangs_costs_llmlints_routes_nothing_and_is_ended_after_its_time() {
     let machine = Machine::recorded();
     let hanging = machine.stand_in("tools/llmlint-test", json!({"delay_ms": 600_000}));

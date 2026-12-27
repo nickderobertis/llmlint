@@ -16,6 +16,9 @@ struct Being {
     /// What `--version` prints.
     #[serde(default)]
     version: Option<String>,
+    /// What `--version` exits with.
+    #[serde(default)]
+    version_code: u8,
     /// How long anything else takes before it answers.
     #[serde(default)]
     delay_ms: u64,
@@ -47,7 +50,7 @@ fn main() -> ExitCode {
     if arguments == ["--version"] {
         if let Some(version) = being.version {
             println!("{version}");
-            return ExitCode::SUCCESS;
+            return ExitCode::from(being.version_code);
         }
     }
     thread::sleep(Duration::from_millis(being.delay_ms));

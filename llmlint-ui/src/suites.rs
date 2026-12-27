@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use llmlint::history::documents::{PruneMode, SessionId};
+use llmlint::history::documents::{PruneMode, SessionId, ToolVersion};
 use serde::de::DeserializeOwned;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
@@ -380,7 +380,11 @@ impl Suites {
         }
         let said = Self::run(program, &["--version".to_string()], REQUEST).ok()?;
         let text = String::from_utf8(said.output).ok()?;
-        let version = text.split_whitespace().next_back()?.to_string();
+        let last = said
+            .succeeded
+            .then(|| text.split_whitespace().next_back())??;
+        let version = ToolVersion::try_from(last.to_string()).ok()?;
+        let version = version.as_str().to_string();
         *known = Some((stamp, version.clone()));
         Some(version)
     }
