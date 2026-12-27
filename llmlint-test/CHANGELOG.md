@@ -9,6 +9,12 @@ root `CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.2.6](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.2.5...llmlint-test-v0.2.6) - 2026-12-27
+
+### Added
+
+- *(llmlint-test)* publish TypeScript and Python SDKs for suite runs, cases and examples ([#387](https://github.com/nickderobertis/llmlint/pull/387))
+
 ## [0.2.5](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.2.4...llmlint-test-v0.2.5) - 2026-12-27
 
 ### Added
