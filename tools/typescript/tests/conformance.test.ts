@@ -10,6 +10,13 @@ const DRIVER = join(import.meta.dir, "../src/driver.ts");
 const COMMANDS = { notes_list: [STAND_IN, "notes", "list"], notes_one: [STAND_IN, "notes", "one"] };
 const PROGRAM = process.execPath;
 
+/** Why `answer` was refused. Bun's own `rejects` blocks as it waits, and a program's answer never arrives on Windows. */
+const why = (answer: Promise<unknown>) =>
+  answer.then(
+    (given) => expect.unreachable(`it gave ${JSON.stringify(given)}`),
+    (error: Error & { code?: string }) => error,
+  );
+
 const list = (options: Asked["options"]): Asked => ({ function: "notes_list", operands: [], options });
 const one: Asked = { function: "notes_one", operands: ["a", 0], options: {} };
 
@@ -67,8 +74,8 @@ test("the command line is asked as a person types it", async () => {
   });
   const refusing = commandLine(PROGRAM, COMMANDS, { ...process.env, STAND_IN_SAYS: "refusal" });
   expect(await refusing.ask(one)).toEqual({ refused: "standin: error: there is no such note", exit_code: 2 });
-  expect(cli.ask({ ...one, function: "notes_all" })).rejects.toThrow("no command answers notes_all");
-  expect(run(join(import.meta.dir, "absent"), [])).rejects.toThrow("ENOENT");
+  expect((await why(cli.ask({ ...one, function: "notes_all" }))).message).toBe("no command answers notes_all");
+  expect((await why(run(join(import.meta.dir, "absent"), []))).code).toBe("ENOENT");
 });
 
 test("a driver's answers come in the order asked, and one that fails or ends is told of at once", async () => {
@@ -76,14 +83,14 @@ test("a driver's answers come in the order asked, and one that fails or ends is 
   const answers = await Promise.all([started.ask(one), started.ask(list({ refuse: true })), started.ask(one)]);
   const document = { operands: ["a", 0], options: {} };
   expect(answers).toEqual([{ document }, { refused: "no notes", exit_code: 2 }, { document }]);
-  expect(started.ask(list({}))).rejects.toThrow("made-up: Error: it broke");
-  expect(started.ask({ ...one, function: "notes_all" })).rejects.toThrow("it has no function for notes_all");
+  expect((await why(started.ask(list({})))).message).toBe("made-up: Error: it broke");
+  const unknown = await why(started.ask({ ...one, function: "notes_all" }));
+  expect(unknown.message).toContain("it has no function for notes_all");
   await started.ask(one);
   started.stop();
 
   const ending = sdk("ending", [PROGRAM, "-e", "process.exit(4)"], process.env);
-  expect(ending.ask(one)).rejects.toThrow("the ending driver ended with 4");
-  await Bun.sleep(0);
-  await ending.ask(one).catch(() => {});
-  expect(ending.ask(one)).rejects.toThrow("the ending driver ended with 4");
+  const ended = "the ending driver ended with 4";
+  expect((await why(ending.ask(one))).message).toBe(ended);
+  expect((await why(ending.ask(one))).message).toBe(ended);
 });
