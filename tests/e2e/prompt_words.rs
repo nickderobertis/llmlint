@@ -57,6 +57,19 @@ fn a_custom_template_writes_its_words_in_lowercase() {
             "true, none, [false], x 1false2",
         ),
         (
+            "{{ [rationales, none, 'x']|join }}",
+            "truenonex",
+        ),
+        // Of unknown length, it is named rather than listed, and is all there afterwards.
+        (
+            "{% set some = [rationales]|chain(range(2)) %}{{ some }} {{ some|join(' ') }}",
+            "<iterator> true 0 1",
+        ),
+        (
+            "{% autoescape 'html' %}{{ relevance }} {{ ['<b>', none] }} {{ '<b>' }} {{ '<b>'|safe }} {{ [rationales, '<i>', '<i>'|safe]|join('<br>'|safe) }}{% endautoescape %}",
+            "false [&quot;&lt;b&gt;&quot;, none] &lt;b&gt; <b> true<br>&lt;i&gt;<br><i>",
+        ),
+        (
             "{{ rationales|tojson }} {{ [relevance, none]|tojson }} {{ {'a': none}|tojson }}",
             r#"true [false,null] {"a":null}"#,
         ),

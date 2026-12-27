@@ -219,15 +219,25 @@ fn a_config_of_a_repository_below_home_is_never_read_for_the_history_directory()
     std::fs::write(&user_level, mistaken).unwrap();
     assert_eq!(served(&by_platform), 0, "the user-level config's");
 
-    // One nothing can be read of is refused where it is asked, and not read beside the
+    // One whose folder cannot be read is refused where it is asked, and not read beside the
     // variable.
-    std::fs::write(&user_level, "history:\n  dir: [\n").unwrap();
-    let mut asked = machine.command(built("llmlint-ui"));
-    let asked = asked.args(["serve", "--no-discovery", "--bind", "127.0.0.1:0"]);
-    let refused = asked.output().unwrap();
-    let words = String::from_utf8_lossy(&refused.stderr);
-    assert_eq!(refused.status.code(), Some(2), "{words}");
-    assert!(words.contains(".llmlint.yml"), "{words}");
+    let unreadable: [&[u8]; 3] = [
+        b"history:\n  dir: [\n",
+        b"history:\n  dir: [a]\n",
+        b"history:\n  dir: \xff\n",
+    ];
+    // An address already taken, so that one wrongly read ends too, for another reason.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = listener.local_addr().unwrap().to_string();
+    for config in unreadable {
+        std::fs::write(&user_level, config).unwrap();
+        let mut asked = machine.command(built("llmlint-ui"));
+        let asked = asked.args(["serve", "--no-discovery", "--bind", &taken]);
+        let refused = asked.output().unwrap();
+        let words = String::from_utf8_lossy(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(2), "{words}");
+        assert!(words.contains(".llmlint.yml"), "{words}");
+    }
     let by_variable = |command: &mut Command| {
         command.env("LLMLINT_HISTORY_DIR", machine.at("history"));
     };
