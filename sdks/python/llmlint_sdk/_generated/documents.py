@@ -71,6 +71,7 @@ __all__ = [
     'RuleDefinition',
     'RuleFiles',
     'RuleId',
+    'RuleMetadata',
     'RuleOutcome',
     'RuleOverride',
     'RuleRow',
@@ -209,6 +210,13 @@ type Digest = Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
 two evaluations with one digest judged the same wording."""
 
 
+class RuleMetadata(Document):
+    """What a rule says of itself for people and tools, which no judge is told."""
+    docs: dict[str, JsonValue] | None = Field(default=None)
+    """The rule's documentation for people, exactly as its config gives it: any
+    keys, holding any JSON values. Absent where the config gives none."""
+
+
 class RuleDefinition(Document):
     """One rule, as the judge is given it."""
     id: RuleId
@@ -238,6 +246,9 @@ class RuleDefinition(Document):
     overrides: list[RuleOverride]
     """The fields other configs changed, in the order they were applied."""
     digest: Digest
+    metadata: RuleMetadata | None = Field(default=None)
+    """What it says of itself for people and tools, which no judge is told and
+    `digest` leaves out. Absent where its config gives none."""
 
 
 class RuleSet(Document):

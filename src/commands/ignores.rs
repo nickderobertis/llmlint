@@ -398,6 +398,7 @@ mod tests {
             rationale: None,
             relevance: None,
             require_line_attribution: None,
+            metadata: None,
         }
     }
 

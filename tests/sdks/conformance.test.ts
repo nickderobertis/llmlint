@@ -21,6 +21,7 @@ import {
   askers,
   COMMANDS,
   committedBundle,
+  DOCS,
   JUDGED,
   LLMLINT,
   type Machine,
@@ -205,6 +206,30 @@ test("a failing rule leads to its run, its verdict and the whole transcript behi
       expect({ sdk: sdk.language, ...none }).toMatchObject({ records: null, unavailable: reason });
     }
   }
+});
+
+/** Prints the docs llmlint-sdk gives the first rule of a directory, by its types' own members. */
+const PYTHON_DOCS = `import asyncio, json, sys
+from llmlint_sdk import rule_set
+first, second = asyncio.run(rule_set(cwd=sys.argv[1])).rules
+print(json.dumps([first.metadata.docs, second.metadata]))`;
+
+test("a rule's docs are a typed member of what each language gives, and absent where it has none", async () => {
+  for (const asker of [all.cli, ...all.sdks]) {
+    const { rules } = await document(asker, ask("rule_set", { cwd: here.shop }));
+    const docs: Record<string, unknown> | undefined = rules[0]?.metadata?.docs;
+    expect({ language: asker.language, docs }).toEqual({ language: asker.language, docs: DOCS });
+    expect(rules[1]).toBeDefined();
+    expect(rules[1]).not.toHaveProperty("metadata");
+    const own = { dir: here.history, discovery: [] };
+    const run = await document(asker, ask("history_run", own, here.runs.failed));
+    expect(run.rule_set?.rules[0]?.metadata?.docs).toEqual(DOCS);
+  }
+  const uv = join(ROOT, "tools/python/uv.mjs");
+  const env = { ...here.env, LLMLINT_BIN: LLMLINT };
+  const python = await run(process.execPath, [uv, "run", "python", "-c", PYTHON_DOCS, here.shop], env);
+  expect(python.stderr).toBe("");
+  expect(JSON.parse(python.stdout)).toEqual([DOCS, null]);
 });
 
 test("the schemas and the types both SDKs are made from are the built program's own", async () => {

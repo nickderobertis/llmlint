@@ -14,8 +14,8 @@ use crate::domain::config::{validate, Config, Provenance, Relevance, Rule};
 use crate::domain::rule_listing::{AgentName, RuleName};
 use crate::errors::{Error, Result};
 use crate::history::documents::{
-    Agent, DeclaredVersion, FieldName, FilePath, Glob, RuleDefinition, RuleFiles, RuleOverride,
-    RuleSet, SchemaVersion, Source, SourceId, SourceKind, VersionPin,
+    Agent, DeclaredVersion, FieldName, FilePath, Glob, RuleDefinition, RuleFiles, RuleMetadata,
+    RuleOverride, RuleSet, SchemaVersion, Source, SourceId, SourceKind, VersionPin,
 };
 use crate::history::identity::{
     address_source, hosted_file, hosted_source, rule_id, wording_digest,
@@ -149,6 +149,9 @@ impl Declarations {
             line,
             url: None,
             overrides,
+            metadata: rule.docs().map(|docs| RuleMetadata {
+                docs: Some(docs.clone()),
+            }),
         };
         Ok((definition, changed_by))
     }
@@ -330,6 +333,7 @@ struct RawRule {
     rationale: Option<Spanned<IgnoredAny>>,
     relevance: Option<Spanned<IgnoredAny>>,
     require_line_attribution: Option<Spanned<IgnoredAny>>,
+    metadata: Option<Spanned<IgnoredAny>>,
 }
 
 impl Lines {
@@ -351,6 +355,7 @@ impl Lines {
                     ("rationale", rule.rationale),
                     ("relevance", rule.relevance),
                     ("require_line_attribution", rule.require_line_attribution),
+                    ("metadata", rule.metadata),
                 ]
                 .into_iter()
                 .filter_map(|(field, value)| {

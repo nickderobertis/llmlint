@@ -338,6 +338,10 @@ export const SCHEMAS: object = {
     },
     "digest": {
      "$ref": "#/$defs/Digest"
+    },
+    "metadata": {
+     "$ref": "#/$defs/RuleMetadata",
+     "description": "What it says of itself for people and tools, which no judge is told and\n`digest` leaves out. Absent where its config gives none."
     }
    },
    "required": [
@@ -453,6 +457,17 @@ export const SCHEMAS: object = {
    "description": "The SHA-256, in lowercase hexadecimal, of what a judge is told of a rule:\ntwo evaluations with one digest judged the same wording.",
    "type": "string",
    "pattern": "^[0-9a-f]{64}$"
+  },
+  "RuleMetadata": {
+   "type": "object",
+   "properties": {
+    "docs": {
+     "type": "object",
+     "additionalProperties": true,
+     "description": "The rule's documentation for people, exactly as its config gives it: any\nkeys, holding any JSON values. Absent where the config gives none."
+    }
+   },
+   "description": "What a rule says of itself for people and tools, which no judge is told."
   },
   "HistoryOverview": {
    "type": "object",

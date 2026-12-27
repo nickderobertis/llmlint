@@ -73,9 +73,20 @@ export function askers(env: Environment) {
   };
 }
 
+/** What one rule says of itself for people: a value of every type JSON has. */
+export const DOCS = {
+  title: "Money is counted in cents",
+  examples: [{ before: "19.99", after: 1999 }],
+  order: 1.5,
+  draft: false,
+  replaces: null,
+};
+
 const RULES = `rules:
   - name: money_is_exact
     description: Money is counted in whole cents, never in a float.
+    metadata:
+      docs: ${JSON.stringify(DOCS)}
   - name: names_are_words
     description: Every name is made of words a reader knows.
 `;

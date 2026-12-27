@@ -442,6 +442,17 @@
             "boolean",
             "null"
           ]
+        },
+        "metadata": {
+          "description": "What this rule says of itself for people and other tools. Its one key is\n`docs`. It reaches no judge and changes no verdict, digest or fingerprint.\nAn `override` that sets `metadata.docs` replaces the base rule's whole.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuleMetadata"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -461,6 +472,21 @@
           "type": "string"
         }
       ]
+    },
+    "RuleMetadata": {
+      "description": "What a rule says of itself beyond what decides its verdict. No judge is told\nof it.",
+      "type": "object",
+      "properties": {
+        "docs": {
+          "description": "The rule's documentation for people: any keys, holding any JSON values.\nllmlint gives none of them a meaning and passes them on as written, in the\ndocuments it writes about rules.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": false
     }
   },
   "$id": "https://raw.githubusercontent.com/nickderobertis/llmlint/main/assets/llmlint.schema.json"

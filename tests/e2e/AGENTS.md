@@ -876,6 +876,13 @@ resolves the oneharness the test put on PATH.
   The same file from its own checkout is the same rule. Wordings that alternate
   name the one judged by, in the document and in each row of the text. The strip
   says how many of how many it shows, and "N of M failed" counts passed and failed.
+- **A rule's `metadata.docs`** (`rule_metadata.rs`). Docs of every JSON type come back
+  as written, key order and last digit included, from `rules --all`, `config` and a
+  past run read back after the config changed; a rule without them has no `metadata`.
+  A key beside `docs`, in a config or a plugin, is exit 2 naming the rule and the key.
+  Changing or removing docs moves no prompt, wording digest or fingerprint, where a
+  changed description moves each; a verdict kept by fingerprint is reused, and the
+  rule stays one version. An override replaces docs whole and is listed, or keeps them.
 - **Keeping and removing** (`retention.rs`). 112 runs ending eight at a time are all
   kept; a torn or foreign file is passed over; a deleted index changes no answer.
   An older llmlint's record shows as outcomes only, and outlives its own file.

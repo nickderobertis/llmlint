@@ -117,7 +117,22 @@
       "line": 9,
       "url": "https://github.example.com/acme/storefront/blob/6093eb78a5e8d4029b9022db5a16762e6ea5a42c/llmlint.yml#L9",
       "overrides": [],
-      "digest": "a611685b5ba86a3c6ddd805d904fa66cd2af4cf41959395327ad141b294ad3f3"
+      "digest": "a611685b5ba86a3c6ddd805d904fa66cd2af4cf41959395327ad141b294ad3f3",
+      "metadata": {
+        "docs": {
+          "title": "Money is counted in cents",
+          "summary": "0.1 + 0.2 is not 0.3, so a float loses a cent somewhere.",
+          "examples": [
+            {
+              "before": "total: 19.99",
+              "after": "total_cents: 1999"
+            }
+          ],
+          "order": 1.5,
+          "draft": false,
+          "replaces": null
+        }
+      }
     }
   ]
 }

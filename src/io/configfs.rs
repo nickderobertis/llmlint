@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_saphyr::Spanned;
 
 use crate::discovery::{self, DiscoveryPlugin};
-use crate::domain::config::{Config, FileFilter, HistoryCfg, Provenance, ProvenanceBuilder, Rule};
+use crate::domain::config::{
+    Config, FileFilter, HistoryCfg, Provenance, ProvenanceBuilder, Rule, RuleMetadata,
+};
 use crate::domain::version::{Version, VersionReq};
 use crate::errors::{io_err, Error, Result};
 use crate::io::assets;
@@ -190,7 +192,36 @@ pub fn parse(text: &str, origin: &str) -> Result<Config> {
     }
     serde_saphyr::from_str::<ConfigDocument>(text)
         .map(|document| document.0)
-        .map_err(|error| parse_error(text, origin, &error))
+        .map_err(|error| match unknown_metadata(text) {
+            Some(message) => Error::ConfigParse {
+                path: origin.to_string(),
+                message,
+            },
+            None => parse_error(text, origin, &error),
+        })
+}
+
+/// What is wrong with the first rule whose `metadata` holds a key llmlint does not
+/// know. The parser's own error shows the line and not whose it is.
+fn unknown_metadata(text: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Rules {
+        rules: Vec<MetadataKeys>,
+    }
+    #[derive(Deserialize)]
+    struct MetadataKeys {
+        name: String,
+        #[serde(default)]
+        metadata: Option<BTreeMap<String, IgnoredAny>>,
+    }
+    let config: Rules = serde_saphyr::from_str(text).ok()?;
+    config.rules.into_iter().find_map(|rule| {
+        rule.metadata?.into_keys().find_map(|key| {
+            let alone = serde_json::json!({ key: null });
+            let error = serde_json::from_value::<RuleMetadata>(alone).err()?;
+            Some(format!("rule {:?}: metadata: {error}", rule.name))
+        })
+    })
 }
 
 fn parse_error(text: &str, origin: &str, error: &serde_saphyr::Error) -> Error {

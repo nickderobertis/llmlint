@@ -153,7 +153,8 @@ serde = { version = "1", features = ["derive"] }
 # output schema can present each rule's fields in the exact order the judge
 # should emit them (name -> rationale -> result). Used everywhere we hand-build
 # JSON (schema, report) and round-trip configs.
-serde_json = { version = "1", features = ["preserve_order"] }
+# A number a rule's docs hold is read back from history as it was written.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde-saphyr = "3"
 # `json` is what gives a template `tojson`. Never `unstable_machinery`: a 2.x may change
 # what that exposes, which would stop `cargo install llmlint` from compiling.

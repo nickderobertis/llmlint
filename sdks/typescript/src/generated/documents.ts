@@ -356,6 +356,11 @@ export interface RuleDefinition {
    */
   overrides: RuleOverride[];
   digest: Digest;
+  /**
+   * What it says of itself for people and tools, which no judge is told and
+   * `digest` leaves out. Absent where its config gives none.
+   */
+  metadata?: RuleMetadata;
 }
 /**
  * The globs that say which files a rule covers.
@@ -387,6 +392,18 @@ export interface RuleOverride {
    * Where a person can read that line.
    */
   url: Url | null;
+}
+/**
+ * What a rule says of itself for people and tools, which no judge is told.
+ */
+export interface RuleMetadata {
+  /**
+   * The rule's documentation for people, exactly as its config gives it: any
+   * keys, holding any JSON values. Absent where the config gives none.
+   */
+  docs?: {
+    [k: string]: unknown;
+  };
 }
 /**
  * Every repository llmlint has run in.

@@ -13,6 +13,7 @@ use std::str::FromStr;
 
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::{Map, Value};
 
 use crate::discovery::DiscoveryPlugin;
 use crate::domain::ignore::UnknownRules;
@@ -300,6 +301,18 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+/// What a rule says of itself beyond what decides its verdict. No judge is told
+/// of it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RuleMetadata {
+    /// The rule's documentation for people: any keys, holding any JSON values.
+    /// llmlint gives none of them a meaning and passes them on as written, in the
+    /// documents it writes about rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docs: Option<Map<String, Value>>,
+}
+
 /// A single lint rule: a statement judged true/false about the target files.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -363,9 +376,19 @@ pub struct Rule {
     /// fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub require_line_attribution: Option<bool>,
+    /// What this rule says of itself for people and other tools. Its one key is
+    /// `docs`. It reaches no judge and changes no verdict, digest or fingerprint.
+    /// An `override` that sets `metadata.docs` replaces the base rule's whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<RuleMetadata>,
 }
 
 impl Rule {
+    /// The rule's `metadata.docs`, where it sets one.
+    pub fn docs(&self) -> Option<&Map<String, Value>> {
+        self.metadata.as_ref()?.docs.as_ref()
+    }
+
     pub fn judges(&self) -> u32 {
         self.judges.unwrap_or(1)
     }
@@ -698,6 +721,7 @@ pub(crate) const RULE_FIELDS: &[&str] = &[
     "rationale",
     "relevance",
     "require_line_attribution",
+    "metadata",
 ];
 
 /// Where a resolved rule, and each of its fields, comes from. A rule with no
@@ -892,6 +916,11 @@ fn rule_provenance(occ: &[(String, Rule)]) -> RuleProvenance {
         base.1.require_line_attribution.is_some() || w.require_line_attribution.is_some(),
         w.require_line_attribution,
     );
+    note(
+        "metadata",
+        base.1.docs().is_some() || w.docs.is_some(),
+        w.docs,
+    );
     RuleProvenance {
         source: base_src.to_string(),
         fields,
@@ -1056,6 +1085,8 @@ struct FieldWinners {
     rationale: Option<usize>,
     relevance: Option<usize>,
     require_line_attribution: Option<usize>,
+    /// The nearest layer that sets `metadata.docs`.
+    docs: Option<usize>,
 }
 
 fn field_winners(overrides: &[&Rule]) -> FieldWinners {
@@ -1077,6 +1108,7 @@ fn field_winners(overrides: &[&Rule]) -> FieldWinners {
         require_line_attribution: overrides
             .iter()
             .position(|ov| ov.require_line_attribution.is_some()),
+        docs: overrides.iter().position(|ov| ov.docs().is_some()),
     }
 }
 
@@ -1120,6 +1152,9 @@ fn merge_override(base: &Rule, overrides: &[&Rule]) -> Rule {
     }
     if let Some(i) = w.require_line_attribution {
         out.require_line_attribution = overrides[i].require_line_attribution;
+    }
+    if let Some(i) = w.docs {
+        out.metadata.get_or_insert_default().docs = overrides[i].docs().cloned();
     }
     out
 }
@@ -1218,6 +1253,7 @@ mod tests {
             rationale: None,
             relevance: None,
             require_line_attribution: None,
+            metadata: None,
         }
     }
 
