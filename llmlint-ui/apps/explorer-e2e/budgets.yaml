@@ -1,0 +1,22 @@
+# How long a person waits for a page of the llmlint app. `llmlint-ui-explorer-e2e:test`
+# measures it (scale.ts) and leaves it in telemetry/explorer-scale.json. Basis: design, the
+# first view bound this family of tools holds.
+#
+# Workload: llmlint's history of 10,000 runs within the last 90 days, over 40 repositories
+# and 400 distinct rules, 60 outcomes a run, one rule judged in 5,000 of the runs;
+# llmlint-test's of 500 suite runs holding 5,000 case runs of 200 cases, the largest of 200
+# cases, with one case in all of them; one browser tab on the same machine, with one
+# discovery plugin registered with each tool that never answers. llmlint-test is started as
+# a program for each request.
+schema_version: 1
+budgets:
+  - id: llmlint-ui-page-ready-seconds
+    description: >-
+      Seconds from opening a page to its main content being ready to use, both tools' parts included, in a real browser
+      on a freshly started server; the slowest of overview, rules, a rule search, one rule, runs, one run, test cases,
+      one case, suite runs, one suite run and storage. Protects how long a person waits for any page of the app.
+    measure: reported
+    command: [node, budgets/explorer.mjs, --telemetry, telemetry/explorer-scale.json, --metric, page-ready]
+    unit: seconds
+    direction: max
+    threshold: 1

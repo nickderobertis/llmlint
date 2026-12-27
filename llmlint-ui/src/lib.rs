@@ -14,6 +14,10 @@
 //! them. It links neither onevcs nor llmlint-test: links and suite runs come from those
 //! programs, where they are installed, and nothing of llmlint's waits for them.
 
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
+
 mod api;
 pub mod cli;
 mod conversations;

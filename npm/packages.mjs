@@ -40,7 +40,7 @@ export function releaseAssets(pkg, version, target) {
   return { archive: `${stem}.${TARGETS[target].exe ? 'zip' : 'tar.gz'}`, checksum: `${stem}.sha256` };
 }
 
-// The packages. `dependency` is what one depends on, by its npm name, and for a
+// The packages. `dependency` is the llmlint package one runs, by its npm name, and for a
 // launcher the wheel whose floor in `pyproject` it takes.
 export const PACKAGES = {
   cli: {
@@ -74,6 +74,17 @@ export const PACKAGES = {
     // One tarball of what its own build wrote, with no binary: it runs the
     // command of its dependency, which it needs at exactly its own version.
     library: true,
+    project: 'sdk-typescript',
+  },
+  ui: {
+    name: '@llmlint/ui',
+    template: 'llmlint-ui/packages/ui',
+    cargo: 'Cargo.toml',
+    tagPrefix: 'v',
+    // Components alone: they run no command, and what they need of npm is in their own
+    // manifest.
+    library: true,
+    project: 'ui',
   },
 };
 

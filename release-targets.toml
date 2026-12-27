@@ -67,6 +67,29 @@ what = "llmlint's rules, runs and rule history as typed Python functions, instal
 published_by = ".github/workflows/release.yml — the `publish-sdk-pypi` job's `pypa/gh-action-pypi-publish` step, from the wheel sdk-python's `build` stamps at Cargo.toml's version."
 manifest = "sdks/python/pyproject.toml"
 
+# llmlint-ui, the page over both tools' histories, released with llmlint at its version
+# after all of the above. Installing any of them brings none of these.
+[[target]]
+id = "crate:llmlint-ui"
+name = "ui-crate"
+what = "The llmlint-ui crate: the API another Rust server mounts, and the program that serves it with its page, installed with `cargo install llmlint-ui`."
+published_by = ".github/workflows/release.yml — the `publish-ui-crate` job's `cargo publish` step, from what llmlint-ui/release/stage.mjs stamps at Cargo.toml's version."
+manifest = "llmlint-ui/Cargo.toml"
+
+[[target]]
+id = "pypi:llmlint-ui-cli"
+name = "ui-cli"
+what = "The prebuilt `llmlint-ui` program as a wheel, installed with `pip install llmlint-ui-cli` (which brings onevcs-cli, for its links)."
+published_by = ".github/workflows/release.yml — the `publish-ui-pypi` job's `pypa/gh-action-pypi-publish` step, from the wheels maturin builds of what llmlint-ui/release/stage.mjs stamps at Cargo.toml's version."
+manifest = "llmlint-ui/pyproject.toml"
+
+[[target]]
+id = "npm:@llmlint/ui"
+name = "ui-npm"
+what = "React components over llmlint's and llmlint-test's documents, installed with `npm install @llmlint/ui`."
+published_by = ".github/workflows/release.yml — the `publish-ui-npm` job's `node npm/publish.mjs ui` step, from the package npm/build.mjs stamps at Cargo.toml's version."
+manifest = "Cargo.toml"
+
 # llmlint-test, the rule-testing package beside llmlint: its own Cargo workspace,
 # versioned and tagged on its own (`llmlint-test-v<version>`) and released by its
 # own workflow.

@@ -2,7 +2,7 @@
 // Install a just-published package from npm the way a consumer does, and prove
 // it works:
 //
-//   node npm/verify.mjs <cli|test|sdk> <version>
+//   node npm/verify.mjs <cli|test|sdk|ui> <version>
 //
 // Both release workflows' verify-npm jobs run this, on Linux and on Windows.
 // It waits for npm to serve the launcher and the host's platform package at
@@ -20,7 +20,8 @@
 //
 // @llmlint/sdk has no command: it is installed into a scratch project, where
 // npm/ask-sdk.mjs asks it questions, which the @llmlint/cli installed with it
-// answers.
+// answers. @llmlint/ui has none either: npm/draw-ui.mjs draws one of its components there,
+// with React beside it as a consumer has.
 //
 // Then, unless LLMLINT_NPM_VERIFY_PROVENANCE=0 (a registry that signs nothing,
 // as the test suite's stand-in), it installs the package into a scratch
@@ -42,7 +43,7 @@ import {
 } from './packages.mjs';
 
 const SCRIPT = 'npm-verify';
-const USAGE = 'usage: node npm/verify.mjs <cli|test|sdk> <version>';
+const USAGE = 'usage: node npm/verify.mjs <cli|test|sdk|ui> <version>';
 const windows = process.platform === 'win32';
 
 // The directory holding `program` on PATH, or null.
@@ -131,8 +132,9 @@ function main(argv) {
   const scratch = mkdtempSync(join(tmpdir(), 'llmlint-npm-verify-'));
   try {
     // What must be served with it: its binary for this machine, or what it runs.
-    const host = pkg.library ? pkg.dependency.npm : `${pkg.name}-${process.platform}-${process.arch}`;
-    waitFor([spec, `${host}@${version}`], envCount('LLMLINT_NPM_VERIFY_ATTEMPTS', 60, SCRIPT), envCount('LLMLINT_NPM_VERIFY_DELAY', 10, SCRIPT));
+    const host = pkg.library ? pkg.dependency?.npm : `${pkg.name}-${process.platform}-${process.arch}`;
+    const specs = host ? [spec, `${host}@${version}`] : [spec];
+    waitFor(specs, envCount('LLMLINT_NPM_VERIFY_ATTEMPTS', 60, SCRIPT), envCount('LLMLINT_NPM_VERIFY_DELAY', 10, SCRIPT));
 
     const cache = join(scratch, 'cache');
     if (!pkg.library) verifyCommand(pkg, version, { scratch, cache });
@@ -142,18 +144,19 @@ function main(argv) {
     if (pkg.library || provenance) {
       mkdirSync(project);
       writeFileSync(join(project, 'package.json'), '{ "name": "llmlint-npm-verify", "private": true }\n');
-      const local = npm(['install', '--save-dev', '--cache', cache, '--no-audit', '--no-fund', spec], { cwd: project });
+      const local = npm(['install', '--save-dev', '--cache', cache, '--no-audit', '--no-fund', spec, ...(pkg.key === 'ui' ? ['react@19', 'react-dom@19'] : [])], { cwd: project });
       if (local.status !== 0) throw new Refusal(`npm install --save-dev failed: ${npmError(local.stderr)}`);
     }
     if (pkg.library) {
-      copyFileSync(join(REPO_ROOT, 'npm/ask-sdk.mjs'), join(project, 'ask-sdk.mjs'));
-      const asked = spawnSync(process.execPath, ['ask-sdk.mjs'], { cwd: project, encoding: 'utf8' });
+      const script = pkg.key === 'ui' ? 'draw-ui.mjs' : 'ask-sdk.mjs';
+      copyFileSync(join(REPO_ROOT, 'npm', script), join(project, script));
+      const asked = spawnSync(process.execPath, [script], { cwd: project, encoding: 'utf8' });
       const said = `${asked.stdout ?? ''}${asked.stderr ?? ''}`.trim();
       if (asked.status !== 0) throw new Refusal(`the installed ${pkg.name} did not answer: ${said}`);
       process.stdout.write(`${said}\n`);
     }
     if (provenance) {
-      for (const name of [pkg.name, host]) {
+      for (const name of host ? [pkg.name, host] : [pkg.name]) {
         const attested = npm(['view', `${name}@${version}`, 'dist.attestations.provenance.predicateType', '--prefer-online'], { cwd: project });
         if (attested.status !== 0 || !attested.stdout.trim()) throw new Refusal(`npm serves no provenance attestation for ${name}@${version}`);
       }
@@ -161,7 +164,8 @@ function main(argv) {
       process.stdout.write(audit.stdout);
       if (audit.status !== 0) throw new Refusal(`npm audit signatures failed: ${npmError(audit.stderr || audit.stdout)}`);
     }
-    process.stdout.write(`verified ${spec} from npm with ${pkg.key === 'cli' ? '' : `${PACKAGES.cli.name} and `}oneharness-cli\n`);
+    const beside = { cli: ' with oneharness-cli', ui: '' }[pkg.key] ?? ` with ${PACKAGES.cli.name} and oneharness-cli`;
+    process.stdout.write(`verified ${spec} from npm${beside}\n`);
   } catch (error) {
     if (error instanceof Refusal) fail(SCRIPT, `${spec}: ${error.message}`);
     throw error;

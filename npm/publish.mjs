@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Publish one package's npm packages, as build.mjs packed them:
 //
-//   node npm/publish.mjs <cli|test|sdk> --dist <dir>
+//   node npm/publish.mjs <cli|test|sdk|ui> --dist <dir>
 //
 // <dir> must hold exactly the package's four platform tarballs and its
-// launcher (for sdk, its one tarball), all at the crate's Cargo.toml version. They are published platform
+// launcher (for sdk and ui, its one tarball), all at the crate's Cargo.toml version. They are published platform
 // packages first, launcher last, so the launcher never names a platform package
 // npm lacks; and only the versions npm lacks, so a re-run after a publish
 // succeeds having published nothing. Asking npm what it serves fails the run on
@@ -34,7 +34,7 @@ import {
 } from './packages.mjs';
 
 const SCRIPT = 'npm-publish';
-const USAGE = 'usage: node npm/publish.mjs <cli|test|sdk> --dist <dir>';
+const USAGE = 'usage: node npm/publish.mjs <cli|test|sdk|ui> --dist <dir>';
 
 function output(published) {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `published=${published}\n`);
@@ -70,7 +70,7 @@ function tarballs(pkg, dir, version) {
     // and the command it runs at exactly this version.
     const { path, manifest, files } = found.get(pkg.name);
     const needs = JSON.stringify(manifest.optionalDependencies ?? {});
-    const want = JSON.stringify({ [pkg.dependency.npm]: version });
+    const want = JSON.stringify(pkg.dependency ? { [pkg.dependency.npm]: version } : {});
     if (needs !== want) throw new Refusal(`${path} has optionalDependencies ${needs}; expected ${want} (npm/build.mjs ${pkg.key})`);
     const exported = exportedFiles(manifest.exports);
     const missing = exported.find((file) => !files.get(`package/${file}`)?.bytes.length);

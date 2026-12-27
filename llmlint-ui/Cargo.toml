@@ -3,7 +3,7 @@
 #
 # A Cargo workspace of its own with its own Cargo.lock, as llmlint-test is (AGENTS.md,
 # "Stack and composition"), so a web server never enters llmlint's lockfile or install.
-# It is released with llmlint at llmlint's version, which release/crate.mjs stamps on
+# It is released with llmlint at llmlint's version, which release/stage.mjs stamps on
 # the crate and on what it needs of llmlint; the numbers here only let a checkout build.
 [package]
 name = "llmlint-ui"

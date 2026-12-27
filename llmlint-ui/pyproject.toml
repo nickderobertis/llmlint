@@ -1,0 +1,31 @@
+# The wheel `llmlint-ui-cli`: the prebuilt llmlint-ui program, with its page in it, built
+# by maturin from what release/stage.mjs lays out. Its version, description and license
+# are Cargo.toml's there.
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "llmlint-ui-cli"
+readme = "README.md"
+requires-python = ">=3.8"
+keywords = ["llmlint", "lint", "llm", "history", "ui"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dynamic = ["version", "description", "license"]
+# What makes links, at llmlint's own `history::MIN_ONEVCS`, which tests/packaging holds it
+# to. llmlint-test is not brought: the page shows its part where it is installed.
+dependencies = ["onevcs-cli>=0.80.0"]
+
+[project.urls]
+Repository = "https://github.com/nickderobertis/llmlint"
+Changelog = "https://github.com/nickderobertis/llmlint/blob/main/CHANGELOG.md"
+
+[tool.maturin]
+bindings = "bin"

@@ -1,0 +1,99 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-ui-api",
+  "//": "llmlint-ui's API as its callers meet it: the built program over HTTP and the router mounted in another server, beside the built llmlint and llmlint-test asked the same questions. The released onevcs and oneharness `just bootstrap` installs make its links and read its conversations.",
+  "projectType": "application",
+  "tags": [
+    "type:e2e"
+  ],
+  "implicitDependencies": [
+    "llmlint-ui",
+    "llmlint",
+    "llmlint-test",
+    "llmlint-mock-oneharness",
+    "discovery-plugin",
+    "llmlint-test-discovery-plugin",
+    "llmlint-ui-recorded"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "rustToolchain"
+    ],
+    "pins": [
+      "{workspaceRoot}/justfile"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo fmt --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui-api-tests -- --check"
+      },
+      "configurations": {
+        "write": {
+          "command": "cargo fmt --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui-api-tests"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo clippy --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui-api-tests --all-targets -- -D warnings"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "llmlint-ui:build",
+        "llmlint:build",
+        "llmlint-test:build",
+        "llmlint-mock-oneharness:build"
+      ],
+      "options": {
+        "command": "cargo nextest run --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui-api-tests"
+      },
+      "inputs": [
+        "default",
+        "^default",
+        "pins"
+      ]
+    },
+    "coverage": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "dependsOn": [
+        "llmlint:build",
+        "llmlint-test:build",
+        "llmlint-mock-oneharness:build"
+      ],
+      "options": {
+        "command": "case \"${LLMLINT_COVERAGE:-on}\" in off) echo \"llmlint-ui coverage: LLMLINT_COVERAGE=off — skipped; the Linux gate enforces 95%.\" >&2 ;; on) export LLMLINT_E2E_BIN_DIR=\"$PWD/target/debug\" && cargo llvm-cov clean --manifest-path llmlint-ui/Cargo.toml --workspace && cargo llvm-cov --no-report run --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui --bin llmlint-ui -- --version >/dev/null && cargo llvm-cov --no-report nextest --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui -p llmlint-ui-api-tests && cargo llvm-cov report --manifest-path llmlint-ui/Cargo.toml --ignore-filename-regex '(/llmlint-ui/tests/|/src/(domain|io|history|commands|discovery)/)' --fail-under-lines 95 ;; *) echo \"llmlint-ui coverage: LLMLINT_COVERAGE must be 'on' (the default) or 'off' (got '$LLMLINT_COVERAGE')\" >&2; exit 2 ;; esac",
+        "env": {
+          "CARGO_TARGET_DIR": "target/llmlint-ui-cov"
+        }
+      },
+      "inputs": [
+        "default",
+        {
+          "input": "default",
+          "projects": [
+            "llmlint-ui"
+          ]
+        },
+        "pins",
+        {
+          "runtime": "cargo llvm-cov --version"
+        },
+        {
+          "runtime": "cargo nextest --version"
+        },
+        {
+          "env": "LLMLINT_COVERAGE"
+        }
+      ],
+      "//": "llmlint-ui's own 95% line floor over llmlint-ui/src, as llmlint-test has its own: its profiles live under target/llmlint-ui-cov, so no other coverage run clears them. The programs beside it are the uninstrumented ones in target/debug."
+    }
+  }
+}
