@@ -262,3 +262,36 @@ pub(crate) trait Origin {
         index: Option<u32>,
     ) -> Result<LintAnswer>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Here and not in a journey: a file cut short is no summary at all, so nothing a
+    /// user does leaves one that reads and disagrees with itself.
+    #[test]
+    fn a_summary_that_leads_nowhere_or_miscounts_is_no_suite_runs() {
+        let suite: TestSuite = serde_json::from_str(include_str!(
+            "../../tests/fixtures/history_documents/test-suite.json"
+        ))
+        .unwrap();
+        let id = suite.row.id.clone();
+        let whole = Summary::of(&Recorded::of(&suite, &[], &[]), &BTreeMap::new());
+        assert!(whole.is_of(&id));
+        let other = SuiteId::try_from("another".to_string()).unwrap();
+        assert!(!whole.is_of(&other));
+        let broken: [fn(&mut Summary); 6] = [
+            |summary| summary.cases[0].expects = vec![99],
+            |summary| summary.cases[0].judged = vec![(99, Outcome::Pass, None)],
+            |summary| summary.cases[0].judged = vec![(0, Outcome::Pass, Some(99))],
+            |summary| summary.row.passed_count = 0,
+            |summary| summary.cases.truncate(1),
+            |summary| summary.cases[1].name = summary.cases[0].name.clone(),
+        ];
+        for (n, how) in broken.iter().enumerate() {
+            let mut summary = whole.clone();
+            how(&mut summary);
+            assert!(!summary.is_of(&id), "{n}");
+        }
+    }
+}

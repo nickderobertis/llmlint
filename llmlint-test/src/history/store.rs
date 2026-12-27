@@ -480,6 +480,7 @@ impl Store {
                 Err(TryLockError::WouldBlock | TryLockError::Error(_)) => Holder::Running,
             };
             let mut text = Vec::new();
+            // Windows reads no file another holds, so there a running one says nothing.
             let facts = match file.read_to_end(&mut text) {
                 Ok(_) => serde_json::from_slice::<Started>(&text).ok(),
                 Err(_) => None,

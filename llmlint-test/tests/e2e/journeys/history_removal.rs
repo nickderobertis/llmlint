@@ -6,6 +6,9 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 #[cfg(unix)]
 use std::process::Output;
 
@@ -48,9 +51,18 @@ fn suites(s: &Sandbox) -> Vec<String> {
 
 /// The files that carry suite run `id` in their name.
 fn files_of(s: &Sandbox, id: &str) -> Vec<String> {
-    let all = tree_state(&kept_in(s)).into_keys();
-    let all = all.map(|path| path.display().to_string());
-    all.filter(|path| path.contains(id)).collect()
+    let store = kept_in(s).join("suites");
+    let mut found = Vec::new();
+    for directory in ["partial", "running", "records", "index", "removing"] {
+        // Listed and never read: Windows reads no file a running suite holds.
+        for file in fs::read_dir(store.join(directory)).unwrap() {
+            let name = file.unwrap().file_name().into_string().unwrap();
+            if name.contains(id) {
+                found.push(format!("{directory}/{name}"));
+            }
+        }
+    }
+    found
 }
 
 #[test]
@@ -392,41 +404,44 @@ fn an_index_that_cannot_be_mended_answers_as_a_whole_one_does() {
     assert_eq!(left, state, "and leaves nothing behind");
 }
 
+/// Leave the first half of the file at `path`, as a host that lost power before all of
+/// it reached the disk does.
+fn cut_short(path: &Path) {
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_len(file.metadata().unwrap().len() / 2).unwrap();
+}
+
 #[test]
-fn a_damaged_record_is_named_and_removed_by_its_id_and_a_newer_store_is_left_alone() {
+fn an_index_that_is_gone_or_damaged_is_made_again() {
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    let kept = id(&suite(&s, &[]));
+    let questions: [&[&str]; 3] = [&["suites"], &["cases"], &["evaluations", "--rule", "small"]];
+    let answers = || questions.map(|args| ask(&s, args));
+    let before = answers();
+    let index = kept_in(&s).join("suites/index");
+    let entry = index.join(format!("{kept}.json"));
+    let made = fs::read(&entry).unwrap();
+
+    // By a person making room, who may take what is derived.
+    fs::remove_dir_all(&index).unwrap();
+    assert_eq!(answers(), before);
+    assert_eq!(fs::read(&entry).unwrap(), made);
+
+    cut_short(&entry);
+    assert_eq!(answers(), before);
+    assert_eq!(fs::read(&entry).unwrap(), made);
+}
+
+#[test]
+fn a_damaged_record_is_in_no_list_and_is_removed_by_its_id() {
     let (s, first, second) = shop("shop");
     two_cases(&s, &first, &second);
     let (damaged, whole) = (id(&suite(&s, &[])), id(&suite(&s, &[])));
-    let store = kept_in(&s).join("suites");
-    fs::write(store.join(format!("records/{damaged}.json.gz")), "torn").unwrap();
-    // An index that is gone is made again, and so is one that leads nowhere.
-    let cases = ask(&s, &["cases", "--rule", "small"]);
-    fs::remove_dir_all(store.join("index")).unwrap();
+    cut_short(&kept_in(&s).join(format!("suites/records/{damaged}.json.gz")));
     assert_eq!(suites(&s), std::slice::from_ref(&whole));
-    let index = store.join(format!("index/{whole}.json"));
-    let made = fs::read_to_string(&index).unwrap();
-    let mut astray: Value = serde_json::from_str(&made).unwrap();
-    astray["summary"]["cases"][0]["expects"] = json!([99]);
-    fs::write(&index, astray.to_string()).unwrap();
-    assert_eq!(ask(&s, &["cases", "--rule", "small"]), cases);
-    let mut miscounted: Value = serde_json::from_str(&made).unwrap();
-    miscounted["summary"]["row"]["passed_count"] = json!(0);
-    fs::write(&index, miscounted.to_string()).unwrap();
-    assert_eq!(ask(&s, &["suites"])["rows"][0]["passed_count"], 1);
-    assert_eq!(fs::read_to_string(&index).unwrap(), made);
-    let mut ghost: Value = serde_json::from_str(&made).unwrap();
-    let mut extra = ghost["summary"]["cases"][0].clone();
-    extra["name"] = json!("ghost");
-    ghost["summary"]["cases"]
-        .as_array_mut()
-        .unwrap()
-        .push(extra);
-    fs::write(&index, ghost.to_string()).unwrap();
-    let error = refused(&s, &["case", "ghost"]);
-    assert!(error.contains("no case \"ghost\" was ever run"), "{error}");
-    assert_eq!(fs::read_to_string(&index).unwrap(), made);
-    let out = s.cmd(&["history", "suite", &damaged]).output().unwrap();
-    assert!(stderr(&out).contains("is damaged"), "{out:?}");
+    let error = refused(&s, &["suite", &damaged]);
+    assert!(error.contains("is damaged"), "{error}");
     let usage = ask(&s, &["usage"]);
     assert_eq!(
         (&usage["suites"], &usage["bytes"]),
@@ -434,30 +449,105 @@ fn a_damaged_record_is_named_and_removed_by_its_id_and_a_newer_store_is_left_alo
     );
     let pruned = ask(&s, &["prune", "--suite", &damaged, "--yes"]);
     assert_eq!((&pruned["suites"], &pruned["runs"]), (&json!(1), &json!(2)));
+    assert_eq!(files_of(&s, &damaged), Vec::<String>::new());
     assert_eq!(lint_runs(&s), lint_runs_of(&s, &[&whole]));
+}
 
-    fs::write(store.join("form.json"), "torn").unwrap();
+/// A history whose form this llmlint-test cannot tell, or cannot read, is left as it
+/// is by a question and by a suite, which keeps its result.
+#[test]
+fn a_history_of_a_form_it_cannot_read_is_left_alone() {
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    suite(&s, &["split"]);
+    let form = kept_in(&s).join("suites/form.json");
+    let written = fs::read_to_string(&form).unwrap();
+    let left_alone = |says: &str| {
+        let state = tree_state(&kept_in(&s));
+        let error = refused(&s, &["suites"]);
+        assert!(error.contains(says), "{error}");
+        let out = s.cmd(&["run", "split"]).output().unwrap();
+        assert_eq!(code(&out), 0, "{out:?}");
+        let warned = stderr(&out);
+        assert!(
+            warned.contains("is not kept") && warned.contains(says),
+            "{warned}"
+        );
+        assert_eq!(tree_state(&kept_in(&s)), state);
+    };
+    cut_short(&form);
+    left_alone("does not say which llmlint-test wrote");
+
+    // llmlint: ignore-block[tests_mirror_real_usage] no llmlint-test has written another form yet, so none can be run to make this file: it is the one this build wrote, with the two values a later one changes
+    let mut later: Value = serde_json::from_str(&written).unwrap();
+    later["form"] = json!(later["form"].as_u64().unwrap() + 1);
+    later["llmlint_test"] = json!("9.9.9");
+    fs::write(&form, later.to_string()).unwrap();
+    // llmlint: ignore-end[tests_mirror_real_usage]
+    left_alone("llmlint-test 9.9.9 and later read");
+}
+
+/// llmlint-test killed while it writes a file, by a limit on how long one may be:
+/// first the note of the last moment, then the one that says a suite run began. Its
+/// one case is refused before anything of its own is written to be judged.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_suite_killed_while_it_writes_a_file_leaves_what_the_next_prune_removes() {
+    use std::os::unix::process::ExitStatusExt;
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    let whole = id(&suite(&s, &[]));
+    s.cases(&case_yaml(
+        &s,
+        "early",
+        &second,
+        "    expect:\n      - { rule: gone, result: pass }\n",
+    ));
+    let before = tree_state(&kept_in(&s));
+    let mut left: Vec<PathBuf> = Vec::new();
+    for (most, directory) in [(10, "suites/partial"), (100, "suites/running")] {
+        let mut limited = std::process::Command::new("prlimit");
+        s.wire(&mut limited);
+        let out = limited
+            .args([&format!("--fsize={most}"), "--"])
+            .arg(built("llmlint-test"))
+            .arg("run")
+            .current_dir(s.root())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.signal(), Some(25), "SIGXFSZ: {out:?}");
+        let now = tree_state(&kept_in(&s));
+        let new = |path: &&PathBuf| !before.contains_key(*path) && !left.contains(path);
+        let [cut] = now.keys().filter(new).collect::<Vec<_>>()[..] else {
+            panic!("no one file is new: {:?}", now.keys())
+        };
+        assert!(cut.starts_with(directory), "{}", cut.display());
+        let size = fs::metadata(kept_in(&s).join(cut)).unwrap().len();
+        assert_eq!(size, most, "{}", cut.display());
+        left.push(cut.clone());
+    }
+
+    assert_eq!(suites(&s), std::slice::from_ref(&whole));
+    let usage = ask(&s, &["usage"]);
+    assert_eq!(
+        (&usage["suites"], &usage["bytes"]),
+        (&json!(2), &json!(size_of(&kept_in(&s))))
+    );
     let state = tree_state(&kept_in(&s));
-    let error = refused(&s, &["suites"]);
-    assert!(
-        error.contains("does not say which llmlint-test wrote"),
-        "{error}"
+    let others = ["prune", "--suite", "never-kept"];
+    let counted = ask(&s, &others);
+    assert_eq!(
+        (&counted["suites"], &counted["runs"], &counted["bytes"]),
+        (&json!(1), &json!(0), &json!(110))
     );
     assert_eq!(tree_state(&kept_in(&s)), state);
-    fs::write(
-        store.join("form.json"),
-        r#"{"form": 9, "llmlint_test": "9.9.9"}"#,
-    )
-    .unwrap();
-    let state = tree_state(&kept_in(&s));
-    let out = s.cmd(&["history", "suites"]).output().unwrap();
-    assert_eq!(code(&out), 2);
+    let pruned = ask(&s, &[&others[..], &["--yes"]].concat());
+    for member in ["suites", "runs", "bytes"] {
+        assert_eq!(pruned[member], counted[member], "{member}");
+    }
+    let after = tree_state(&kept_in(&s)).into_keys();
     assert!(
-        stderr(&out).contains("llmlint-test 9.9.9 and later read"),
-        "{out:?}"
+        after.eq(before.into_keys()),
+        "the whole one is all there is"
     );
-    let out = s.cmd(&["run", "split"]).output().unwrap();
-    assert_eq!(code(&out), 0, "{out:?}");
-    assert!(stderr(&out).contains("is not kept"), "{out:?}");
-    assert_eq!(tree_state(&kept_in(&s)), state);
 }
