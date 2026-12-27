@@ -49,6 +49,16 @@
         "version": "1.2",
         "pin": "1",
         "url": null
+      },
+      {
+        "id": "github.com/acme/ledger/llmlint.yml",
+        "kind": "file",
+        "repository": "github.com/acme/ledger",
+        "path": "llmlint.yml",
+        "ref": "dddddddddddddddddddddddddddddddddddddddd",
+        "version": null,
+        "pin": null,
+        "url": "https://code.example.com/acme/ledger/llmlint.yml"
       }
     ],
     "agents": [
@@ -83,7 +93,23 @@
         },
         "line": 5,
         "url": null,
-        "overrides": [],
+        "overrides": [
+          {
+            "field": "files",
+            "source": {
+              "id": "github.com/acme/ledger/llmlint.yml",
+              "kind": "file",
+              "repository": "github.com/acme/ledger",
+              "path": "llmlint.yml",
+              "ref": "dddddddddddddddddddddddddddddddddddddddd",
+              "version": null,
+              "pin": null,
+              "url": "https://code.example.com/acme/ledger/llmlint.yml"
+            },
+            "line": 9,
+            "url": "https://code.example.com/acme/ledger/llmlint.yml#L9"
+          }
+        ],
         "digest": "2249835f671c0013eaacaf75142361a944bf048eb2ba4403c642799398d34c19"
       }
     ]

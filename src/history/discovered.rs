@@ -61,10 +61,21 @@ fn told(id: &RuleId) -> Told<'_> {
     }
 }
 
-/// The rules of `set`, each declared once.
+/// Whether two ids are of one source, however each writes a file of the plugin's own
+/// machine.
+fn same_source(one: &str, other: &str) -> bool {
+    machine_path(one).unwrap_or(one) == machine_path(other).unwrap_or(other)
+}
+
+/// The rules of `set`, each declared once, by an id made of its source's and its name.
 fn declared(set: &RuleSet) -> Result<HashSet<Told<'_>>, Invalid> {
     let mut rules = HashSet::new();
     for rule in &set.rules {
+        if rule.id.name() != rule.name.0 || !same_source(rule.id.source(), rule.source.id.as_str())
+        {
+            let id = rule.id.as_str();
+            return Err(Invalid(format!("{id} is not its source's id and its name")));
+        }
         if !rules.insert(told(&rule.id)) {
             let id = rule.id.as_str();
             return Err(Invalid(format!("a rule set declares {id} twice")));
@@ -82,6 +93,11 @@ fn check_run(run: &HistoryRun) -> Result<(), Invalid> {
             .as_ref()
             .is_none_or(|rules| rules.contains(&told(id)))
     };
+    let asked: Vec<HashSet<Told>> = run
+        .conversations
+        .iter()
+        .map(|conversation| conversation.rules.iter().map(told).collect())
+        .collect();
     let mut judged = HashSet::new();
     for outcome in &run.outcomes {
         let id = &outcome.rule_id;
@@ -89,13 +105,14 @@ fn check_run(run: &HistoryRun) -> Result<(), Invalid> {
             return wrong(format!("{} is not one of its rules, once", id.as_str()));
         }
         for index in &outcome.conversations {
-            if *index as usize >= run.conversations.len() {
-                return wrong(format!("it has no conversation {index}"));
+            let there = asked.get(*index as usize);
+            if !there.is_some_and(|rules| rules.contains(&told(id))) {
+                return wrong(format!("no conversation {index} judged {}", id.as_str()));
             }
         }
     }
-    let mut asked = run.conversations.iter().flat_map(|c| &c.rules);
-    match asked.find(|id| !known(id)) {
+    let mut rules = run.conversations.iter().flat_map(|c| &c.rules);
+    match rules.find(|id| !known(id)) {
         Some(id) => wrong(format!("a conversation judged {}", id.as_str())),
         None => Ok(()),
     }

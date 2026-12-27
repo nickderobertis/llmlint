@@ -236,6 +236,7 @@ impl Origin for Everywhere<'_> {
             (Some(_), _) => match self.read::<ReadDiff>(found, ReadPart::Diff, None) {
                 Ok(ReadDiff { diff, .. })
                     if diff.run == found.theirs
+                        && diff.diff.is_some()
                         // The text, or why there is none.
                         && (diff.patch.is_some() != diff.unavailable.is_some()) =>
                 {

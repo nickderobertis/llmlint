@@ -373,6 +373,21 @@ fn what_a_plugin_gives_is_in_every_answer_and_names_it() {
 
     let run = machine.text(&["history", "run", JUDGED]);
     assert!(run.contains("discovered by: other-machine"), "{run}");
+
+    // Every file of its machine is under its name, one that only overrides a rule too.
+    let scratch = machine.ask(&["history", "run", SCRATCH]);
+    let strict = "other-machine:/srv/example/notes/strict/llmlint.yml";
+    let set = &scratch["rule_set"];
+    assert_eq!(set["sources"][1]["id"], strict);
+    assert_eq!(set["rules"][0]["overrides"][0]["source"]["id"], strict);
+
+    // A repository known by its rules alone has had no run.
+    let text = machine.text(&dated(QUESTIONS[0]));
+    let archive = text.lines().find(|line| line.contains("acme/archive"));
+    assert!(
+        archive.is_some_and(|line| line.ends_with("never")),
+        "{text}"
+    );
 }
 
 #[test]
@@ -657,11 +672,40 @@ fn an_answer_stands_and_what_its_program_left_running_is_ended() {
     });
 }
 
+/// One that leaves its group on purpose is beyond ending, and a refresh does not wait
+/// for it: an answer whose end never comes is none. On Windows it stays in its job.
+#[cfg(unix)]
+#[test]
+fn a_process_that_escapes_holding_the_answer_open_is_not_waited_for() {
+    let (machine, _) = machine_with_a_run();
+    let started = machine.p.path().join("started");
+    register(&machine, &[plugin("other-machine", &[])]);
+    machine.ask(&["history", "refresh"]);
+    let before = told(&machine);
+
+    let options = ["--as", "escape", "--log", started.to_str().unwrap()];
+    register(&machine, &[plugin("other-machine", &options)]);
+    let refresh = machine.ask(&["history", "refresh"]);
+    let escaped = log(&started)
+        .iter()
+        .find_map(|line| line["escaped"].as_u64())
+        .unwrap();
+    assert!(runs(escaped), "the refresh waited for it to end");
+    let ended = std::process::Command::new("kill")
+        .arg(escaped.to_string())
+        .status();
+    assert!(ended.unwrap().success());
+    assert_eq!(state(&refresh, "other-machine")["reason"], "timed-out");
+    assert_eq!(told(&machine), before);
+}
+
 /// End llmlint, running as `child`, in each way a person or a system does here.
 #[cfg(unix)]
 const ENDINGS: &[fn(&mut Child)] = &[
     |child| signal(child, "-INT"),
     |child| signal(child, "-TERM"),
+    // Its terminal is closed.
+    |child| signal(child, "-HUP"),
 ];
 #[cfg(windows)]
 const ENDINGS: &[fn(&mut Child)] = &[|child| child.kill().unwrap()];
@@ -798,6 +842,8 @@ fn a_run_of_outcomes_alone_is_in_every_answer_and_says_what_was_not_recorded() {
     run["recorded"] = json!("outcomes-only");
     run["rule_set"] = Value::Null;
     run["diff"] = Value::Null;
+    // What it adds up to is counted here, whatever it says.
+    run["counts"]["pass"] = json!(99);
     run["conversations"] = json!([]);
     for outcome in run["outcomes"].as_array_mut().unwrap() {
         outcome["conversations"] = json!([]);
@@ -813,6 +859,8 @@ fn a_run_of_outcomes_alone_is_in_every_answer_and_says_what_was_not_recorded() {
     assert_eq!(whole["recorded"], "outcomes-only");
     assert_eq!(whole["rule_set"], Value::Null);
     assert_eq!(whole["outcomes"], run["outcomes"]);
+    let counts = (&whole["counts"]["pass"], &whole["counts"]["fail"]);
+    assert_eq!(counts, (&json!(0), &json!(1)));
     let of_rule = dated(&["history", "runs", "--rule", SHARED_RULE]);
     assert_eq!(machine.ask(&of_rule)["rows"][0]["id"], JUDGED);
     // Its outcomes name the rule, and nothing says what the rule was.
@@ -1176,6 +1224,15 @@ fn each_layer_registers_the_same_way_and_replaces_the_one_below() {
         discovered(Some(&by_variable), &["--no-discovery"]),
         ["local"]
     );
+    let both = ["history", "runs", "--no-discovery", "--discovery", &one];
+    let refused = machine.refusal(&both);
+    assert!(refused.contains("cannot be used with"), "{refused}");
+    // A variable that is set to nothing says nothing.
+    let mut empty = machine.llmlint(outside.path());
+    empty.env("LLMLINT_HISTORY_DISCOVERY", "").args(question);
+    let empty = empty.args(["--format", "json"]).output().unwrap();
+    let empty: Value = serde_json::from_slice(&empty.stdout).unwrap();
+    assert_eq!(names(&empty), ["local", "by-config", "also"]);
     register(&machine, &[]);
     assert_eq!(discovered(None, &[]), ["local"]);
 
@@ -1201,6 +1258,27 @@ fn each_layer_registers_the_same_way_and_replaces_the_one_below() {
     let unset = unset.args(of).output().unwrap();
     let said = String::from_utf8_lossy(&unset.stderr);
     assert!(said.contains("default applies"), "{said}");
+}
+
+/// `llmlint history` with no question lists the records of this machine's own runs.
+#[test]
+fn the_listing_of_own_records_takes_the_flags_and_asks_no_plugin() {
+    let (machine, _) = machine_with_a_run();
+    let started = machine.p.path().join("started");
+    let entry = plugin("other-machine", &["--log", started.to_str().unwrap()]);
+    let entry = entry.to_string();
+    let own = machine.text(&["history"]);
+    assert!(!own.is_empty());
+    assert_eq!(machine.text(&["history", "--discovery", &entry]), own);
+    assert_eq!(machine.text(&["history", "--no-discovery"]), own);
+    assert!(!started.exists());
+    let refused = machine.refusal(&["history", "--discovery", "{nope"]);
+    assert!(refused.contains("from --discovery"), "{refused}");
+
+    // A refresh that is also told to refresh first asks once.
+    let twice = ["history", "refresh", "--refresh", "--discovery", &entry];
+    machine.ask(&twice);
+    assert_eq!(requests(&started).len(), 1);
 }
 
 #[test]
@@ -1684,6 +1762,18 @@ fn an_answer_that_contradicts_itself_is_refused_whole() {
     let conversation = format!("{JUDGED}.0.json");
     for alter in [
         |run: &mut Value| run["outcomes"][0]["conversations"] = json!([4]),
+        // Another of its rules was judged in the second conversation.
+        |run: &mut Value| {
+            let mut rule = run["rule_set"]["rules"][0].clone();
+            let id = SHARED_RULE.replace("errors_say", "another");
+            (rule["id"], rule["name"]) = (json!(id), json!("another"));
+            run["rule_set"]["rules"].as_array_mut().unwrap().push(rule);
+            let mut conversation = run["conversations"][0].clone();
+            conversation["rules"] = json!([id]);
+            let conversations = run["conversations"].as_array_mut().unwrap();
+            conversations.push(conversation);
+            run["outcomes"][0]["conversations"] = json!([0, 1]);
+        },
         |run: &mut Value| run["outcomes"][0]["rule_id"] = json!(UNJUDGED_RULE),
         |run: &mut Value| {
             let again = run["outcomes"][0].clone();
@@ -1695,12 +1785,18 @@ fn an_answer_that_contradicts_itself_is_refused_whole() {
             let rules = run["rule_set"]["rules"].as_array_mut().unwrap();
             rules.push(again);
         },
+        // A rule's id is its source's and its name.
+        |run: &mut Value| run["rule_set"]["rules"][0]["name"] = json!("another"),
+        |run: &mut Value| {
+            run["rule_set"]["rules"][0]["source"]["id"] = json!("local:/srv/a.yml");
+        },
         // One file of its machine, written two ways, holds one rule of a name.
         |run: &mut Value| {
             let rules = run["rule_set"]["rules"].as_array_mut().unwrap();
-            for id in ["local:/srv/a.yml#r", "file:///srv/a.yml#r"] {
+            for source in ["local:/srv/a.yml", "file:///srv/a.yml"] {
                 let mut rule = rules[0].clone();
-                rule["id"] = json!(id);
+                rule["id"] = json!(format!("{source}#errors_say"));
+                rule["source"]["id"] = json!(source);
                 rules.push(rule);
             }
         },
@@ -1783,6 +1879,10 @@ fn an_answer_that_contradicts_itself_is_refused_whole() {
     diff["unavailable"] = json!("missing");
     fs::write(&file, diff.to_string()).unwrap();
     refused();
+    // The run judged a change, so an answer that knows of none is not about it.
+    (diff["unavailable"], diff["diff"]) = (Value::Null, Value::Null);
+    fs::write(&file, diff.to_string()).unwrap();
+    refused();
 
     // A record in a form unknown here, and one with events, are both shown to a person.
     let shown = |record: Value| -> String {
@@ -1803,45 +1903,86 @@ fn an_answer_that_contradicts_itself_is_refused_whole() {
     assert!(at("Judge.") < at("src/import.py") && at("src/import.py") < at("It fails."));
 }
 
+/// Set every address in `value`, or read what they are.
+fn addresses(value: &mut Value, each: &mut impl FnMut(&mut Value)) {
+    match value {
+        Value::Object(members) => {
+            for (name, member) in members {
+                match name == "url" || name.ends_with("_url") {
+                    true => each(member),
+                    false => addresses(member, each),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| addresses(item, each)),
+        _ => {}
+    }
+}
+
 /// Addresses are built from facts; only where none can be does a plugin's own stay.
 #[test]
 fn an_address_a_plugin_gives_stands_only_where_none_can_be_built() {
-    /// Knows the pages of commits alone.
-    struct Commits;
-    impl LinkResolver for Commits {
+    const BUILT: &str = "https://built.example.com/page";
+    /// Knows the page of each request that is `known`.
+    struct Pages {
+        known: fn(&LinkRequest) -> bool,
+    }
+    impl LinkResolver for Pages {
         fn resolve(&self, requests: &[LinkRequest]) -> Result<Vec<Option<Url>>, LinksUnavailable> {
-            let page = |request: &LinkRequest| match request {
-                LinkRequest::Commit { commit, .. } => {
-                    let page = format!("https://built.example.com/{}", commit.as_str());
-                    Some(Url::try_from(page).unwrap())
-                }
-                _ => None,
-            };
-            Ok(requests.iter().map(page).collect())
+            let page = || Url::try_from(BUILT.to_string()).unwrap();
+            let pages = requests.iter().map(|r| (self.known)(r).then(page));
+            Ok(pages.collect())
         }
     }
     let machine = Machine::new();
     let mut run = document("runs", &format!("{JUDGED}.json"));
-    let given = "https://given.example.com/page";
-    run["diff"]["head_url"] = json!(given);
-    run["diff"]["compare_url"] = json!(given);
-    run["rule_set"]["rules"][0]["url"] = json!(given);
-    let folder = folder(&machine, "documents", &[run]);
+    let folder = folder(&machine, "documents", &[run.clone()]);
     let entries = [over(&folder, "other-machine", &[])];
-    let ask = |history: History| {
-        let run = history
-            .refreshed(None)
-            .unwrap()
-            .run(&JUDGED.parse().unwrap());
-        json!(run.unwrap().document)
+    let ask = |known: fn(&LinkRequest) -> bool| {
+        let history = library(&machine, &entries).with_links(Pages { known });
+        history.refresh(None).unwrap();
+        let run = history.run(&JUDGED.parse().unwrap()).unwrap();
+        let mut answers = library_answers(&history, None);
+        answers.push(json!(run.document));
+        answers
     };
-    let built = ask(library(&machine, &entries).with_links(Commits));
-    let head = format!("https://built.example.com/{}", "d".repeat(40));
-    assert_eq!(built["diff"]["head_url"], head);
-    assert_eq!(built["diff"]["compare_url"], given);
-    assert_eq!(built["rule_set"]["rules"][0]["url"], given);
-    let none = ask(library(&machine, &entries).with_links(NoLinks));
-    assert_eq!(none["diff"]["head_url"], given);
+
+    // As the plugin has it: an address for the place that overrides the rule alone.
+    let its_own = run["rule_set"]["rules"][0]["overrides"][0].clone();
+    assert!(its_own["url"].is_string() && its_own["source"]["url"].is_string());
+    let overridden = |answers: &[Value]| {
+        let run = answers.last().unwrap();
+        run["rule_set"]["rules"][0]["overrides"][0].clone()
+    };
+    let commits = ask(|request| matches!(request, LinkRequest::Commit { .. }));
+    assert_eq!(overridden(&commits), its_own);
+    let run_of_commits = commits.last().unwrap();
+    assert_eq!(run_of_commits["diff"]["head_url"], BUILT);
+    assert_eq!(run_of_commits["diff"]["compare_url"], Value::Null);
+    assert_eq!(run_of_commits["rule_set"]["rules"][0]["url"], Value::Null);
+    let files = ask(|request| matches!(request, LinkRequest::File { .. }));
+    assert_eq!(overridden(&files)["url"], BUILT);
+    assert_eq!(overridden(&files)["source"]["url"], BUILT);
+
+    // With one everywhere, each stands or falls by whether its own can be built.
+    let given = "http://given.example.com/page";
+    addresses(&mut run, &mut |address| *address = json!(given));
+    // Its file sorts after the cursor, which is how this plugin finds what is new.
+    fs::write(folder.join("runs/addressed.json"), run.to_string()).unwrap();
+    for (known, expected) in [
+        ((|_| false) as fn(&LinkRequest) -> bool, given),
+        (|_| true, BUILT),
+    ] {
+        for (at, mut answer) in ask(known).into_iter().enumerate() {
+            let mut found = 0;
+            addresses(&mut answer, &mut |address| {
+                assert_eq!(*address, expected, "answer {at}");
+                found += 1;
+            });
+            // An overview names repositories, which have no address.
+            assert_eq!(found > 0, at > 0, "answer {at}");
+        }
+    }
 }
 
 #[test]

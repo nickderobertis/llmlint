@@ -2,7 +2,8 @@
 //
 //   --as MODE       unreachable, hang (with a process of its own), hang-after-first
 //                   (once it has a cursor), leave-behind (answers, and leaves a process
-//                   running), crash, fail-after-answering, invalid, cut-short, endless
+//                   running), escape (answers, and leaves one in a group of its own,
+//                   for a minute at most), crash, fail-after-answering, invalid, cut-short, endless
 //                   (over the size limit), unknown-version, stuck (more, and no cursor
 //                   to get it by), of-another (another run's text), or an error kind.
 //                   Each also writes SPILLED to standard error, and an error kind
@@ -89,6 +90,16 @@ function leaveBehind(log) {
   log({ hanging: [process.pid, child.pid] });
 }
 
+/** Start a process beyond whatever ends this one, holding its output open, that ends by itself. */
+function leaveEscaped(log) {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"], {
+    detached: true,
+    stdio: ["ignore", "inherit", "ignore"],
+  });
+  child.unref();
+  log({ escaped: child.pid });
+}
+
 /** Never answer, with a process of its own beside it. */
 async function hang(log) {
   leaveBehind(log);
@@ -116,6 +127,7 @@ export async function misbehave(options, request, answer) {
   if (as !== "itself") process.stderr.write(`${SPILLED}\n`);
   if (as === "hang" || (as === "hang-after-first" && request.cursor !== null)) await hang(log);
   if (as === "leave-behind") leaveBehind(log);
+  if (as === "escape") leaveEscaped(log);
   if (as === "crash") process.exit(3);
 
   if (values.answer !== undefined) return write(values.answer);

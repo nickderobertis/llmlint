@@ -33,6 +33,16 @@
         "version": null,
         "pin": null,
         "url": null
+      },
+      {
+        "id": "local:/srv/example/notes/strict/llmlint.yml",
+        "kind": "file",
+        "repository": null,
+        "path": "/srv/example/notes/strict/llmlint.yml",
+        "ref": null,
+        "version": null,
+        "pin": null,
+        "url": null
       }
     ],
     "agents": [
@@ -67,7 +77,23 @@
         },
         "line": 4,
         "url": null,
-        "overrides": [],
+        "overrides": [
+          {
+            "field": "files",
+            "source": {
+              "id": "local:/srv/example/notes/strict/llmlint.yml",
+              "kind": "file",
+              "repository": null,
+              "path": "/srv/example/notes/strict/llmlint.yml",
+              "ref": null,
+              "version": null,
+              "pin": null,
+              "url": null
+            },
+            "line": 3,
+            "url": null
+          }
+        ],
         "digest": "512c7aba74a78484113ff28b3ad24a0a6ab355a0e04bdec6313ddcc9e482a736"
       }
     ]

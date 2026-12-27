@@ -896,8 +896,9 @@ resolves the oneharness the test put on PATH.
   `--refresh` changes no byte. Each kind of failure leaves what was there and names
   itself, once; what the plugin wrote to standard error is nowhere. Two that hang are
   waited out together, for the real 30 seconds, while every question answers as before
-  and starts nothing, and nothing they started is left, nor after Ctrl-C, nor by one
-  that answered. Paths that
+  and starts nothing, and nothing they started is left, nor after Ctrl-C, SIGTERM or a
+  closed terminal, nor by one that answered; one that escapes with the answer open is
+  not waited for. Paths that
   are a pipe nobody writes to are never opened and a real session never read. A run
   given three ways counts once; ids and files only their own machine has stay apart.
   Prune refuses a plugin's run; taking an entry out of the config deletes its index,
@@ -908,8 +909,9 @@ resolves the oneharness the test put on PATH.
   malformed one, without repeating a value. The program sees its arguments as written
   and only the variables it names. Both sides keep to the printed schemas, and the
   README's example is run from the README. A later run or rule set replaces an
-  earlier one, an answer that contradicts itself is refused whole, and refreshes that
-  race share the answers. An index that cannot be written still answers and warns.
+  earlier one, an answer that contradicts itself is refused whole, an address it gives
+  stands only where none can be built, its own counts are never taken, and refreshes
+  that race share the answers. An index that cannot be written still answers and warns.
 - **Discovery as a library** (`discovery_library.rs`): a program linking only
   `llmlint::discovery` (`discovery_library/notes.rs`) gets the same refresh, cursor,
   limits, kinds of failure and index for documents of its own, apart from llmlint's,
