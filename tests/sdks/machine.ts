@@ -1,6 +1,7 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { HistoryRun } from "@llmlint/sdk/types";
 import { commandLine, run, sdk } from "@llmlint/typescript-tools";
 
 export const ROOT = resolve(import.meta.dir, "../..");
@@ -128,15 +129,17 @@ export async function machine() {
   const lost = await lint(shop, passing, ["--label", "turn=2"], kept);
   const unkept = await lint(notes, { links_resolve: true }, []);
   const elsewhere = await lint(shop, passing, [], { LLMLINT_HISTORY_DIR: at("elsewhere") });
-  const { document } = Object(
-    await commandLine(LLMLINT, COMMANDS, env).ask({
-      function: "history_run",
-      operands: [lost],
-      options: { dir: history },
-    }),
-  );
+  const answer = await commandLine(LLMLINT, COMMANDS, env).ask({
+    function: "history_run",
+    operands: [lost],
+    options: { dir: history },
+  });
+  if ("refused" in answer) throw new Error(`the lint ${lost} was not given: ${answer.refused}`);
+  // The conformance suite holds this command's document to this type.
+  const [judged] = (answer.document as HistoryRun).conversations;
+  if (!judged) throw new Error(`the lint ${lost} kept no conversation`);
   // As a person deleting the harness's own record of it does.
-  rmSync(join(sessions, "project", `${document.conversations[0].session}.jsonl`));
+  rmSync(join(sessions, "project", `${judged.session}.jsonl`));
 
   let copies = 0;
   return {

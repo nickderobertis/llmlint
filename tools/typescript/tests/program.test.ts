@@ -100,7 +100,9 @@ test("each option is one argument with its value, and what is left out is none",
   expect(await ask<object>(LIST, none)).toEqual({ asked: ["notes", "--no-discovery", "--format=json"] });
   // As a caller without types can ask.
   const misspelled = { program, tags: "a" };
-  expect(ask(LIST, misspelled)).rejects.toThrow(new TypeError("no option is named tags"));
+  await expect(ask(LIST, misspelled)).rejects.toThrow(new TypeError("no option is named tags"));
+  const unset = { program, tags: undefined };
+  await expect(ask(LIST, unset)).rejects.toThrow(new TypeError("no option is named tags"));
 });
 
 test("a refusal is the program's own words and code, and what is no refusal has no code", async () => {

@@ -76,8 +76,9 @@ function found(program: Installed, explicit: string | undefined): string[] {
  */
 function flags(known: object, options: object): string[] {
   return Object.entries(options).flatMap(([name, value]: [string, unknown]) => {
-    if (name === "program" || value === undefined || value === false) return [];
+    if (name === "program") return [];
     if (!Object.hasOwn(known, name)) throw new TypeError(`no option is named ${name}`);
+    if (value === undefined || value === false) return [];
     if (name === "discovery" && Array.isArray(value) && value.length === 0) return ["--no-discovery"];
     const flag = `--${name.replaceAll("_", "-")}`;
     if (value === true) return [flag];
