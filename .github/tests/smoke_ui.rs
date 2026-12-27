@@ -3,6 +3,8 @@
 //! program that is whole, and over ones that each lack one thing. The real program is
 //! asked by llmlint-ui-packaging, which builds the wheel.
 
+// llmlint: ignore-file[shell_test_tiers_stay_split] offline as publish.rs's journeys are: the program is a stand-in on 127.0.0.1 in a scratch directory, and the host tools used (bash, node, curl) are what the step itself runs or the gate requires, so a separate project would be selected by exactly the same edits
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

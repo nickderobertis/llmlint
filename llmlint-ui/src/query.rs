@@ -267,7 +267,7 @@ impl Removal {
             before: Option<String>,
             keep: Option<usize>,
             repository: Option<String>,
-            apply: bool,
+            apply: PruneMode,
         }
         let body: Body = serde_json::from_slice(body)
             .map_err(|why| ApiError::new(ErrorCode::BadQuery, format!("the body: {why}")))?;
@@ -288,7 +288,7 @@ impl Removal {
         Ok(Removal {
             what,
             repository: repository.map_err(|why| ApiError::query("repository", why))?,
-            mode: PruneMode::from(body.apply),
+            mode: body.apply,
         })
     }
 
