@@ -25,7 +25,7 @@ const PROGRAM = process.execPath;
 const why = (answer: Promise<unknown>) =>
   answer.then(
     (given) => expect.unreachable(`it gave ${JSON.stringify(given)}`),
-    (error: Error & { code?: string }) => error,
+    (error: Error) => error,
   );
 
 const list = (options: Asked["options"]): Asked => ({ function: "notes_list", operands: [], options });
@@ -86,7 +86,32 @@ test("the command line is asked as a person types it", async () => {
   const refusing = commandLine(PROGRAM, COMMANDS, { ...process.env, STAND_IN_SAYS: "refusal" });
   expect(await refusing.ask(one)).toEqual({ refused: "standin: error: there is no such note", exit_code: 2 });
   expect((await why(cli.ask({ ...one, function: "notes_all" }))).message).toBe("no command answers notes_all");
-  expect((await why(run(join(import.meta.dir, "absent"), []))).code).toBe("ENOENT");
+});
+
+test("a program is run to its end, whatever it exits with, and is given no input", async () => {
+  const script = `
+    const typed = await Bun.stdin.text();
+    process.stdout.write("é".repeat(300_000));
+    process.stderr.write(JSON.stringify({ typed, set: process.env.SET, cwd: process.cwd() }));
+    process.exitCode = 3;`;
+  const { code, stdout, stderr } = await run(PROGRAM, ["-e", script], { ...process.env, SET: "yes" }, import.meta.dir);
+  expect({ code, whole: stdout === "é".repeat(300_000) }).toEqual({ code: 3, whole: true });
+  expect(JSON.parse(stderr)).toEqual({ typed: "", set: "yes", cwd: import.meta.dir });
+});
+
+test("a program that cannot start or does not end is named, with what it had printed", async () => {
+  const absent = join(import.meta.dir, "absent");
+  expect((await why(run(absent, []))).message).toStartWith(`could not start ${absent}: `);
+
+  const waiting = 'process.stdout.write("so far"); process.stderr.write(", so good"); setInterval(() => {}, 1000);';
+  const late = await why(run(PROGRAM, ["-e", waiting], process.env, undefined, 5_000));
+  expect(late.message).toBe(`${PROGRAM} -e ${waiting} did not end within 5000 ms, having printed:\nso far, so good`);
+});
+
+// Windows has no signals: a program ended there exits with a code.
+test.skipIf(process.platform === "win32")("a program ended by a signal is named with it", async () => {
+  const ended = await why(run(PROGRAM, [STAND_IN], { ...process.env, STAND_IN_SAYS: "signal" }));
+  expect(ended.message).toBe(`${PROGRAM} ${STAND_IN} was ended by SIGKILL, having printed:\n`);
 });
 
 test("a driver's answers come in the order asked, and one that fails or ends is told of at once", async () => {

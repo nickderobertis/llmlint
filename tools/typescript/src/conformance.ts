@@ -1,5 +1,3 @@
-import { execFile } from "node:child_process";
-
 /**
  * What a suite holds a tool's SDKs to: each asks the built program the same question the suite asks
  * it on the command line, and gives the same document. Knows no tool.
@@ -34,14 +32,49 @@ export function typed(command: readonly string[], { operands, options }: Asked):
   return [...command, ...operands.map(String), ...flags, "--format", "json"];
 }
 
-/** What `program` says and exits with. */
-export function run(program: string, args: readonly string[], env: Environment = process.env, cwd?: string) {
-  return new Promise<{ code: number; stdout: string; stderr: string }>((ended, failed) => {
-    execFile(program, args, { env, cwd, maxBuffer: Number.POSITIVE_INFINITY }, (error, stdout, stderr) => {
-      if (error && typeof error.code !== "number") return failed(error);
-      ended({ code: typeof error?.code === "number" ? error.code : 0, stdout, stderr });
-    });
+/** Shorter than the time any suite gives a test, so that what hung is named and not the test. */
+const LIMIT_MS = 45_000;
+
+/** What `program` says and exits with. One that cannot start, is ended by a signal or outlasts `limit` rejects. */
+export async function run(
+  program: string,
+  args: readonly string[],
+  env: Environment = process.env,
+  cwd = process.cwd(),
+  limit = LIMIT_MS,
+) {
+  const child = started(program, args, env, cwd);
+  const printed = { stdout: "", stderr: "" };
+  const failure = (what: string) =>
+    new Error(`${[program, ...args].join(" ")} ${what}, having printed:\n${printed.stdout}${printed.stderr}`);
+  const read = async (stream: keyof typeof printed) => {
+    for await (const text of child[stream].pipeThrough(new TextDecoderStream())) printed[stream] += text;
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Raced, as a child of its own may hold the outputs open after the program is ended.
+  const late = new Promise<never>((_, failed) => {
+    timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      failed(failure(`did not end within ${limit} ms`));
+    }, limit);
   });
+  try {
+    const [code] = await Promise.race([late, Promise.all([child.exited, read("stdout"), read("stderr")])]);
+    if (child.signalCode) throw failure(`was ended by ${child.signalCode}`);
+    return { code, ...printed };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function started(program: string, args: readonly string[], env: Environment, cwd: string) {
+  try {
+    // Not node:child_process: under `bun test` on macOS it can lose the exit of a child that ends at
+    // once, and the caller waits for ever. https://github.com/oven-sh/bun/issues/45483
+    return Bun.spawn([program, ...args], { env, cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  } catch (cause) {
+    throw new Error(`could not start ${program}: ${cause instanceof Error ? cause.message : cause}`, { cause });
+  }
 }
 
 /** The command line itself, `commands` naming the command behind each function. */
