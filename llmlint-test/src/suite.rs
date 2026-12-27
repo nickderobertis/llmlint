@@ -642,7 +642,7 @@ fn in_snapshot(
     let settings = &shared.ctx.settings;
     let mut args = settings.lint_args();
     args.extend(settings.rule_args(case.expect.iter().map(|e| &*e.rule)));
-    let kept = shared.recorder.as_ref().map(Recorder::kept);
+    let kept = shared.recorder.as_ref().map(Recorder::begin_lint);
     let lint = shared.llmlint.lint(snapshot.path(), &args, kept)?;
     report.timings.lint = linted.elapsed().as_secs_f64();
     let lint = match lint {

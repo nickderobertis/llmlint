@@ -41,6 +41,11 @@
 //! - `prune-fails`: a `history prune` that removes exits 2, having removed nothing.
 //! - `prune-stops-before`, `prune-stops-after` (Unix): that prune kills the
 //!   llmlint-test that asked for it, before or after removing.
+//! - `no-history-id`: the lint report without `history_id`.
+//! - `history-run-fails`: `history run` exits 2.
+//! - `prune-count-fails`: a `history prune` that only counts exits 2.
+//! - `transcript-fails`: `history conversation` for a person exits 2.
+//! - `history-malformed`: `history run`'s `outcomes` is a string, not a list.
 //! - `lint-stops-after` (Unix): the second `lint` kills the llmlint-test that asked
 //!   for it once its run is recorded, counting calls in `LLMLINT_E2E_ARGLOG`.
 //! - `lint-outlives` (Unix): the first `lint` kills that llmlint-test, then lints.
@@ -91,6 +96,11 @@ const MODES: &[&str] = &[
     "prune-stops-after",
     "lint-stops-after",
     "lint-outlives",
+    "no-history-id",
+    "history-run-fails",
+    "prune-count-fails",
+    "transcript-fails",
+    "history-malformed",
 ];
 
 /// Kill the llmlint-test that started this process, as a user's `kill -9` does.
@@ -179,6 +189,17 @@ fn main() -> ExitCode {
         stop_caller();
         return ExitCode::from(2);
     }
+    let asks = |question: &str| {
+        args.starts_with(&["history".into(), question.into()])
+            && !args.iter().any(|a| a == "--help")
+    };
+    let for_a_person = args.iter().any(|a| a == "human");
+    if (lacks == "history-run-fails" && asks("run"))
+        || (lacks == "prune-count-fails" && asks("prune") && !prunes)
+        || (lacks == "transcript-fails" && asks("conversation") && for_a_person)
+    {
+        return fail(2, "llmlint: error: the disk is read-only");
+    }
     if lacks == "prune-fails" && prunes {
         return fail(2, "llmlint: error: the disk is read-only");
     }
@@ -199,6 +220,7 @@ fn main() -> ExitCode {
         "config" => has("--sources"),
         "fingerprint" => has("--format"),
         "rules" => has("--all"),
+        "history" => asks("run"),
         _ => false,
     };
     let first = if reports { first } else { "" };
@@ -215,6 +237,8 @@ fn main() -> ExitCode {
             "oneharness_config_files",
             Some(Value::Array(vec![Value::String("oneharness.toml".into())])),
         )),
+        ("no-history-id", "lint") => Some(("history_id", None)),
+        ("history-malformed", "history") => Some(("outcomes", malformed())),
         ("warnings", "lint") => Some(("warnings", None)),
         ("warnings-malformed", "lint") => Some(("warnings", malformed())),
         ("rules-malformed", "lint") | ("rules-all-malformed", "rules") => {

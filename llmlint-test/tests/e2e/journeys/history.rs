@@ -13,7 +13,7 @@ use llmlint_test::documents::{
     CaseResult, RuleEvaluation, SuiteId, TestEvaluation, TestSuite, Timestamp, Wording,
 };
 use llmlint_test::history::query::{
-    AsExpected, CaseSort, CasesQuery, EvaluationsQuery, Page, SuitesQuery,
+    AsExpected, CaseSort, CasesQuery, EvaluationsQuery, Page, SuiteSort, SuitesQuery,
 };
 use llmlint_test::history::History;
 use llmlint_test::{DocumentName, SchemaTarget};
@@ -943,6 +943,21 @@ fn following_the_cursor_gives_every_row_once_and_each_filter_the_expected_ones()
             "{args:?}"
         );
     }
+    for (sort, query, expected) in [
+        ("oldest", SuiteSort::Oldest, only(&[0, 1, 2, 3, 4, 5, 6, 7])),
+        (
+            "unexpected",
+            SuiteSort::Unexpected,
+            only(&[5, 4, 3, 1, 0, 7, 6, 2]),
+        ),
+    ] {
+        let args = [&every[..], &["--sort", sort]].concat();
+        assert_eq!(
+            suites(&args, filtered(&|q| q.sort = query)),
+            expected,
+            "{sort}"
+        );
+    }
     let day = |days| days_ago(days)[..10].to_string();
     let (from, to) = (day(40), day(20));
     let mut between = SuitesQuery::default();
@@ -993,6 +1008,21 @@ fn following_the_cursor_gives_every_row_once_and_each_filter_the_expected_ones()
             (web, "split")
         ])
     );
+    let newest_first = [
+        (shop, "split"),
+        (shop, "lenient"),
+        (web, "menu"),
+        (web, "split"),
+        (shop, "retired"),
+    ];
+    let sorted = |sort| CasesQuery {
+        sort,
+        ..CasesQuery::default()
+    };
+    let newest = cases(&["--sort", "newest"], sorted(CaseSort::Newest));
+    assert_eq!(newest, named(&newest_first));
+    let oldest = cases(&["--sort", "oldest"], sorted(CaseSort::Oldest));
+    assert_eq!(oldest.into_iter().rev().collect::<Vec<_>>(), newest);
     let mut failing = CasesQuery::default();
     failing.ended.as_expected = Some(AsExpected::No);
     assert_eq!(
@@ -1033,6 +1063,9 @@ fn following_the_cursor_gives_every_row_once_and_each_filter_the_expected_ones()
         json!(history.case(&query).unwrap())
     });
     assert_eq!(texts(&runs, "suite"), only(&[7, 6, 4, 3, 1]));
+    let oldest = ask(&s, &[&args[..], &["--sort", "oldest"]].concat());
+    let first_seen = texts(&rows(&oldest, "runs"), "suite");
+    assert_eq!(first_seen, only(&[1, 3, 4, 6, 7]));
     let row = ask(
         &s,
         &["case", "split", "--repository", shop, "--status", "failed"],
@@ -1082,6 +1115,18 @@ fn following_the_cursor_gives_every_row_once_and_each_filter_the_expected_ones()
     let found = evaluations(&every, Some("2000-01-01"), None);
     assert_eq!(found, expected(0));
     assert_eq!(found.iter().collect::<BTreeSet<_>>().len(), found.len());
+    let oldest = [
+        "--rule",
+        &small,
+        "--sort",
+        "oldest",
+        "--since",
+        "2000-01-01",
+    ];
+    let oldest = ask(&s, &[&["evaluations"], &oldest[..]].concat());
+    let of_oldest = texts(&rows(&oldest, "evaluations"), "suite");
+    let reversed = found.iter().rev().map(|(suite, _)| suite.as_str());
+    assert!(reversed.eq(of_oldest.iter().map(String::as_str)));
     let search = ["--search", "reason 6"];
     assert_eq!(evaluations(&search, None, Some("reason 6")).len(), 2);
     assert!(made
@@ -1173,6 +1218,147 @@ fn nothing_is_kept_when_off_or_checked_and_a_place_that_cannot_be_written_only_w
         error.contains("is not kept") && error.contains("too old"),
         "{error}"
     );
+}
+
+/// A suite run that cannot be kept whole is not kept, with a warning and the suite's
+/// own result; what its lint runs left goes with a prune.
+#[test]
+fn a_suite_run_that_cannot_be_recorded_whole_warns_and_leaves_nothing_a_prune_does_not_take() {
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    for (how, says) in [
+        ("no-history-id", "llmlint kept no lint run of case"),
+        ("history-run-fails", "the disk is read-only"),
+        ("history-malformed", "its output is malformed"),
+        ("prune-count-fails", "the disk is read-only"),
+    ] {
+        let out = with_fake(&s, how, &["run", "--format", "json"]);
+        assert_eq!(code(&out), 1, "{how}: {out:?}");
+        let error = stderr(&out);
+        assert!(
+            error.contains("this suite run is not kept") && error.contains(says),
+            "{how}: {error}"
+        );
+        let report = parse(&out);
+        assert_eq!(report["summary"]["passed"], 1, "{how}");
+        assert!(report.get("history_id").is_none(), "{how}");
+        assert_eq!(ask(&s, &["suites"])["total"], 0, "{how}");
+        let pruned = ask(&s, &["prune", "--keep", "0", "--yes"]);
+        assert_eq!(
+            (&pruned["suites"], &pruned["runs"]),
+            (&json!(1), &json!(2)),
+            "{how}"
+        );
+        let usage = ask(&s, &["usage"]);
+        assert_eq!(usage["suites"], 0, "{how}");
+        let left = llmlint(
+            &s,
+            s.base(),
+            &[
+                "history",
+                "runs",
+                "--format",
+                "json",
+                "--dir",
+                kept_in(&s).join("lint").to_str().unwrap(),
+            ],
+        );
+        assert_eq!(left["total"], 0, "{how}");
+    }
+
+    // A removal that fails after a suite run was kept changes nothing about it.
+    let older = id(&suite(&s, &[]));
+    let limit = ["run", "--format", "json", "--set", "history.max_suites=1"];
+    let out = with_fake(&s, "prune-fails", &limit);
+    let newest = id(&parse(&out));
+    assert!(
+        stderr(&out).contains("older suite runs are still to be removed"),
+        "{out:?}"
+    );
+    let listed = texts(&rows(&ask(&s, &["suites"]), "rows"), "id");
+    assert_eq!(listed, std::slice::from_ref(&newest));
+    assert_eq!(ask(&s, &["usage"])["suites"], 2, "{older} is on disk still");
+    let finished = ask(&s, &["prune", "--suite", "never-kept", "--yes"]);
+    assert_eq!(
+        (&finished["suites"], &finished["runs"]),
+        (&json!(1), &json!(2))
+    );
+
+    // Asked of an llmlint that fails, a question fails too, on stderr alone.
+    for (how, args) in [
+        (
+            "history-malformed",
+            vec!["history", "run", &newest, "split"],
+        ),
+        (
+            "history-run-fails",
+            vec!["history", "run", &newest, "split"],
+        ),
+        (
+            "transcript-fails",
+            vec!["history", "conversation", &newest, "split", "0"],
+        ),
+    ] {
+        let out = with_fake(&s, how, &args);
+        assert_eq!(code(&out), 2, "{how}: {out:?}");
+        assert!(
+            out.stdout.is_empty() && !out.stderr.is_empty(),
+            "{how}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn a_repository_with_no_hosted_origin_is_named_by_its_directory() {
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    let hosted = id(&suite(&s, &["split"]));
+    s.git(&["remote", "remove", "origin"]);
+    // What a judge says must not steer a terminal.
+    s.verdicts(
+        r#"{"small": {"holds": false, "rationale": "Red \u001b[31malert\u0007.",
+                      "violations": [{"file": "src/a.rs", "line": 2, "message": "Split it."}]}}"#,
+    );
+    let own = id(&suite(&s, &["split"]));
+    let kept = ask(&s, &["suite", &own]);
+    assert_eq!(
+        (&kept["repository"], &case(&kept, "split")["url"]),
+        (&Value::Null, &Value::Null)
+    );
+    let directory = kept["directory"].as_str().unwrap();
+    let rule = &case(&kept, "split")["expectations"][0]["rule"]["id"];
+    let rule = rule.as_str().unwrap();
+    assert!(
+        rule.starts_with("local:") && rule.ends_with("llmlint.yml#small"),
+        "{rule}"
+    );
+    let by_directory = ask(&s, &["suites", "--repository", directory]);
+    assert_eq!(
+        texts(&rows(&by_directory, "rows"), "id"),
+        std::slice::from_ref(&own)
+    );
+    let text = read(&s, &["suite", &own]);
+    assert!(
+        text.contains("Red [31malert.") && text.contains(directory),
+        "{text:?}"
+    );
+    assert!(!text.contains(['\u{1b}', '\u{7}']), "{text:?}");
+
+    let error = refused(&s, &["case", "split"]);
+    assert!(
+        error.contains(directory) && error.contains("github.com/acme/shop"),
+        "{error}"
+    );
+    let one = ask(&s, &["case", "split", "--repository", directory]);
+    assert_eq!(one["runs"][0]["suite"], own.as_str());
+    let pruned = ask(
+        &s,
+        &["prune", "--keep", "0", "--repository", directory, "--yes"],
+    );
+    assert_eq!(pruned["suites"], 1);
+    assert_eq!(texts(&rows(&ask(&s, &["suites"]), "rows"), "id"), [hosted]);
+    let error = refused(&s, &["suites", "--repository", "shop"]);
+    assert!(error.contains("neither a hosted repository"), "{error}");
 }
 
 /// Every file under `dir`, packed ones opened.

@@ -35,6 +35,17 @@
         "command": "cargo clippy --manifest-path llmlint-test/Cargo.toml -p llmlint-test-history-scale --all-targets --locked -- -D warnings"
       }
     },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo build --manifest-path llmlint-test/Cargo.toml -p llmlint-test-history-scale --bin llmlint-test-history-scale --locked"
+      },
+      "outputs": [
+        "{workspaceRoot}/target/debug/llmlint-test-history-scale",
+        "{workspaceRoot}/target/debug/llmlint-test-history-scale.exe"
+      ],
+      "//": "The generator what measures over a large history runs. It makes one in a tenth of the time when built with --release."
+    },
     "test": {
       "executor": "nx:run-commands",
       "dependsOn": [

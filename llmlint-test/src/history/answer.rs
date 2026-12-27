@@ -133,10 +133,11 @@ fn texts_of_case(case: &CaseSummary) -> impl Iterator<Item = &str> {
 
 fn expects(suite: &Summary, case: &CaseSummary, rules: &[RuleSelector]) -> bool {
     rules.is_empty()
-        || case.expects.iter().any(|rule| {
-            let (id, name) = &suite.rules[*rule];
-            rules.iter().any(|asked| asked.selects(id.as_ref(), name))
-        })
+        || case
+            .expects
+            .iter()
+            .filter_map(|rule| suite.rules.get(*rule))
+            .any(|(id, name)| rules.iter().any(|asked| asked.selects(id.as_ref(), name)))
 }
 
 fn unexpected(row: &SuiteRow) -> u64 {

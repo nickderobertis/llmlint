@@ -157,6 +157,24 @@ fn a_repository_keeps_its_newest_suite_runs_up_to_the_limit() {
     assert_eq!(lint_runs(&s), lint_runs_of(&s, &[&second, &third, &web]));
 }
 
+/// A host corrects its clock: the suite run that follows is still the newest, and the
+/// one a limit keeps.
+#[test]
+fn a_clock_that_stepped_back_leaves_the_newest_suite_run_the_newest() {
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    let before = id(&suite(&s, &["split"]));
+    // llmlint: ignore[tests_mirror_real_usage] only root can move the host's clock, so the store's own note of the last moment it stamped is put ahead of it instead
+    let latest = kept_in(&s).join("suites/latest");
+    let stamped: u64 = fs::read_to_string(&latest).unwrap().parse().unwrap();
+    fs::write(&latest, (stamped + 4_000_000_000).to_string()).unwrap();
+    let ahead = id(&suite(&s, &["split"]));
+    let after = id(&suite(&s, &["split"]));
+    assert_eq!(suites(&s), [&after, &ahead, &before].map(String::clone));
+    let kept = id(&suite(&s, &["split", "--set", "history.max_suites=1"]));
+    assert_eq!(suites(&s), [kept]);
+}
+
 /// Remove suite run `gone` through a prune that `how` stops, which leaves it in no
 /// answer and still counted, with what it leaves on disk there to finish.
 fn stop_a_removal(s: &Sandbox, how: &str, gone: &str) {
@@ -293,9 +311,17 @@ fn a_damaged_record_is_named_and_removed_by_its_id_and_a_newer_store_is_left_alo
     let (damaged, whole) = (id(&suite(&s, &[])), id(&suite(&s, &[])));
     let store = kept_in(&s).join("suites");
     fs::write(store.join(format!("records/{damaged}.json.gz")), "torn").unwrap();
-    // An index that is gone is made again.
+    // An index that is gone is made again, and so is one that leads nowhere.
+    let cases = ask(&s, &["cases", "--rule", "small"]);
     fs::remove_dir_all(store.join("index")).unwrap();
     assert_eq!(suites(&s), std::slice::from_ref(&whole));
+    let index = store.join(format!("index/{whole}.json"));
+    let made = fs::read_to_string(&index).unwrap();
+    let mut astray: Value = serde_json::from_str(&made).unwrap();
+    astray["summary"]["cases"][0]["expects"] = json!([99]);
+    fs::write(&index, astray.to_string()).unwrap();
+    assert_eq!(ask(&s, &["cases", "--rule", "small"]), cases);
+    assert_eq!(fs::read_to_string(&index).unwrap(), made);
     let out = s.cmd(&["history", "suite", &damaged]).output().unwrap();
     assert!(stderr(&out).contains("is damaged"), "{out:?}");
     let usage = ask(&s, &["usage"]);

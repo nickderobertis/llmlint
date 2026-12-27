@@ -76,7 +76,34 @@ pub(crate) struct CaseSummary {
     pub sessions: Vec<SessionId>,
 }
 
+impl Recorded {
+    /// Whether every rule its lists name is there.
+    fn is_whole(&self) -> bool {
+        let evaluated = self.evaluations.iter().map(|(rule, _)| rule);
+        let worded = self.wordings.iter().map(|(rule, ..)| rule);
+        evaluated.chain(worded).all(|rule| *rule < self.rules.len())
+    }
+
+    /// This, where it is suite run `id` and nothing in it leads nowhere.
+    pub fn held_to(self, id: &SuiteId) -> Option<Recorded> {
+        (self.suite.row.id == *id && self.is_whole()).then_some(self)
+    }
+}
+
 impl Summary {
+    /// Whether it is suite run `id`, and every rule and wording its cases name is
+    /// there.
+    pub fn is_of(&self, id: &SuiteId) -> bool {
+        let rules = |rule: &usize| *rule < self.rules.len();
+        self.row.id == *id
+            && self.cases.iter().all(|case| {
+                case.expects.iter().all(rules)
+                    && case.judged.iter().all(|(rule, _, wording)| {
+                        rules(rule) && wording.is_none_or(|at| at < self.wordings.len())
+                    })
+            })
+    }
+
     /// `sessions` holds those of each case that has any.
     pub fn of(recorded: &Recorded, sessions: &BTreeMap<CaseName, Vec<SessionId>>) -> Summary {
         let mut rules: Vec<(Option<RuleId>, RuleName)> = Vec::new();

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
@@ -62,6 +63,8 @@ pub(crate) struct Recorder {
     repository: Option<RepositoryId>,
     checkout: Vec<CheckoutRule>,
     linted: Mutex<BTreeMap<CaseName, Linted>>,
+    /// Whether an llmlint was started that may record a lint run.
+    linting: AtomicBool,
     /// Why the record would not be whole.
     problems: Mutex<Vec<String>>,
 }
@@ -102,12 +105,14 @@ impl Recorder {
             repository: checkout.repository,
             checkout: rules,
             linted: Mutex::default(),
+            linting: AtomicBool::new(false),
             problems: Mutex::default(),
         })
     }
 
-    /// How a case's `llmlint lint` is kept.
-    pub fn kept(&self) -> Kept {
+    /// How the `llmlint lint` about to start for a case is kept.
+    pub fn begin_lint(&self) -> Kept {
+        self.linting.store(true, Ordering::SeqCst);
         let directory = self.store.lint_directory();
         let diffs = match self.settings.history.diffs {
             DiffRetention::Kept => "--history-diffs",
@@ -190,8 +195,9 @@ impl Recorder {
     /// End a suite run that failed as a whole: it is not kept, and what its lint runs
     /// left goes with the next prune that covers it.
     pub fn abandon(self) {
-        if self.linted.lock().expect("lock").is_empty() {
-            // The file would only wait for that prune too.
+        // One no llmlint was started for left nothing, and its file would only wait for
+        // that prune too. Of any other, llmlint alone can say what it left.
+        if !self.linting.load(Ordering::SeqCst) {
             let _ = self.store.forget(self.running);
         }
     }
@@ -290,8 +296,7 @@ impl Recorder {
                 finished: Some(clock::timestamp(SystemTime::now())),
                 repository: facts.repository.clone(),
                 directory: facts.directory.clone(),
-                tool_version: ToolVersion::try_from(crate::VERSION.to_string())
-                    .expect("a released package's version is one"),
+                tool_version: super::own_version(),
                 llmlint_version: self.llmlint_version.clone(),
                 harness_labels: harness_labels(),
                 case_count,

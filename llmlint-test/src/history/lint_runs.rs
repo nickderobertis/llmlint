@@ -12,14 +12,14 @@ use serde_json::{json, Map, Value};
 use super::origin::LintAnswer;
 use super::store::{CheckoutRule, LintRuns, Record, Removed};
 use crate::documents::{
-    CaseRun, LintPart, LintUnavailable, PruneMode, RepositoryId, RuleId, RunId, SuiteId,
-    ToolVersion, Violation,
+    CaseRun, ConversationState, Digest, LintPart, LintUnavailable, Outcome, PruneMode,
+    RepositoryId, RuleId, RunId, SchemaVersion, SuiteId, ToolVersion, Violation,
 };
-use crate::documents::{ConversationState, Digest, Outcome};
 use crate::error::{Error, Program, Result};
 use crate::links;
 use crate::llmlint::Llmlint;
 use crate::locate::{self, Located};
+use crate::names::CommitId;
 use crate::settings::Settings;
 
 /// The label each lint run carries: the id of its suite run.
@@ -32,6 +32,11 @@ const IDS_LENGTH: usize = if cfg!(windows) { 24_000 } else { 200_000 };
 /// What llmlint says of a lint run it kept.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct LintRun {
+    #[serde(rename = "schema_version")]
+    _version: SchemaVersion,
+    id: RunId,
+    #[serde(rename = "diff")]
+    _diff: Option<ToldChange>,
     pub rule_set: Option<JudgedRules>,
     pub outcomes: Vec<RuleOutcome>,
     pub conversations: Vec<Conversation>,
@@ -64,6 +69,37 @@ pub(crate) struct Conversation {
     pub session: Option<super::query::SessionId>,
     pub history_ids: Vec<super::query::SessionId>,
     pub state: ConversationState,
+}
+
+/// The change a lint run judged, as far as it is replaced.
+#[derive(Debug, Clone, Deserialize)]
+struct ToldChange {
+    #[serde(rename = "base")]
+    _base: Option<CommitId>,
+}
+
+/// llmlint's `history-diff`, as far as it is read.
+#[derive(Debug, Deserialize)]
+struct ToldDiff {
+    #[serde(rename = "schema_version")]
+    _version: SchemaVersion,
+    run: RunId,
+    #[serde(rename = "diff")]
+    _diff: Option<ToldChange>,
+    #[serde(rename = "patch")]
+    _patch: Option<String>,
+}
+
+/// llmlint's `history-conversation`, as far as it is read.
+#[derive(Debug, Deserialize)]
+struct ToldConversation {
+    #[serde(rename = "schema_version")]
+    _version: SchemaVersion,
+    run: RunId,
+    #[serde(rename = "conversation")]
+    _conversation: Conversation,
+    #[serde(rename = "records")]
+    _records: Option<Vec<Map<String, Value>>>,
 }
 
 /// llmlint's history in one directory.
@@ -216,7 +252,18 @@ impl LintHistory {
             Ok(said) => said,
             Err(answer) => return Ok(answer),
         };
-        let mut document: Map<String, Value> = self.read(&["the lint run"], &said)?;
+        let question = ["the lint run"];
+        // Each is held to what is read and replaced in it below.
+        let run = match what {
+            LintPart::Run => self.read::<LintRun>(&question, &said)?.id,
+            LintPart::Diff => self.read::<ToldDiff>(&question, &said)?.run,
+            LintPart::Conversation => self.read::<ToldConversation>(&question, &said)?.run,
+        };
+        if case.lint_run.as_ref() != Some(&run) {
+            let other = format!("it answers about lint run {}", run.as_str());
+            return Err(self.failed(&question, other));
+        }
+        let mut document: Map<String, Value> = self.read(&question, &said)?;
         let real = RealCheckout::of(record, case);
         match what {
             LintPart::Run => real.stand_in_run(&mut document),
@@ -241,6 +288,23 @@ impl LintHistory {
         let part = self.part(record, case, LintPart::Conversation, Some(index), "human")?;
         Ok(part.ok())
     }
+}
+
+/// `runs` in as many lists as keep each under `length` characters, or to one id.
+fn batches(runs: &BTreeSet<RunId>, length: usize) -> Vec<Vec<&str>> {
+    let mut batches: Vec<Vec<&str>> = Vec::new();
+    let mut taken = 0;
+    for id in runs.iter().map(RunId::as_str) {
+        match batches.last_mut().filter(|_| taken + id.len() < length) {
+            Some(batch) => batch.push(id),
+            None => {
+                batches.push(vec![id]);
+                taken = 0;
+            }
+        }
+        taken += id.len() + 1;
+    }
+    batches
 }
 
 /// Whether release `here` came before `other`, by their numbers.
@@ -292,18 +356,13 @@ impl LintRuns for LintHistory {
             return Ok(removed);
         }
         self.llmlint()?.check_history(&self.directory)?;
-        let mut left = runs.iter().peekable();
-        while left.peek().is_some() {
+        for batch in batches(runs, IDS_LENGTH) {
             let mut question = vec!["prune"];
             if mode == PruneMode::Applied {
                 question.push("--yes");
             }
             question.push("--run");
-            let mut length = 0;
-            while let Some(id) = left.next_if(|id| length + id.as_str().len() < IDS_LENGTH) {
-                length += id.as_str().len() + 1;
-                question.push(id.as_str());
-            }
+            question.extend(batch);
             let said = self
                 .ask(&question, "json")?
                 .map_err(|reason| self.failed(&question, reason))?;
@@ -436,6 +495,28 @@ impl<'a> RealCheckout<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ids that fill one command line are thousands of lint runs, minutes to record,
+    /// so no journey has them: a prune of a few drives the same loop once.
+    #[test]
+    fn every_id_is_in_one_batch_and_each_fits() {
+        let ids = |count: usize| -> BTreeSet<RunId> {
+            let id = |n| RunId::try_from(format!("run-{n:03}")).unwrap();
+            (0..count).map(id).collect()
+        };
+        let runs = ids(10);
+        let batches = super::batches(&runs, 30);
+        assert_eq!(
+            batches.iter().map(Vec::len).collect::<Vec<_>>(),
+            [3, 3, 3, 1]
+        );
+        assert!(batches
+            .concat()
+            .into_iter()
+            .eq(runs.iter().map(RunId::as_str)));
+        assert_eq!(super::batches(&runs, 1).len(), 10, "never an empty one");
+        assert!(super::batches(&ids(0), 30).is_empty());
+    }
 
     #[test]
     fn releases_are_older_by_their_numbers() {

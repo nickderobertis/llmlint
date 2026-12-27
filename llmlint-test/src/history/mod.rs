@@ -46,7 +46,8 @@ use self::store::{Record, Started, Store};
 use crate::documents::{
     Continuation, Directory, Discovery, DiscoveryName, DiscoveryState, LintPart, LintUnavailable,
     RepositoryTestUsage, RuleEvaluation, SchemaVersion, SuiteId, TestCase, TestCases,
-    TestEvaluations, TestLint, TestPrune, TestSuite, TestSuites, TestUsage, Timestamp, Wording,
+    TestEvaluations, TestLint, TestPrune, TestSuite, TestSuites, TestUsage, Timestamp, ToolVersion,
+    Wording,
 };
 use crate::error::{Error, IoAction, Result};
 use crate::names::CaseName;
@@ -54,6 +55,11 @@ use crate::settings::{self, Settings};
 
 /// The name this machine's own history has among its parts.
 const LOCAL: &str = "local";
+
+/// This llmlint-test's version.
+fn own_version() -> ToolVersion {
+    ToolVersion::try_from(crate::VERSION.to_string()).expect("a package's version is one")
+}
 
 /// The directory `settings` keep suite runs in, a relative one being under `cwd`.
 pub(crate) fn directory(settings: &Settings, cwd: &Path) -> Result<PathBuf> {

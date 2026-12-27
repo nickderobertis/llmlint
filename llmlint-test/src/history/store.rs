@@ -32,7 +32,8 @@ use super::private_files::{
 };
 use super::query::{PruneSuites, RepositorySelector, SessionId};
 use crate::documents::{
-    Directory, DiscoveredBy, PruneMode, RepositoryId, RunId, Source, SuiteId, Timestamp, Url,
+    patterned, Directory, DiscoveredBy, PruneMode, RepositoryId, RunId, Source, SuiteId, Timestamp,
+    ToolVersion, Url,
 };
 use crate::error::{Error, IoAction, Result};
 use crate::names::{CaseName, RuleName};
@@ -48,7 +49,7 @@ const FORM: u64 = 1;
 struct Form {
     form: u64,
     /// The llmlint-test that wrote it, which can therefore read it.
-    llmlint_test: String,
+    llmlint_test: ToolVersion,
 }
 
 /// One suite run as its file holds it.
@@ -77,10 +78,16 @@ pub(crate) struct CheckoutRule {
     pub overrides: Vec<RuleOverride>,
 }
 
+patterned!(
+    /// The name of a rule's field, as a config spells it.
+    FieldName,
+    r"^[a-z]+(?:_[a-z]+)*$"
+);
+
 /// One field a config changed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct RuleOverride {
-    pub field: String,
+    pub field: FieldName,
     pub source: Source,
     pub line: Option<u64>,
     #[serde(default)]
@@ -220,7 +227,7 @@ impl Store {
             return Err(refused(format!(
                 "the history beside it is kept in a form llmlint-test {} and later read, and \
                  this is llmlint-test {}; upgrade llmlint-test, or choose another `history.dir`",
-                form.llmlint_test,
+                form.llmlint_test.as_str(),
                 crate::VERSION
             )));
         }
@@ -280,7 +287,7 @@ impl Store {
         if !self.at("form.json").exists() {
             let form = Form {
                 form: FORM,
-                llmlint_test: crate::VERSION.to_string(),
+                llmlint_test: super::own_version(),
             };
             self.write(&self.at("form.json"), &json(&self.at("form.json"), &form)?)?;
         }
@@ -404,7 +411,7 @@ impl Store {
         if !is_file_name(id) || !path.is_file() {
             return Ok(None);
         }
-        match read_record(&path) {
+        match read_record(&path, id) {
             Some(record) => Ok(Some(record)),
             None if !path.exists() => Ok(None),
             None => Err(Error::File {
@@ -425,19 +432,20 @@ impl Store {
             let known = fs::read(self.file("index", &id, PLAIN))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Indexed>(&bytes).ok())
-                .filter(|entry| entry.record_bytes == record_bytes);
+                .filter(|entry| entry.record_bytes == record_bytes && entry.summary.is_of(&id));
             if let Some(entry) = known {
                 entries.push(entry);
                 continue;
             }
             // A damaged record is named by whatever asks for it by id, and a list
             // goes on without it.
-            let Some(record) = read_record(&self.file("records", &id, RECORD)) else {
+            let Some(record) = read_record(&self.file("records", &id, RECORD), &id) else {
                 continue;
             };
             let entry = indexed(&record, record_bytes);
             // A reader may not be allowed to write, and its answer does not need it.
-            let _ = self.write_index(&id, &entry);
+            let _ =
+                private_directory(&self.at("index")).and_then(|()| self.write_index(&id, &entry));
             entries.push(entry);
         }
         let place = |entry: &Indexed| {
@@ -596,7 +604,7 @@ impl Store {
                 self.file("records", id, RECORD),
             ]
             .iter()
-            .find_map(|path| read_record(path));
+            .find_map(|path| read_record(path, id));
             match record {
                 Some(record) => {
                     let cases = record.recorded.suite.cases;
@@ -688,7 +696,7 @@ impl Store {
                 if !counted.insert(id.clone()) {
                     continue;
                 }
-                let record = read_record(&self.file(directory, &id, RECORD));
+                let record = read_record(&self.file(directory, &id, RECORD), &id);
                 let entry = record.map(|record| indexed(&record, bytes));
                 present.push(Present {
                     own_bytes: bytes + size("index", &id, PLAIN),
@@ -786,8 +794,13 @@ fn indexed(record: &Record, record_bytes: u64) -> Indexed {
     }
 }
 
-fn read_record(path: &Path) -> Option<Record> {
-    serde_json::from_slice(&unpack(path)?).ok()
+/// Suite run `id`'s record at `path`; `None` where it is gone, or is not that.
+fn read_record(path: &Path, id: &SuiteId) -> Option<Record> {
+    let record: Record = serde_json::from_slice(&unpack(path)?).ok()?;
+    Some(Record {
+        recorded: record.recorded.held_to(id)?,
+        ..record
+    })
 }
 
 fn json(path: &Path, value: &impl Serialize) -> Result<Vec<u8>> {

@@ -2,6 +2,8 @@
 //! the SDK, the environment, a project's file, the user-level file, the default.
 //! What a question reads is every layer but the project's.
 
+// llmlint: ignore-file[e2e_not_mocked] these run the built llmlint-test and llmlint over real repositories and real settings files; the one stand-in is the repository's mock-oneharness fixture for the oneharness subprocess, which AGENTS.md makes the only thing the e2e suites stand in, and history_transcripts.rs drives the released oneharness
+
 use std::fs;
 use std::path::Path;
 
