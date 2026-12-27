@@ -21,6 +21,11 @@ use super::*;
 
 const RECORDED_FROM: &str = "llmlint 0.4.29";
 
+/// How a directive the built-in template explains begins, and how its recorded prompt
+/// spells that: `llmlint validate` would hold one written there to this repository's rules.
+const DIRECTIVE: &str = "llmlint: ignore";
+const QUOTED: &str = "llmlint<colon> ignore";
+
 const RULES: &str = "  - { name: one, description: \"true when ok; false otherwise.\", \
      rationale: true, require_line_attribution: true }\n  \
      - { name: two, description: \"true when <b> is ok & fine.\", rationale: false, \
@@ -105,9 +110,12 @@ fn the_built_in_template_gives_the_bytes_the_released_llmlint_gave() {
     for (name, diff) in [("built_in.prompt", false), ("built_in_diff.prompt", true)] {
         if let Some((program, _)) = recorder() {
             let given = judged(Some(&program), None, diff).unwrap();
-            fs::write(recorded(name), given).unwrap();
+            assert!(!given.contains(QUOTED), "{QUOTED:?} is the template's own");
+            fs::write(recorded(name), given.replace(DIRECTIVE, QUOTED)).unwrap();
         }
         let expected = fs::read_to_string(recorded(name)).unwrap();
+        assert!(expected.contains(QUOTED), "{name} quotes its directives");
+        let expected = expected.replace(QUOTED, DIRECTIVE);
         assert_eq!(
             judged(None, None, diff).as_deref(),
             Ok(&*expected),

@@ -73,16 +73,16 @@ list must still be complete.
 A target file may suppress a specific rule over a span of lines with an inline
 comment directive (in whatever comment syntax the file's language uses):
 
-    <comment> llmlint: ignore[rule_name, other_rule] <reason>
-    <comment> llmlint: ignore-block[rule_name] <reason>   ...   <comment> llmlint: ignore-end[rule_name]
+    <comment> llmlint<colon> ignore[rule_name, other_rule] <reason>
+    <comment> llmlint<colon> ignore-block[rule_name] <reason>   ...   <comment> llmlint<colon> ignore-end[rule_name]
 
 When you would otherwise report a violation of a rule whose **exact name** appears
 in an applicable directive, do not report it: treat that rule as holding at that
 location and omit the violation.
 
-- `llmlint: ignore[...]` is **line-scoped** — it covers the line it sits on (a
+- `llmlint<colon> ignore[...]` is **line-scoped** — it covers the line it sits on (a
   trailing comment) or the line immediately below it (a comment on its own line).
-- `llmlint: ignore-block[...] <reason>` and `llmlint: ignore-end[...]` are
+- `llmlint<colon> ignore-block[...] <reason>` and `llmlint<colon> ignore-end[...]` are
   **block-scoped** — every line from the opening directive to its matching close
   (which names the same rule(s) and needs no reason) is covered for those rules.
 
