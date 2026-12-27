@@ -105,6 +105,9 @@ class Module:
                 [(pattern, value)] = _schemas(schema["patternProperties"], at).items()
                 key = f"Annotated[str, Field(pattern={pattern!r})]"
                 return f"dict[{key}, {self.of(value, at)}]"
+            case "object" if schema.get("additionalProperties") is True:
+                _only(schema, at, "type", "additionalProperties")
+                return "dict[str, JsonValue]"
             case "string" if "pattern" in schema:
                 _only(schema, at, "type", "pattern")
                 return f"Annotated[str, Field(pattern={schema['pattern']!r})]"
