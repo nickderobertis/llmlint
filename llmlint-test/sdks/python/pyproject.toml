@@ -25,9 +25,8 @@ packages = ["llmlint_test_sdk"]
 [dependency-groups]
 dev = ["pytest==9.2.0", "pytest-cov==7.1.0", "ruff==0.17.8", "sdk-tools", "ty==1.5.0"]
 
-# The workspace's member by its path: uv, looking for the workspace from here, stops at
-# ../../pyproject.toml, which maturin builds, and refuses `workspace = true`.
 [tool.uv.sources]
+# llmlint: ignore[projects_stay_in_one_uv_workspace] uv refuses `workspace = true` here ("not a workspace member"): looking for the workspace from this folder it stops at ../../pyproject.toml, the manifest maturin builds llmlint-test-cli from. By its path it is the same member, locked in the one uv.lock as llmlint-sdk's is
 sdk-tools = { path = "../../../tools/python", editable = true }
 
 [tool.ruff]

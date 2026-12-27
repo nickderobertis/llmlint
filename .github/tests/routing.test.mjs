@@ -19,7 +19,7 @@ const repo = fileURLToPath(root);
 const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 const contexts = [...readFileSync(new URL('./workflows.rs', import.meta.url), 'utf8').match(/const PR_CONTEXTS:[\s\S]*?= &\[([\s\S]*?)\];/)[1].matchAll(/"([^"\n]+)"/g)].map((m) => m[1]);
 const GATE_STEP = 'Gate (fmt + shfmt, clippy + shellcheck + boundaries, workflow lint, build, tests + Rust and shell coverage, docs)';
-const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-history-scale', 'llmlint-test-live', 'llmlint-test-packaging'];
+const TEST_PROJECTS = ['llmlint-test', 'llmlint-test-e2e', 'llmlint-test-history-scale', 'llmlint-test-live', 'llmlint-test-packaging', 'llmlint-test-sdks-conformance', 'llmlint-test-sdks-packaging'];
 
 // Jobs that run on a pull request whatever the change selects, each with why. A
 // job missing here that runs when the change selects no project fails the test:
@@ -190,10 +190,11 @@ test('an llmlint-test-only change runs its suites, its cross builds, its packagi
 
   const gate = nxTasks(s.job('gate'), GATE_STEP);
   assert.ok(gate.calls.every((c) => c[0] === 'affected'), JSON.stringify(gate.calls));
-  for (const t of ['llmlint-test:test', 'llmlint-test-e2e:test', 'llmlint-test-live:test', 'llmlint-test:budgets', 'llmlint-test-e2e:coverage']) assert.ok(gate.tasks.includes(t), `gate runs ${t}: ${gate.tasks}`);
-  // The e2e suite drives the built llmlint and mock harness; nothing else of llmlint runs.
+  for (const t of ['llmlint-test:test', 'llmlint-test-e2e:test', 'llmlint-test-live:test', 'llmlint-test:budgets', 'llmlint-test-e2e:coverage', 'llmlint-test-sdks-conformance:test', 'llmlint-test-sdks-packaging:test']) assert.ok(gate.tasks.includes(t), `gate runs ${t}: ${gate.tasks}`);
+  // The suites drive the built llmlint, mock harness and SDKs, llmlint's Rust driver
+  // among them; nothing else of llmlint runs.
   const foreign = gate.tasks.filter((t) => !TEST_PROJECTS.includes(t.split(':')[0]));
-  assert.deepEqual(foreign, ['llmlint-mock-oneharness:build', 'llmlint:build']);
+  assert.deepEqual(foreign, ['llmlint-mock-oneharness:build', 'llmlint-test-sdk-python:build', 'llmlint-test-sdk-typescript:build', 'llmlint:build', 'sdks-conformance:build']);
   neverLive(gate.tasks);
 
   for (const [id, step] of [['cross-windows', 'Portable gate (format, clippy + boundaries, tests uninstrumented)'], ['macos', 'Portable gate (format, clippy + boundaries, tests uninstrumented)']]) {

@@ -933,7 +933,12 @@ fn nothing_of_llmlint_test_ships_in_the_crate_or_the_wheel() {
             "maturin's {key} widens the wheel's inputs: {maturin:?}"
         );
     }
-    assert!(!read(&root.join("pyproject.toml")).contains("llmlint-test"));
+    // All of it but the uv workspace, which lists every Python project here and which
+    // maturin does not read.
+    let mut built = pyproject.clone();
+    built["tool"].as_table_mut().unwrap().remove("uv");
+    let built = toml::to_string(&built).unwrap();
+    assert!(!built.contains("llmlint-test"), "{built}");
 }
 
 /// The document conforms to the canonical schema and names exactly the
@@ -979,6 +984,16 @@ fn the_declaration_conforms_to_the_canonical_schema() {
                 "npm:@llmlint/test",
                 "test-npm",
                 Some("llmlint-test/Cargo.toml")
+            ),
+            (
+                "npm:@llmlint/test-sdk",
+                "test-sdk-npm",
+                Some("llmlint-test/Cargo.toml")
+            ),
+            (
+                "pypi:llmlint-test-sdk",
+                "test-sdk-pypi",
+                Some("llmlint-test/sdks/python/pyproject.toml")
             ),
         ]
     );
