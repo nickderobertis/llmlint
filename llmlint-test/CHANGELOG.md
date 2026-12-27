@@ -9,6 +9,12 @@ root `CHANGELOG.md`.
 
 ## [Unreleased]
 
+## [0.2.4](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.2.3...llmlint-test-v0.2.4) - 2026-12-27
+
+### Added
+
+- *(llmlint-test)* keep every suite run in a history of its own and answer for any case ([#382](https://github.com/nickderobertis/llmlint/pull/382))
+
 ## [0.2.3](https://github.com/nickderobertis/llmlint/compare/llmlint-test-v0.2.2...llmlint-test-v0.2.3) - 2026-12-27
 
 ### Added
