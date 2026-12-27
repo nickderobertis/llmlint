@@ -91,6 +91,17 @@ fn a_removal_counts_first_then_takes_what_it_counted_from_that_tool_alone() {
             assert!(words.contains(named), "{route} {body}: {words}");
         }
     }
+    // One byte more than any may have, and it would otherwise remove everything.
+    let everything = json!({"keep": 0, "apply": true}).to_string();
+    let too_long = everything.clone() + &" ".repeat(64 * 1024 + 1 - everything.len());
+    let headers = [("Content-Type", "application/json"), own[0]];
+    for route in ["/prune", "/tests/prune"] {
+        let words = api
+            .send("POST", route, &headers, &too_long)
+            .refused(400, "bad-query");
+        assert!(words.contains("limit"), "{route}: {words}");
+    }
+    assert_eq!((runs(&machine), suites(&machine)), (3, 1), "all are there");
     // A directory names a repository to llmlint-test alone.
     let by_directory = json!({"keep": 0, "repository": machine.at("shop"), "apply": false});
     let words = api

@@ -140,11 +140,17 @@ function watch([parts, searched]: [Record<string, Needs>, string | null]) {
 function requested() {
   const all = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
   const [page] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-  const of = (name: string) =>
-    all.flatMap((one) => one.serverTiming.filter((timing) => timing.name === name).map(({ duration }) => duration));
+  // A question withdrawn for a newer one has no status, and nothing was answered to it.
+  const answers = all.filter((one) => one.responseStatus > 0 && new URL(one.name).pathname.startsWith("/api/"));
+  const timings = answers.map((one) => {
+    const [timing] = one.serverTiming.filter(({ name }) => name === "llmlint" || name === "llmlint-test");
+    if (!timing) throw new Error(`${one.name} says no Server-Timing of llmlint or llmlint-test`);
+    return timing;
+  });
+  const longest = (some: PerformanceServerTiming[]) => Math.max(0, ...some.map(({ duration }) => duration));
   return {
-    server: Math.max(0, ...of("llmlint"), ...of("llmlint-test")),
-    llmlint_test: Math.max(0, ...of("llmlint-test")),
+    server: longest(timings),
+    llmlint_test: longest(timings.filter(({ name }) => name === "llmlint-test")),
     bytes: all.reduce((sum, one) => sum + one.transferSize, page?.transferSize ?? 0),
     last: Math.max(...all.map((one) => one.responseEnd)),
   };

@@ -191,3 +191,21 @@ fn the_history_directory_is_the_flags_then_the_environments_then_the_user_level_
     let words = mounted.client.get("/nobody").refused(404, "not-found");
     assert!(words.contains("/nobody"), "{words}");
 }
+
+/// `apps/explorer-e2e/scale.ts` reads the time of each tool by these names.
+#[test]
+fn an_answer_says_how_long_it_took_and_whose_time_that_was() {
+    let machine = Machine::recorded();
+    let served = machine.serve(alone);
+    for (route, by) in [
+        ("/runs", "llmlint"),
+        ("/tests", "llmlint-test"),
+        ("/tests/cases", "llmlint-test"),
+    ] {
+        let answer = served.api().get(route);
+        let timing = answer.headers.get("server-timing").unwrap();
+        let (name, took) = timing.split_once(";dur=").unwrap();
+        assert_eq!(name, by, "{route}: {timing}");
+        assert!(took.parse::<f64>().unwrap() > 0.0, "{route}: {timing}");
+    }
+}

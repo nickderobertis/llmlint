@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Uri};
 use axum::middleware::Next;
@@ -25,6 +26,9 @@ type Answered = Result<Response, ApiError>;
 
 /// The largest body a removal may have.
 const MOST: usize = 64 * 1024;
+
+/// What came as a removal, or why it was not read whole: it was larger than that.
+type Body = Result<Bytes, BytesRejection>;
 
 pub(crate) fn router(api: LlmlintApi) -> Router {
     let answers = Router::new()
@@ -151,8 +155,8 @@ async fn links(State(api): State<LlmlintApi>, RawQuery(query): RawQuery) -> Answ
     sent(&links, links.state())
 }
 
-async fn prune(State(api): State<LlmlintApi>, headers: HeaderMap, body: Bytes) -> Answered {
-    let removal = removal(&headers, &body)?;
+async fn prune(State(api): State<LlmlintApi>, headers: HeaderMap, body: Body) -> Answered {
+    let removal = removal(&headers, body)?;
     sent(&api.prune(removal.of_runs()?).await?, LinkState::Ready)
 }
 
@@ -185,10 +189,10 @@ async fn test_prune(
     State(api): State<LlmlintApi>,
     uri: Uri,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Answered {
     there(&api, &uri)?;
-    let document = api.test_prune(removal(&headers, &body)?).await?;
+    let document = api.test_prune(removal(&headers, body)?).await?;
     Ok(send(document.into_bytes(), LinkState::Ready))
 }
 
@@ -203,7 +207,7 @@ pub(crate) fn foreign_origin() -> ApiError {
 /// another site can send a request here, but not without its `Origin`, nor JSON unasked.
 /// Either scheme is this server's own as far as a router can tell, since one mounted behind
 /// a proxy is asked over https; `serve`, which knows, holds it to http.
-fn removal(headers: &HeaderMap, body: &[u8]) -> Result<Removal, ApiError> {
+fn removal(headers: &HeaderMap, body: Body) -> Result<Removal, ApiError> {
     let text = |name: HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
     if let Some(origin) = headers.get(header::ORIGIN) {
         let site = origin.to_str().ok().and_then(|o| o.split_once("://"));
@@ -222,5 +226,6 @@ fn removal(headers: &HeaderMap, body: &[u8]) -> Result<Removal, ApiError> {
     if !json {
         return Err(ApiError::query("content-type", "send application/json"));
     }
-    Removal::read(body)
+    let body = body.map_err(|why| ApiError::query("the body", why))?;
+    Removal::read(&body)
 }
