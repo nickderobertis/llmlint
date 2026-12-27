@@ -128,6 +128,9 @@ environment's chosen oneharness is never shadowed.
 
 ## Contracts
 
+- **`{{ }}`, `string` and `join` write `true`, `false` and `none`** whatever minijinja
+  writes (`domain::jinja`), by its public interface alone, never `unstable_machinery`.
+  Anything else a newer minijinja renders another way is taken, and stated in README.md.
 - **`src/domain/` is pure**; all process, filesystem and env I/O is in `src/io/`.
   Never hide I/O in a helper that looks pure.
 - **`llmlint fingerprint`** is the Nx `runtime` input of five repositories' cached

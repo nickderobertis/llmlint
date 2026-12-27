@@ -501,6 +501,19 @@ These variables are in scope when a template renders:
 {% endfor %}
 ```
 
+`{{ }}` and the `string` and `join` filters write a boolean and none in lowercase, as
+`true`, `false` and `none`, inside a list or a map too, and `tojson` writes JSON.
+llmlint renders with minijinja 2.24 or later, where llmlint up to 0.4.29 used 2.21, and
+takes what else that changed:
+
+- Anywhere else a value becomes text, it is `True`, `False` or `None`: joined with `~`
+  (write `{{ "on=" ~ rationales|string }}` for lowercase), sought in a string with `in`,
+  or through another filter such as `replace`, `format` or `pprint`.
+- What a loop's body sets is forgotten at the loop's next turn; keep it in a `namespace()`.
+- A string marked `safe` stays so through the string filters, under `{% autoescape true %}`.
+- `split` gives a list, with a length, and `%.3s` in `format` counts characters, not bytes.
+- Text repeated (`"x" * n`) past 100,000,000 bytes is an error.
+
 A run is one `(agent, file set, judge)` batch, so `rules` is that batch's slice
 (see `batch_size`), not necessarily every rule in the config.
 

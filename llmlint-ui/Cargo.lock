@@ -1159,7 +1159,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "llmlint"
-version = "0.4.28"
+version = "0.4.29"
 dependencies = [
  "anstream",
  "anstyle",
@@ -1210,6 +1210,7 @@ dependencies = [
  "axum",
  "llmlint",
  "llmlint-ui",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -1257,12 +1258,13 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "minijinja"
-version = "2.21.0"
+version = "2.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb3d648e68cea56d9858d535ee28f9538404e2dd8cb08ed0bd05dca379477f39"
+checksum = "86886cf6dbf4e614b19c9a1eec9775f021869d7eadde0fc73921a81b90c9b4c9"
 dependencies = [
  "memo-map",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

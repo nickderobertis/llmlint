@@ -30,6 +30,7 @@ mod judge_reply;
 mod placeholder_rationale;
 mod plugin_retries;
 mod prompt_size;
+mod prompt_words;
 mod query_parity;
 mod reading_other_rules;
 mod recorded_runs;

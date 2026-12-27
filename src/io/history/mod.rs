@@ -24,7 +24,7 @@ use crate::domain::report::Report;
 use crate::errors::{io_err, Error, Result};
 use crate::history::documents::{CommandName, PatchRetention, RunId, Timestamp};
 use crate::history::query::RunSelector;
-use crate::io::configfs::SourceKey;
+use crate::io::configfs::{self, SourceKey};
 
 use self::store::Store;
 
@@ -69,13 +69,25 @@ pub fn resolve(config: &Config, request: RecordingRequest) -> Settings {
 
 /// Where records live: the `history.dir` in force, else the platform default.
 pub fn directory(config: &Config) -> Option<PathBuf> {
-    config
-        .history
-        .dir
-        .as_deref()
-        .filter(|dir| !dir.is_empty())
+    set_or_default(config.history.dir.as_deref())
+}
+
+fn set_or_default(dir: Option<&str>) -> Option<PathBuf> {
+    dir.filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(default_data_dir)
+}
+
+/// Where this machine's records live, whatever folder is asked from: the environment's
+/// directory, else the user-level config's, which is then the one config read, else the
+/// platform default.
+pub fn machine_directory() -> Result<Option<PathBuf>> {
+    if let Some(dir) = non_empty_var("LLMLINT_HISTORY_DIR") {
+        return Ok(Some(PathBuf::from(dir)));
+    }
+    Ok(set_or_default(
+        configfs::user_level_history_dir()?.as_deref(),
+    ))
 }
 
 /// [`directory`] for a command that reads no other setting, so that no other

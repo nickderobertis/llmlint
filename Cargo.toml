@@ -155,11 +155,9 @@ serde = { version = "1", features = ["derive"] }
 # JSON (schema, report) and round-trip configs.
 serde_json = { version = "1", features = ["preserve_order"] }
 serde-saphyr = "3"
-# Held at 2.21.x: 2.22 renders a boolean as `True`/`False` where 2.21 rendered
-# `true`/`false`, which would change what a custom `prompt_template` sends the
-# judge, and 3.0 drops `set_keep_trailing_newline`. Move it in a change of its own
-# that restores (or deliberately changes) that rendering.
-minijinja = "~2.21"
+# `json` is what gives a template `tojson`. Never `unstable_machinery`: a 2.x may change
+# what that exposes, which would stop `cargo install llmlint` from compiling.
+minijinja = { version = "^2.24", features = ["json"] }
 ignore = "0.4"
 globset = "0.4"
 # Compiles `rationale_placeholder_pattern` to refuse an invalid one before any
