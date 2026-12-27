@@ -299,6 +299,32 @@ pub fn user_level_discovery() -> Result<Option<(PathBuf, Vec<DiscoveryPlugin>)>>
     Ok(discovery_entries(&text, &origin)?.map(|plugins| (path, plugins)))
 }
 
+/// The `history.dir` of the user-level config, with no other config looked for and
+/// nothing else in that one judged. One that is no path, or a config nothing can be read
+/// of, is refused.
+pub fn user_level_history_dir() -> Result<Option<String>> {
+    #[derive(Deserialize)]
+    struct DirAlone {
+        #[serde(default)]
+        history: Option<HistoryDir>,
+    }
+    #[derive(Deserialize)]
+    struct HistoryDir {
+        #[serde(default)]
+        dir: Option<String>,
+    }
+    let Some(path) = user_level_config() else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| io_err(format!("reading config {}", path.display()), e))?;
+    let config: Option<DirAlone> = serde_saphyr::from_str(&text)
+        .map_err(|e| parse_error(&text, &path.display().to_string(), &e))?;
+    Ok(config
+        .and_then(|config| config.history)
+        .and_then(|history| history.dir))
+}
+
 /// The settings of the configs at and around `cwd`, for a command about past runs:
 /// those stay readable where no config, or a broken one, is. Only a mistake over
 /// what history asks is refused.

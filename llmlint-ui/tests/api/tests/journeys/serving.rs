@@ -192,6 +192,63 @@ fn the_history_directory_is_the_flags_then_the_environments_then_the_user_level_
     assert!(words.contains("/nobody"), "{words}");
 }
 
+#[test]
+fn a_config_of_a_repository_below_home_is_never_read_for_the_history_directory() {
+    let machine = Machine::recorded();
+    let nested = serde_json::json!(machine.at("elsewhere"));
+    // Refused by whatever reads it, as no config but the user-level one may name plugins.
+    let config = format!("version: 1\nhistory:\n  dir: {nested}\n  discovery: []\nrules: []\n");
+    let repository = machine.at("home/code/shop");
+    std::fs::create_dir_all(repository.join(".git")).unwrap();
+    std::fs::write(repository.join("llmlint.yml"), config).unwrap();
+    let served = |more: &dyn Fn(&mut Command)| {
+        let served = machine.serve_bare(|command| {
+            command.args(["--no-discovery", "--no-llmlint-test"]);
+            more(command);
+        });
+        served.api().get("/runs").document()["total"].clone()
+    };
+
+    let platform = machine.at("home/data");
+    let copied = platform.join("llmlint/history");
+    copy_folder(&machine.at("history"), &copied);
+    let by_platform = |command: &mut Command| {
+        command.env("XDG_DATA_HOME", &platform);
+    };
+    assert_eq!(served(&by_platform), 4, "the platform's place");
+
+    let user_level = machine.at("home/.llmlint.yml");
+    let empty = serde_json::json!(machine.at("empty"));
+    std::fs::write(&user_level, format!("history:\n  dir: {empty}\n")).unwrap();
+    assert_eq!(served(&by_platform), 0, "the user-level config's");
+
+    // One nothing can be read of is refused where it is asked, and not read beside the
+    // variable.
+    std::fs::write(&user_level, "history:\n  dir: [\n").unwrap();
+    let mut asked = machine.command(built("llmlint-ui"));
+    let asked = asked.args(["serve", "--no-discovery", "--bind", "127.0.0.1:0"]);
+    let refused = asked.output().unwrap();
+    let words = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(2), "{words}");
+    assert!(words.contains(".llmlint.yml"), "{words}");
+    let by_variable = |command: &mut Command| {
+        command.env("LLMLINT_HISTORY_DIR", machine.at("history"));
+    };
+    assert_eq!(served(&by_variable), 4, "the variable's");
+}
+
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        match entry.file_type().unwrap().is_dir() {
+            true => copy_folder(&entry.path(), &to),
+            false => drop(std::fs::copy(entry.path(), to).unwrap()),
+        }
+    }
+}
+
 /// `apps/explorer-e2e/scale.ts` reads the time of each tool by these names.
 #[test]
 fn an_answer_says_how_long_it_took_and_whose_time_that_was() {
