@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.27](https://github.com/nickderobertis/llmlint/compare/v0.4.26...v0.4.27) - 2026-12-27
+
+### Added
+
+- *(history)* discover runs and rules through registered programs beside this machine's own files ([#378](https://github.com/nickderobertis/llmlint/pull/378))
+
 ## [0.4.26](https://github.com/nickderobertis/llmlint/compare/v0.4.25...v0.4.26) - 2026-12-26
 
 ### Added
