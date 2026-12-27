@@ -145,6 +145,41 @@ fn a_case_shows_its_newest_twenty_runs_oldest_first() {
     assert_eq!(texts(&recent, "timestamp"), expected);
 }
 
+/// Another writer's moments may be finer than a second.
+#[test]
+fn moments_within_one_second_are_in_order_and_filtered_as_such() {
+    let s = Sandbox::new();
+    let moments = [
+        "2026-03-01T10:00:00Z",
+        "2026-03-01T10:00:00.25Z",
+        "2026-03-01T10:00:00.5Z",
+        "2026-03-01T10:00:01Z",
+    ];
+    s.with_wired_env(&[], || {
+        let history = History::open(&[]).unwrap();
+        for (serial, moment) in moments.iter().enumerate() {
+            let one = made_up(SHOP, moment, serial, &[("menu", true)]);
+            history
+                .record(&one.suite, &one.evaluations, &one.wordings)
+                .unwrap();
+        }
+    });
+    let started = |args: &[&str]| -> Vec<String> {
+        let found = ask(&s, &[&["suites", "--sort", "oldest"], args].concat());
+        texts(&rows(&found, "rows"), "started")
+    };
+    assert_eq!(started(&["--since", "2026-03-01"]), moments);
+    assert_eq!(
+        started(&["--since", moments[1], "--until", moments[2]]),
+        moments[1..3]
+    );
+    let first = ask(&s, &["suites", "--since", "2026-03-01", "--limit", "2"]);
+    let next = first["next_cursor"].as_str().unwrap();
+    let next = ask(&s, &["suites", "--cursor", next]);
+    let pages = [rows(&first, "rows"), rows(&next, "rows")].concat();
+    assert!(texts(&pages, "started").iter().rev().eq(moments.iter()));
+}
+
 #[test]
 fn a_session_leads_to_the_newest_lint_run_judged_in_it() {
     let (s, first, second) = shop("shop");

@@ -135,6 +135,26 @@ fn started(s: &Sandbox, id: &str) -> String {
 }
 
 #[test]
+fn suites_run_side_by_side_are_each_kept_whole() {
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    let running: Vec<std::process::Child> = (0..4)
+        .map(|_| {
+            let mut run = s.cmd(&["run", "--format", "json"]);
+            run.stdout(std::process::Stdio::piped()).spawn().unwrap()
+        })
+        .collect();
+    let kept: BTreeSet<String> = running
+        .into_iter()
+        .map(|run| id(&parse(&run.wait_with_output().unwrap())))
+        .collect();
+    assert_eq!(kept.len(), 4);
+    assert_eq!(suites(&s).into_iter().collect::<BTreeSet<_>>(), kept);
+    let of_all = lint_runs_of(&s, &kept.iter().collect::<Vec<_>>());
+    assert_eq!((of_all.len(), &of_all), (8, &lint_runs(&s)));
+}
+
+#[test]
 fn a_repository_keeps_its_newest_suite_runs_up_to_the_limit() {
     let (s, first, second) = shop("shop");
     two_cases(&s, &first, &second);
@@ -203,9 +223,14 @@ fn stop_a_removal(s: &Sandbox, how: &str, gone: &str) {
 #[test]
 fn a_removal_stopped_anywhere_is_finished_by_the_next_prune_or_suite() {
     let ways: &[&str] = if cfg!(unix) {
-        &["prune-fails", "prune-stops-before", "prune-stops-after"]
+        &[
+            "prune-fails",
+            "prune-unapplied",
+            "prune-stops-before",
+            "prune-stops-after",
+        ]
     } else {
-        &["prune-fails"]
+        &["prune-fails", "prune-unapplied"]
     };
     for how in ways {
         let (s, first, second) = shop("shop");

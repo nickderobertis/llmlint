@@ -15,8 +15,7 @@ use crate::support::*;
 
 const USER_LEVEL: &str = "home/.llmlint-test.yaml";
 
-/// Run `split` with what each given layer sets, by the binary and by the SDK, which
-/// must do the same; return the directory it was kept in, `None` when it was not.
+/// The layers of the sandbox's settings, each written where a user writes it.
 struct Layers<'a> {
     s: &'a Sandbox,
 }

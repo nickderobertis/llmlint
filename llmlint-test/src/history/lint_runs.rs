@@ -367,6 +367,8 @@ impl LintRuns for LintHistory {
     fn of_suite(&self, suite: &SuiteId) -> Result<BTreeSet<RunId>> {
         #[derive(Deserialize)]
         struct Runs {
+            #[serde(rename = "schema_version")]
+            _version: SchemaVersion,
             rows: Vec<Row>,
         }
         #[derive(Deserialize)]
@@ -389,8 +391,11 @@ impl LintRuns for LintHistory {
     fn remove(&self, runs: &BTreeSet<RunId>, mode: PruneMode) -> Result<Removed> {
         #[derive(Deserialize)]
         struct Pruned {
+            #[serde(rename = "schema_version")]
+            _version: SchemaVersion,
             runs: u64,
             bytes: u64,
+            applied: PruneMode,
         }
         let mut removed = Removed::default();
         if runs.is_empty() || !self.directory.exists() {
@@ -408,6 +413,11 @@ impl LintRuns for LintHistory {
                 .ask(&question, Printed::Json)?
                 .map_err(|reason| self.failed(&question, reason))?;
             let pruned: Pruned = self.read(&question, &said)?;
+            // The ids go with the record, so not before llmlint says it removed them.
+            if pruned.applied != mode {
+                let other = format!("it was asked with applied {}", bool::from(mode));
+                return Err(self.failed(&question, other));
+            }
             removed.runs += pruned.runs;
             removed.bytes += pruned.bytes;
         }

@@ -38,6 +38,8 @@
 //!   a journey reads the rule selection llmlint-test passed.
 //! - `older`: `--version` says `llmlint 0.1.0`.
 //! - `history-prune`: `history prune --help` has neither `--run` nor `--no-discovery`.
+//! - `prune-unapplied`: a `history prune` that removes says `applied` is false, having
+//!   removed nothing.
 //! - `prune-fails`: a `history prune` that removes exits 2, having removed nothing.
 //! - `prune-stops-before`, `prune-stops-after` (Unix): that prune kills the
 //!   llmlint-test that asked for it, before or after removing.
@@ -91,6 +93,7 @@ const MODES: &[&str] = &[
     "rules-all-duplicate",
     "older",
     "history-prune",
+    "prune-unapplied",
     "prune-fails",
     "prune-stops-before",
     "prune-stops-after",
@@ -202,6 +205,10 @@ fn main() -> ExitCode {
     }
     if lacks == "prune-fails" && prunes {
         return fail(2, "llmlint: error: the disk is read-only");
+    }
+    let mut args = args.clone();
+    if lacks == "prune-unapplied" && prunes {
+        args.retain(|arg| arg != "--yes");
     }
     let real = std::env::var("LLMLINT_E2E_REAL").expect("LLMLINT_E2E_REAL names the real llmlint");
     let out = Command::new(real)
