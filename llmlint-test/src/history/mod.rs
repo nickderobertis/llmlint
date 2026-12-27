@@ -122,6 +122,14 @@ impl History {
         wordings: &[Wording],
     ) -> Result<()> {
         let row = &suite.row;
+        let recorded = Recorded::of(suite, evaluations, wordings);
+        let recorded = recorded.held_to(&row.id).ok_or_else(|| {
+            Error::Usage(format!(
+                "suite run {:?} does not agree with itself: its counts must be of its own cases, \
+                 and each evaluation of one of them",
+                row.id.as_str()
+            ))
+        })?;
         let running = self.store.begin_as(Started {
             id: row.id.clone(),
             started: row.started.clone(),
@@ -131,7 +139,7 @@ impl History {
         self.store.finish(
             running,
             &Record {
-                recorded: Recorded::of(suite, evaluations, wordings),
+                recorded,
                 checkout: Vec::new(),
                 sessions: Default::default(),
                 lint_bytes: 0,

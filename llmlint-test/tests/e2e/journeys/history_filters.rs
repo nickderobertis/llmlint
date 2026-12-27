@@ -2,10 +2,12 @@
 //! no others, a case shows its newest 20 runs, and a session leads to the newest lint
 //! run judged in it.
 
+// llmlint: ignore-file[e2e_not_mocked] these run the built llmlint-test and llmlint over real stores; the one stand-in is the repository's mock-oneharness fixture for the oneharness subprocess, which AGENTS.md makes the only thing the e2e suites stand in, and history_transcripts.rs drives the released oneharness
+
 use llmlint_test::history::History;
 use serde_json::{json, Value};
 
-use super::history::{ask, id, made_up, rows, shop, suite, texts, two_cases};
+use super::history::{ask, id, kept_in, made_up, rows, shop, suite, texts, two_cases};
 use crate::support::*;
 
 const SHOP: &str = "github.com/acme/shop";
@@ -175,4 +177,86 @@ fn a_session_leads_to_the_newest_lint_run_judged_in_it() {
         ask(&s, &["run", "--session", shared.as_str().unwrap()]),
         found
     );
+}
+
+/// Every way a rule can come out of a lint run is counted as what it was.
+#[test]
+fn a_rule_not_judged_is_counted_by_why() {
+    let (s, _, _) = shop("shop");
+    s.write(
+        "llmlint.yml",
+        "version: 1\nfiles:\n  include: [\"src/**\"]\nrules:\n  \
+         - { name: small, description: \"Functions are small.\" }\n  \
+         - { name: quiet, description: \"Nothing is said.\" }\n  \
+         - { name: elsewhere, description: \"Docs hold.\", files: { include: [\"docs/**\"] } }\n",
+    )
+    .write(
+        "src/a.rs",
+        "// llmlint: ignore-file[quiet] it has to say something\nfn a() {}\n",
+    );
+    let changed = s.commit("Say something");
+    s.cases(&case_yaml(
+        &s,
+        "said",
+        &changed,
+        "    expect:\n      - { rule: small, result: fail }\n",
+    ));
+    suite(&s, &["--all-rules"]);
+    let broken = s
+        .cmd(&["run", "--format", "json"])
+        .env("LLMLINT_MOCK_FAIL_SCHEMA", "1")
+        .output()
+        .unwrap();
+    assert_eq!(parse(&broken)["summary"]["errored"], 1);
+    for (rule, expected) in [
+        ("small", json!({"fail": 1, "errored": 1})),
+        ("quiet", json!({"ignored": 1})),
+        ("elsewhere", json!({"skipped": 1})),
+    ] {
+        let mut counts = ask(&s, &["evaluations", "--rule", rule])["counts"].clone();
+        let counts = counts.as_object_mut().unwrap();
+        counts.retain(|_, count| *count != 0);
+        assert_eq!(json!(counts), expected, "{rule}");
+    }
+}
+
+/// The suite run's label is what finds the lint runs of a killed one, so none that
+/// `llmlint.args` gives stands in its place.
+#[test]
+fn a_label_of_the_users_own_never_takes_the_suite_runs_place() {
+    let (s, first, second) = shop("shop");
+    two_cases(&s, &first, &second);
+    let args = r#"llmlint.args=["--label", "llmlint-test.suite=mine", "--label", "team=shop"]"#;
+    let kept = id(&suite(&s, &["split", "--set", args]));
+    let labels = &ask(&s, &["run", &kept, "split"])["run"]["labels"];
+    assert_eq!(*labels, json!({"llmlint-test.suite": kept, "team": "shop"}));
+}
+
+#[test]
+fn a_suite_run_that_disagrees_with_itself_is_not_recorded() {
+    let s = Sandbox::new();
+    let good = || made_up(SHOP, "2026-03-01T10:00:00Z", 1, &[("menu", true)]);
+    let mut miscounted = good();
+    miscounted.suite.row.case_count = 2;
+    let mut overcounted = good();
+    overcounted.suite.row.passed_count = 0;
+    let mut stray = good();
+    stray.evaluations[0].evaluation.case = "cart".try_into().unwrap();
+    let mut unnamed = good();
+    unnamed.suite.row.id = "../outside".to_string().try_into().unwrap();
+    unnamed.evaluations.clear();
+    s.with_wired_env(&[], || {
+        let history = History::open(&[]).unwrap();
+        for (one, says) in [
+            (miscounted, "does not agree with itself"),
+            (overcounted, "does not agree with itself"),
+            (stray, "does not agree with itself"),
+            (unnamed, "can name its files"),
+        ] {
+            let refused = history.record(&one.suite, &one.evaluations, &one.wordings);
+            let error = refused.unwrap_err().to_string();
+            assert!(error.contains(says), "{error}");
+        }
+    });
+    assert!(!kept_in(&s).exists(), "nothing was written");
 }

@@ -77,14 +77,19 @@ pub(crate) struct CaseSummary {
 }
 
 impl Recorded {
-    /// Whether every case it counts and every rule its lists name is there.
+    /// Whether it counts its cases as they are, and every suite run, case and rule its
+    /// lists name is there.
     fn is_whole(&self) -> bool {
-        if self.suite.cases.len() as u64 != self.suite.row.case_count {
-            return false;
-        }
+        let (row, cases) = (&self.suite.row, &self.suite.cases);
+        let passed = cases.iter().filter(|c| c.passed == CaseResult::AsExpected);
         let evaluated = self.evaluations.iter().map(|(rule, _)| rule);
         let worded = self.wordings.iter().map(|(rule, ..)| rule);
-        evaluated.chain(worded).all(|rule| *rule < self.rules.len())
+        cases.len() as u64 == row.case_count
+            && passed.count() as u64 == row.passed_count
+            && evaluated.chain(worded).all(|rule| *rule < self.rules.len())
+            && self.evaluations.iter().all(|(_, evaluation)| {
+                evaluation.suite == row.id && cases.iter().any(|c| c.name == evaluation.case)
+            })
     }
 
     /// This, where it is suite run `id` and nothing in it leads nowhere.
@@ -176,7 +181,7 @@ fn place_of<T>(list: &mut Vec<T>, is: impl Fn(&T) -> bool, make: impl FnOnce() -
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Home {
     Repository(RepositoryId),
-    Directory(String, Option<Directory>),
+    Directory(DiscoveredBy, Option<Directory>),
 }
 
 impl Home {
@@ -195,7 +200,7 @@ impl Home {
     ) -> Home {
         match repository {
             Some(repository) => Home::Repository(repository.clone()),
-            None => Home::Directory(discovered_by.clone().into(), directory.cloned()),
+            None => Home::Directory(discovered_by.clone(), directory.cloned()),
         }
     }
 }

@@ -166,10 +166,11 @@ fn a_clock_that_stepped_back_leaves_the_newest_suite_run_the_newest() {
     let (s, first, second) = shop("shop");
     two_cases(&s, &first, &second);
     let before = id(&suite(&s, &["split"]));
-    // llmlint: ignore[tests_mirror_real_usage] only root can move the host's clock, so the store's own note of the last moment it stamped is put ahead of it instead
+    // llmlint: ignore-block[tests_mirror_real_usage] only root can move the host's clock, so the store's own note of the last moment it stamped is put ahead of it instead
     let latest = kept_in(&s).join("suites/latest");
     let stamped: u64 = fs::read_to_string(&latest).unwrap().parse().unwrap();
     fs::write(&latest, (stamped + 4_000_000_000).to_string()).unwrap();
+    // llmlint: ignore-end[tests_mirror_real_usage]
     let ahead = id(&suite(&s, &["split"]));
     let after = id(&suite(&s, &["split"]));
     assert_eq!(suites(&s), [&after, &ahead, &before].map(String::clone));
