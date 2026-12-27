@@ -12,7 +12,7 @@
 
 use serde::Serialize;
 
-use crate::domain::applicability;
+use crate::domain::{applicability, jinja};
 use crate::errors::{Error, Result};
 
 /// One rule as presented to the judge in the rendered prompt.
@@ -170,8 +170,6 @@ pub fn render(
                 .and_then(|d| d.part),
         })
         .collect();
-    let mut env = minijinja::Environment::new();
-    env.set_keep_trailing_newline(true);
     let ctx = Context {
         rules: &rule_entries,
         files,
@@ -181,7 +179,10 @@ pub fn render(
         relevance,
         line_attribution,
     };
-    env.render_str(template, ctx)
+    // Through JSON's maps, whose keys a template that writes one out sees sorted; a
+    // struct's would be in the order it declares them.
+    let ctx = serde_json::to_value(ctx).map_err(|e| Error::Template(e.to_string()))?;
+    jinja::render(template, minijinja::Value::from_serialize(ctx))
         .map_err(|e| Error::Template(e.to_string()))
 }
 
@@ -536,6 +537,29 @@ mod tests {
         .unwrap();
         assert!(out.contains("src/a.rs:include:only_a"), "out:\n{out}");
         assert!(out.contains("src/b.rs:include:only_b"), "out:\n{out}");
+    }
+
+    /// What other templates write is held to the released program's bytes in
+    /// `tests/e2e/prompt_bytes.rs`; a part of a diff is easier had here.
+    #[test]
+    fn a_value_written_whole_has_its_keys_sorted_and_its_words_lowercase() {
+        let diffs = vec![FileDiff {
+            file: "src/a.rs".into(),
+            diff: "+new\n".into(),
+            part: Some(PartOf { index: 2, of: 3 }),
+        }];
+        let files = ["src/a.rs".into()];
+        let written = |template| render(template, &rules(), &files, &diffs, true, false, false);
+        assert_eq!(
+            written("{{ diffs }} {{ file_rules[0] }}").unwrap(),
+            "[{\"diff\": \"+new\\n\", \"file\": \"src/a.rs\", \"part\": {\"index\": 2, \"of\": 3}}] \
+             {\"diff\": \"+new\\n\", \"file\": \"src/a.rs\", \"mode\": \"exclude\", \
+             \"part\": {\"index\": 2, \"of\": 3}, \"rules\": []}"
+        );
+        assert_eq!(
+            written("{{ rationales }} {{ [relevance, none] }} {{ \"is \" ~ rationales }}").unwrap(),
+            "true [false, none] is true"
+        );
     }
 
     #[test]

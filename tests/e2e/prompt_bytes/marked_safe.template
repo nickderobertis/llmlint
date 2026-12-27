@@ -1,0 +1,7 @@
+{% autoescape true %}{% set safe = "<a> & <b>\n<c>"|safe %}
+as marked: {{ safe }}
+unmarked by: {{ safe|upper }} {{ safe|lower }} {{ safe|title }} {{ safe|capitalize }} {{ safe|trim }} {{ safe|indent(2) }}
+{{ safe|replace("a", "<") }} {{ "<"|replace("<", safe) }} {{ safe|reverse }} {{ ">"|safe|last }} {{ safe|lines }} {{ safe|lines|first }} {{ safe|split|first }}
+{{ [safe, "<d>"]|join("<") }} {{ ["<d>"]|join(safe) }} {{ (safe ~ " %s")|format("<") }} {{ ("%s <"|safe)|format("<") }}
+{{ (safe|upper) is safe }} {{ (safe|string) is safe }} {{ safe is safe }}{% endautoescape %}
+{{ "<x>"|safe|upper }} {{ "<x>"|escape|upper }}

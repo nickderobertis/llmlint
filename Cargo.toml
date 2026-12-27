@@ -155,11 +155,13 @@ serde = { version = "1", features = ["derive"] }
 # JSON (schema, report) and round-trip configs.
 serde_json = { version = "1", features = ["preserve_order"] }
 serde-saphyr = "3"
-# Held at 2.21.x: 2.22 renders a boolean as `True`/`False` where 2.21 rendered
-# `true`/`false`, which would change what a custom `prompt_template` sends the
-# judge, and 3.0 drops `set_keep_trailing_newline`. Move it in a change of its own
-# that restores (or deliberately changes) that rendering.
-minijinja = "~2.21"
+# Every prompt says what it said with 2.21, whose rendering 2.22 to 2.24 changed: the
+# words `true`, `false` and `none`, what a loop's body sets lasting into its next turn,
+# strings marked safe, what `split` gives, and `%.3s` of `format`. src/domain/jinja.rs
+# keeps each, by minijinja's own filters, formatter and compiled instructions, which is
+# what `unstable_machinery` is for: a 2.x that changes those does not compile here. A map
+# written out keeps its keys sorted by coming through JSON (src/domain/template.rs).
+minijinja = { version = "^2.24", features = ["unstable_machinery"] }
 ignore = "0.4"
 globset = "0.4"
 # Compiles `rationale_placeholder_pattern` to refuse an invalid one before any

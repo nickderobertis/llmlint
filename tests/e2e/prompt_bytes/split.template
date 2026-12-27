@@ -1,0 +1,4 @@
+{{ "a b c"|split }} {{ "a,b,c"|split(",") is sequence }} {{ "a,b,c"|split(",") is iterable }} {{ "a,b,c"|split(",", 1)|list }} {{ " a  b c "|split(none, 1)|list }}
+[{{ ("a.b.c"|split("."))[0] }}] [{{ ("a.b.c"|split("."))[-1] }}] {{ ("a.b.c"|split("."))[1:]|list }} {{ "a.b"|split(".")|last }} {{ "a.b"|split(".")|join("-") }}
+{% for part in files[0]|split("/") %}{{ loop.index }}/{{ loop.length }} {{ part }} {{ loop.last }}
+{% endfor %}

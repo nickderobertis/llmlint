@@ -50,6 +50,11 @@ resolves the oneharness the test put on PATH.
   configs, and local plugins with the config and entry naming them);
   `fingerprint --format json` adds the oneharness config files beside the same
   digest.
+- **A template's prompt is what 0.4.29 made of it** (`prompt_bytes.rs`): custom
+  templates using every construct minijinja has rendered another way since 2.21, and the
+  built-in one with and without `--diff`, against bytes recorded from that release; the
+  file's head says how they are recorded. A new minijinja is taken only with these
+  unchanged.
 - All rules hold -> exit 0 (default output is just the `N rules: …` summary);
   a violation -> exit 1.
 - A failing rule reports **every** violation the judge returned, across files —

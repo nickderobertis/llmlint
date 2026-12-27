@@ -1,0 +1,1 @@
+{% macro items(x) %}called with {{ x }}{% endmacro %}{% set map = {"items": items, "get": 1, "keys": [true]} %}{{ map.items(true) }} {{ map.get }} {{ map.keys }} {{ map|items|first }} {{ map["items"](2) }}

@@ -1,0 +1,8 @@
+{{ rules[0] }}
+{{ rules }}
+{{ files }}
+{{ file_rules }}
+{{ diffs }}
+{% for key in diffs[0] %}{{ key }} {% endfor %}{% for key, value in file_rules[0]|items %}{{ key }}={{ value }} {% endfor %}
+{{ file_rules[0]|pprint }}
+{{ rules|groupby("rationale") }} {{ rules|map(attribute="files")|unique }}

@@ -29,6 +29,7 @@ mod history_support;
 mod judge_reply;
 mod placeholder_rationale;
 mod plugin_retries;
+mod prompt_bytes;
 mod prompt_size;
 mod query_parity;
 mod reading_other_rules;

@@ -1,0 +1,10 @@
+{% for rule in rules %}{% if loop.first %}{% set first = rule.name %}{% endif %}{{ rule.name }} after {{ first }}
+{% endfor %}outside: "{{ first }}"
+{% set seen = "none yet" %}{% for file in files %}{{ seen }} -> {% set seen = file %}{{ seen }}
+{% endfor %}{{ seen }}
+{% for name, value in {"a": true, "b": 2}|items %}{{ before }};{% set before = name ~ value %}{% endfor %}
+{% for rule in rules if rule.rationale %}{{ before }};{% set before = loop.index %}{% endfor %}
+{% for rule in rules %}[{% for file in rule.files %}{{ last }}{{ outer }},{% set last = file %}{% endfor %}]{% set outer = rule.name %}{% else %}none{% endfor %}
+{% for item in [1, [2, [3, 4], 5], 6] recursive %}{{ was }}{% if item is iterable %}<{{ loop(item) }}>{% else %}{% set was = item %}{% endif %};{% endfor %}
+{% for rule in rules %}{% set block %}{{ block }}+{{ rule.name }}{% endset %}{{ block }} {% macro m() %}{{ was }}{{ rule.name }}{% endmacro %}{{ m() }} {% set was = rule.name %}{% endfor %}
+{% block body %}{% for rule in rules %}{{ was }},{% set was = rule.name %}{% endfor %}{% endblock %}

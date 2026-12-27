@@ -1,0 +1,25 @@
+alone: true false none false false
+in a list: [true, false, none, "x", 1.0, [true]] [true, false]
+in a map: {true: 1, "no": none, "off": {"deep": [false]}, "on": true} {"a": true} {"b": false}
+string: true 4 [true]
+join: true, false 1falsenonefalse[true]
+`~`: on=true truenone[false] ["made of literals true", "-1false"]
+in: true false [true, true] true true
+tests: true true [true]
+case: TRUE true True None
+other filters: none rue true truetrue true [
+    true,
+] true [["a", true]]
+format: true|  false|true   |true|no|1 true [none]
+arguments: {"on": true} ababab
+debug: true [
+    true,
+    [
+        none,
+    ],
+]
+captured: true FALSE truenone <macro say> [<macro say>]
+escaped: true none [true, &quot;&lt;&quot;] {&quot;a&quot;: false}
+one=true <loop 0/2> false
+two=false (last) <loop 1/2> true
+
