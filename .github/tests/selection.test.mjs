@@ -44,7 +44,7 @@ test("llmlint-test's release files select its projects and the release proofs th
 test('a src change selects llmlint and its dependents, the llmlint-test e2e suite among them, but not llmlint-test', () => {
   assert.deepEqual(selects('src/main.rs'), [
     'bench', 'coverage', 'fingerprint-version', 'history-scale', 'live', 'llmlint', 'llmlint-e2e', 'llmlint-e2e-released', 'llmlint-mock-oneharness',
-    'llmlint-test-e2e', 'oneharness-report', 'real-oneharness', 'release-packaging', 'release-targets', 'repo-tooling', 'screenshots', 'shell-coverage', 'win-color',
+    'llmlint-test-e2e', 'oneharness-report', 'real-oneharness', 'release-packaging', 'release-targets', 'repo-tooling', 'screenshots', 'sdks-conformance', 'sdks-packaging', 'shell-coverage', 'win-color',
   ]);
 });
 
@@ -90,6 +90,18 @@ test('npm packaging runs for its tooling, launcher and templates, never for crat
   assert.ok(test && !(test.dependsOn ?? []).length, 'npm-packaging:test stands alone, depending on no target');
   assert.ok(JSON.parse(nx('show', 'project', 'npm-packaging-e2e', '--json')).targets.test, 'npm-packaging-e2e declares test');
   for (const p of ['llmlint', 'llmlint-test', 'llmlint-e2e']) assert.ok(!selects('npm/build.mjs').includes(p), `npm/build.mjs selects ${p}`);
+});
+
+// An SDK is held to the built llmlint, packed, and declared, and never reaches the
+// crate, its suites or llmlint-test. The parts both tools' SDKs would share reach
+// the other's package too.
+test('an SDK change selects the SDK, the suites that ask and pack it, and nothing of the crate', () => {
+  assert.deepEqual(selects('sdks/python/llmlint_sdk/client.py'), ['release-targets', 'sdk-python', 'sdks-conformance', 'sdks-packaging', 'shell-coverage']);
+  assert.deepEqual(selects('sdks/typescript/src/client.ts'), ['release-targets', 'sdk-typescript', 'sdks-conformance', 'sdks-packaging', 'shell-coverage', 'ui', 'ui-e2e', 'ui-fixtures']);
+  assert.deepEqual(selects('tests/sdks/cases.ts'), ['sdks-conformance']);
+  for (const file of ['sdks/python/llmlint_sdk/client.py', 'sdks/typescript/src/client.ts', 'tools/python/sdk_tools/program.py', 'tools/typescript/src/program.ts', 'uv.lock']) {
+    for (const p of ['llmlint', 'llmlint-e2e', 'llmlint-test', 'coverage']) assert.ok(!selects(file).includes(p), `${file} selects ${p}`);
+  }
 });
 
 test('a docs change selects nothing, so neither llmlint-test project', () => {

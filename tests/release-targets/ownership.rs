@@ -3,7 +3,7 @@
 //! `llmlint-test-names.toml` lists what belongs to llmlint-test. [`findings`]
 //! looks for each entry in its own place in everything llmlint gives a user:
 //! the built binary's help and documents, its settings schema, the crate it
-//! packs and what that depends on, its SDKs, and its README. The one test over
+//! packs and what that depends on, its SDKs as written and as packed, and its README. The one test over
 //! the real tree finds nothing; the others plant a name of each kind in what was
 //! really read, and require the finding to say which and where.
 
@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 
 use fancy_regex::Regex;
 use serde::Deserialize;
@@ -41,7 +42,8 @@ struct Llmlint {
     /// Every file the crate packs, by path.
     packed: BTreeMap<String, String>,
     dependencies: BTreeSet<String>,
-    /// Every file under `sdks/`, by path.
+    /// Every file under `sdks/`, and every one its npm package and its wheel hold as
+    /// they are built to be published, by path.
     sdks: BTreeMap<String, String>,
     readme: String,
 }
@@ -130,6 +132,33 @@ fn files(directory: &Path, found: &mut BTreeMap<String, String>) {
     }
 }
 
+const NPM_SDK: &str = "sdks/typescript/dist";
+const PYPI_SDK: &str = "dist/python/llmlint-sdk";
+
+/// Every file of both SDKs as this project's `test` target builds them first.
+fn packed_sdks(found: &mut BTreeMap<String, String>) {
+    let missing =
+        "is not built; run `bash scripts/nx run-many -t build -p sdk-typescript,sdk-python`";
+    let npm = repo_root().join(NPM_SDK);
+    assert!(npm.is_dir(), "{NPM_SDK} {missing}");
+    files(&npm, found);
+    let wheels = repo_root().join(PYPI_SDK);
+    let list = fs::read_dir(&wheels).unwrap_or_else(|_| panic!("{PYPI_SDK} {missing}"));
+    let wheel = list
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|e| e == "whl"))
+        .unwrap_or_else(|| panic!("{PYPI_SDK} {missing}"));
+    // A wheel is a zip.
+    let read = "import json, sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); \
+                print(json.dumps({n: z.read(n).decode() for n in z.namelist()}))";
+    let read = run(Path::new("python3"), &["-c", read, wheel.to_str().unwrap()]);
+    let read: BTreeMap<String, String> = serde_json::from_str(&read).unwrap();
+    found.extend(
+        read.into_iter()
+            .map(|(path, text)| (format!("{PYPI_SDK}/{path}"), text)),
+    );
+}
+
 impl Llmlint {
     fn real() -> Self {
         let binary = built_llmlint();
@@ -175,6 +204,7 @@ impl Llmlint {
 
         let mut sdks = BTreeMap::new();
         files(&repo_root().join("sdks"), &mut sdks);
+        packed_sdks(&mut sdks);
         Llmlint {
             help,
             settings: llmlint::domain::config_schema::build(),
@@ -232,8 +262,14 @@ fn members(schema: &Value, out: &mut BTreeSet<String>) {
 
 /// Every first group of `pattern` in `text`, with its line.
 fn matches(pattern: &str, text: &str) -> Vec<(String, usize)> {
-    Regex::new(pattern)
-        .unwrap()
+    // The same few patterns are asked of every file, over and over.
+    static COMPILED: Mutex<BTreeMap<String, Arc<Regex>>> = Mutex::new(BTreeMap::new());
+    let regex = {
+        let mut compiled = COMPILED.lock().unwrap();
+        let new = || Arc::new(Regex::new(pattern).unwrap());
+        Arc::clone(compiled.entry(pattern.to_string()).or_insert_with(new))
+    };
+    regex
         .captures_iter(text)
         .map(|found| {
             let name = found.unwrap().get(1).unwrap();
@@ -514,6 +550,21 @@ fn every_surface_is_read() {
     assert!(named(declared_types(sdk), "RunRow"));
     assert!(named(declared_members(sdk), "discovered_by"));
     assert!(named(declared_members(sdk), "history-run"));
+    // Each SDK's functions, as they are written and as they are packed.
+    for (path, function) in [
+        ("sdks/typescript/src/client.ts", "historyRuns"),
+        ("sdks/typescript/dist/index.mjs", "historyRuns"),
+        ("sdks/typescript/dist/index.d.mts", "historyRuns"),
+        ("sdks/python/llmlint_sdk/client.py", "history_runs"),
+        (
+            "dist/python/llmlint-sdk/llmlint_sdk/client.py",
+            "history_runs",
+        ),
+    ] {
+        let text = real.sdks.get(path);
+        let text = text.unwrap_or_else(|| panic!("no {path} in {:?}", real.sdks.keys()));
+        assert!(named(declared_functions(text), function), "{path}");
+    }
 }
 
 #[test]
@@ -615,6 +666,30 @@ fn each_kind_of_name_planted_is_found_where_it_stands() {
             "field `cases` in sdks/typescript/src/client.ts:8",
         ],
     );
+    // In what each SDK packs, a function beside its own.
+    for (path, function) in [
+        (
+            "sdks/typescript/dist/index.mjs",
+            "const testCases = (options) => ask(CASES, options);\n",
+        ),
+        (
+            "sdks/typescript/dist/index.d.mts",
+            "declare const testCases: (options?: Settings) => Promise<object>;\n",
+        ),
+        (
+            "dist/python/llmlint-sdk/llmlint_sdk/client.py",
+            "async def test_cases(**options: Unpack[Settings]) -> Document:\n    ...\n",
+        ),
+    ] {
+        let line = real.sdks[path].lines().count() + 1;
+        planted(
+            &|l| {
+                let text = l.sdks.get_mut(path).unwrap();
+                *text = format!("{}\n{function}", text.trim_end_matches('\n'));
+            },
+            &[&format!("function `test_cases` in {path}:{line}")],
+        );
+    }
     let line = real.readme.lines().count() + 1;
     planted(
         &|l| {

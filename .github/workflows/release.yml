@@ -38,13 +38,15 @@ jobs:
   # `if:`, so (mirroring release-plz.yml's guard) this job reads the token into
   # an env var and exposes whether it is present as an output the publish jobs
   # gate on. Until the secret is added, publishing stays dormant.
-  # npm publishing self-activates the same way, on the NPM_TOKEN secret (`npm`).
+  # npm publishing self-activates the same way, on the NPM_TOKEN secret (`npm`),
+  # and so does llmlint-sdk's on PyPI, on the PYPI_TOKEN secret (`sdk-pypi`).
   guard:
     if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.check.outputs.publish }}
       npm: ${{ steps.npm.outputs.publish }}
+      sdk-pypi: ${{ steps.sdk-pypi.outputs.publish }}
     steps:
       - id: check
         env:
@@ -64,6 +66,16 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             echo "NPM_TOKEN not set; skipping npm publish." >&2
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: sdk-pypi
+        env:
+          TOKEN: ${{ secrets.PYPI_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=llmlint-sdk is not published::PYPI_TOKEN not set; skipping the llmlint-sdk publish."
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -541,3 +553,120 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node npm/pending.mjs --repo "$GITHUB_REPOSITORY"
+
+  # The SDKs, @llmlint/sdk (npm) and llmlint-sdk (PyPI): built from the released
+  # tree at Cargo.toml's version, each needing the llmlint package of its registry
+  # at that version. Unconditioned, like build-wheels, so that a packaging break
+  # reddens the release before either is published.
+  build-sdks:
+    needs: verdict
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .tool-versions
+      - name: Build both SDKs
+        run: |
+          bash scripts/nx --version
+          bun tools/python/uv.mjs ensure
+          bash scripts/nx run-many -t build --projects=sdk-typescript,sdk-python
+      - name: Pack @llmlint/sdk
+        run: node npm/build.mjs sdk --out npm-sdk-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-sdk
+          path: npm-sdk-dist/*.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-wheel
+          path: dist/python/llmlint-sdk/*.whl
+
+  # Published once the @llmlint/cli it runs is on npm and verified, with the same
+  # token and provenance, and only where npm lacks this version, so a re-run after
+  # a partial publish completes it.
+  publish-sdk-npm:
+    needs: [publish-npm, verify-npm, build-sdks]
+    if: ${{ needs.publish-npm.outputs.published == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-sdk
+          path: npm-sdk-dist
+      - name: Publish @llmlint/sdk to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"
+        run: node npm/publish.mjs sdk --dist npm-sdk-dist
+
+  verify-sdk-npm:
+    name: verify-sdk-npm (${{ matrix.os }})
+    needs: publish-sdk-npm
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Install @llmlint/sdk from npm and ask it
+        shell: bash
+        run: node npm/verify.mjs sdk "${GITHUB_REF_NAME#v}"
+
+  # Published once the llmlint-cli it runs is on PyPI and verified. By token: PyPI
+  # takes a trusted publisher only for a project it already has.
+  publish-sdk-pypi:
+    needs: [guard, publish-pypi, verify-pypi, build-sdks]
+    if: ${{ needs.guard.outputs.sdk-pypi == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-wheel
+          path: sdk-dist
+      # skip-existing: a re-run after a successful publish succeeds.
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: sdk-dist
+          password: ${{ secrets.PYPI_TOKEN }}
+          skip-existing: true
+          # They need trusted publishing.
+          attestations: false
+
+  verify-sdk-pypi:
+    name: verify-sdk-pypi (${{ matrix.os }})
+    needs: publish-sdk-pypi
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Wait for pip to resolve the version, and install it
+        shell: bash
+        run: bash .github/scripts/pypi-install.sh llmlint-sdk "${GITHUB_REF_NAME#v}"
+      - name: Ask the installed version
+        run: python .github/scripts/ask_sdk.py

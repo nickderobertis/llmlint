@@ -15,6 +15,12 @@
 // the matching wheel. Every package's version is the crate's Cargo.toml
 // version. Each is packed with `npm pack` into --out, and the tarballs' paths
 // are printed, platform packages first. Nothing here publishes (publish.mjs).
+//
+//   node npm/build.mjs sdk --out <dir>
+//
+// packs @llmlint/sdk from what its own build wrote (sdks/typescript/dist, the
+// sdk-typescript project's `build`): its package.json with the version stamped,
+// the exports it publishes, and @llmlint/cli at exactly that version.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -23,11 +29,11 @@ import { join, resolve } from 'node:path';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 
 import {
-  REPO_ROOT, Refusal, TARGETS, cargoVersion, dependencyFloor, fail, packageManifest, packageOf, platformName, refuseUsage, releaseAssets, untar,
+  REPO_ROOT, Refusal, TARGETS, cargoVersion, dependencyFloor, exportedFiles, fail, packageManifest, packageOf, platformName, refuseUsage, releaseAssets, untar,
 } from './packages.mjs';
 
 const SCRIPT = 'npm-build';
-const USAGE = 'usage: node npm/build.mjs <cli|test> --archives <dir> --out <dir>';
+const USAGE = 'usage: node npm/build.mjs <cli|test> --archives <dir> --out <dir>, or node npm/build.mjs sdk --out <dir>';
 
 // Every file of a zip archive (stored or deflated entries), by name. Every
 // offset and length the archive states is held inside the archive before it is
@@ -152,6 +158,21 @@ function stageLauncher(pkg, version, floor, stage) {
   return dir;
 }
 
+function stageLibrary(pkg, version, stage) {
+  const source = join(REPO_ROOT, pkg.template);
+  const dir = join(stage, pkg.name.replace('/', '+'));
+  const { private: _, devDependencies: __, publishConfig, ...manifest } = packageManifest(readFileSync(join(source, 'package.json'), 'utf8'), `${pkg.template}/package.json`);
+  const exports = publishConfig?.exports;
+  const missing = exportedFiles(exports).find((file) => !existsSync(join(source, file)));
+  if (manifest.name !== pkg.name || !exports) throw new Refusal(`${pkg.template}/package.json must be ${pkg.name} with the exports it publishes in publishConfig`);
+  if (missing) throw new Refusal(`${pkg.template}/${missing} is missing; build it first (bash scripts/nx run sdk-typescript:build)`);
+  mkdirSync(dir, { recursive: true });
+  for (const file of ['dist', 'README.md']) cpSync(join(source, file), join(dir, file), { recursive: true });
+  cpSync(join(REPO_ROOT, 'LICENSE'), join(dir, 'LICENSE'));
+  writeJson(join(dir, 'package.json'), { ...manifest, version, exports, optionalDependencies: { [pkg.dependency.npm]: version } });
+  return dir;
+}
+
 function pack(dir, out) {
   let said;
   try {
@@ -181,23 +202,28 @@ function main(argv) {
     if (!['--archives', '--out'].includes(rest[i]) || rest[i + 1] === undefined) refuseUsage(SCRIPT, `unexpected argument '${rest[i]}'; ${USAGE}`);
     args[rest[i].slice(2)] = rest[i + 1];
   }
-  if (!key || !args.archives || !args.out) refuseUsage(SCRIPT, USAGE);
+  if (!key) refuseUsage(SCRIPT, USAGE);
   const pkg = packageOf(SCRIPT, key);
+  if (!args.out || !args.archives !== Boolean(pkg.library)) refuseUsage(SCRIPT, USAGE);
   const out = resolve(args.out);
   try {
     const version = cargoVersion(pkg);
-    const floor = dependencyFloor(pkg);
     mkdirSync(out, { recursive: true });
     const stale = readdirSync(out).filter((f) => f.endsWith('.tgz'));
     if (stale.length) throw new Refusal(`${out} already holds ${stale.join(', ')}; build into an empty directory`);
     const stage = join(out, '.stage');
     rmSync(stage, { recursive: true, force: true });
     const dirs = [];
-    for (const [target, { exe }] of Object.entries(TARGETS)) {
-      const bytes = binaryFrom(resolve(args.archives), releaseAssets(pkg, version, target), `${pkg.bin}${exe}`);
-      dirs.push(stagePlatform(pkg, target, version, bytes, stage));
+    if (pkg.library) {
+      dirs.push(stageLibrary(pkg, version, stage));
+    } else {
+      const floor = dependencyFloor(pkg);
+      for (const [target, { exe }] of Object.entries(TARGETS)) {
+        const bytes = binaryFrom(resolve(args.archives), releaseAssets(pkg, version, target), `${pkg.bin}${exe}`);
+        dirs.push(stagePlatform(pkg, target, version, bytes, stage));
+      }
+      dirs.push(stageLauncher(pkg, version, floor, stage));
     }
-    dirs.push(stageLauncher(pkg, version, floor, stage));
     const tarballs = dirs.map((dir) => pack(dir, out));
     rmSync(stage, { recursive: true, force: true });
     process.stdout.write(`${tarballs.join('\n')}\n`);
