@@ -20,6 +20,9 @@ fn the_address_is_its_flags_then_its_variables_and_one_line_says_it() {
     let by_variable = |command: &mut Command| {
         command.env("LLMLINT_UI_BIND", "localhost:0");
     };
+    let help = machine.command(built("llmlint-ui")).arg("--help").output();
+    let help = String::from_utf8(help.unwrap().stdout).unwrap();
+    assert!(help.contains("Exit codes:"), "{help}");
     let named = Served::start(serve(&by_variable));
     assert_eq!(named.api().get("/runs").status, 200);
     let flagged = Served::start(serve(&|command| {

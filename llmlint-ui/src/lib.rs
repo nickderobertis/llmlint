@@ -35,7 +35,7 @@ pub use self::api::{LlmlintApi, LlmlintApiBuilder, SessionRun};
 pub use self::error::{ApiError, ErrorCode};
 pub use self::links::{LinkState, Links, Versions};
 pub use self::process::end_programs;
-pub use self::query::{Removal, Removed};
+pub use self::query::{OfRepository, Removal, Removed};
 pub use self::suites::{
     TestAvailability, TestDocument, TestProgram, TestQuery, TestRunRef, MIN_LLMLINT_TEST,
 };

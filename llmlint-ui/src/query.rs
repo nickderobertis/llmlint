@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use clap::ValueEnum;
 use llmlint::domain::labels;
-use llmlint::history::documents::{Outcome, PruneMode, RepositoryId};
+use llmlint::history::documents::{Directory, Outcome, PruneMode, RepositoryId};
 use llmlint::history::query::{
     EvaluationSort, Filters, Moment, Page, PruneQuery, PruneRuns, RuleQuery, RulesQuery,
     RunSelector, RunsQuery,
@@ -216,11 +216,37 @@ pub(crate) fn index(from: &mut Parameters) -> Read<u32> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removal {
     pub what: Removed,
-    /// Only this repository's. llmlint-test also takes the directory of one with no
-    /// hosted `origin`, so each tool reads it itself.
-    pub repository: Option<String>,
+    /// Only this repository's.
+    pub repository: Option<OfRepository>,
     /// Without [`PruneMode::Applied`] they are only counted.
     pub mode: PruneMode,
+}
+
+/// A repository by its hosted name, or by its directory where it has none, which only
+/// llmlint-test tells suite runs apart by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OfRepository {
+    /// `host/owner/name`.
+    Hosted(RepositoryId),
+    Local(Directory),
+}
+
+impl FromStr for OfRepository {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let directory = Directory::try_from(text.to_string()).map(OfRepository::Local);
+        directory.or_else(|_| RepositoryId::try_from(text.to_string()).map(OfRepository::Hosted))
+    }
+}
+
+impl std::fmt::Display for OfRepository {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            OfRepository::Hosted(id) => id.as_str(),
+            OfRepository::Local(directory) => directory.as_str(),
+        })
+    }
 }
 
 /// Which runs a [`Removal`] takes.
@@ -258,24 +284,30 @@ impl Removal {
                 ))
             }
         };
+        let repository = body.repository.map(parsed).transpose();
         Ok(Removal {
             what,
-            repository: body.repository,
+            repository: repository.map_err(|why| ApiError::query("repository", why))?,
             mode: PruneMode::from(body.apply),
         })
     }
 
     /// The question llmlint's own prune asks.
     pub(crate) fn of_runs(self) -> Read<PruneQuery> {
-        let repository = self.repository.map(RepositoryId::try_from);
+        let repository = match self.repository {
+            None => None,
+            Some(OfRepository::Hosted(id)) => Some(id),
+            Some(OfRepository::Local(_)) => {
+                let why = "llmlint's own runs are removed by a hosted repository, host/owner/name";
+                return Err(ApiError::query("repository", why));
+            }
+        };
         Ok(PruneQuery {
             runs: match self.what {
                 Removed::Before(at) => PruneRuns::Before(at),
                 Removed::AllButNewest(count) => PruneRuns::KeepNewest(count),
             },
-            repository: repository
-                .transpose()
-                .map_err(|why| ApiError::query("repository", why))?,
+            repository,
             mode: self.mode,
         })
     }

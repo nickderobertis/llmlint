@@ -70,11 +70,12 @@ test("an idle page asks nothing, and a new run is there once the person returns"
   await page.waitForTimeout(500);
   expect(asked).toHaveLength(before);
   await expect(rowsOf(page)).toHaveCount(4);
-  // llmlint: ignore[tests_mirror_real_usage] a headless browser never hides a page, so neither a second tab nor another window makes it say that somebody came back; these are the two events it then sends
+  // llmlint: ignore-block[tests_mirror_real_usage] a headless browser never hides a page, so neither a second tab nor another window makes it say that somebody came back; these are the two events it then sends
   await page.evaluate(() => {
     document.dispatchEvent(new Event("visibilitychange"));
     window.dispatchEvent(new Event("focus"));
   });
+  // llmlint: ignore-end[tests_mirror_real_usage]
   await expect(rowsOf(page)).toHaveCount(5);
   await journey.machine.lint("shop");
   await page.getByRole("button", { name: "Refresh" }).click();

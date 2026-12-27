@@ -91,6 +91,14 @@ fn a_removal_counts_first_then_takes_what_it_counted_from_that_tool_alone() {
             assert!(words.contains(named), "{route} {body}: {words}");
         }
     }
+    // A directory names a repository to llmlint-test alone.
+    let by_directory = json!({"keep": 0, "repository": machine.at("shop"), "apply": false});
+    let words = api
+        .post("/prune", &by_directory, &own)
+        .refused(400, "bad-query");
+    assert!(words.contains("host/owner/name"), "{words}");
+    let counted = api.post("/tests/prune", &by_directory, &own).document();
+    assert_eq!(counted["suites"], 0, "the shop is a hosted one");
     assert_eq!((runs(&machine), suites(&machine)), (3, 1));
 }
 

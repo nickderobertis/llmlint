@@ -49,9 +49,13 @@ function firstLine(child) {
 
 test('the wheel, installed alone, serves the page and the API with links, and nothing of llmlint-test', async (t) => {
   const dir = scratch(t);
-  const stage = join(dir, 'stage');
-  await run('node', ['llmlint-ui/release/stage.mjs', 'wheel', '--out', stage]);
-  await uv('build', '--wheel', '--quiet', '--out-dir', join(dir, 'dist'), stage);
+  // As release.yml's Mac job builds it, with the maturin pyproject.toml asks for.
+  const tools = join(dir, 'tools');
+  await uv('venv', '--quiet', tools);
+  const [, backend] = readFileSync(join(ROOT, 'llmlint-ui/pyproject.toml'), 'utf8').match(/^requires = \["(maturin[^"]*)"\]$/m);
+  await uv('pip', 'install', '--quiet', '--python', join(tools, 'bin/python'), backend);
+  const env = { ...CARGO, PATH: `${join(tools, 'bin')}:${CARGO.PATH}` };
+  await run('bash', ['llmlint-ui/release/wheel.sh', join(dir, 'dist')], { env });
   const [wheel, ...others] = readdirSync(join(dir, 'dist')).filter((name) => name.endsWith('.whl'));
   assert.deepEqual([wheel.split('-').slice(0, 2), others], [['llmlint_ui_cli', VERSION], []]);
 
@@ -67,11 +71,11 @@ test('the wheel, installed alone, serves the page and the API with links, and no
   // Nothing of the venv is on PATH: the onevcs beside the program is the one it finds.
   const home = join(dir, 'home');
   mkdirSync(home);
-  const env = { HOME: home, PATH: '/usr/bin:/bin', TMPDIR: dir };
+  const alone = { HOME: home, PATH: '/usr/bin:/bin', TMPDIR: dir };
   const program = join(venv, 'bin/llmlint-ui');
-  const said = await run('bash', ['.github/scripts/smoke-ui.sh', VERSION, program], { env });
+  const said = await run('bash', ['.github/scripts/smoke-ui.sh', VERSION, program], { env: alone });
   assert.match(said, /links ready/);
-  const server = spawn(program, ['serve', '--bind', '127.0.0.1:0'], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(program, ['serve', '--bind', '127.0.0.1:0'], { cwd: home, env: alone, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => server.kill());
   const [url] = (await firstLine(server)).match(/http:\/\/[^/]+/);
   const tests = await (await fetch(`${url}/api/tests`)).json();

@@ -45,6 +45,9 @@ Each flag stands above its variable, and that above the user-level settings.
 | `--llmlint-test-set PATH=VALUE` | llmlint-test's own | as `llmlint-test history` resolves them |
 | `--onevcs PATH` | `LLMLINT_UI_ONEVCS` | the one beside the program, else on `PATH` |
 
+It runs until it is interrupted and then exits 0. It exits 2, saying why on standard error,
+where an option, a setting or the address cannot be used.
+
 A request is answered only under the address served, and a page of another site can have
 nothing removed. Runs that came through a discovery plugin are only read: the Storage page
 removes this machine's own, after showing what would go.

@@ -10,12 +10,15 @@ use crate::serve::Bind;
 use crate::suites::TestProgram;
 use crate::{links, process, serve, suites, ApiError, ErrorCode, LlmlintApi};
 
+const EXITS: &str = "Exit codes:\n  0  it was told to end, and did\n  \
+                     2  an option, a setting or the address cannot be used; stderr says which";
+
 /// The variable that says where the page is served.
 const BIND: &str = "LLMLINT_UI_BIND";
 
 /// Browse the rules llmlint enforces, what they caught and what each judge said.
 #[derive(Debug, Parser)]
-#[command(name = "llmlint-ui", version = env!("CARGO_PKG_VERSION"), about)]
+#[command(name = "llmlint-ui", version = env!("CARGO_PKG_VERSION"), about, after_help = EXITS)]
 pub struct Cli {
     #[command(subcommand)]
     command: Command,

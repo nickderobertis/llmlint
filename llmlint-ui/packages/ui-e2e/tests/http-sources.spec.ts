@@ -57,6 +57,7 @@ const QUESTIONS = [
   ["createHttpTestSource", "suite", { id: "suite-newest" }, "/tests/suite"],
   ["createHttpTestSource", "cases", tests, "/tests/cases"],
   ["createHttpTestSource", "case", { ...tests, name: "bare_failure_text" }, "/tests/case"],
+  // llmlint: ignore[e2e_not_mocked] this suite is the library's, packed for any server, and is held apart from the crate; llmlint-ui-api and llmlint-ui-explorer-e2e ask the real server for this route
   ["createHttpTestSource", "evaluations", tests, "/tests/evaluations"],
   ["createHttpTestSource", "run", one, "/tests/run"],
   ["createHttpTestSource", "diff", one, "/tests/diff"],

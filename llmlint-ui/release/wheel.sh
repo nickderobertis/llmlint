@@ -3,7 +3,7 @@
 #
 #   bash llmlint-ui/release/wheel.sh OUT [maturin build options]
 #
-# release.yml's Mac job runs it, and the packaging journeys. The page is built unless
+# release.yml's Mac job and tests/packaging run it. The page is built unless
 # page/dist holds one (a job that was given the page brings it there). Needs maturin at
 # the range pyproject.toml's build-system names.
 set -euo pipefail

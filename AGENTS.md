@@ -249,7 +249,6 @@ with judgment attached:
   (needs the advisory DB), `test-release-targets`, `test-fingerprint-version`,
   `test-oneharness`, `live-claude` (paid), `win-color`, the bench and screenshot
   recipes (informational), `lint-live` (ad hoc).
-- `just ui` builds the page and serves this machine's own history.
 - **LLM-judge tier (dogfood)**: `just lint-llm-validate` (model-free) and `just
   lint-llm-diff <base>` run the released llmlint (`just setup-llmlint`) against
   `llmlint.yml` + `oneharness.toml`. CI's `llmlint` job runs both and fails
