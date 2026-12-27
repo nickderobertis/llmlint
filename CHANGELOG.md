@@ -7,6 +7,12 @@ maintained by release-plz; do not hand-edit released sections.
 
 ## [Unreleased]
 
+## [0.4.31](https://github.com/nickderobertis/llmlint/compare/v0.4.30...v0.4.31) - 2026-12-27
+
+### Added
+
+- *(config)* let a rule carry its documentation for people in metadata.docs ([#394](https://github.com/nickderobertis/llmlint/pull/394))
+
 ## [0.4.30](https://github.com/nickderobertis/llmlint/compare/v0.4.29...v0.4.30) - 2026-12-27
 
 ### Fixed
