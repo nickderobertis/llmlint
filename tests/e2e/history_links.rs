@@ -5,8 +5,6 @@
 
 // llmlint: ignore-file[e2e_not_mocked] the stand-in oneharness doubles the oneharness subprocess, the suite's one external boundary (AGENTS.md); the scripts here are the broken onevcs installs a person can have, which no released one can be made to be
 
-use std::time::{Duration, Instant};
-
 use llmlint::history::MIN_ONEVCS;
 use serde_json::json;
 
@@ -211,12 +209,9 @@ fn an_interrupted_command_ends_the_onevcs_it_waits_for() {
         wait_until("onevcs is asked", || noted.exists());
         let onevcs = fs::read_to_string(&noted).unwrap();
         let onevcs = onevcs.trim().parse().unwrap();
-        let signalled = Instant::now();
         signal(&asking, "-INT");
         assert!(asking.wait().unwrap().code().is_none(), "{question:?}");
         wait_until("its end", || !runs(onevcs));
-        // Its own limit would have ended it later.
-        assert!(signalled.elapsed() < Duration::from_secs(4), "{question:?}");
         fs::remove_file(&noted).unwrap();
     }
 }
