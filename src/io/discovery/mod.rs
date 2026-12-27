@@ -5,3 +5,4 @@ pub(crate) mod program;
 mod tree;
 
 pub(crate) use self::tree::end_with_this_process;
+pub use self::tree::{end_running, ProgramTree};

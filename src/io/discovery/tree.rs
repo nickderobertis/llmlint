@@ -2,25 +2,38 @@
 //! job on Windows. A process that leaves its group or job on purpose is beyond both.
 
 use std::io;
-use std::process::{Child, ChildStdin, ChildStdout, Command};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
+pub use self::system::end_running;
 pub(crate) use self::system::end_with_this_process;
 use self::system::Whole;
 
-pub(super) struct Tree {
+/// A running program and everything it started, ended when this is dropped.
+pub struct ProgramTree {
     first: Child,
     whole: Whole,
 }
 
-impl Tree {
-    pub fn start(command: &mut Command) -> io::Result<Tree> {
+impl ProgramTree {
+    /// Start `command`, apart from whatever ends its caller.
+    pub fn start(command: &mut Command) -> io::Result<ProgramTree> {
         let (first, whole) = Whole::start(command)?;
-        Ok(Tree { first, whole })
+        Ok(ProgramTree { first, whole })
+    }
+
+    /// The first process's id.
+    pub fn id(&self) -> u32 {
+        self.first.id()
     }
 
     /// The first process's standard input and output, once.
     pub fn pipes(&mut self) -> (Option<ChildStdin>, Option<ChildStdout>) {
         (self.first.stdin.take(), self.first.stdout.take())
+    }
+
+    /// The first process's standard error, once.
+    pub fn errors(&mut self) -> Option<ChildStderr> {
+        self.first.stderr.take()
     }
 
     /// Whether the first process has ended; others may still run.
@@ -35,7 +48,7 @@ impl Tree {
     }
 }
 
-impl Drop for Tree {
+impl Drop for ProgramTree {
     fn drop(&mut self) {
         self.whole.end();
         // Reaps it; one already waited for gives its status again.
@@ -48,6 +61,7 @@ mod system {
     use std::io;
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, MutexGuard, Once, PoisonError};
     use std::thread;
 
@@ -56,8 +70,9 @@ mod system {
     use signal_hook::iterator::Signals;
     use signal_hook::low_level::emulate_default_handler;
 
-    /// Every group running now.
+    /// Every group running now, and whether any more may start.
     static RUNNING: Mutex<Vec<Pid>> = Mutex::new(Vec::new());
+    static ENDING: AtomicBool = AtomicBool::new(false);
 
     fn running() -> MutexGuard<'static, Vec<Pid>> {
         RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
@@ -71,6 +86,9 @@ mod system {
         pub fn start(command: &mut Command) -> io::Result<(Child, Whole)> {
             // Held while it starts, so that no signal falls between the two.
             let mut running = running();
+            if ENDING.load(Ordering::Relaxed) {
+                return Err(io::Error::other("this process is ending"));
+            }
             let first = command.process_group(0).spawn()?;
             let group = Pid::from_child(&first);
             running.push(group);
@@ -100,6 +118,16 @@ mod system {
         }
     }
 
+    /// End every program running now, for a process about to end that handles its own
+    /// signals. None starts after.
+    pub fn end_running() {
+        let running = running();
+        ENDING.store(true, Ordering::Relaxed);
+        for group in running.iter() {
+            let _ = kill_process_group(*group, Signal::KILL);
+        }
+    }
+
     /// Let a signal that ends this process end every program it is asking too. A
     /// group of its own is out of a terminal's Ctrl-C.
     pub(crate) fn end_with_this_process() {
@@ -110,11 +138,7 @@ mod system {
             };
             thread::spawn(move || {
                 if let Some(signal) = signals.forever().next() {
-                    // Never let go, so that nothing starts after this.
-                    let running = running();
-                    for group in running.iter() {
-                        let _ = kill_process_group(*group, Signal::KILL);
-                    }
+                    end_running();
                     let _ = emulate_default_handler(signal);
                 }
             });
@@ -129,6 +153,7 @@ mod system {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::process::{Child, Command};
     use std::ptr::null;
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -136,13 +161,35 @@ mod system {
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
+    /// The job of every program running now, or that no more may start.
+    enum Programs {
+        Running(Vec<Arc<OwnedHandle>>),
+        Ending,
+    }
+
+    static PROGRAMS: Mutex<Programs> = Mutex::new(Programs::Running(Vec::new()));
+
+    fn programs() -> MutexGuard<'static, Programs> {
+        PROGRAMS.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn terminate(job: &OwnedHandle) {
+        // SAFETY: the handle is open for as long as it is borrowed.
+        unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
+    }
+
     pub struct Whole {
-        job: OwnedHandle,
+        job: Arc<OwnedHandle>,
     }
 
     impl Whole {
         pub fn start(command: &mut Command) -> io::Result<(Child, Whole)> {
-            let job = job()?;
+            // Held while it starts, so that none starts unseen while all are ended.
+            let mut programs = programs();
+            let Programs::Running(running) = &mut *programs else {
+                return Err(io::Error::other("this process is ending"));
+            };
+            let job = Arc::new(job()?);
             let mut first = command.spawn()?;
             // SAFETY: both handles are open, and owned here for the whole call.
             let joined =
@@ -156,6 +203,7 @@ mod system {
                     return Err(refused);
                 }
             }
+            running.push(Arc::clone(&job));
             Ok((first, Whole { job }))
         }
 
@@ -164,8 +212,10 @@ mod system {
         }
 
         pub fn end(&mut self) {
-            // SAFETY: the handle is open for as long as `self` is.
-            unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
+            terminate(&self.job);
+            if let Programs::Running(running) = &mut *programs() {
+                running.retain(|other| !Arc::ptr_eq(other, &self.job));
+            }
         }
     }
 
@@ -192,6 +242,15 @@ mod system {
         match set {
             0 => Err(io::Error::last_os_error()),
             _ => Ok(job),
+        }
+    }
+
+    /// End every program running now, for a process about to end that handles its own
+    /// signals. None starts after.
+    pub fn end_running() {
+        let ended = std::mem::replace(&mut *programs(), Programs::Ending);
+        if let Programs::Running(running) = ended {
+            running.iter().for_each(|job| terminate(job));
         }
     }
 

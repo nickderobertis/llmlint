@@ -39,7 +39,8 @@ jobs:
   # an env var and exposes whether it is present as an output the publish jobs
   # gate on. Until the secret is added, publishing stays dormant.
   # npm publishing self-activates the same way, on the NPM_TOKEN secret (`npm`),
-  # and so does llmlint-sdk's on PyPI, on the PYPI_TOKEN secret (`sdk-pypi`).
+  # and so do llmlint-sdk's and llmlint-ui-cli's on PyPI, on the PYPI_TOKEN secret
+  # (`sdk-pypi`, `ui-pypi`).
   guard:
     if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
@@ -47,6 +48,7 @@ jobs:
       publish: ${{ steps.check.outputs.publish }}
       npm: ${{ steps.npm.outputs.publish }}
       sdk-pypi: ${{ steps.sdk-pypi.outputs.publish }}
+      ui-pypi: ${{ steps.ui-pypi.outputs.publish }}
     steps:
       - id: check
         env:
@@ -76,6 +78,16 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice title=llmlint-sdk is not published::PYPI_TOKEN not set; skipping the llmlint-sdk publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: ui-pypi
+        env:
+          TOKEN: ${{ secrets.PYPI_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=llmlint-ui-cli is not published::PYPI_TOKEN not set; skipping the llmlint-ui-cli publish."
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -212,6 +224,25 @@ jobs:
         with:
           name: wheels-darwin
           path: dist/*.whl
+      # llmlint-ui-cli's Mac wheel, in the one Mac job a release takes. Every step after
+      # llmlint's own files are uploaded continues on error, so that nothing of the UI's
+      # holds back or fails llmlint; publish-ui-pypi fails where this wheel is missing.
+      - uses: oven-sh/setup-bun@v2
+        continue-on-error: true
+        with:
+          bun-version-file: .tool-versions
+      - uses: extractions/setup-just@v3
+        continue-on-error: true
+      - name: Build llmlint-ui's Mac wheel
+        continue-on-error: true
+        timeout-minutes: 30
+        run: bash llmlint-ui/release/wheel.sh ui-dist --target aarch64-apple-darwin
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: ui-wheels-darwin
+          path: ui-dist/*.whl
+          if-no-files-found: error
 
   upload-darwin:
     needs: darwin
@@ -668,3 +699,228 @@ jobs:
         run: bash .github/scripts/pypi-install.sh llmlint-sdk "${GITHUB_REF_NAME#v}"
       - name: Ask the installed version
         run: python .github/scripts/ask_sdk.py
+
+  # The UI's packages, released with llmlint at its version: the crate llmlint-ui, the
+  # wheel llmlint-ui-cli and @llmlint/ui. No job of llmlint's or the SDKs' needs one of
+  # these, so a failure here holds back and fails none of those, and still fails the
+  # release. build-ui makes the components, the page and the crate as they are published.
+  build-ui:
+    needs: verdict
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .tool-versions
+      - uses: extractions/setup-just@v3
+      - name: Build the components and the page
+        run: |
+          just workspace-tools
+          bash scripts/nx run ui-explorer:build
+      - name: Pack @llmlint/ui
+        run: node npm/build.mjs ui --out npm-ui-dist
+      - name: Lay out the crate
+        run: node llmlint-ui/release/stage.mjs crate --out ui-crate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-ui
+          path: npm-ui-dist/*.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-page
+          path: llmlint-ui/page/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-crate
+          path: ui-crate
+
+  build-ui-wheels:
+    name: build-ui-wheels (${{ matrix.target }})
+    needs: build-ui
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-page
+          path: llmlint-ui/page/dist
+      # Beside llmlint's own sources, which the container of a Linux build sees too.
+      - run: node llmlint-ui/release/stage.mjs wheel --out ui-stage
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: ui-stage
+          target: ${{ matrix.target }}
+          args: --release --out dist
+          manylinux: auto
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-wheels-${{ matrix.target }}
+          path: ui-stage/dist/*.whl
+          if-no-files-found: error
+
+  # Everything of llmlint's and the SDKs' that this release publishes is out and verified:
+  # what every publication of the UI waits for. A publication that is switched off is
+  # skipped and holds up nothing; one that failed leaves the UI unpublished until a rerun.
+  llmlint-published:
+    needs:
+      - guard
+      - verdict
+      - darwin
+      - build-wheels
+      - build-npm
+      - build-sdks
+      - build-ui
+      - publish-crate
+      - verify-crate
+      - publish-pypi
+      - verify-pypi
+      - publish-npm
+      - verify-npm
+      - publish-sdk-npm
+      - verify-sdk-npm
+      - publish-sdk-pypi
+      - verify-sdk-pypi
+    if: ${{ !cancelled() && !failure() && needs.guard.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "llmlint and its SDKs are published; the UI's packages follow."
+
+  publish-ui-npm:
+    needs: [guard, llmlint-published, build-ui]
+    if: ${{ !cancelled() && needs.llmlint-published.result == 'success' && needs.guard.outputs.npm == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-ui
+          path: npm-ui-dist
+      - name: Publish @llmlint/ui to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"
+        run: node npm/publish.mjs ui --dist npm-ui-dist
+
+  verify-ui-npm:
+    needs: publish-ui-npm
+    if: ${{ !cancelled() && needs.publish-ui-npm.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Install @llmlint/ui from npm and draw with it
+        run: node npm/verify.mjs ui "${GITHUB_REF_NAME#v}"
+
+  # From a folder outside the checkout, where Cargo sees no uncommitted file. llmlint is on
+  # crates.io by now, and the lockfile takes it from there; publishing again what is
+  # published succeeds.
+  publish-ui-crate:
+    needs: [guard, llmlint-published, build-ui]
+    if: ${{ !cancelled() && needs.llmlint-published.result == 'success' && needs.guard.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-crate
+          path: ui-crate
+      - name: Publish llmlint-ui to crates.io
+        run: |
+          mv ui-crate rust-toolchain.toml "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/ui-crate"
+          cargo metadata --format-version 1 >/dev/null
+          bash "$GITHUB_WORKSPACE/.github/scripts/publish-crate.sh"
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  verify-ui-crate:
+    needs: publish-ui-crate
+    if: ${{ !cancelled() && needs.publish-ui-crate.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Stock stable, as in verify-crate: this job stands in for a user's own machine.
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install from crates.io and ask it
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          cd "$RUNNER_TEMP"
+          for i in $(seq 1 30); do
+            if curl -fsSL https://index.crates.io/ll/ml/llmlint-ui 2>/dev/null | grep -q "\"vers\":\"$ver\""; then break; fi
+            echo "  attempt $i: llmlint-ui $ver is not indexed yet; sleeping 10s..."
+            sleep 10
+          done
+          cargo install llmlint-ui --version "$ver" --locked --root "$RUNNER_TEMP/ui-install"
+          bash "$GITHUB_WORKSPACE/.github/scripts/smoke-ui.sh" "$ver" "$RUNNER_TEMP/ui-install/bin/llmlint-ui"
+
+  # By token, as llmlint-sdk is: PyPI takes a trusted publisher only for a project it has.
+  publish-ui-pypi:
+    needs: [guard, llmlint-published, build-ui-wheels, darwin]
+    if: ${{ !cancelled() && needs.llmlint-published.result == 'success' && needs.build-ui-wheels.result == 'success' && needs.guard.outputs.ui-pypi == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ui-wheels-*
+          path: ui-dist
+          merge-multiple: true
+      - name: Hold the wheels to one for each platform
+        run: |
+          found="$(find ui-dist -name '*.whl' | wc -l)"
+          if [ "$found" -ne 4 ]; then
+            echo "::error::$found of 4 llmlint-ui-cli wheels were built; read the darwin job's \"Build llmlint-ui's Mac wheel\" step, then re-run it and this job"
+            exit 1
+          fi
+      # skip-existing: a re-run after a successful publish succeeds.
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: ui-dist
+          password: ${{ secrets.PYPI_TOKEN }}
+          skip-existing: true
+          # They need trusted publishing.
+          attestations: false
+
+  verify-ui-pypi:
+    needs: publish-ui-pypi
+    if: ${{ !cancelled() && needs.publish-ui-pypi.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Wait for pip to resolve the version, and install it
+        run: bash .github/scripts/pypi-install.sh llmlint-ui-cli "${GITHUB_REF_NAME#v}"
+      - name: Ask the installed version
+        run: bash .github/scripts/smoke-ui.sh "${GITHUB_REF_NAME#v}"

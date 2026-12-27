@@ -17,13 +17,23 @@
       "schema_version": "1.1",
       "history_id": "019fd7c0-0000-7000-8000-000000000003",
       "session": "judge-the-change-3",
+      "name": "judge-the-change-3",
       "project": "/srv/example/build/ledger",
       "timestamp": "2026-06-04T07:00:00Z",
       "harness": "claude-code",
+      "harness_id": "claude-code",
       "model": "example-model",
       "prompt": "Judge the change against each rule.",
+      "permission_mode": "read-only",
       "status": "ok",
       "text": "{\"links_resolve\": {\"holds\": true}}",
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "cost_usd": null
+      },
       "events": null
     }
   ],

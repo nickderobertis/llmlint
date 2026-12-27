@@ -547,7 +547,7 @@ fn a_plugin_that_fails_hides_nothing_and_is_named_with_the_kind_of_failure() {
 
 /// Whether process `pid` still runs. One that ended and nobody has taken note of
 /// does not.
-fn runs(pid: u64) -> bool {
+pub(super) fn runs(pid: u64) -> bool {
     let mut command = if cfg!(windows) {
         let mut command = std::process::Command::new("tasklist");
         command.args(["/NH", "/FI", &format!("PID eq {pid}")]);
@@ -565,7 +565,7 @@ fn runs(pid: u64) -> bool {
 }
 
 /// Wait for `happened`, which something running now brings about.
-fn wait_until(what: &str, mut happened: impl FnMut() -> bool) {
+pub(super) fn wait_until(what: &str, mut happened: impl FnMut() -> bool) {
     let waiting = Instant::now();
     while !happened() {
         assert!(waiting.elapsed() < Duration::from_secs(60), "never: {what}");
@@ -580,8 +580,8 @@ fn hanging(path: &Path) -> Vec<u64> {
     pids.flatten().map(|pid| pid.as_u64().unwrap()).collect()
 }
 
-/// Start `llmlint <args>` and leave it running.
-fn start(machine: &Machine, args: &[&str]) -> Child {
+/// `llmlint <args>`, to be left running.
+pub(super) fn leaving(machine: &Machine, args: &[&str]) -> std::process::Command {
     let mut command = std::process::Command::new(cargo_bin("llmlint"));
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("LLMLINT_") {
@@ -595,9 +595,13 @@ fn start(machine: &Machine, args: &[&str]) -> Child {
         .env("HOME", machine.home())
         .env("USERPROFILE", machine.home())
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap()
+        .stdout(Stdio::piped());
+    command
+}
+
+/// Start `llmlint <args>` and leave it running.
+fn start(machine: &Machine, args: &[&str]) -> Child {
+    leaving(machine, args).spawn().unwrap()
 }
 
 /// The one journey that waits out a request's real 30 seconds, once: by command and
@@ -711,7 +715,7 @@ const ENDINGS: &[fn(&mut Child)] = &[
 const ENDINGS: &[fn(&mut Child)] = &[|child| child.kill().unwrap()];
 
 #[cfg(unix)]
-fn signal(child: &Child, signal: &str) {
+pub(super) fn signal(child: &Child, signal: &str) {
     let sent = std::process::Command::new("kill")
         .args([signal, &child.id().to_string()])
         .status();

@@ -1,3 +1,6 @@
 # The built package, and its journeys’ traces.
 packages/ui/dist
 packages/ui-e2e/test-results
+apps/explorer-e2e/test-results
+# What the last `llmlint-ui-explorer-e2e:test` measured.
+apps/explorer-e2e/telemetry

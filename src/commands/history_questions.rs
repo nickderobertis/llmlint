@@ -149,9 +149,8 @@ fn open(ask: &AskArgs, only: Option<&DiscoveredBy>) -> Result<History> {
     if let Some(plugins) = ask.discovery.given()? {
         history = history.with_discovery(plugins);
     }
-    if has_plugins(&history.discovery()?) {
-        end_with_this_process();
-    }
+    // A plugin, or the onevcs that makes the links.
+    end_with_this_process();
     if ask.refresh {
         history.refresh(only)?;
     }

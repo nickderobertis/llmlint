@@ -462,6 +462,8 @@ fn each_package_release_runs_only_its_own_release_workflow() {
 #[test]
 fn a_v_release_still_runs_every_job_llmlints_release_ran_under_the_same_conditions() {
     const TAG_GUARD: &str = "startsWith(github.event.release.tag_name, 'v')";
+    // The UI's jobs are its own, which no job here may need.
+    let of_the_ui = |id: &str| id == "llmlint-published" || id.split('-').any(|word| word == "ui");
     let before: [(&str, &[&str], Option<&str>); 20] = [
         ("build-sdks", &["verdict"], None),
         (
@@ -523,6 +525,7 @@ fn a_v_release_still_runs_every_job_llmlints_release_ran_under_the_same_conditio
     let doc = workflow("release.yml");
     let mut now: Vec<(String, Vec<String>, Option<String>)> = jobs(&doc)
         .iter()
+        .filter(|(id, _)| !of_the_ui(id))
         .map(|(id, job)| {
             let mut n = needs(job);
             n.sort();
@@ -1733,7 +1736,8 @@ fn each_sdk_is_published_after_the_program_it_runs_and_a_re_run_completes_it() {
             guard["outputs"]["sdk-pypi"].as_str(),
             Some("${{ steps.sdk-pypi.outputs.publish }}")
         );
-        let check = step(&doc, "guard", "PYPI_TOKEN");
+        let skipped = format!("skipping the {distribution} publish");
+        let check = step(&doc, "guard", &skipped);
         assert_eq!(check["id"].as_str(), Some("sdk-pypi"));
         assert_eq!(
             check["env"]["TOKEN"].as_str(),
@@ -1754,11 +1758,7 @@ fn each_sdk_is_published_after_the_program_it_runs_and_a_re_run_completes_it() {
                 format!("publish={publish}\n")
             );
             let said = String::from_utf8_lossy(&out.stdout);
-            assert_eq!(
-                said.contains(&format!("skipping the {distribution} publish")),
-                token.is_empty(),
-                "{said}"
-            );
+            assert_eq!(said.contains(&skipped), token.is_empty(), "{said}");
         }
     }
     // The secret is declared, for whoever applies it to the repository.
@@ -1840,5 +1840,76 @@ fn release_yml_dispatches_the_npm_recovery_of_a_waiting_llmlint_test_release() {
                 assert!(!output.exists(), "{input} set an output");
             }
         }
+    }
+}
+
+/// llmlint's Mac job builds the UI's Mac wheel too, since a release takes one Mac job: only
+/// after everything of llmlint's is uploaded, and with no step that can fail the job. The
+/// job that publishes the wheels then refuses to with one missing.
+#[test]
+fn the_uis_mac_wheel_cannot_fail_llmlints_and_is_missed_where_it_is_published() {
+    let doc = workflow("release.yml");
+    let steps = steps_of(&doc, "darwin");
+    let own = steps
+        .iter()
+        .rposition(|s| s["with"]["name"] == "wheels-darwin")
+        .expect("llmlint's own Mac wheel is uploaded");
+    assert!(!steps[..=own]
+        .iter()
+        .any(|s| s.to_string().contains("ui-") || s.get("continue-on-error").is_some()));
+    let after = &steps[own + 1..];
+    assert!(after
+        .iter()
+        .any(|s| s["run"]
+            == "bash llmlint-ui/release/wheel.sh ui-dist --target aarch64-apple-darwin"));
+    for step in after {
+        assert_eq!(step["continue-on-error"], true, "{step:#}");
+    }
+
+    let count = step(&doc, "publish-ui-pypi", "of 4 llmlint-ui-cli wheels");
+    let scratch = tempfile::tempdir().unwrap();
+    let wheels = scratch.path().join("ui-dist");
+    fs::create_dir(&wheels).unwrap();
+    for built in 1..=4 {
+        fs::write(wheels.join(format!("{built}.whl")), "").unwrap();
+        let out = bash()
+            .args(["-eo", "pipefail", "-c", count["run"].as_str().unwrap()])
+            .current_dir(scratch.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), built == 4, "{built}: {out:?}");
+        if built < 4 {
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(said.contains(&format!("{built} of 4")), "{said}");
+        }
+    }
+    let publish = step(&doc, "publish-ui-pypi", "pypa/gh-action-pypi-publish@");
+    assert_eq!(
+        publish["with"],
+        serde_json::json!({
+            "packages-dir": "ui-dist", "password": "${{ secrets.PYPI_TOKEN }}",
+            "skip-existing": true, "attestations": false,
+        })
+    );
+    // Without the secret it is skipped, with a word.
+    let check = steps_of(&doc, "guard")
+        .iter()
+        .find(|s| s["id"] == "ui-pypi")
+        .expect("the guard says whether llmlint-ui-cli can be published");
+    for (token, publish) in [("", "false"), ("pypi_token", "true")] {
+        let output = scratch.path().join(format!("out-{publish}"));
+        let out = bash()
+            .args(["-eo", "pipefail", "-c", check["run"].as_str().unwrap()])
+            .env("TOKEN", token)
+            .env("GITHUB_OUTPUT", &output)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            fs::read_to_string(&output).unwrap(),
+            format!("publish={publish}\n")
+        );
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(said.contains("skipping"), token.is_empty(), "{said}");
     }
 }

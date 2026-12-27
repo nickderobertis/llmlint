@@ -102,7 +102,7 @@ pub(crate) fn nth_conversation(run: &HistoryRun, index: u32) -> Result<Conversat
     let id = run.row.id.as_str();
     let conversation = run.conversations.get(index as usize).cloned();
     conversation.ok_or_else(|| {
-        Error::History(match run.conversations.len() {
+        Error::NotRecorded(match run.conversations.len() {
             0 => format!("run {id} has no conversations"),
             count => format!(
                 "run {id} has no conversation {index}; they are numbered 0 to {}",

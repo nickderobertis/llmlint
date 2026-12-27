@@ -19,7 +19,7 @@ type Outcome<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const SEED: u64 = 20_261_225;
 
-const USAGE: &str = "usage: llmlint-history-scale generate DIR [RUNS]\n       \
+const USAGE: &str = "usage: llmlint-history-scale generate DIR [RUNS [REPOSITORIES]]\n       \
                      llmlint-history-scale measure LLMLINT ONEHARNESS TELEMETRY";
 
 fn main() -> ExitCode {
@@ -29,12 +29,8 @@ fn main() -> ExitCode {
         ["generate", directory] => {
             generate(Path::new(directory), Shape::BUDGET, SEED).map_err(Into::into)
         }
-        ["generate", directory, runs] => match runs.parse() {
-            Ok(runs) if runs > 0 => {
-                generate(Path::new(directory), Shape::of_runs(runs), SEED).map_err(Into::into)
-            }
-            _ => Err(format!("{runs:?} is no number of runs").into()),
-        },
+        ["generate", directory, runs] => sized(directory, runs, None),
+        ["generate", directory, runs, repositories] => sized(directory, runs, Some(repositories)),
         ["measure", llmlint, oneharness, telemetry] => measure(
             Path::new(llmlint),
             Path::new(oneharness),
@@ -52,6 +48,19 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// A history of `runs` runs, over as many repositories as asked.
+fn sized(directory: &str, runs: &str, repositories: Option<&str>) -> Outcome<()> {
+    let number = |text: &str, of: &str| match text.parse() {
+        Ok(number) if number > 0 => Ok(number),
+        _ => Err(format!("{text:?} is no number of {of}")),
+    };
+    let mut shape = Shape::of_runs(number(runs, "runs")?);
+    if let Some(repositories) = repositories {
+        shape.repositories = number(repositories, "repositories")?;
+    }
+    generate(Path::new(directory), shape, SEED).map_err(Into::into)
 }
 
 /// What `budgets/history.mjs` reads.

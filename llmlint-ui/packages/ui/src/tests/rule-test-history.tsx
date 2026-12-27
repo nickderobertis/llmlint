@@ -1,10 +1,8 @@
 import { type ReactNode, useState } from "react";
-import type { Outcome } from "../data/types.ts";
-import { OutcomeChoice } from "../history/rule-history.tsx";
 import { type HistoryPart, type HistoryRow, HistoryView } from "../history/view.tsx";
 import { SourceChoice, SourceNotices } from "../shared/discovery.tsx";
 import { counted } from "../shared/format.ts";
-import { Asked, type Dates, DatesChoice, RepositoryChoice, sinceOf } from "../shared/parts.tsx";
+import { Asked, Choice, type Dates, DatesChoice, RepositoryChoice, sinceOf } from "../shared/parts.tsx";
 import { OwnLink, type Styled } from "../shared/ui.tsx";
 import { type TestHrefFor, useTestEvaluations, useTestHref } from "./provider.tsx";
 import type { TestEvaluation, TestEvaluations } from "./types.ts";
@@ -72,22 +70,22 @@ function rowOf(evaluation: TestEvaluation, hrefFor: TestHrefFor): HistoryRow {
 /** Every time a test judged a rule, as a person narrows it. */
 function useNarrowedEvaluations(rule: string) {
   const [repository, setRepository] = useState("");
-  const [outcome, setOutcome] = useState<Outcome | "">("");
+  const [asExpected, setAsExpected] = useState<"" | "yes" | "no">("");
   const [source, setSource] = useState("");
   const [dates, setDates] = useState<{ dates: Dates; since: string | undefined }>({ dates: "90", since: undefined });
   const asked = useTestEvaluations({
     rule,
     ...(repository ? { repository } : {}),
-    ...(outcome ? { outcome } : {}),
+    ...(asExpected ? { as_expected: asExpected } : {}),
     ...(source ? { discovered_by: source } : {}),
     ...(dates.since ? { since: dates.since } : {}),
   });
-  return { repository, setRepository, outcome, setOutcome, source, setSource, dates, setDates, asked };
+  return { repository, setRepository, asExpected, setAsExpected, source, setSource, dates, setDates, asked };
 }
 
 function AskedHistory({ rule, ...styled }: { rule: string } & Styled<HistoryPart>): ReactNode {
   const hrefFor = useTestHref();
-  const { repository, setRepository, outcome, setOutcome, source, setSource, dates, setDates, asked } =
+  const { repository, setRepository, asExpected, setAsExpected, source, setSource, dates, setDates, asked } =
     useNarrowedEvaluations(rule);
   const { data } = asked;
   const evaluations = asked.pages.flatMap((page) => page.evaluations);
@@ -109,7 +107,16 @@ function AskedHistory({ rule, ...styled }: { rule: string } & Styled<HistoryPart
                 value={repository}
                 onChange={setRepository}
               />
-              <OutcomeChoice value={outcome} onChange={setOutcome} />
+              <Choice
+                label="Test case"
+                value={asExpected}
+                options={[
+                  { value: "", text: "Every case" },
+                  { value: "no", text: "Not as expected" },
+                  { value: "yes", text: "As expected" },
+                ]}
+                onChange={setAsExpected}
+              />
               <SourceChoice discovery={data.discovery} value={source} onChange={setSource} />
               <DatesChoice value={dates.dates} onChange={(next) => setDates({ dates: next, since: sinceOf(next) })} />
             </>

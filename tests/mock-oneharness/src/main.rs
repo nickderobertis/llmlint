@@ -93,8 +93,9 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use llmlint::io::history::format_timestamp;
 use llmlint::io::oneharness::{ANSWER_SETTINGS, ANSWER_SETTINGS_MIN_VERSION, MIN_VERSION};
 use serde_json::{json, Map, Value};
 
@@ -772,8 +773,21 @@ fn next_count(rule: &str) -> usize {
     current
 }
 
-/// Record one call as oneharness's own history does: a session file of its own at
-/// `<dir>/<project>/<session>.jsonl`. Returns its path.
+/// The directory oneharness keeps a project's sessions in, under its store.
+fn project_folder(project: &str) -> String {
+    let mut name = String::new();
+    for c in project.chars() {
+        match c {
+            c if c.is_ascii_alphanumeric() || matches!(c, '.' | '_') => name.push(c),
+            _ if !name.is_empty() && !name.ends_with('-') => name.push('-'),
+            _ => {}
+        }
+    }
+    name.trim_end_matches('-').to_string()
+}
+
+/// Record one call as oneharness's own history does, in the lines it writes: a
+/// session file of its own at `<dir>/<project>/<session>.jsonl`. Returns its path.
 fn record_session(
     dir: &Path,
     args: &[String],
@@ -781,45 +795,94 @@ fn record_session(
     report: &Value,
 ) -> std::io::Result<PathBuf> {
     let project = arg_value(args, "--cwd").unwrap_or_default();
-    let file = claim_indexed(&dir.join("project"), "judge").with_extension("jsonl");
-    let session = file.file_stem().unwrap_or_default().to_string_lossy();
-    let record = json!({
+    // One name for the whole store, as oneharness's are.
+    let claimed = claim_indexed(&dir.join(".names"), "judge");
+    let session = claimed.file_name().unwrap_or_default().to_string_lossy();
+    let folder = dir.join(project_folder(&project));
+    fs::create_dir_all(&folder)?;
+    let file = folder.join(format!("{session}.jsonl"));
+    let now = SystemTime::now();
+    let since = now.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let millis = since.as_millis() as u64;
+    let id = format!(
+        "{:08x}-{:04x}-7{:03x}-8{:03x}-{:012x}",
+        millis >> 16,
+        millis & 0xffff,
+        since.subsec_micros() & 0xfff,
+        std::process::id() & 0xfff,
+        since.subsec_nanos()
+    );
+    // A judge that read a file before it answered.
+    let events = [
+        json!({"kind": "tool_call", "index": 0, "name": "Read",
+               "input": {"file_path": "llmlint.yml"}, "output": null, "tool_call_id": "call-1"}),
+        json!({"kind": "tool_result", "index": 1, "name": "Read", "input": null,
+               "output": "version: 1", "tool_call_id": "call-1"}),
+    ];
+    let at = format_timestamp(now);
+    let mut lines: Vec<Value> = events
+        .into_iter()
+        .map(|event| {
+            json!({"type": "event", "schema_version": "1.10", "run_id": id, "harness": harness,
+                   "harness_id": harness, "event": event, "session_name": session})
+        })
+        .collect();
+    lines.push(json!({
         "type": "run",
-        "history_id": format!("record-of-{session}"),
+        "schema_version": "1.2",
+        "history_id": id,
         "session": session,
+        "name": session,
         "project": project,
+        "timestamp": at,
         "harness": harness,
+        "harness_id": harness,
+        "model": arg_value(args, "--model"),
         "prompt": arg_value(args, "--prompt").unwrap_or_default(),
+        "permission_mode": "read-only",
+        "status": "ok",
+        "exit_code": 0,
+        "duration_ms": 1200,
+        "finished_at": null,
         "text": report["results"].to_string(),
-        // A judge that read a file before it answered, as real records list it.
-        "events": [
-            {"kind": "tool_call", "index": 0, "name": "Read",
-             "input": {"file_path": "llmlint.yml"}, "output": null, "tool_call_id": "call-1"},
-            {"kind": "tool_result", "index": 1, "name": "Read", "input": null,
-             "output": "version: 1", "tool_call_id": "call-1"},
-        ],
-    });
+        "text_source": "stream-json:result",
+        "usage": {"input_tokens": null, "output_tokens": null, "cache_read_tokens": null,
+                  "cache_write_tokens": null, "cost_usd": null},
+        "session_id": null,
+        "failure_kind": null,
+    }));
     let text = match flag("LLMLINT_MOCK_HISTORY_SEALED") {
         true => "sealed: no record can be read here\n".to_string(),
-        false => format!("{record}\n"),
+        false => lines.iter().map(|line| format!("{line}\n")).collect(),
     };
     fs::write(&file, text)?;
     Ok(file)
 }
 
 /// `oneharness history show <session> --project P --history-dir D --format json|text`
-/// over what [`record_session`] left. Returns the exit code.
+/// over what [`record_session`] left: each run with its events in it, as oneharness
+/// shows one. Returns the exit code.
 fn history_show(args: &[String]) -> i32 {
     let dir = PathBuf::from(arg_value(args, "--history-dir").unwrap_or_default());
     let session = args.get(3).cloned().unwrap_or_default();
     let project = arg_value(args, "--project").unwrap_or_default();
-    let file = dir.join("project").join(format!("{session}.jsonl"));
-    let records: Vec<Value> = fs::read_to_string(file)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .filter(|record: &Value| record["project"] == project.as_str())
-        .collect();
+    let file = dir
+        .join(project_folder(&project))
+        .join(format!("{session}.jsonl"));
+    let mut events = Vec::new();
+    let mut records: Vec<Value> = Vec::new();
+    for line in fs::read_to_string(file).unwrap_or_default().lines() {
+        let Ok(mut line) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if line["type"] == "event" {
+            events.push(line["event"].take());
+        } else if let Some(record) = line.as_object_mut() {
+            record.shift_remove("type");
+            record.insert("events".into(), Value::Array(std::mem::take(&mut events)));
+            records.push(line);
+        }
+    }
     if records.is_empty() {
         eprintln!(
             "oneharness: no matching history session found under `{}`",

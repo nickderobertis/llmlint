@@ -26,6 +26,10 @@ name = "install_release_plz"
 path = "tests/install_release_plz.rs"
 
 [[test]]
+name = "smoke_ui"
+path = "tests/smoke_ui.rs"
+
+[[test]]
 name = "release"
 path = "tests/release.rs"
 

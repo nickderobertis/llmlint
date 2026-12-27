@@ -84,10 +84,10 @@ test("a rule's history narrows, and its tests' stands in its place", async () =>
   expect(page.querySelectorAll('table[aria-label^="History"] tbody tr')).toHaveLength(2);
   await happen(() => page.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click());
   expect(page.querySelector('table[aria-label^="History"]')).toBeNull();
-  await choose(page, "Outcome", "pass");
+  await choose(page, "Test case", "yes");
   await choose(page, "Dates", "all");
   expect(words(page)).toContain("advice_over_lines");
-  expect(asked.at(-1)?.path).toContain("/tests/evaluations?rule=");
+  expect(asked.at(-1)?.path).toMatch(/^\/tests\/evaluations\?rule=.*&as_expected=yes/);
 });
 
 test("the test cases lead to a case, its lint run and its conversation", async () => {

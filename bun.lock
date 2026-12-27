@@ -41,6 +41,33 @@
         "@llmlint/typescript-tools": "workspace:*",
       },
     },
+    "llmlint-ui/apps/explorer": {
+      "name": "@llmlint/ui-explorer",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@llmlint/ui": "workspace:*",
+        "@oneharness/ui": "0.19.0",
+        "@tailwindcss/vite": "4.3.5",
+        "@types/node": "24.10.1",
+        "@types/react": "19.3.4",
+        "@types/react-dom": "19.3.0",
+        "@vitejs/plugin-react": "6.3.1",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+        "vite": "8.4.4",
+      },
+    },
+    "llmlint-ui/apps/explorer-e2e": {
+      "name": "@llmlint/ui-explorer-e2e",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@llmlint/sdk": "workspace:*",
+        "@llmlint/test-sdk": "workspace:*",
+        "@onebudgetspec/sdk": "0.3.0",
+        "@playwright/test": "1.66.1",
+        "@types/node": "24.10.1",
+      },
+    },
     "llmlint-ui/packages/ui": {
       "name": "@llmlint/ui",
       "version": "0.0.0",
@@ -208,6 +235,10 @@
     "@llmlint/ui": ["@llmlint/ui@workspace:llmlint-ui/packages/ui"],
 
     "@llmlint/ui-e2e": ["@llmlint/ui-e2e@workspace:llmlint-ui/packages/ui-e2e"],
+
+    "@llmlint/ui-explorer": ["@llmlint/ui-explorer@workspace:llmlint-ui/apps/explorer"],
+
+    "@llmlint/ui-explorer-e2e": ["@llmlint/ui-explorer-e2e@workspace:llmlint-ui/apps/explorer-e2e"],
 
     "@llmlint/ui-fixtures": ["@llmlint/ui-fixtures@workspace:llmlint-ui/packages/ui-fixtures"],
 

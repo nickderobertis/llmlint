@@ -158,8 +158,9 @@ budgets *flags:
 # shell-tools' tests, which drive the pinned shfmt and shellcheck and the Unix
 # tool installer, and release-plz's journeys, which drive the pinned release-plz
 # that release-plz.yml runs only on Linux (Windows has no pinned build, so
-# there they compile to no test at all), and ui-e2e's journeys, which drive a
-# browser whose pages are the same everywhere: the cross jobs install none of them.
+# there they compile to no test at all), and ui-e2e's and llmlint-ui-explorer-e2e's
+# journeys, which drive a browser whose pages are the same everywhere: the cross jobs
+# install none of them. llmlint-ui-packaging builds the packages for Linux alone.
 # history-scale's measurement feeds budgets, which only `check` reads, and
 # llmlint-test-history-scale makes the same made-up history on every platform.
 # Same tier flag as `check`.
@@ -168,9 +169,9 @@ check-portable *flags:
     @tier="$(bash scripts/nx-tier.sh "$@")"; \
     export LLMLINT_COVERAGE=off LLMLINT_SHELL_TOOLS=off; \
     if [ "$tier" = all ]; then \
-      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,llmlint-test-history-scale,ui-e2e; \
+      bash scripts/nx run-many --all -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,llmlint-test-history-scale,ui-e2e,llmlint-ui-explorer-e2e,llmlint-ui-packaging; \
     else \
-      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,llmlint-test-history-scale,ui-e2e; \
+      bash scripts/nx affected --base="$tier" -t format lint test --exclude=coverage-driver,shell-tools,release-plz,history-scale,llmlint-test-history-scale,ui-e2e,llmlint-ui-explorer-e2e,llmlint-ui-packaging; \
     fi
     @echo "check-portable: ok"
 # llmlint: ignore-end[diagnostics_error_or_absent]
@@ -250,10 +251,17 @@ coverage:
 shell-tools:
     @bash tools/shell/install-shell-tools.sh
 
-# Install the Chromium that @llmlint/ui's browser journeys (ui-e2e) drive, at the
+# Install the Chromium that the browser journeys (ui-e2e, llmlint-ui-explorer-e2e) drive, at the
 # version their pinned Playwright names; a no-op when it is there.
 ui-browser:
     @"$(bash scripts/bun.sh path)" run --cwd llmlint-ui/packages/ui-e2e playwright install chromium
+
+# Build the page and the program that serves it, and serve this machine's own history;
+# extra arguments go to `llmlint-ui serve`.
+[positional-arguments]
+ui *args:
+    @bash scripts/nx run ui-explorer:build
+    @cargo run --quiet --release --manifest-path llmlint-ui/Cargo.toml -- serve "$@"
 
 # actionlint over every workflow (the ci-workflows project); part of `check`.
 # Fix a workflow finding at its site rather than suppress it.
@@ -346,8 +354,8 @@ check-version-bump base="origin/main":
 deps-check *projects:
     @command -v cargo-deny >/dev/null || { echo "cargo-deny not installed: cargo install cargo-deny --locked" >&2; exit 1; }
     @command -v cargo-machete >/dev/null || { echo "cargo-machete not installed: cargo install cargo-machete --locked" >&2; exit 1; }
-    @[ "$#" -gt 0 ] || set -- workspace llmlint-test; \
-    for p in "$@"; do case "$p" in workspace|llmlint-test) ;; *) echo "deps-check: unknown project '$p'; name workspace and/or llmlint-test" >&2; exit 2 ;; esac; done; \
+    @[ "$#" -gt 0 ] || set -- workspace llmlint-test llmlint-ui; \
+    for p in "$@"; do case "$p" in workspace|llmlint-test|llmlint-ui) ;; *) echo "deps-check: unknown project '$p'; name workspace, llmlint-test and/or llmlint-ui" >&2; exit 2 ;; esac; done; \
     IFS=,; bash scripts/nx run-many -t supply-chain --projects="$*"
 
 # Upgrade dependencies in both Cargo workspaces (the root one and llmlint-test's,
@@ -356,6 +364,8 @@ deps-check *projects:
 upgrade:
     cargo update
     cargo update --manifest-path llmlint-test/Cargo.toml
+    cargo update --manifest-path llmlint-ui/Cargo.toml
+    node llmlint-ui/release/inputs.mjs
     "$(bash scripts/bun.sh path)" update
     "$(bash scripts/bun.sh path)" tools/python/uv.mjs uv lock --upgrade
     "$(bash scripts/bun.sh path)" tools/python/uv.mjs ensure

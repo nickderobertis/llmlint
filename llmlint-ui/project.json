@@ -1,0 +1,129 @@
+{
+  "$schema": "../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-ui",
+  "//": "The llmlint-ui package: the API as a library and the program that serves it with the page. A Cargo workspace of its own (llmlint-ui/Cargo.toml + Cargo.lock), so nothing it depends on reaches an install of llmlint. Its edge is llmlint, whose library it answers from; llmlint-test and onevcs are programs to it. The page is ui-explorer's, which only what ships or opens it builds (llmlint-ui-explorer-e2e, llmlint-ui-packaging), so an edit to a component compiles nothing here. No cargo command here is --locked: the lockfile names llmlint's own version, which llmlint's release PR moves and release-plz does not write here; release/lock.mjs holds everything else in it.",
+  "projectType": "application",
+  "tags": [
+    "type:app"
+  ],
+  "implicitDependencies": [
+    "llmlint"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "!{projectRoot}/packages/**/*",
+      "!{projectRoot}/apps/**/*",
+      "!{projectRoot}/tests/**/*",
+      "!{projectRoot}/page/dist/**/*",
+      "sharedGlobals",
+      "rustToolchain"
+    ],
+    "released": [
+      "{workspaceRoot}/ui-release-inputs.sha256",
+      "{workspaceRoot}/npm/packages.mjs",
+      "shellTools",
+      "{workspaceRoot}/llmlint-ui/apps/explorer/index.html",
+      "{workspaceRoot}/llmlint-ui/apps/explorer/package.json",
+      "{workspaceRoot}/llmlint-ui/apps/explorer/vite.config.ts",
+      "{workspaceRoot}/llmlint-ui/apps/explorer/src/**/*",
+      "{workspaceRoot}/llmlint-ui/packages/ui/package.json",
+      "{workspaceRoot}/llmlint-ui/packages/ui/README.md",
+      "{workspaceRoot}/llmlint-ui/packages/ui/tsdown.config.ts",
+      "{workspaceRoot}/llmlint-ui/packages/ui/src/**/*"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo fmt --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui -- --check",
+          "bash tools/shell/shell.sh format llmlint-ui/release/*.sh"
+        ],
+        "parallel": false
+      },
+      "configurations": {
+        "write": {
+          "commands": [
+            "cargo fmt --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui",
+            "bash tools/shell/shell.sh format --write llmlint-ui/release/*.sh"
+          ]
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo clippy --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui --all-targets -- -D warnings",
+          "node npm/check-syntax.mjs llmlint-ui/release",
+          "node llmlint-ui/release/lock.mjs",
+          "node llmlint-ui/release/inputs.mjs --check",
+          "bash tools/shell/shell.sh lint llmlint-ui/release/*.sh"
+        ],
+        "parallel": false
+      },
+      "inputs": [
+        "default",
+        "^default",
+        "released"
+      ],
+      "cache": true,
+      "//": "release/inputs.mjs holds ui-release-inputs.sha256, by which a change to the UI alone leads to a release of llmlint."
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo build --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui --bin llmlint-ui"
+      },
+      "outputs": [
+        "{workspaceRoot}/target/debug/llmlint-ui",
+        "{workspaceRoot}/target/debug/llmlint-ui.exe"
+      ]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "cargo nextest run --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui",
+          "cargo test --quiet --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui --doc",
+          "node --test llmlint-ui/release/stage.test.mjs"
+        ],
+        "parallel": false
+      },
+      "inputs": [
+        "default",
+        "^default",
+        "{workspaceRoot}/npm/packages.mjs",
+        "{workspaceRoot}/LICENSE"
+      ],
+      "//": "The second compiles the README's own Rust example, which nextest does not; the third is what laying out a release refuses, offline."
+    },
+    "doc": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cargo doc --manifest-path llmlint-ui/Cargo.toml --no-deps -p llmlint-ui",
+        "env": {
+          "RUSTDOCFLAGS": "-D warnings"
+        }
+      }
+    },
+    "supply-chain": {
+      "inputs": [
+        "default",
+        "{workspaceRoot}/deny.toml"
+      ],
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "commands": [
+          "cargo deny --manifest-path llmlint-ui/Cargo.toml --workspace --config deny.toml check",
+          "cargo machete llmlint-ui"
+        ],
+        "parallel": false
+      },
+      "//": "The root deny.toml policy and cargo machete over this workspace and its lockfile. Network-bound, so outside the gate tiers: `just deps-check` and CI's deny job run it when this project is affected."
+    }
+  }
+}

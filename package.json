@@ -9,6 +9,8 @@
     "llmlint-ui/packages/ui",
     "llmlint-ui/packages/ui-fixtures",
     "llmlint-ui/packages/ui-e2e",
+    "llmlint-ui/apps/explorer",
+    "llmlint-ui/apps/explorer-e2e",
     "tests/history-scale",
     "tests/sdks",
     "llmlint-test/tests/sdks"

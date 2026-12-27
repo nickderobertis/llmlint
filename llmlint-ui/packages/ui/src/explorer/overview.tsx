@@ -7,7 +7,6 @@ import { CameThrough, SourceNotices } from "../shared/discovery.tsx";
 import { counted, formatNumber } from "../shared/format.ts";
 import { Glyph } from "../shared/glyph.tsx";
 import { Asked, type Dates, DatesChoice, RepositoryName, sinceOf, When } from "../shared/parts.tsx";
-import { useEveryPage } from "../shared/questions.ts";
 import { type Column, Table } from "../shared/table.tsx";
 import { OwnLink } from "../shared/ui.tsx";
 
@@ -24,15 +23,8 @@ function useOverviewParts(dates: OverviewDates) {
   const since = dates.since ? { since: dates.since } : {};
   const overview = useOverview(since);
   const runs = useRuns({ ...since, limit: MOST });
-  // Only rules that failed can have failed most; every one of them is read, since pages come in
-  // no order of failures.
-  const failed = useRules({ ...since, outcome: "fail" });
-  useEveryPage(failed);
-  const most = failed.pages
-    .flatMap((page) => page.rows)
-    .filter((row) => row.counts.fail > 0)
-    .sort((a, b) => b.counts.fail - a.counts.fail)
-    .slice(0, MOST);
+  const failed = useRules({ ...since, sort: "failed", limit: MOST });
+  const most = failed.data?.rows.filter((row) => row.counts.fail > 0) ?? [];
   const links = useLinks([overview, runs, failed].some((asked) => asked.links === "unavailable"));
   return { overview, runs, failed, most, links };
 }

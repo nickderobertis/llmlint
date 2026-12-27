@@ -1,0 +1,124 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "llmlint-ui-explorer-e2e",
+  "//": "The app in a real browser: journeys over runs the built programs recorded, and the time each page takes over months of history. Its edges are the programs, the app and what they record with; the two generators are inputs with no edge, being bench projects.",
+  "projectType": "application",
+  "tags": ["type:e2e"],
+  "implicitDependencies": [
+    "llmlint-ui",
+    "ui-explorer",
+    "llmlint",
+    "llmlint-test",
+    "llmlint-mock-oneharness",
+    "discovery-plugin",
+    "llmlint-test-discovery-plugin",
+    "llmlint-ui-recorded"
+  ],
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "!{projectRoot}/test-results/**/*",
+      "!{projectRoot}/telemetry/**/*",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/biome.json",
+      "sharedGlobals",
+      "js"
+    ],
+    "generators": [
+      "{workspaceRoot}/tests/history-scale/src/**/*",
+      "{workspaceRoot}/tests/history-scale/Cargo.toml",
+      "{workspaceRoot}/llmlint-test/tests/history-scale/src/**/*",
+      "{workspaceRoot}/llmlint-test/tests/history-scale/Cargo.toml"
+    ]
+  },
+  "targets": {
+    "format": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome format llmlint-ui/apps/explorer-e2e"
+      },
+      "configurations": {
+        "write": {
+          "command": "biome format --write llmlint-ui/apps/explorer-e2e"
+        }
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "biome check --error-on-warnings llmlint-ui/apps/explorer-e2e"
+      },
+      "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "tsc --build llmlint-ui/apps/explorer-e2e"
+      },
+      "dependsOn": [
+        {
+          "projects": ["sdk-typescript", "llmlint-test-sdk-typescript"],
+          "target": "typecheck"
+        }
+      ],
+      "cache": true,
+      "inputs": ["default", "^default"],
+      "outputs": ["{workspaceRoot}/dist/typescript/llmlint-ui-apps-explorer-e2e"]
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        {
+          "projects": ["ui-explorer"],
+          "target": "build"
+        }
+      ],
+      "options": {
+        "commands": [
+          "cargo build --release --locked -p llmlint -p llmlint-mock-oneharness -p llmlint-history-scale",
+          "cargo build --release --locked --manifest-path llmlint-test/Cargo.toml -p llmlint-test -p llmlint-test-history-scale",
+          "cargo build --release --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui --bin llmlint-ui"
+        ],
+        "parallel": false,
+        "env": {
+          "CARGO_TARGET_DIR": "target/history-scale",
+          "CARGO_PROFILE_RELEASE_LTO": "off",
+          "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"
+        }
+      },
+      "inputs": ["default", "^default", "generators"],
+      "outputs": [
+        "{workspaceRoot}/target/history-scale/release/llmlint",
+        "{workspaceRoot}/target/history-scale/release/llmlint-mock-oneharness",
+        "{workspaceRoot}/target/history-scale/release/llmlint-history-scale",
+        "{workspaceRoot}/target/history-scale/release/llmlint-test",
+        "{workspaceRoot}/target/history-scale/release/llmlint-test-history-scale",
+        "{workspaceRoot}/target/history-scale/release/llmlint-ui"
+      ],
+      "//": "Every program, optimized as history-scale's are and in the same folder, so that what both need is compiled once: the pages are timed as a person waits for them, and a debug build takes several times as long."
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "parallelism": false,
+      "cache": true,
+      "options": {
+        "commands": ["playwright test", "bun test ./budgets", "bun scale.ts"],
+        "parallel": false,
+        "cwd": "llmlint-ui/apps/explorer-e2e"
+      },
+      "inputs": ["default", "^default", "generators", "{workspaceRoot}/justfile"],
+      "outputs": ["{projectRoot}/telemetry/explorer-scale.json"],
+      "//": "The journeys, the budget reporter's own test, then the page timing, whose telemetry the budgets target reads. Runs alone (parallelism false): it is wall-clock time, which any target beside it would inflate; tools/tests/exclusive-targets.test.mjs holds the setting. It drives the Chromium `just ui-browser` installs."
+    },
+    "budgets": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["test"],
+      "options": {
+        "command": "onebudgetspec check llmlint-ui/apps/explorer-e2e/budgets.yaml --save-results budget-reports/ui-explorer.json"
+      },
+      "outputs": ["{workspaceRoot}/budget-reports/ui-explorer.json"]
+    }
+  }
+}

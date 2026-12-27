@@ -72,6 +72,11 @@ of what each budget saves and who uploads it; a new budgets file starts there.
 
 ## Release publishing
 
+The UI's jobs (`build-ui*`, `llmlint-published`, `publish-ui-*`, `verify-ui-*`) come after
+all of llmlint's and the SDKs', and none of those may need one: `tests/graph.test.mjs` fails
+each in turn and holds the rest to being published. Its Mac wheel is built in llmlint's one
+Mac job, by steps that cannot fail it; `publish-ui-pypi` counts the wheels instead.
+
 release-plz needs the `RELEASE_PLZ_TOKEN` PAT (a `GITHUB_TOKEN` tag would not
 retrigger release.yml); the workflow no-ops until the secret exists.
 

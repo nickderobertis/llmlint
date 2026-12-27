@@ -106,6 +106,14 @@ its boundary type). Each folder's own AGENTS.md holds its conventions.
   `llmlint-test-sdks-conformance` and `llmlint-test-sdks-packaging` (under
   `llmlint-test/tests/`) — the same for llmlint-test's, and the two tools joined by a
   rule's id; apart so that no llmlint-test edit runs llmlint's.
+- `llmlint-ui` (`type:app`, `llmlint-ui/`) — the page over both tools' histories and the
+  API behind it, a crate another server can mount; its suites are `llmlint-ui-api`
+  (`type:e2e`, each route beside both command lines), `llmlint-ui-explorer-e2e` (`type:e2e`,
+  the app in a browser and the time its pages take), `llmlint-ui-packaging`
+  (`type:external`, its three packages as published) and `llmlint-ui-recorded`
+  (`type:fixture`, the machine they ask).
+- `ui-explorer` (`type:ui`, `llmlint-ui/apps/explorer`) — the page itself, which llmlint-ui
+  waits for and never depends on.
 - `ui` (`type:ui`, `llmlint-ui/packages/ui`) — `@llmlint/ui`, React components
   over both tools' documents; it reads the SDKs' types and no crate.
   `ui-fixtures` (`type:fixture`) — made-up histories and a server answering for
@@ -174,6 +182,11 @@ Deliberate decisions and deviations (so they aren't re-litigated):
   it under its own `llmlint-test-v*` tags through `release-llmlint-test.yml`,
   with the PR branch prefix `llmlint-test-release-`, because CI reads
   `release-plz-` as llmlint's own release PR.
+- **`llmlint-ui` is its own Cargo workspace** too, so that installing llmlint brings no web
+  server, and reads llmlint by path. It is released **with** llmlint, at its version, after
+  llmlint's packages and the SDKs, by release.yml; `ui-release-inputs.sha256` stands for its
+  files among the crate's, since Cargo packages nothing below another `Cargo.toml` and
+  release-plz releases only where a packaged file changed.
 - **llmlint holds nothing about testing rules.** llmlint-test may use llmlint's
   shapes, never the reverse, so llmlint stays small for everybody who writes no
   rule test; `tests/release-targets/ownership.rs` holds the line.
@@ -212,8 +225,9 @@ Deliberate decisions and deviations (so they aren't re-litigated):
 - **Coverage bar: 95% lines** for the Rust crate; **50% lines for shell**, below
   `languages/bash.md`'s 95% for the reason under "Shell", and enforced. The
   Rust floor is **per Cargo workspace**: llmlint-test's own 95% is
-  `llmlint-test-e2e:coverage` (profiles in `target/llmlint-test-cov`), so its
-  change never re-runs llmlint's union, nor clears its profiles.
+  `llmlint-test-e2e:coverage` (profiles in `target/llmlint-test-cov`) and
+  llmlint-ui's `llmlint-ui-api:coverage` (`target/llmlint-ui-cov`), so neither's
+  change re-runs llmlint's union, nor clears its profiles.
 - **Mac budgets (`.github/budgets.yaml`)**: jobs-per-run stays a budget beside
   runs-per-change: one run can hold several shared Mac slots within the run
   bound. The pool-maintenance measurement and its tests stay beside the

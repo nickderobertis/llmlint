@@ -21,7 +21,7 @@ import type {
   TestUsage,
   Verdict,
 } from "@llmlint/test-sdk/types";
-import type { DatesQuery, Outcome, PruneQuery } from "../data/types.ts";
+import type { DatesQuery, PruneQuery } from "../data/types.ts";
 import type { AskOptions } from "../shared/questions.ts";
 
 export type {
@@ -87,7 +87,8 @@ export interface TestCaseQuery extends TestFilterQuery {
 export interface TestEvaluationsQuery extends TestFilterQuery {
   /** The rule's id. */
   rule: string;
-  outcome?: Outcome | undefined;
+  /** Only what a case expected, or only what it did not. */
+  as_expected?: "yes" | "no" | undefined;
 }
 
 /** One case of one suite run. */

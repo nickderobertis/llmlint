@@ -1,6 +1,6 @@
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { TestLint } from "@llmlint/test-sdk/types";
 import { type Asked, type Asker, commandLine, run, sdk } from "@llmlint/typescript-tools";
 
@@ -220,7 +220,11 @@ export async function machine() {
   }
   const judge = await session(wrong, "cents");
   // As a person deleting the harness's own record of it does.
-  rmSync(join(sessions, "project", `${await session(right, "float-price")}.jsonl`));
+  const own = `${await session(right, "float-price")}.jsonl`;
+  // In a folder named for the project it judged, as oneharness keeps it.
+  const keptAt = readdirSync(sessions, { recursive: true, encoding: "utf8" }).find((path) => basename(path) === own);
+  if (!keptAt) throw new Error(`no session ${own} is kept under ${sessions}`);
+  rmSync(join(sessions, keptAt));
 
   // The same rule in real work, for llmlint's own history.
   writeFileSync(join(shop, "src/total.rs"), "fn total() -> f64 { 0.2 }\n");

@@ -47,7 +47,8 @@
             "**/project.json"
           ],
           "exclude": [
-            "llmlint-test/**"
+            "llmlint-test/**",
+            "llmlint-ui/**"
           ]
         },
         "rationale": null

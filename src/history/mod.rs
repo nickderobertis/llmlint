@@ -386,7 +386,7 @@ impl History {
             Ok(run.map(|run| ask(origin, &run)).transpose()?.flatten())
         })?;
         answer.ok_or_else(|| {
-            Error::History(format!(
+            Error::NotRecorded(format!(
                 "no run with id \"{id}\" in {} (list runs with `llmlint history runs`)",
                 self.directory().display()
             ))

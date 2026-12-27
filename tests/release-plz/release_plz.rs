@@ -162,8 +162,8 @@ fn update(
 /// its own workspace and versions only the package a change touches: a change
 /// only under llmlint-test/ gives no new llmlint version (nor changelog
 /// entry) and a new llmlint-test one in llmlint-test/CHANGELOG.md, and a
-/// change to llmlint's sources the reverse. A change to an SDK alone releases its own
-/// tool. A root configuration naming llmlint-test is refused.
+/// change to llmlint's sources or to the UI alone the reverse. A change to an SDK alone
+/// releases its own tool. A root configuration naming llmlint-test is refused.
 #[test]
 fn release_plz_versions_each_package_from_its_own_configuration_and_changes() {
     let plz = release_plz();
@@ -282,6 +282,38 @@ fn release_plz_versions_each_package_from_its_own_configuration_and_changes() {
             git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
         }
     }
+
+    // A change to the UI alone, which is released with llmlint too: with the digest the
+    // gate holds to its files, since Cargo packages none of them in llmlint.
+    let source = repo.join("llmlint-ui/src/api.rs");
+    let text = fs::read_to_string(&source).unwrap();
+    fs::write(&source, text + "\n// a probe\n").unwrap();
+    let digest = |args: &[&str]| {
+        let script = "llmlint-ui/release/inputs.mjs";
+        let mut node = clean(Command::new("node"));
+        node.arg(script).args(args).current_dir(&repo);
+        node.output().unwrap()
+    };
+    let stale = digest(&["--check"]);
+    assert!(!stale.status.success(), "{stale:?}");
+    let said = String::from_utf8_lossy(&stale.stderr);
+    assert!(
+        said.contains("node llmlint-ui/release/inputs.mjs"),
+        "{said}"
+    );
+    assert!(digest(&[]).status.success());
+    assert!(digest(&["--check"]).status.success());
+    git(&repo, &["commit", "-qam", "feat(ui): a UI probe"]);
+    let out = llmlint_test(&repo);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(changed(&repo), Vec::<String>::new());
+    let out = llmlint(&repo);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(changed(&repo), ["CHANGELOG.md", "Cargo.lock", "Cargo.toml"]);
+    assert_ne!(version_of(&repo, "Cargo.toml"), root_version);
+    let changelog = fs::read_to_string(repo.join("CHANGELOG.md")).unwrap();
+    assert_eq!(changelog.matches("a UI probe").count(), 1);
+    git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
 
     // A change to llmlint's own sources.
     fs::write(

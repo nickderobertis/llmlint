@@ -2,8 +2,7 @@
 
 What history costs at a real size, and the two budgets that hold it.
 
-- **`generate DIR [RUNS]`** (`src/lib.rs`) writes a made-up history, of 10,000 runs
-  unless told another number, through
+- **`generate`** (`src/lib.rs`) writes a made-up history through
   `llmlint::history::History::record`, the recorder a real `lint` ends in, so it is
   always a history the current llmlint writes. Any project that needs a large
   history uses it rather than a store of its own.

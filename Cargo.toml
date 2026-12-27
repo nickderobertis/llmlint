@@ -30,6 +30,9 @@ include = [
     "/sdks/typescript/src/**/*.ts",
     "/sdks/typescript/package.json",
     "/sdks/typescript/README.md",
+    # The same for the UI's packages, whose own files Cargo packages nowhere below another
+    # Cargo.toml: a digest of them (llmlint-ui/release/inputs.mjs).
+    "/ui-release-inputs.sha256",
 ]
 # The suites live in their own workspace members (tests/*, benches/), never here.
 autotests = false
@@ -109,11 +112,11 @@ members = [
     "screenshots",
     ".github",
 ]
-# llmlint-test is a Cargo workspace of its own, with its own Cargo.lock, so its
-# dependencies never enter this lockfile or an install of llmlint (AGENTS.md,
-# "Stack and composition").
-# llmlint: ignore[crates_stay_in_one_cargo_workspace] a separate workspace keeps llmlint's releases and its dependency updates independent of llmlint-test (AGENTS.md, Stack and composition)
-exclude = ["llmlint-test"]
+# llmlint-test and llmlint-ui are Cargo workspaces of their own, each with its own
+# Cargo.lock, so their dependencies never enter this lockfile or an install of llmlint
+# (AGENTS.md, "Stack and composition").
+# llmlint: ignore[crates_stay_in_one_cargo_workspace] separate workspaces keep llmlint's dependencies, and what installing it brings, apart from llmlint-test's and the UI's web server (AGENTS.md, Stack and composition)
+exclude = ["llmlint-test", "llmlint-ui"]
 resolver = "2"
 
 [workspace.package]

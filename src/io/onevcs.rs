@@ -9,14 +9,17 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use wait_timeout::ChildExt;
 
+use crate::discovery::ProgramTree;
 use crate::history::documents::Url;
 use crate::history::links::{LinkRequest, LinkResolver, LinksUnavailable};
 use crate::history::MIN_ONEVCS;
 
 /// How long one answer waits for its links.
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How often an onevcs that has not ended is looked at.
+const LOOK: Duration = Duration::from_millis(2);
 
 /// The version of what `onevcs link` reads and prints.
 const WIRE_VERSION: u64 = 1;
@@ -54,19 +57,20 @@ impl Onevcs {
         let count = requests.len();
         let asked = json!({"schema_version": WIRE_VERSION, "requests": requests}).to_string();
         let started = Instant::now();
-        let mut child = Command::new(&self.bin)
+        let mut command = Command::new(&self.bin);
+        command
             .arg("link")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => "onevcs is not on PATH".to_string(),
-                _ => format!("onevcs could not be started ({e})"),
-            })?;
-        let mut stdin = child.stdin.take().ok_or("onevcs took no input")?;
-        let mut stdout = child.stdout.take().ok_or("onevcs gave no output")?;
-        // Neither thread is joined: a process onevcs left behind can hold a pipe
+            .stderr(Stdio::null());
+        let mut tree = ProgramTree::start(&mut command).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => "onevcs is not on PATH".to_string(),
+            _ => format!("onevcs could not be started ({e})"),
+        })?;
+        let (stdin, stdout) = tree.pipes();
+        let mut stdin = stdin.ok_or("onevcs took no input")?;
+        let mut stdout = stdout.ok_or("onevcs gave no output")?;
+        // Neither thread is joined: a process that escaped the tree can hold a pipe
         // open past the time an answer waits.
         thread::spawn(move || stdin.write_all(asked.as_bytes()));
         let (send, receive) = mpsc::channel();
@@ -76,15 +80,13 @@ impl Onevcs {
             let _ = send.send(said);
         });
         let late = || format!("onevcs did not answer within {} seconds", TIMEOUT.as_secs());
-        let status = match child.wait_timeout(TIMEOUT) {
-            Ok(Some(status)) => status,
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
+        while !tree.first_has_ended() {
+            if started.elapsed() >= TIMEOUT {
                 return Err(late());
             }
-        };
-        if !status.success() {
+            thread::sleep(LOOK);
+        }
+        if !tree.end() {
             return Err("this onevcs could not answer `onevcs link`".to_string());
         }
         let left = TIMEOUT.saturating_sub(started.elapsed());

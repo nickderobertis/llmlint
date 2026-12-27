@@ -21,6 +21,11 @@
 // packs @llmlint/sdk or @llmlint/test-sdk from what its own project's `build` wrote
 // (its `dist`): its package.json with the version stamped, the exports it publishes,
 // and the package of the command it runs at exactly that version.
+//
+//   node npm/build.mjs ui --out <dir>
+//
+// packs @llmlint/ui the same way from llmlint-ui/packages/ui (the ui project's `build`).
+// It runs no command, so it needs no package of llmlint's.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -33,7 +38,7 @@ import {
 } from './packages.mjs';
 
 const SCRIPT = 'npm-build';
-const USAGE = 'usage: node npm/build.mjs <cli|test> --archives <dir> --out <dir>, or node npm/build.mjs <sdk|test-sdk> --out <dir>';
+const USAGE = 'usage: node npm/build.mjs <cli|test> --archives <dir> --out <dir>, or node npm/build.mjs <sdk|test-sdk|ui> --out <dir>';
 
 // Every file of a zip archive (stored or deflated entries), by name. Every
 // offset and length the archive states is held inside the archive before it is
@@ -162,14 +167,16 @@ function stageLibrary(pkg, version, stage) {
   const source = join(REPO_ROOT, pkg.template);
   const dir = join(stage, pkg.name.replace('/', '+'));
   const { private: _, devDependencies: __, publishConfig, ...manifest } = packageManifest(readFileSync(join(source, 'package.json'), 'utf8'), `${pkg.template}/package.json`);
-  const exports = publishConfig?.exports;
+  // One whose built files are its exports as they stand publishes those.
+  const exports = publishConfig?.exports ?? (pkg.dependency ? undefined : manifest.exports);
   const missing = exportedFiles(exports).find((file) => !existsSync(join(source, file)));
   if (manifest.name !== pkg.name || !exports) throw new Refusal(`${pkg.template}/package.json must be ${pkg.name} with the exports it publishes in publishConfig`);
   if (missing) throw new Refusal(`${pkg.template}/${missing} is missing; build it first (bash scripts/nx run ${pkg.project}:build)`);
   mkdirSync(dir, { recursive: true });
   for (const file of ['dist', 'README.md']) cpSync(join(source, file), join(dir, file), { recursive: true });
   cpSync(join(REPO_ROOT, 'LICENSE'), join(dir, 'LICENSE'));
-  writeJson(join(dir, 'package.json'), { ...manifest, version, exports, optionalDependencies: { [pkg.dependency.npm]: version } });
+  const runs = pkg.dependency ? { optionalDependencies: { [pkg.dependency.npm]: version } } : {};
+  writeJson(join(dir, 'package.json'), { ...manifest, version, exports, ...runs });
   return dir;
 }
 

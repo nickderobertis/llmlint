@@ -50,6 +50,7 @@ use crate::domain::shapes::{Timestamp, SCHEMA_VERSION};
 use crate::errors::Result;
 use crate::io::discovery::index::{Index, Kept};
 use crate::io::discovery::program;
+pub use crate::io::discovery::{end_running, ProgramTree};
 use crate::io::history::format_timestamp;
 
 /// The most an answer may hold, in bytes.

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useMemo } from "react";
 import { cx } from "./ui.tsx";
 
 /** One column of a {@link Table}. */
@@ -48,13 +48,7 @@ export function Table<Row>({
           const below = after?.(row);
           return (
             <Fragment key={rowKey(row)}>
-              <tr className={cx("llmlint-table-row", rowClass)}>
-                {columns.map((column) => (
-                  <td key={column.key} data-column={column.key}>
-                    {column.cell(row)}
-                  </td>
-                ))}
-              </tr>
+              <Cells row={row} columns={columns} rowClass={rowClass} />
               {below ? (
                 <tr className="llmlint-table-after">
                   <td colSpan={columns.length}>{below}</td>
@@ -65,5 +59,32 @@ export function Table<Row>({
         })}
       </tbody>
     </table>
+  );
+}
+
+/**
+ * One row, drawn again only for another row, other columns or another class: a list redrawn whole
+ * for each letter typed into its search holds up the letter and the question after it.
+ */
+function Cells<Row>({
+  row,
+  columns,
+  rowClass,
+}: {
+  row: Row;
+  columns: readonly Column<Row>[];
+  rowClass: string | undefined;
+}): ReactNode {
+  return useMemo(
+    () => (
+      <tr className={cx("llmlint-table-row", rowClass)}>
+        {columns.map((column) => (
+          <td key={column.key} data-column={column.key}>
+            {column.cell(row)}
+          </td>
+        ))}
+      </tr>
+    ),
+    [row, columns, rowClass],
   );
 }
