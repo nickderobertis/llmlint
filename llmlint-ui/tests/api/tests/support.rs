@@ -7,7 +7,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -166,6 +166,9 @@ impl Machine {
         let program = self.at(&format!("{path}{EXE}"));
         fs::create_dir_all(program.parent().unwrap()).unwrap();
         fs::copy(built("llmlint-ui-stand-in"), &program).unwrap();
+        // macOS and Windows give a copy its source's date; a program put here anew has its own.
+        let placed = fs::File::options().write(true).open(&program).unwrap();
+        placed.set_modified(SystemTime::now()).unwrap();
         let stand_in = StandIn { program };
         stand_in.be(being);
         stand_in
