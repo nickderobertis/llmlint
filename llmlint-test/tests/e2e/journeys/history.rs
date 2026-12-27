@@ -676,6 +676,11 @@ fn without_the_lint_runs_only_the_questions_that_read_them_are_unavailable() {
     assert_eq!((&pruned["suites"], &pruned["runs"]), (&json!(1), &json!(0)));
 }
 
+/// The directory a `test-usage` names, as a path: Windows spells one more than one way.
+pub fn directory_of(usage: &Value) -> PathBuf {
+    PathBuf::from(usage["directory"].as_str().unwrap())
+}
+
 /// The bytes of every file under `dir`.
 pub fn size_of(dir: &Path) -> u64 {
     tree_state(dir)
@@ -725,7 +730,7 @@ fn usage_is_the_bytes_on_disk_and_each_repositorys_share_of_them() {
         suites_of(&before),
         BTreeMap::from([(named("one"), 1), (named("two"), 2), (named("three"), 1)])
     );
-    assert_eq!(before["directory"], kept_in(&s).to_str().unwrap());
+    assert_eq!(directory_of(&before), kept_in(&s));
 
     let pruned = ask(&s, &["prune", "--suite", &suites[1], &suites[3], "--yes"]);
     assert_eq!((&pruned["suites"], &pruned["runs"]), (&json!(2), &json!(4)));
@@ -1267,7 +1272,7 @@ fn with_no_directory_set_it_is_in_the_platforms_data_directory() {
     } else {
         s.base().join("home/.local/share/llmlint-test/history")
     };
-    assert_eq!(parse(&out)["directory"], expected.to_str().unwrap());
+    assert_eq!(directory_of(&parse(&out)), expected);
 }
 
 /// A suite run that cannot be kept whole is not kept, with a warning and the suite's

@@ -10,7 +10,7 @@ use std::path::Path;
 use llmlint_test::history::History;
 use llmlint_test::{Options, SuiteRequest};
 
-use super::history::{ask, id, kept_in, refused, shop, two_cases};
+use super::history::{ask, directory_of, id, kept_in, refused, shop, two_cases};
 use crate::support::*;
 
 const USER_LEVEL: &str = "home/.llmlint-test.yaml";
@@ -139,10 +139,7 @@ fn a_question_reads_the_user_level_file_wherever_it_is_asked_and_never_a_project
     layers.kept(&s.base().join("home/mine"), &[], &[]);
     layers.project("history: { dir: by-project }\nnot: valid\n");
     let usage = ask(&s, &["usage"]);
-    assert_eq!(
-        usage["directory"],
-        s.base().join("home/mine").to_str().unwrap()
-    );
+    assert_eq!(directory_of(&usage), s.base().join("home/mine"));
     assert_eq!(usage["suites"], 2);
     let sdk = s.with_wired_env(&[], || {
         let set = format!("history.dir={}", s.base().join("other").display());
