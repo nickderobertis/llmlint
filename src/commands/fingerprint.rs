@@ -204,6 +204,10 @@ fn compute(args: crate::cli::LintArgs, digest_kind: Digest) -> Result<(String, V
     );
     config.max_prompt_chars = std::num::NonZeroU64::new(config.max_prompt_chars() as u64);
     config.oneharness.bin = None;
+    // Written for people: no judge is told of it.
+    for rule in &mut config.rules {
+        rule.metadata = None;
+    }
     let mut config_value =
         serde_json::to_value(&config).map_err(|e| Error::Io(format!("serializing config: {e}")))?;
     let (mut oh_value, answer_settings) = judge_settings(oh_config);

@@ -224,6 +224,7 @@ fn rule(n: usize, seeded: &mut Seeded) -> Result<RuleDefinition> {
         line: Some(4 + n as u64),
         url: None,
         overrides: Vec::new(),
+        metadata: None,
     })
 }
 

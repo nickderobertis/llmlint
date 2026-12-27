@@ -299,6 +299,8 @@ rules:
       exclude: ["**/*_gen.rs"] #   `include` and `exclude` are inherited separately:
                                #   set only `exclude` and the rule keeps its config's
                                #   `include` (an `override`, its base rule's)
+    metadata:                  # optional; `docs` explains the rule to people — see
+      docs: { title: Handlers stay thin }  #   Documenting a rule for people below
 ```
 
 ### Settings precedence & environment variables
@@ -645,6 +647,41 @@ build. The human report counts it in a `… not relevant` summary segment and, a
 `--format json` carries `"outcome": "not_relevant"` and a `not_relevant` summary
 count. For a multi-judge rule, relevance is decided by majority first, then the
 verdict is tallied over the judges that found it relevant.
+
+### Documenting a rule for people
+
+A `description` is written for a judge. What you would tell a person — a title, why
+the rule exists, an example — goes beside it in **`metadata.docs`**, so that a site
+or an editor explains exactly the rule that is checked. It is ESLint's `meta.docs`
+for an llmlint rule:
+
+```yaml
+rules:
+  - name: errors_have_context
+    description: |
+      TRUE when every logged error names the operation that failed.
+      FALSE when one is logged with no operation.
+    metadata:
+      docs:                       # any keys, holding any JSON values
+        title: Say what failed
+        summary: A bare "error" sends the next person hunting.
+        examples:
+          - { before: 'log("error")', after: 'log("saving the order failed")' }
+```
+
+- **llmlint gives it no meaning.** No key is required, reserved or checked: agree on
+  them with whatever reads them. `docs` is the only key `metadata` takes; any other
+  is an error, which keeps the rest of the name free for later.
+- **Editing it changes no verdict.** No judge sees it, and neither a rule's `digest`
+  nor `llmlint fingerprint` covers it, so a cached verdict still stands and the
+  rule's history shows no new version. (A new `version:` on the config or plugin
+  around it does change the fingerprint, whatever the edit was.)
+- **It comes back as written**, as the rule's `metadata`, from
+  `llmlint rules --all --format json`, `llmlint config`, the rules
+  [history](#results-logging--history) keeps with each run, and the
+  [SDKs](#from-typescript-python-and-rust). A rule without docs has no `metadata` there.
+- **An [`override`](#plugins-shared-rule-sets)** that sets `metadata.docs` replaces
+  the base rule's docs whole; one that does not keeps them.
 
 ### Ignore directives
 
@@ -1623,7 +1660,8 @@ demoted below it). The JSON is declared once as `RulesDocument`
   `LLMLINT_HISTORY_ENABLED`, `LLMLINT_HISTORY_MAX_RUNS`, `LLMLINT_HISTORY_DIFFS`,
   `LLMLINT_HISTORY_DIR`, `LLMLINT_HISTORY_DISCOVERY` and `LLMLINT_NO_HISTORY`), and oneharness's `history`, `history_dir`,
   `history_pointer_file` and `history_labels` — so an orchestrator's per-attempt
-  run labels never turn a replay into a miss.
+  run labels never turn a replay into a miss. So is every rule's
+  [`metadata`](#documenting-a-rule-for-people), which no judge is told.
 
   On failure — a config that does not parse or validate, a plugin that cannot be
   resolved, a harness configuration that cannot be read or resolved, a oneharness

@@ -36,6 +36,7 @@ mod recorded_runs;
 mod retention;
 mod rule_file_filters;
 mod rule_history;
+mod rule_metadata;
 mod rules;
 mod schema;
 mod shared_rule_sets;

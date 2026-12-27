@@ -48,7 +48,7 @@ fn project(harness: &str) -> Project {
 
 /// `llmlint fingerprint` in `p` against the stand-in harness reporting the
 /// first release with `answer_settings`; `--judgment` when `judgment`.
-fn fingerprint_cmd(p: &Project, judgment: bool) -> Command {
+pub(super) fn fingerprint_cmd(p: &Project, judgment: bool) -> Command {
     let mut c = p.bare();
     c.arg("fingerprint")
         .arg("--oneharness-bin")

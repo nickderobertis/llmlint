@@ -281,6 +281,9 @@ export const SCHEMAS: SchemaBundle<SchemaName> = {
     },
     "digest": {
      "$ref": "#/$defs/Digest"
+    },
+    "metadata": {
+     "$ref": "#/$defs/RuleMetadata"
     }
    },
    "required": [
@@ -380,6 +383,14 @@ export const SCHEMAS: SchemaBundle<SchemaName> = {
   "Digest": {
    "type": "string",
    "pattern": "^[0-9a-f]{64}$"
+  },
+  "RuleMetadata": {
+   "type": "object",
+   "properties": {
+    "docs": {
+     "type": "object"
+    }
+   }
   },
   "HistoryOverview": {
    "type": "object",

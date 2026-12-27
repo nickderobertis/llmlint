@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use schemars::generate::SchemaSettings;
 use schemars::{json_schema, JsonSchema, Schema, SchemaGenerator};
 use serde::{de, Deserialize, Deserializer, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 pub use crate::discovery::{
     Continuation, Discovery, DiscoveryCursor, DiscoveryError, DiscoveryErrorKind, DiscoveryName,
@@ -398,6 +398,16 @@ pub struct RuleFiles {
     pub exclude: Vec<Glob>,
 }
 
+/// What a rule says of itself for people and tools, which no judge is told.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RuleMetadata {
+    /// The rule's documentation for people, exactly as its config gives it: any
+    /// keys, holding any JSON values. Absent where the config gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Map<String, Value>")]
+    pub docs: Option<Map<String, Value>>,
+}
+
 /// One rule, as the judge is given it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RuleDefinition {
@@ -432,6 +442,11 @@ pub struct RuleDefinition {
     /// The fields other configs changed, in the order they were applied.
     pub overrides: Vec<RuleOverride>,
     pub digest: Digest,
+    /// What it says of itself for people and tools, which no judge is told and
+    /// `digest` leaves out. Absent where its config gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "RuleMetadata")]
+    pub metadata: Option<RuleMetadata>,
 }
 
 /// An agent that judges rules.

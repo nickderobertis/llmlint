@@ -153,7 +153,8 @@ serde = { version = "1", features = ["derive"] }
 # output schema can present each rule's fields in the exact order the judge
 # should emit them (name -> rationale -> result). Used everywhere we hand-build
 # JSON (schema, report) and round-trip configs.
-serde_json = { version = "1", features = ["preserve_order"] }
+# A number a rule's docs hold is read back from history as it was written.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde-saphyr = "3"
 # Held at 2.21.x: 2.22 renders a boolean as `True`/`False` where 2.21 rendered
 # `true`/`false`, which would change what a custom `prompt_template` sends the
