@@ -87,15 +87,18 @@
       "options": {
         "commands": [
           "cargo nextest run --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui",
-          "cargo test --quiet --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui --doc"
+          "cargo test --quiet --manifest-path llmlint-ui/Cargo.toml -p llmlint-ui --doc",
+          "node --test llmlint-ui/release/stage.test.mjs"
         ],
         "parallel": false
       },
       "inputs": [
         "default",
-        "^default"
+        "^default",
+        "{workspaceRoot}/npm/packages.mjs",
+        "{workspaceRoot}/LICENSE"
       ],
-      "//": "The second compiles the README's own Rust example, which nextest does not."
+      "//": "The second compiles the README's own Rust example, which nextest does not; the third is what laying out a release refuses, offline."
     },
     "doc": {
       "executor": "nx:run-commands",

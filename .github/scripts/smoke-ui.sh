@@ -14,6 +14,7 @@ fail() {
 }
 [ "$#" -ge 1 ] || fail "usage: bash .github/scripts/smoke-ui.sh VERSION [PROGRAM]"
 version="$1" program="${2:-llmlint-ui}"
+command -v jq >/dev/null || fail "jq is not on PATH; install it, since the answers are read with it"
 
 said="$("$program" --version)" || fail "$program --version failed; check that it is installed"
 [ "$said" = "llmlint-ui $version" ] || fail "$program says '$said', not 'llmlint-ui $version'; install that version"
@@ -40,8 +41,8 @@ script="$(sed -n 's|.*src="\(/assets/[^"]*\.js\)".*|\1|p' "$work/page")"
 ask "$script" >"$work/script" || fail "its page names $script, which it does not serve; build.rs left it out, so rebuild the program after the page"
 [ -s "$work/script" ] || fail "it serves $script empty; build ui-explorer again, then the program"
 ask /api/runs >"$work/runs" || fail "its API did not answer (curl's message above); see what \`$program serve\` prints"
-grep -q '"rows":\[\]' "$work/runs" || fail "a new history listed something other than no runs: $(head -c 200 "$work/runs"); compare it with \`llmlint history runs --dir DIR --format json\` over an empty DIR"
+jq -e '.rows == []' "$work/runs" >/dev/null || fail "a new history listed something other than no runs: $(head -c 200 "$work/runs"); compare it with \`llmlint history runs --dir DIR --format json\` over an empty DIR"
 ask /api/links >"$work/links" || fail "/api/links did not answer (curl's message above); see what \`$program serve\` prints"
-links="$(sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' "$work/links")" || fail "/api/links's answer could not be read (sed's message above); check that TMPDIR is readable"
-[ -n "$links" ] || fail "/api/links gave no state: $(head -c 200 "$work/links"); install an llmlint-ui of version $version again"
+links="$(jq -er '.state | select(. == "ready" or . == "pending" or . == "unavailable")' "$work/links")" \
+  || fail "/api/links gave no state there is: $(head -c 200 "$work/links"); install an llmlint-ui of version $version again"
 echo "smoke test passed for $said: links $links"
